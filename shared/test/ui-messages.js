@@ -38,42 +38,49 @@ function inbox(state, api = {}, globals = {}) {
     }
     return found;
   };
-  const el = (tag, props = {}, children = []) => ({
-    tag, ...props, children: children.filter(Boolean), attrs: { ...props.attrs },
-    style: {}, dataset: {}, disabled: false, hidden: false,
-    classList: { add() {}, toggle() {}, contains() { return false; } },
-    addEventListener(type, fn) { this.listeners = this.listeners || {}; (this.listeners[type] = this.listeners[type] || []).push(fn); },
-    focus() { document.activeElement = this; },
-    querySelectorAll(selector) { return queryAll(this, selector); },
-    contains(node) { return holds(this, node); },
-    remove() {
-      const parent = parents.get(this);
-      if (parent) parent.children = parent.children.filter((child) => child !== this);
-      parents.delete(this);
-    },
-    get isConnected() { return this.connected === undefined ? attached(this) : this.connected; },
-    set isConnected(value) { this.connected = value; },
-    getBoundingClientRect() {
-      if (this.rect) return this.rect;
-      for (const [key, rect] of Object.entries(rects)) if (String(this.class || '').includes(key)) return rect;
-      return zero;
-    },
-    setAttribute(key, value) { this.attrs[key] = value; },
-    append(...nodes) {
-      // DOM append moves a node, also inside its own parent. The legend is one element, not a copy.
-      for (const node of nodes) {
-        const parent = node && typeof node === 'object' ? parents.get(node) : undefined;
-        if (parent) parent.children = parent.children.filter((child) => child !== node);
-        if (node && typeof node === 'object') parents.set(node, this);
-        this.children.push(node);
-      }
-    },
-    replaceChildren(...nodes) {
-      for (const child of this.children) if (child && typeof child === 'object') parents.delete(child);
-      this.children = nodes;
-      for (const node of nodes) if (node && typeof node === 'object') parents.set(node, this);
-    },
-  });
+  const el = (tag, props = {}, children = []) => {
+    const node = {
+      tag, ...props, children: children.filter(Boolean), attrs: { ...props.attrs },
+      style: {}, dataset: {}, disabled: false, hidden: false,
+      classList: { add() {}, toggle() {}, contains() { return false; } },
+      addEventListener(type, fn) { this.listeners = this.listeners || {}; (this.listeners[type] = this.listeners[type] || []).push(fn); },
+      focus() { document.activeElement = this; },
+      querySelectorAll(selector) { return queryAll(this, selector); },
+      contains(node) { return holds(this, node); },
+      closest(selector) { for (let n = this; n; n = parents.get(n)) if (matches(n, selector)) return n; return null; },
+      remove() {
+        const parent = parents.get(this);
+        if (parent) parent.children = parent.children.filter((child) => child !== this);
+        parents.delete(this);
+        // As in a browser, removing the focused node (or one holding it) leaves the page body.
+        if (document.activeElement && (document.activeElement === this || holds(this, document.activeElement))) document.activeElement = document.body;
+      },
+      get isConnected() { return this.connected === undefined ? attached(this) : this.connected; },
+      set isConnected(value) { this.connected = value; },
+      getBoundingClientRect() {
+        if (this.rect) return this.rect;
+        for (const [key, rect] of Object.entries(rects)) if (String(this.class || '').includes(key)) return rect;
+        return zero;
+      },
+      setAttribute(key, value) { this.attrs[key] = value; },
+      append(...nodes) {
+        // DOM append moves a node, also inside its own parent. The legend is one element, not a copy.
+        for (const node of nodes) {
+          const parent = node && typeof node === 'object' ? parents.get(node) : undefined;
+          if (parent) parent.children = parent.children.filter((child) => child !== node);
+          if (node && typeof node === 'object') parents.set(node, this);
+          this.children.push(node);
+        }
+      },
+      replaceChildren(...nodes) {
+        for (const child of this.children) if (child && typeof child === 'object') parents.delete(child);
+        this.children = nodes;
+        for (const node of nodes) if (node && typeof node === 'object') parents.set(node, this);
+      },
+    };
+    for (const child of node.children) if (child && typeof child === 'object') parents.set(child, node);
+    return node;
+  };
   let tab, page, shown;
   const UI = {
     el, state, api: { setChats() {}, hub() {}, notifReply: (msg) => { replies.push(msg); return true; }, ...api },
@@ -101,10 +108,13 @@ function inbox(state, api = {}, globals = {}) {
     addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); },
     createElement: given.createElement || ((tag) => el(tag)),
     createElementNS: given.createElementNS || (() => el('svg')),
+    getElementById: given.getElementById || (() => null),
   };
-  const { document: _givenDocument, ...rest } = globals;
-  vm.runInNewContext(source, { UI, window: {}, document, clearTimeout, setTimeout, localStorage: { getItem() {} }, ...rest });
+  const { document: _givenDocument, updater, ...rest } = globals;
+  const updaterSource = updater ? fs.readFileSync(require.resolve('../ui-updater-modal.js'), 'utf8') : '';
+  vm.runInNewContext(source + (updaterSource ? '\n' + updaterSource : ''), { UI, window: {}, document, clearTimeout, setTimeout, localStorage: { getItem() {} }, ...rest });
   const body = el('section');
+  document.body.append(body); // the page's own tree is in the document, as in the app
   const paint = tab.build(body, {});
   const [, pills, , texts, chat] = body.children.slice(api.googleMessages ? 1 : 0);
   const findPill = (label) => pills.children.find((b) => b.text === label);
@@ -2121,4 +2131,213 @@ test('the update prompt hands the keyboard off before it captures its opener', (
   menu.dismissForModal();
   assert.equal(page.document.body.children.includes(menu), false, 'the handoff closes it');
   assert.equal(page.document.activeElement, trigger, 'and gives the keyboard back to the Actions button');
+});
+
+// ---- lane 607: focus return, the Actions gate in place, and a bounded ref map ----
+
+const menuIn = (page) => page.document.body.children.find((node) => String(node.class).includes('msg-actions-menu'));
+const menusIn = (page) => page.document.body.children.filter((node) => String(node.class).includes('msg-actions-menu'));
+const headOf = (page) => page.texts.children[1].children[0];
+const scrollOf = (page) => page.texts.children[1].children[1];
+const boxOf = (page) => page.texts.children[1].children[3].children[2].children[1];
+
+test('closing a focused Actions menu on a shown page hands the keyboard to Actions, or the message box when Actions is gone; a hidden page, a newer modal, or a keyboard elsewhere moves nothing', () => {
+  { // the phone changes: the menu retires and Actions is still offered
+    const state = actionsState();
+    const page = inbox(state);
+    const { trigger, menu } = openActions(page, state);
+    assert.equal(page.document.activeElement, menu.children[0]);
+    state.hub.deviceId = 'other-phone';
+    page.paint(state);
+    assert.equal(menuIn(page), undefined, 'the menu is gone');
+    assert.equal(page.document.activeElement, trigger, 'the keyboard goes to Actions');
+  }
+
+  { // the read permission goes: the menu and the button both retire, so the box takes it
+    const state = actionsState();
+    const page = inbox(state);
+    const { trigger } = openActions(page, state);
+    state.hub.perm.messages.readState = false;
+    page.paint(state);
+    assert.equal(menuIn(page), undefined, 'the menu is gone');
+    assert.equal(headOf(page).children.includes(trigger), false, 'and so is Actions');
+    assert.equal(page.document.activeElement, boxOf(page), 'the message box takes the keyboard');
+  }
+
+  { // the page hides: nothing is moved
+    const state = actionsState();
+    const page = inbox(state);
+    openActions(page, state);
+    page.show(false);
+    assert.equal(menuIn(page), undefined, 'the menu is gone');
+    assert.equal(page.document.activeElement, page.document.body, 'the body is left as removal leaves it');
+  }
+
+  { // a newer modal is open: nothing is moved
+    const state = actionsState();
+    const page = inbox(state);
+    openActions(page, state);
+    const modal = page.document.createElement('div');
+    modal.setAttribute('aria-modal', 'true');
+    page.document.body.append(modal);
+    page.findPill('All').onclick();
+    assert.equal(menuIn(page), undefined, 'the menu is gone');
+    assert.equal(page.document.activeElement, page.document.body, 'the modal keeps the keyboard');
+  }
+
+  { // the keyboard was elsewhere: nothing is moved
+    const state = actionsState();
+    const page = inbox(state);
+    openActions(page, state);
+    page.document.activeElement = page.document.body;
+    page.findPill('All').onclick();
+    assert.equal(menuIn(page), undefined, 'the menu is gone');
+    assert.equal(page.document.activeElement, page.document.body, 'the keyboard stays where it was');
+  }
+});
+
+test('the Actions button follows the read gate in place, keeping the conversation, the draft and the scroll position', () => {
+  const state = actionsState();
+  const page = inbox(state);
+  const { trigger } = openActions(page, state);
+  const head = headOf(page);
+  const bubbles = scrollOf(page).children[1];
+  const box = boxOf(page);
+  const scroll = scrollOf(page);
+  box.value = 'a draft';
+  scroll.scrollTop = 42;
+
+  state.hub.perm.messages.readState = false;
+  page.paint(state);
+  assert.equal(head.children.includes(trigger), false, 'the gate closed: Actions is gone');
+  assert.equal(headOf(page), head, 'the head is the same node');
+  assert.equal(scrollOf(page).children[1], bubbles, 'the bubbles are not redrawn');
+  assert.equal(box.value, 'a draft', 'the draft is kept');
+  assert.equal(scroll.scrollTop, 42, 'the scroll position is kept');
+
+  state.hub.perm.messages.readState = true;
+  page.paint(state);
+  assert.equal(head.children.includes(trigger), true, 'the gate opened: the same button is back');
+  assert.equal(box.value, 'a draft');
+  assert.equal(scroll.scrollTop, 42);
+});
+
+test('with no read-state role the Actions button is never offered', () => {
+  const state = actionsState();
+  state.hub.perm.messages.readState = false;
+  const page = inbox(state);
+  page.paint(state);
+  page.findPill('Texts').onclick();
+  page.received.get('sms.threads')({ items: [{ id: 't1', addrs: ['+12025550100'], at: 100 }] });
+  page.texts.children[0].children[1].children[0].onclick();
+  page.received.get('sms.thread')({ id: 't1', items: [{ id: 'm1', at: 100 }] });
+  assert.equal(headOf(page).children.some((node) => node.text === 'Actions'), false);
+});
+
+test('each read-state request carries its own ref, and a receipt drops it', () => {
+  const state = actionsState();
+  const page = inbox(state);
+  const reads = () => page.asked.filter((msg) => msg.t === 'sms.readstate');
+  const act = () => { const { menu } = openActions(page, state); menu.children.at(-1).onclick(); return reads().at(-1); };
+
+  const first = act();
+  const second = act();
+  assert.notEqual(first.ref, second.ref, 'two requests never share a ref');
+
+  let at = page.asked.length;
+  page.received.get('sms.readstate.done')({ t: 'sms.readstate.done', ref: second.ref, ok: true });
+  assert.ok(page.asked.length > at, 'the first receipt refreshes');
+  at = page.asked.length;
+  page.received.get('sms.readstate.done')({ t: 'sms.readstate.done', ref: second.ref, ok: true });
+  assert.equal(page.asked.length, at, 'the same receipt twice refreshes once: its ref was dropped');
+});
+
+test('a failed receipt refreshes nothing', () => {
+  const state = actionsState();
+  const page = inbox(state);
+  const { menu } = openActions(page, state);
+  menu.children.at(-1).onclick();
+  const sent = page.asked.filter((msg) => msg.t === 'sms.readstate').at(-1);
+  const at = page.asked.length;
+  page.received.get('sms.readstate.done')({ t: 'sms.readstate.done', ref: sent.ref, ok: false });
+  assert.equal(page.asked.length, at);
+});
+
+test('a receipt needs both the phone and the session its request named', () => {
+  for (const [what, change] of [
+    ['phone', (state) => { state.hub.deviceId = 'other-phone'; }],
+    ['session', (state) => { state.hub.session = 2; }],
+  ]) {
+    const state = actionsState();
+    const page = inbox(state);
+    const { menu } = openActions(page, state);
+    menu.children.at(-1).onclick();
+    const sent = page.asked.filter((msg) => msg.t === 'sms.readstate').at(-1);
+    change(state);
+    const at = page.asked.length;
+    page.received.get('sms.readstate.done')({ t: 'sms.readstate.done', ref: sent.ref, ok: true });
+    assert.equal(page.asked.length, at, `a ${what} change stops the refresh`);
+  }
+});
+
+test('a pill change and a window blur each retire the Actions menu, and a second click opens no second menu', () => {
+  { // a pill change
+    const state = actionsState();
+    const page = inbox(state);
+    openActions(page, state);
+    page.findPill('All').onclick();
+    assert.equal(menuIn(page), undefined);
+  }
+
+  { // window blur
+    const listeners = {};
+    const win = { innerWidth: 420, innerHeight: 300, addEventListener(type, fn) { (listeners[type] = listeners[type] || []).push(fn); } };
+    const state = actionsState();
+    const page = inbox(state, {}, { window: win });
+    openActions(page, state);
+    for (const fn of listeners.blur || []) fn();
+    assert.equal(menuIn(page), undefined);
+  }
+
+  { // a second click closes, never opens a second
+    const state = actionsState();
+    const page = inbox(state);
+    const { trigger } = openActions(page, state);
+    trigger.onclick();
+    assert.equal(menusIn(page).length, 0);
+  }
+});
+
+test('a disabled Actions item does nothing', () => {
+  const state = actionsState();
+  const page = inbox(state);
+  const { menu } = openActions(page, state);
+  menu.children[1].disabled = true; // Mark read, disabled as it is when no text is newest
+  menu.children[1].onclick();
+  assert.equal(page.asked.filter((msg) => msg.t === 'sms.readstate').length, 0);
+});
+
+test('a phone that never answers cannot grow the ref map forever, and a late receipt is harmless', () => {
+  const state = actionsState();
+  const page = inbox(state);
+  const reads = () => page.asked.filter((msg) => msg.t === 'sms.readstate');
+  const refs = [];
+  for (let i = 0; i < 17; i++) { const { menu } = openActions(page, state); menu.children.at(-1).onclick(); refs.push(reads().at(-1).ref); }
+  const at = page.asked.length;
+  page.received.get('sms.readstate.done')({ t: 'sms.readstate.done', ref: refs[0], ok: true });
+  assert.equal(page.asked.length, at, 'the oldest ref was dropped, so its late receipt refreshes nothing');
+  page.received.get('sms.readstate.done')({ t: 'sms.readstate.done', ref: refs.at(-1), ok: true });
+  assert.ok(page.asked.length > at, 'the newest still refreshes');
+});
+
+test('the real update prompt hands the keyboard from the real Actions menu back to its button', () => {
+  const win = { innerWidth: 420, innerHeight: 300, addEventListener() {} };
+  const state = actionsState();
+  const page = inbox(state, {}, { updater: true, window: win });
+  const { trigger, menu } = openActions(page, state);
+  assert.equal(page.document.activeElement, menu.children[0]);
+  win.UpdaterModal.show({ latest: '9.9.9', current: '1.0.0', releaseNotes: 'Notes' });
+  assert.equal(menuIn(page), undefined, 'the prompt dismissed the menu first');
+  win.UpdaterModal.hide();
+  assert.equal(page.document.activeElement, trigger, 'and returns to the Actions button');
 });
