@@ -1669,3 +1669,43 @@ Summary line: `scope: docs - 26 files, 26 reachable, 0 not`
 
 No push, no build, no install, no device.
 
+
+---
+
+# Receipt: upstream port intake (SubQ writer, round 1/3 rescan-6)
+
+- worktree: `~/orca/tmp/t3-upstream-diff-6`
+- branch: `t3-upstream-diff-6`, created from `local/release-168-integrated` (`8bc38b07`)
+- deliverable: `upstream-intake.md` (new) and this receipt section. No other file.
+- scope: read-only intake since diff-5 (`352ca53f`). No fetch, pull or push; no
+  upstream remote was written; nothing was ported.
+
+## What was read
+
+`git ls-remote` only, against the existing `upstream`
+(InukaAsith/TwinDesk) and `duodesk` (0xCodez/DuoDesk) remotes:
+
+| Command | Result |
+| --- | --- |
+| `git ls-remote upstream refs/heads/main` | `178adf41` (unchanged) |
+| `git ls-remote --heads upstream` | 17 branch heads, `main` unchanged; others have no diff-5 baseline |
+| `git ls-remote --tags upstream` | through `v3.3.4` (`d3843549`), no new tag |
+| `git ls-remote upstream 'refs/pull/*'` | 196 entries (same as baseline) |
+| `git ls-remote duodesk refs/heads/main` | `50125ca0` (unchanged) |
+| `git ls-remote --tags duodesk` | `v2.5.0` and the two betas, no new tag |
+| `git ls-remote duodesk 'refs/pull/*'` | 14 entries (same as baseline) |
+
+Plugin chain (#497/#493/#498/#504): each recorded head is identical
+(`46863c3b`, `3c7b3350`, `d5c5960b`, `ef63bd5e`), the refs are still present, and
+`git merge-base --is-ancestor <head> 178adf41` exits 1 for all four, so none is
+merged into `main`. No movement.
+
+## Outcome
+
+New items: 0 (0 commits, 0 tags, 0 release notes, no PR change). Port candidate:
+NO. Nothing to port, and the plugin chain still waits on the owner's decision
+about the plugin system.
+
+## Unresolved
+
+None. Upstream `main` has not moved in three rounds (diff-4, diff-5, diff-6).
