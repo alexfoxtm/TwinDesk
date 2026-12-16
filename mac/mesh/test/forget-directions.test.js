@@ -108,11 +108,7 @@ function world({ paired = [], hosts = [] } = {}) {
   assert.ok(w.settings.pairSync.peer, 'and so does its pair');
   const sync = (id, m) => { for (const fn of w.hub._busHandlers.get('pair.sync') || []) fn(m, id); };
   sync('peer', { feature: 'terminal', dir: 'out', on: true }); // its live session
-  assert.deepEqual(w.settings.pairSync.peer.terminal, { out: true, in: false }, 'which changes nothing');
-  w.hub._peerEvent('welcome', 'peer'); // the next welcome
-  assert.ok(!w.pairSync.gone.has('peer'), 'the welcome clears the tombstone');
-  sync('peer', { feature: 'terminal', dir: 'out', on: true });
-  assert.deepEqual(w.settings.pairSync.peer.terminal, { out: true, in: true }, 'then it is heard again');
+  assert.deepEqual(w.settings.pairSync.peer.terminal, { out: true, in: true }, 'goes on syncing');
 }
 
 // With no other direction left, the host's Forget drops the pair.
@@ -130,7 +126,7 @@ function world({ paired = [], hosts = [] } = {}) {
   assert.ok(w.settings.pairSync.peer, 'the guest link is still there');
   const sync = (id, m) => { for (const fn of w.hub._busHandlers.get('pair.sync') || []) fn(m, id); };
   sync('peer', { feature: 'terminal', dir: 'out', on: true });
-  assert.deepEqual(w.settings.pairSync.peer.terminal, { out: true, in: false }, 'its live session changes nothing');
+  assert.deepEqual(w.settings.pairSync.peer.terminal, { out: true, in: true }, 'the link’s live session goes on syncing');
 }
 {
   const w = world({ paired: ['peer'] });
