@@ -16380,3 +16380,32 @@ scratch tree is not part of the commit and is deleted at the end of the lane.
 - No real data, playback, devices or input, signing, stash, push, delegation or heavy build; no build output or DerivedData. The Git actions are the fast-forward and two local commits.
 - No scratch, log or shot files were made; nothing to delete.
 - Only these checks ran, not the full hosted gate.
+
+---
+
+# Receipt: name the mixer's From/To group (SubQ implementation sub-agent)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-f1e463c5-720e1ef9f1e0fc6f`, branch `t3/name-sound-mix-group`, clean at `94eb6cd1`; fast-forwarded with `git merge --ff-only 808688dc` to `808688dc`. No push, no stash.
+- Code commit `0bcf523e`, one commit on `808688dc`: `shared/ui-sound-mix.js` +1/−0, `shared/test/ui-sound-mix-a11y.js` +17/−2, `docs/tests.md` +1/−0.
+- Finding: the From/To group (`seg`, a `role=radiogroup` from `mac/control.js`) had no accessible name. Its only translated visible context is the card heading (`title`) and its own two radio labels.
+- Fix: in `render()`, after the heading is set, `seg.el.setAttribute('aria-label', title.textContent)`. The name follows the chosen tab (`Play this device’s sound on` / `Play on this device`). The `onChange` callback, `tab`, `seg.set` and every route call are untouched.
+- Regression first: the extended `ui-sound-mix-a11y.js` failed before the fix with `the From/To group is named by the heading` (`undefined !== 'Play this device’s sound on'`, exit 1), then passed.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| Audio mixer a11y (From/To name regression) | `shared/test/ui-sound-mix-a11y.js` | 0 (`ui-sound-mix a11y: ok`) |
+| Audio mixer slider values | `shared/test/ui-sound-mix-aria.js` | 0 (`ui-sound-mix-aria: ok`) |
+| Sync gear, control names, this device refresh | `shared/test/ui-sound-mix-gear.js` | 0 (`ok: Sync gear disclosure, speaker control names and this device speaker refresh`) |
+| Phone sound mode group | `shared/test/ui-sound-via.js` | 0 (`ui-sound-via: ok`) |
+| Syntax | `node --check` on `shared/ui-sound-mix.js` and `shared/test/ui-sound-mix-a11y.js` | 0 each |
+| Whitespace | `git diff --check` | 0 |
+
+## Limits
+
+- Synthetic DOM only: no real speaker, playback, device, screen reader or screen input is exercised.
+- Runs were capped at `timeout 300` s each; all finished within them.
+- No real data, playback, devices or input, signing, stash, push, delegation or heavy build; no build output or DerivedData. The Git actions are the fast-forward and two local commits.
+- No scratch, log or shot files were made; nothing to delete.
+- Only these checks ran, not the full hosted gate.
