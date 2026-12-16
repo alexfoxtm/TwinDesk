@@ -21101,3 +21101,21 @@ Three more guards, each `livePhone(ctx, ws)`:
 | Mutant: calls-reply guard removed | 1 (`a replaced socket's call log, finished call and contacts reach nothing`) |
 
 Each mutant was restored. No re-review. Not pushed. The full suite was not run.
+
+# Receipt: a replaced socket cannot unpair call audio (lane 764, `t3/764-hub-bt`)
+
+- Base: `382e0760` (`t3/753-nectar-parity`, two commits ahead of fork main `61bcb525`).
+- Claim checked: `docs/tests.md`, Phone hub replies: "Only the phone connected now, on the connection it is on now, reaches the window".
+
+`PhoneHub` registered `on(T.HUB_BT, (m) => m.unpair && this.forget(true))`, and the wrapper only checks that the sender is a phone. In Direct, `mac/server.js` emits from any authed socket, so a queued unpair from the socket the phone already replaced reached `forget(true)`, which unpairs call audio and opens this computer's Bluetooth settings.
+
+Fix: the handler passes `ctx` and `ws` and returns unless `livePhone(ctx, ws)`, the same guard `HUB_SET` uses. The phone connected now, on its live connection, can still unpair; another phone cannot; a socketless link's own session still can, matching `HUB_SET`.
+
+| Check | Exit |
+|---|---|
+| `node shared/test/phonehub-current.js` | 0 |
+| Mutant: the `livePhone` return removed | 1 (`a replaced socket does not unpair call audio`) |
+| `node shared/test/phonehub-readstate.js` | 0 |
+| `node shared/test/phonehub-calls-off.js` | 0 |
+
+The mutant was restored. Not checked: no device, no full suite, no push.

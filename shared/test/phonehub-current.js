@@ -160,6 +160,43 @@ function calls() {
   }
 }
 
+// ---- a Bluetooth unpair: only the phone connected now, on its current socket, may do it ----
+function btUnpair() {
+  for (const outbound of [false, true]) {
+    const f = setup({ outbound, calls: true });
+    const old = f.phone;
+    const oldWs = f.ws;
+    const newWs = sock();
+    const replacement = phoneOf(newWs);
+    f.server.current = replacement;
+    f.server.emit('client', replacement);
+    let unpaired = 0;
+    f.hub.audio = { unpair() { unpaired++; }, phone() {}, stop() {}, view: { address: '' } };
+    f.hub.btSettings = () => {};
+    f.from({ t: T.HUB_BT, unpair: true }, old, oldWs);
+    assert.equal(unpaired, 0, 'a replaced socket does not unpair call audio');
+    const other = phoneOf(sock(), 'phone-2');
+    f.from({ t: T.HUB_BT, unpair: true }, other, other.ws);
+    assert.equal(unpaired, 0, "another phone does not unpair call audio");
+    f.from({ t: T.HUB_BT, unpair: true }, replacement, newWs);
+    assert.equal(unpaired, 1, "the replacement phone's own unpair still runs");
+    clearInterval(f.hub.pairTimer);
+  }
+  // A socketless link's own session still unpairs; another phone's does not.
+  const f = setup({ outbound: false });
+  const bare = { deviceId: 'phone-3', name: 'Pixel', os: P.OS.ANDROID, authed: true };
+  f.server.current = bare;
+  let unpaired = 0;
+  f.hub.audio = { unpair() { unpaired++; }, phone() {}, stop() {}, view: { address: '' } };
+  f.hub.btSettings = () => {};
+  const stranger = { deviceId: 'phone-4', name: 'Other', os: P.OS.ANDROID, authed: true };
+  f.from({ t: T.HUB_BT, unpair: true }, stranger);
+  assert.equal(unpaired, 0, "a socketless link ignores another phone's unpair");
+  f.from({ t: T.HUB_BT, unpair: true }, bare);
+  assert.equal(unpaired, 1, "a socketless link's own unpair still runs");
+  clearInterval(f.hub.pairTimer);
+}
+
 // A link with no socket still accepts its own session's switch, and nobody else's.
 function socketlessSwitch() {
   const f = setup({ outbound: false, calls: true });
@@ -178,5 +215,6 @@ failure();
 closing();
 socketless();
 calls();
+btUnpair();
 socketlessSwitch();
-console.log('phonehub replies: the current phone and socket are delivered; a replaced socket, another phone, no phone and a released or closing connection are dropped; a call state follows the same rule; a replaced socket cannot turn Calls off, replace the window state, or deliver a call reply; Photos and a socketless link keep their rules');
+console.log('phonehub replies: the current phone and socket are delivered; a replaced socket, another phone, no phone and a released or closing connection are dropped; a call state follows the same rule; a replaced socket cannot turn Calls off, replace the window state, or deliver a call reply; a Bluetooth unpair from a replaced socket or another phone does not unpair call audio, while the phone connected now can; Photos and a socketless link keep their rules');

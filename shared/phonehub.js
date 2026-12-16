@@ -209,7 +209,12 @@ class PhoneHub extends EventEmitter {
       this.emit('change');
     });
     // Forget on the phone: it forgot this computer, and this computer forgets it too.
-    on(T.HUB_BT, (m) => m.unpair && this.forget(true));
+    // A replaced socket must not: forget(true) unpairs call audio and opens this computer's
+    // Bluetooth settings. Same guard as HUB_SET; a socketless link keeps its session check.
+    on(T.HUB_BT, (m, ctx, ws) => {
+      if (!m.unpair || !this.livePhone(ctx, ws)) return;
+      this.forget(true);
+    });
     if (this.photoMove) on(T.MEDIA_MOVE, (m, ctx, ws) => {
       const peer = this.photoMoveRoute;
       if (peer && sameConnection(peer, connectionOf(ctx, ws))) this.photoMove.answer(m);
