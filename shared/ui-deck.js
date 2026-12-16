@@ -180,9 +180,14 @@
         grid.style.setProperty('--rows', p.rows);
         grid.style.aspectRatio = L.orient === 'portrait' ? '9 / 16' : '16 / 9'; // the phone's screen, held as the Deck is
         if (L.orient === 'portrait') { grid.style.width = 'min(100%, calc(70vh * 9 / 16))'; grid.style.margin = '0 auto'; }
+        // A cell under a tile is empty on screen but still a button: out of the tab order and the
+        // accessibility tree, so the tile is the only control there. It keeps its drop target.
+        const covered = new Set();
+        for (const tl of p.tiles) for (let dy = 0; dy < tl.h; dy++) for (let dx = 0; dx < tl.w; dx++) covered.add(`${tl.x + dx},${tl.y + dy}`);
         for (let y = 0; y < p.rows; y++) {
           for (let x = 0; x < p.cols; x++) {
-            const cell = el('button', { class: 'deck-cell', attrs: { 'aria-label': t('Add a tile here') } });
+            const under = covered.has(`${x},${y}`);
+            const cell = el('button', { class: 'deck-cell', attrs: under ? { tabindex: '-1', 'aria-hidden': 'true' } : { 'aria-label': t('Add a tile here') } });
             cell.style.gridArea = `${y + 1} / ${x + 1}`;
             cell.onclick = () => picker(null, (a, entry) => change(() => {
               const id = M.newId();
