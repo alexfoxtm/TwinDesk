@@ -33,15 +33,19 @@ struct IdleWorkTest {
         precondition(peerRuns(0, waiting: true) == 60, "a phone waited for has a 30 s deadline")
         precondition(peerRuns(0, temporaryHostUntil: base.addingTimeInterval(30)) == 30, "a temporary host ticks until its time is up")
         precondition(peerRuns(1, temporaryHostUntil: base.addingTimeInterval(30)) == 0, "and not after it")
+        precondition(PeerTick.needed(hostSession: false, pairing: false, waiting: false, temporaryHostUntil: .distantPast,
+                                     now: base, hostMissing: true), "a host that could not start is tried again")
         // The reason ends and comes back: the timer starts again.
         precondition(peerRuns(1, hostSession: true) == 60, "a returned reason starts it again")
 
         // Clip's watch follows the session, and a new session starts it again.
         var watch = PasteWatch()
         precondition(!watch.update(connected: false), "nothing to watch without a session")
+        precondition(!watch.hadSession, "no session yet")
         precondition(watch.update(connected: true), "a session starts the watch")
         precondition(watch.update(connected: true), "and a second welcome keeps the one watch")
         precondition(!watch.update(connected: false), "the session ends: the watch stops")
+        precondition(watch.hadSession, "the next start skips what was copied in between")
         precondition(watch.update(connected: true), "a new session starts it again")
 
         // A page's 30-second ask: only while looked at, linked and in front.

@@ -20310,3 +20310,9 @@ The repeating work is listed in full in the lane's answer. The three loops that 
 - `Ble.look(true)` also stays on in the background while Connection is the last page shown (unpaired scanning and advertising). Stopping it needs a foreground/background path through the view; left for a lane that owns that wiring.
 - `Link`'s quiet-link timer still fires every second while both ends are idle; changing it means changing the liveness design, not removing a loop that finds nothing.
 - The counts are runs, not battery: no device measured anything.
+
+# Receipt: two things the iPhone idle work had changed (coordinator, on lane 688)
+
+- The clipboard watch used to run on between two sessions and marked a copy made there as seen, so it was not sent at the next connection. With the watch stopped, it would have been. The watch's start after an earlier session now marks what is on the clipboard as seen.
+- Peer's timer also retried a phone host that could not start (no identity while locked, no port) every 5 s. That is now a reason for the timer.
+- The rules are in `ios/test/idle-work.swift` (exit 0); their use in `Clip.swift` and `Peer.swift` is typechecked and read, not run.

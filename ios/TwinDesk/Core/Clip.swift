@@ -172,8 +172,12 @@ final class Clip: Feature {
     // (IdleWork.swift PasteWatch).
     private var watchGate = PasteWatch()
     private func watchSession(_ connected: Bool) {
+        let again = watchGate.hadSession
         let run = watchGate.update(connected: connected)
         if run, watch == nil {
+            // Copied while no session was up: not this session's to send. The watch that ran on
+            // between sessions marked such a copy as seen; now its start does.
+            if again { seenCount = UIPasteboard.general.changeCount }
             watch = Timer.scheduledTimer(withTimeInterval: PasteWatch.every, repeats: true) { [weak self] _ in self?.check() }
             watch?.tolerance = 0.5 // iOS may fold it into other wakeups (battery)
         } else if !run {

@@ -105,14 +105,15 @@ final class Peer: NSObject, LinkEvents, PeerServerHandler {
     private func changed() { updateTicker(); core.changed() }
 
     // The one-second timer runs only while there is something to check (IdleWork.swift
-    // PeerTick): a host session, a pairing, a phone waited for, a temporary host. It
+    // PeerTick): a host session, a pairing, a phone waited for, a temporary host, a host that could not start. It
     // starts again when one returns, and stops itself at the end of the tick that ends it.
     private var ticker: Timer?
     private func updateTicker() {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             let need = PeerTick.needed(hostSession: self.hostWs != nil, pairing: self.pairing != nil,
-                                       waiting: !self.waitingFor.isEmpty, temporaryHostUntil: self.tempUntil, now: Date())
+                                       waiting: !self.waitingFor.isEmpty, temporaryHostUntil: self.tempUntil, now: Date(),
+                                       hostMissing: self.hostWanted && self.hostPort == 0 && !self.starting)
             if need {
                 guard self.ticker == nil else { return }
                 self.ticker = Timer.scheduledTimer(withTimeInterval: PeerTick.every, repeats: true) { [weak self] _ in self?.tick() }
@@ -218,14 +219,18 @@ final class Peer: NSObject, LinkEvents, PeerServerHandler {
         }
     }
 
+    private var ticks = 0
     private func tick() {
+        ticks += 1
         // The host's side of liveness: the guest pings every second.
         if let w = hostWs {
             if Date().timeIntervalSince(w.lastRx) > Proto.timeout { NSLog("TwinDesk: peer: %@ stopped answering", peerName); w.close(); wsClose(w) }
             else { w.send(text(msg(Proto.T.ping, ["ts": Int(Date().timeIntervalSince1970 * 1000)]))) }
         }
         if let p = pairing, Date().timeIntervalSince(p.at) > 60 { pairing = nil; pairFailed(p.ws); fail(p.ws, Proto.E.pairTimeout, "Pairing timed out"); changed() }
-        hosting() // a temporary host stops at its 120 s; the tick that ends it also stops this timer
+        // A temporary host stops at its 120 s; the tick that ends it also stops this timer. A server
+        // that could not start (no identity while locked, no port) is tried again every 5 s.
+        if hostPort > 0 || ticks % 5 == 0 { hosting() }
         if !waitingFor.isEmpty {
             if let f = core.discovery.phone(waitingFor), f.port > 0 { waitingFor = ""; connect(f) }
             else if Date() > waitUntil {
@@ -849,9 +854,11 @@ extension Peer {
         changed()
     }
 
+    private var hostWanted: Bool { on && (hostOn || Date() < tempUntil || role == "host" || pairing != nil) }
+
     // The server runs while it's wanted: the setting, an ask, a session, a pairing.
     func hosting() {
-        let want = on && (hostOn || Date() < tempUntil || role == "host" || pairing != nil)
+        let want = hostWanted
         if want && hostPort == 0 && !starting {
             starting = true
             server.start { [weak self] port in

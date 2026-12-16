@@ -6,12 +6,13 @@ import Foundation
 
 // Peer's one-second timer (Peer.swift): a host session's liveness, a pairing or a
 // phone we are waiting for has a deadline, and a temporary host has its 120 s.
-// With none of them there is nothing to check, so the timer is not made at all.
+// A host that is wanted and could not start is tried again. With none of them there is nothing
+// to check, so the timer is not made at all.
 enum PeerTick {
     static let every: TimeInterval = 1
     static func needed(hostSession: Bool, pairing: Bool, waiting: Bool,
-                       temporaryHostUntil: Date, now: Date) -> Bool {
-        hostSession || pairing || waiting || now < temporaryHostUntil
+                       temporaryHostUntil: Date, now: Date, hostMissing: Bool = false) -> Bool {
+        hostSession || pairing || waiting || now < temporaryHostUntil || hostMissing
     }
 }
 
@@ -20,8 +21,10 @@ enum PeerTick {
 struct PasteWatch {
     static let every: TimeInterval = 1
     private(set) var running = false
+    private(set) var hadSession = false // a copy made between two sessions is not sent to the second
     mutating func update(connected: Bool) -> Bool {
         running = connected
+        if connected { hadSession = true }
         return running
     }
 }
