@@ -66,6 +66,7 @@
       let can = [];
       let caps = {};
       let saveTimer = null;
+      let pending = []; // the edits made since the last save, to reapply to a layout that arrives first
       let tryNote = '';
       let sizeFocus = ''; // the size radio that takes the keyboard back after the next side draw
 
@@ -85,10 +86,33 @@
       // A control drawn earlier may act after a layout push changed or removed its tile. It never
       // acts on the node it closed over: the tile is looked up by its id in the current layout.
       const tileHere = (id) => { const p = page(); return !!(p && p.tiles.some((x) => x.id === id)); };
+      // Lookups by id. An edit can be reapplied to a layout that arrived meanwhile, so it
+      // finds its space, page, tile, layout or set again instead of acting on an object or
+      // node from the layout it was made on.
+      const spaceById = (id) => L.spaces.find((s) => s.id === id) || null;
+      const pageById = (id) => {
+        for (const s of L.spaces) for (const p of s.pages || []) if (p.id === id) return p;
+        return null;
+      };
+      // An edit of the page / space / window layout in view, found again by ids on reapply.
+      const onPage = (fn, o) => {
+        const sid = space().id, pid = page().id;
+        change(() => { const sp = spaceById(sid); const pg = sp && sp.pages.find((x) => x.id === pid); if (pg) fn(sp, pg); }, o);
+      };
+      const onSpace = (fn, o) => {
+        const sid = space().id;
+        change(() => { const sp = spaceById(sid); if (sp) fn(sp); }, o);
+      };
+      const onLayout = (fn, o) => {
+        const sid = space().id, lid = layoutOf(space()).id;
+        change(() => { const sp = spaceById(sid); const ly = sp && sp.layouts.find((x) => x.id === lid); if (ly) fn(sp, ly); }, o);
+      };
 
       // An edit: applied, normalized, drawn and saved (a moment later, once per burst of typing).
       // The save is queued only when the layout really changed: a control acting on a page, tile
       // or cell the layout no longer has must not save an unchanged layout over a newer push.
+      // Each edit that did change something is kept until the save, so a layout pushed in
+      // between can have it reapplied by mergeInto() instead of being overwritten.
       function change(fn, { side: redrawSide = true } = {}) {
         const before = JSON.stringify(L);
         fn();
@@ -98,8 +122,11 @@
         if (s.kind === 'tiles' && !s.pages.some((p) => p.id === pageId)) pageId = s.pages[0].id;
         draw(redrawSide, true);
         if (JSON.stringify(L) === before) return;
+        // With the place the person was at when the edit ended: a reapplied edit runs under
+        // the same space, page and tile as it did.
+        pending.push({ fn, at: { spaceId, pageId, selId } });
         clearTimeout(saveTimer);
-        saveTimer = setTimeout(() => { saveTimer = null; sent = JSON.stringify(L); api.deckSave(L); }, 300);
+        saveTimer = setTimeout(() => { saveTimer = null; pending = []; sent = JSON.stringify(L); api.deckSave(L); }, 300);
       }
 
       function draw(withSide = true, own = false) {
@@ -157,16 +184,20 @@
         };
         const hasWin = L.spaces.some((s) => s.kind === 'windows');
         menu.append(
-          item(t('Tile space'), t('Pages of tiles of your own'), () => change(() => {
+          item(t('Tile space'), t('Pages of tiles of your own'), () => {
+            const id = M.newId('s'), pid = M.newId('p');
+            change(() => {
+              if (!spaceById(id)) L.spaces.push({ id, name: t('Space {n}', { n: L.spaces.length + 1 }), kind: 'tiles', pages: [{ id: pid, name: t('Page 1'), ...M.fit(4, L.orient), fit: L.orient, tiles: [] }] });
+              spaceId = id;
+            });
+          }),
+          item(t('Window space'), caps.windows === false ? t('Not on Wayland') : hasWin ? t('There is one already') : t('Running apps, your window layouts, your displays'), () => {
             const id = M.newId('s');
-            L.spaces.push({ id, name: t('Space {n}', { n: L.spaces.length + 1 }), kind: 'tiles', pages: [{ id: M.newId('p'), name: t('Page 1'), ...M.fit(4, L.orient), fit: L.orient, tiles: [] }] });
-            spaceId = id;
-          })),
-          item(t('Window space'), caps.windows === false ? t('Not on Wayland') : hasWin ? t('There is one already') : t('Running apps, your window layouts, your displays'), () => change(() => {
-            const id = M.newId('s');
-            L.spaces.push({ id, name: t('Windows'), kind: 'windows', layouts: M.starterLayouts() });
-            spaceId = id;
-          }), caps.windows === false || hasWin),
+            change(() => {
+              if (!spaceById(id)) L.spaces.push({ id, name: t('Windows'), kind: 'windows', layouts: M.starterLayouts() });
+              spaceId = id;
+            });
+          }, caps.windows === false || hasWin),
         );
         // The menu lives on <body> with fixed placement, so nothing on the page (the layout chips,
         // the zone canvas, glass cards) can paint over it.
@@ -227,13 +258,17 @@
       }
       function drawPages() {
         const s = space();
-        const plus = chip('+', false, () => change(() => {
+        const plus = chip('+', false, () => {
           const id = M.newId('p');
           const cur = page();
-          s.pages.push({ id, name: t('Page {n}', { n: s.pages.length + 1 }), cols: cur.cols, rows: cur.rows, fit: L.orient, tiles: [] });
-          pageId = id;
-          selId = '';
-        }), 'deck-chip-plus');
+          const grid = { cols: cur.cols, rows: cur.rows };
+          change(() => {
+            const sp = space();
+            if (!sp.pages.some((p) => p.id === id)) sp.pages.push({ id, name: t('Page {n}', { n: sp.pages.length + 1 }), ...grid, fit: L.orient, tiles: [] });
+            pageId = id;
+            selId = '';
+          });
+        }, 'deck-chip-plus');
         plus.setAttribute('aria-label', t('Add a page'));
         pagesBar.replaceChildren(...s.pages.map((p) => {
           const b = chip(p.name, p.id === page().id, () => { pageId = p.id; selId = ''; draw(); });
@@ -265,10 +300,12 @@
             const cell = el('button', { class: 'deck-cell', attrs: under ? { tabindex: '-1', 'aria-hidden': 'true' } : { 'aria-label': t('Add a tile here'), 'data-cell': `${p.id}:${x},${y}` } });
             cell.style.gridArea = `${y + 1} / ${x + 1}`;
             cell.onclick = () => picker(null, (a, entry) => {
+              const id = M.newId();
               change(() => {
-                const id = M.newId();
-                const w = entry && entry.wide && M.fits(page(), x, y, 2, 1) ? 2 : 1;
-                page().tiles.push({ id, x, y, w, h: 1, label: entry ? t(C.text(entry.name, platform)) : '', icon: '', color: M.COLORS[0], action: a });
+                const pg = pageById(p.id);
+                if (!pg || pg.tiles.some((x) => x.id === id)) return;
+                const w = entry && entry.wide && M.fits(pg, x, y, 2, 1) ? 2 : 1;
+                pg.tiles.push({ id, x, y, w, h: 1, label: entry ? t(C.text(entry.name, platform)) : '', icon: '', color: M.COLORS[0], action: a });
                 selId = id;
                 tryNote = '';
               });
@@ -531,6 +568,33 @@
         // for the next tick.
         return paint();
       }
+      // A layout pushed by the phone (or another computer) while a local edit waits for its
+      // save: keep the push and reapply the local edits to it by the ids of the space, page,
+      // tile, layout or set each touched. The rule for a real conflict - the same field of the
+      // same tile edited on both sides - is the local value, the later one the person sees. A
+      // tile the phone deleted stays deleted (its edits find nothing), a tile added on either
+      // side stays, and two tiles in one place are settled by M.normalize(), as everywhere else.
+      function mergeInto(layout) {
+        const at = { spaceId, pageId, selId };
+        L = M.normalize(layout);
+        for (const e of pending) {
+          spaceId = e.at.spaceId;
+          pageId = e.at.pageId;
+          selId = e.at.selId;
+          e.fn();
+        }
+        L = M.normalize(L);
+        // The person stays where their last edit left them, not where the first reapplied
+        // edit left the ids.
+        spaceId = at.spaceId;
+        pageId = at.pageId;
+        selId = at.selId;
+        if (!L.spaces.some((s) => s.id === spaceId)) spaceId = L.spaces[0].id;
+        const s = space();
+        if (s.kind === 'tiles' && !s.pages.some((p) => p.id === pageId)) pageId = s.pages[0].id;
+        const p = page();
+        if (p && !p.tiles.some((x) => x.id === selId)) selId = '';
+      }
       // paint() refuses while a field is being typed in. Nothing else retries on a page with no
       // polling widget, so the deferred layout is drawn once the field is left.
       document.addEventListener('focusout', () => {
@@ -615,7 +679,11 @@
         // The tile may be gone already (a layout push while its control was on screen): nothing
         // to remove, and no save of a layout that did not change.
         if (!tileHere(id)) return;
-        change(() => { const p = page(); p.tiles = p.tiles.filter((x) => x.id !== id); selId = ''; });
+        change(() => {
+          const at = M.where(L, id);
+          if (at) at.page.tiles = at.page.tiles.filter((x) => x.id !== id);
+          selId = '';
+        });
       }
 
       // The Size radios as the side last drew them, and the tile they describe. A resize changes
@@ -657,16 +725,16 @@
         if (!tl) {
           side.replaceChildren(
             panel(t('Page'), [
-              field(t('Name'), input(p.name, (v) => change(() => { page().name = v; }, { side: false }), { maxlength: 30 })),
+              field(t('Name'), input(p.name, (v) => onPage((sp, pg) => { pg.name = v; }, { side: false }), { maxlength: 30 })),
               // One side is chosen, the other follows the screen (16:9), so tiles stay about square.
               L.orient === 'portrait'
-                ? field(t('Columns'), pick(SIDES.map((n) => ({ value: n, label: String(n) })), p.cols, (v) => change(() => { Object.assign(page(), M.fit(Number(v), 'portrait')); })))
-                : field(t('Rows'), pick(SIDES.map((n) => ({ value: n, label: String(n) })), p.rows, (v) => change(() => { Object.assign(page(), M.fit(Number(v), 'landscape')); }))),
+                ? field(t('Columns'), pick(SIDES.map((n) => ({ value: n, label: String(n) })), p.cols, (v) => onPage((sp, pg) => { Object.assign(pg, M.fit(Number(v), 'portrait')); })))
+                : field(t('Rows'), pick(SIDES.map((n) => ({ value: n, label: String(n) })), p.rows, (v) => onPage((sp, pg) => { Object.assign(pg, M.fit(Number(v), 'landscape')); }))),
               el('p', { class: 'deck-field-hint', text: t('A smaller grid cuts tiles past its edge, and removes those that start past it.') }),
               el('div', { class: 'deck-actions' }, [
-                UI.button(t('Move left'), () => change(() => { const ps = space().pages; const i = ps.indexOf(page()); if (i > 0) ps.splice(i - 1, 0, ps.splice(i, 1)[0]); }), 'small'),
-                UI.button(t('Move right'), () => change(() => { const ps = space().pages; const i = ps.indexOf(page()); if (i < ps.length - 1) ps.splice(i + 1, 0, ps.splice(i, 1)[0]); }), 'small'),
-                space().pages.length > 1 ? UI.button(t('Delete page'), () => change(() => { const s2 = space(); s2.pages = s2.pages.filter((x) => x.id !== p.id); pageId = s2.pages[0].id; }), 'small destructive') : null,
+                UI.button(t('Move left'), () => onPage((sp, pg) => { const i = sp.pages.indexOf(pg); if (i > 0) sp.pages.splice(i - 1, 0, sp.pages.splice(i, 1)[0]); }), 'small'),
+                UI.button(t('Move right'), () => onPage((sp, pg) => { const i = sp.pages.indexOf(pg); if (i < sp.pages.length - 1) sp.pages.splice(i + 1, 0, sp.pages.splice(i, 1)[0]); }), 'small'),
+                space().pages.length > 1 ? UI.button(t('Delete page'), () => onPage((sp, pg) => { sp.pages = sp.pages.filter((x) => x.id !== pg.id); pageId = sp.pages[0].id; }), 'small destructive') : null,
               ]),
             ]),
             spacePanel(space()),
@@ -675,10 +743,16 @@
         }
         const set = (fn, o) => {
           // The side may outlive its tile (a deferred layout push): act on the tile as it is now,
-          // and do nothing at all when it is gone.
+          // and do nothing at all when it is gone. The edit finds it again by id when it is
+          // reapplied to a layout that arrived meanwhile.
           const x = sel();
           if (!x) return false;
-          change(() => fn(x), o);
+          const id = x.id;
+          change(() => {
+            const at = M.where(L, id);
+            const y = at && at.page.tiles.find((v) => v.id === id);
+            if (y) fn(y);
+          }, o);
           return true;
         };
         const a = tl.action;
@@ -779,13 +853,16 @@
             // behind: copy the tile as the layout has it now, and nothing when it is gone.
             const src = sel();
             if (!src) return;
+            const id = M.newId();
+            const pid = page().id;
             change(() => {
-              const p2 = page();
-              const f = M.free(p2, src.w, src.h);
+              const p2 = pageById(pid);
+              const s2 = p2 && p2.tiles.find((v) => v.id === src.id);
+              if (!s2 || p2.tiles.some((v) => v.id === id)) return;
+              const f = M.free(p2, s2.w, s2.h);
               const g = f || M.free(p2, 1, 1);
               if (!g) return;
-              const id = M.newId();
-              p2.tiles.push({ ...JSON.parse(JSON.stringify(src)), id, x: g.x, y: g.y, ...(f ? {} : { w: 1, h: 1 }) });
+              p2.tiles.push({ ...JSON.parse(JSON.stringify(s2)), id, x: g.x, y: g.y, ...(f ? {} : { w: 1, h: 1 }) });
               selId = id;
             });
           }, 'small'),
@@ -800,9 +877,9 @@
       }
       function spacePanel(s) {
         return panel(t('Space'), [
-          field(t('Name'), input(s.name, (v) => change(() => { space().name = v; }, { side: false }), { maxlength: 30 })),
+          field(t('Name'), input(s.name, (v) => onSpace((sp) => { sp.name = v; }, { side: false }), { maxlength: 30 })),
           L.spaces.length > 1 ? el('div', { class: 'deck-actions' }, [
-            UI.button(t('Delete space'), () => change(() => { L.spaces = L.spaces.filter((x) => x.id !== s.id); spaceId = L.spaces[0].id; }), 'small destructive'),
+            UI.button(t('Delete space'), () => onSpace((sp) => { L.spaces = L.spaces.filter((x) => x.id !== sp.id); spaceId = L.spaces[0].id; }), 'small destructive'),
           ]) : null,
         ]);
       }
@@ -1056,16 +1133,16 @@
           const name = t(C.name(s.action, platform)) || t('Nothing');
           const detail = s.action.k === 'keys' ? comboText(s.action.combo, mac) : s.action.k === 'text' ? `“${String(s.action.text).slice(0, 24)}”` : s.action.k === 'url' ? s.action.url : s.action.name || '';
           const wait = el('input', { type: 'number', min: 0, max: 10000, step: 50, value: s.wait, class: 'deck-wait', attrs: { 'aria-label': t('Pause before it, in milliseconds') } });
-          wait.onchange = () => set((x) => { x.action.steps[i].wait = Number(wait.value) || 0; });
-          const up = UI.button('↑', () => set((x) => { if (i > 0) x.action.steps.splice(i - 1, 0, x.action.steps.splice(i, 1)[0]); }), 'small');
-          const rm = UI.button('✕', () => set((x) => { x.action.steps.splice(i, 1); }), 'small');
+          wait.onchange = () => set((x) => { const st = x.action.steps[i]; if (st) st.wait = Number(wait.value) || 0; });
+          const up = UI.button('↑', () => set((x) => { const a = x.action.steps; if (i > 0 && i < a.length) a.splice(i - 1, 0, a.splice(i, 1)[0]); }), 'small');
+          const rm = UI.button('✕', () => set((x) => { if (i < x.action.steps.length) x.action.steps.splice(i, 1); }), 'small');
           up.disabled = i === 0;
           up.setAttribute('aria-label', t('Earlier'));
           rm.setAttribute('aria-label', t('Remove'));
           return el('li', {}, [el('span', { class: 'deck-step-name' }, [el('strong', { text: name }), detail ? el('span', { text: detail }) : null]),
             el('label', { class: 'deck-wait-label' }, [t('Wait'), wait, 'ms']), up, rm]);
         }));
-        const add = UI.button(t('Add a step…'), () => picker(null, (a) => set((x) => { x.action.steps.push({ action: a, wait: 0 }); }), { forMacro: true }), 'small');
+        const add = UI.button(t('Add a step…'), () => picker(null, (a) => set((x) => { if (x.action.steps.length < 20) x.action.steps.push({ action: a, wait: 0 }); }), { forMacro: true }), 'small');
         add.setAttribute('data-focus-key', `step-add:${page().id}:${tl.id}`);
         add.disabled = steps.length >= 20;
         // Record steps: what's pressed while this button has the focus (in this window only, nothing
@@ -1089,7 +1166,7 @@
           rec = null;
           recBtn.classList.remove('primary');
           show();
-          if (got.length) set((x) => { x.action.steps.push(...got.slice(0, 20 - x.action.steps.length)); });
+          if (got.length) set((x) => { x.action.steps.push(...got.splice(0, 20 - x.action.steps.length)); });
         }
         recBtn.onkeydown = (e) => {
           if (!rec) return;
@@ -1308,7 +1385,14 @@
       // ---- the window space ----
       function drawWindowSpace(withSide) {
         const s = space();
-        const plus = chip('+', false, () => change(() => { const id = M.newId('l'); space().layouts.push({ id, name: t('Layout {n}', { n: space().layouts.length + 1 }), zones: [{ x: 0, y: 0, w: 12, h: 12 }] }); layoutId = id; }), 'deck-chip-plus');
+        const plus = chip('+', false, () => {
+          const id = M.newId('l');
+          change(() => {
+            const sp = space();
+            if (!sp.layouts.some((x) => x.id === id)) sp.layouts.push({ id, name: t('Layout {n}', { n: sp.layouts.length + 1 }), zones: [{ x: 0, y: 0, w: 12, h: 12 }] });
+            layoutId = id;
+          });
+        }, 'deck-chip-plus');
         plus.setAttribute('aria-label', t('Add a layout'));
         pagesBar.replaceChildren(...s.layouts.map((x) => chip(el('span', { class: 'deck-chip-in' }, [miniZones(x.zones), el('span', { text: x.name })]), x.id === layoutOf(s).id, () => { layoutId = x.id; draw(); })), plus);
         const lay = layoutOf(s);
@@ -1316,14 +1400,14 @@
         if (!withSide) return;
         side.replaceChildren(
           panel(t('Layout'), [
-            field(t('Name'), input(lay.name, (v) => change(() => { layoutOf(space()).name = v; }, { side: false }), { maxlength: 30 })),
+            field(t('Name'), input(lay.name, (v) => onLayout((sp, ly) => { ly.name = v; }, { side: false }), { maxlength: 30 })),
             field(t('Start from'), el('div', { class: 'deck-presets' }, M.starterLayouts().map((pz) => {
               const b = el('button', { class: 'deck-preset', title: t(pz.name) }, [miniZones(pz.zones), el('span', { text: t(pz.name) })]);
-              b.onclick = () => change(() => { layoutOf(space()).zones = JSON.parse(JSON.stringify(pz.zones)); });
+              b.onclick = () => onLayout((sp, ly) => { ly.zones = JSON.parse(JSON.stringify(pz.zones)); });
               return b;
             }))),
             s.layouts.length > 1 ? el('div', { class: 'deck-actions' }, [
-              UI.button(t('Delete layout'), () => change(() => { const sp = space(); sp.layouts = sp.layouts.filter((x) => x.id !== lay.id); }), 'small destructive'),
+              UI.button(t('Delete layout'), () => onLayout((sp, ly) => { sp.layouts = sp.layouts.filter((x) => x.id !== ly.id); }), 'small destructive'),
             ]) : null,
           ]),
           setsPanel(s),
@@ -1335,8 +1419,8 @@
         const sets = s.sets || [];
         return panel(t('Saved sets'), sets.length ? sets.map((x) => el('div', { class: 'deck-set' }, [
           miniZones(x.items.map((it) => it.zone)),
-          input(x.name, (v) => change(() => { const y = (space().sets || []).find((q) => q.id === x.id); if (y) y.name = v; }, { side: false }), { maxlength: 60 }),
-          UI.button(t('Remove'), () => change(() => { const sp = space(); sp.sets = (sp.sets || []).filter((q) => q.id !== x.id); }), 'small destructive'),
+          input(x.name, (v) => onSpace((sp) => { const y = (sp.sets || []).find((q) => q.id === x.id); if (y) y.name = v; }, { side: false }), { maxlength: 60 }),
+          UI.button(t('Remove'), () => onSpace((sp) => { sp.sets = (sp.sets || []).filter((q) => q.id !== x.id); }), 'small destructive'),
         ])) : [el('p', { class: 'deck-tip', text: t('On the phone, pick a few apps, tap how they should sit and Save: the set waits on the shelf at the display’s edge, and one tap arranges the apps again, opening the ones not running.') })]);
       }
       const layoutOf = (s) => s.layouts.find((x) => x.id === layoutId) || s.layouts[0];
@@ -1351,7 +1435,15 @@
         lay.zones.forEach((z, i) => {
           const b = el('button', { class: 'deck-zone', attrs: { 'aria-label': t('Remove zone {n}', { n: i + 1 }) } }, [el('span', { text: String(i + 1) })]);
           place(b, z);
-          b.onclick = (e) => { e.stopPropagation(); if (lay.zones.length > 1) change(() => { layoutOf(space()).zones.splice(i, 1); }); };
+          b.onclick = (e) => {
+            e.stopPropagation();
+            if (lay.zones.length < 2) return;
+            const gone = { ...z };
+            onLayout((sp, ly) => {
+              const j = ly.zones.findIndex((q) => q.x === gone.x && q.y === gone.y && q.w === gone.w && q.h === gone.h);
+              if (j >= 0 && ly.zones.length > 1) ly.zones.splice(j, 1);
+            });
+          };
           b.onpointerdown = (e) => e.stopPropagation();
           c.append(b);
         });
@@ -1369,7 +1461,7 @@
             window.removeEventListener('pointermove', move);
             window.removeEventListener('pointerup', up);
             ghost.style.display = 'none';
-            if (z.w * z.h >= 2) change(() => { const l2 = layoutOf(space()); if (l2.zones.length < 12) l2.zones.push(z); });
+            if (z.w * z.h >= 2) onLayout((sp, ly) => { if (ly.zones.length < 12 && !ly.zones.some((q) => q.x === z.x && q.y === z.y && q.w === z.w && q.h === z.h)) ly.zones.push({ ...z }); });
           };
           window.addEventListener('pointermove', move);
           window.addEventListener('pointerup', up);
@@ -1457,16 +1549,20 @@
         const s = space();
         const tiles = s.kind === 'tiles';
         const templates = el('div', { class: 'deck-templates' }, M.TEMPLATES.map((id) => {
-          const b = UI.button(tpl[id], () => change(() => {
-            const sp = space().kind === 'tiles' ? space() : L.spaces.find((x) => x.kind === 'tiles');
-            if (!sp || sp.pages.length >= 20) return;
-            const p = M.template(id, L.orient, { mixer: caps.mixer !== false });
-            p.name = tpl[id];
-            sp.pages.push(p);
-            spaceId = sp.id;
-            pageId = p.id;
-            selId = '';
-          }), 'small');
+          const b = UI.button(tpl[id], () => {
+            const pid = M.newId('p');
+            change(() => {
+              const sp = space().kind === 'tiles' ? space() : L.spaces.find((x) => x.kind === 'tiles');
+              if (!sp || sp.pages.length >= 20 || sp.pages.some((p) => p.id === pid)) return;
+              const p = M.template(id, L.orient, { mixer: caps.mixer !== false });
+              p.id = pid;
+              p.name = tpl[id];
+              sp.pages.push(p);
+              spaceId = sp.id;
+              pageId = p.id;
+              selId = '';
+            });
+          }, 'small');
           return b;
         }));
         const save = (obj, name) => {
@@ -1600,16 +1696,29 @@
         where.textContent = d.surface && d.surface.length ? t('On {names}. Changes show there at once.', { names: d.surface.join(', ') }) : '';
         const incoming = JSON.stringify(d.layout);
         const editing = body.contains(document.activeElement) && document.activeElement.matches('input, textarea, select');
-        if (!L || (incoming !== sent && incoming !== JSON.stringify(L) && !saveTimer)) {
-          const first = !L;
+        if (!L) {
           L = M.normalize(d.layout);
           sent = incoming;
-          // A field being typed in is never replaced under the keyboard: the pushed layout is
-          // kept and the page drawn once the field is left (paint() refuses while it has it).
+          draw();
+          refresh();
+          return;
+        }
+        if (incoming === sent || incoming === JSON.stringify(L)) return;
+        if (pending.length) {
+          // A local edit waits for its 300 ms save: keep what was pushed and put the edit
+          // back on it, so the one queued save sends both. A field being typed in and a held
+          // gesture are drawn after they end, through the same guarded paint.
+          mergeInto(d.layout);
           if (editing) stale = true;
           else draw();
-          if (first) refresh();
+          return;
         }
+        L = M.normalize(d.layout);
+        sent = incoming;
+        // A field being typed in is never replaced under the keyboard: the pushed layout is
+        // kept and the page drawn once the field is left (paint() refuses while it has it).
+        if (editing) stale = true;
+        else draw();
       };
     },
   });
