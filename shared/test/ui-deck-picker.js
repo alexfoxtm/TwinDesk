@@ -1,0 +1,265 @@
+// TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
+// shared/ui-deck.js's action picker: while the sheet is open it is the only thing the keyboard
+// can reach. Tab and Shift+Tab cycle its own controls (a disabled action is not a stop), the
+// page behind it is inert, and Escape closes it and gives the opener its focus back. What the
+// picker does stays the same: a chosen action still closes it and lands on the tile.
+// The synthetic DOM and stand-in UI kit follow shared/test/ui-deck-refresh.js.
+// Run with: node shared/test/ui-deck-picker.js
+// DECK_SRC points it at another ui-deck.js (a receipt against an older one: the checkout one otherwise).
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const { test } = require('node:test');
+const M = require('../deck-model.js');
+const C = require('../deck-catalog.js');
+
+const filename = process.env.DECK_SRC ? path.resolve(process.env.DECK_SRC) : require.resolve('../ui-deck.js');
+const source = fs.readFileSync(filename, 'utf8');
+
+const hasClass = (n, c) => String(n.className).split(/\s+/).includes(c);
+
+// A selector as simple as ui-deck.js asks for: a tag, .classes, [attr] or [attr="value"], and one
+// :not(...) around the same, or :disabled.
+function matchesPart(n, raw) {
+  let part = String(raw).trim();
+  if (!part) return false;
+  let neg = null;
+  part = part.replace(/:not\(([^)]*)\)/g, (m, inner) => { neg = inner; return ''; });
+  let disabled = false;
+  if (part.includes(':disabled')) { disabled = true; part = part.replace(':disabled', ''); }
+  const tag = (part.match(/^[a-z][a-z0-9-]*/i) || [])[0];
+  if (tag && String(n.tag).toLowerCase() !== tag.toLowerCase()) return false;
+  for (const m of part.matchAll(/\.([\w-]+)/g)) if (!hasClass(n, m[1])) return false;
+  for (const m of part.matchAll(/\[([\w-]+)(?:=["']?([^\]"']*)["']?)?\]/g)) {
+    const v = n.getAttribute(m[1]);
+    if (v == null) return false;
+    if (m[2] != null && v !== m[2]) return false;
+  }
+  if (disabled && !n.disabled) return false;
+  if (neg && matchesPart(n, neg)) return false;
+  return true;
+}
+const matches = (n, sel) => String(sel).split(',').some((p) => matchesPart(n, p));
+
+// A synthetic DOM: the handful of node methods ui-deck.js and its fake UI kit use, with the
+// focus a browser keeps (activeElement) and the document's key listener, so the test can press
+// keys the way the page receives them.
+function makeNode(tag, props = {}, children = [], doc = () => null) {
+  const style = { setProperty() {}, removeProperty() {} };
+  const n = {
+    tag, className: '', textContent: '', value: '', hidden: false, disabled: false, inert: false,
+    attrs: {}, children: [], dataset: {}, style, parent: null,
+    append(...items) {
+      for (const x of items.filter((v) => v != null && v !== false)) { this.children.push(x); if (x && typeof x === 'object') x.parent = this; }
+    },
+    prepend(...items) { items.reverse(); for (const x of items.filter((v) => v != null && v !== false)) { this.children.unshift(x); if (x && typeof x === 'object') x.parent = this; } },
+    replaceChildren(...items) {
+      const d = doc();
+      if (d && d.activeElement && this.children.some((c) => c && c.contains && c.contains(d.activeElement))) d.activeElement = d.body;
+      this.children = items.filter((v) => v != null && v !== false);
+      for (const x of this.children) if (x && typeof x === 'object') x.parent = this;
+    },
+    setAttribute(k, v) { this.attrs[k] = String(v); },
+    getAttribute(k) { return Object.hasOwn(this.attrs, k) ? this.attrs[k] : null; },
+    removeAttribute(k) { delete this.attrs[k]; },
+    addEventListener() {}, removeEventListener() {},
+    focus() { const d = doc(); if (d) d.activeElement = n; },
+    remove() {
+      const d = doc();
+      if (d && d.activeElement && n.contains && n.contains(d.activeElement)) d.activeElement = d.body;
+      if (n.parent) n.parent.children = n.parent.children.filter((x) => x !== n);
+    },
+    contains(x) {
+      if (x == null) return false;
+      if (x === this) return true;
+      return this.children.some((c) => c && c.contains && c.contains(x));
+    },
+    matches(sel) { return matches(n, sel); },
+    querySelector(sel) { return n.querySelectorAll(sel)[0] || null; },
+    querySelectorAll(sel) {
+      const out = [];
+      const walk = (x) => { for (const c of x.children || []) { if (c && c.matches && c.matches(sel)) out.push(c); if (c && c.children) walk(c); } };
+      walk(n);
+      return out;
+    },
+    getClientRects() { return [{}]; },
+    getBoundingClientRect() { return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }; },
+    scrollIntoView() {},
+    get firstChild() { return this.children[0]; },
+    classList: {
+      add(c) { if (!hasClass(n, c)) n.className = `${n.className} ${c}`.trim(); },
+      remove(c) { n.className = n.className.split(/\s+/).filter((x) => x && x !== c).join(' '); },
+      contains(c) { return hasClass(n, c); },
+      toggle(c, on) { if (on === undefined ? !this.contains(c) : on) this.add(c); else this.remove(c); },
+    },
+  };
+  Object.assign(n, props);
+  if (props.attrs) n.attrs = { ...props.attrs };
+  n.children = [...children].filter((x) => x != null && x !== false);
+  for (const c of n.children) if (c && typeof c === 'object') c.parent = n;
+  return n;
+}
+
+// The app's own I18n is a global; the text is already the English source.
+const I18n = { t: (text, vars) => String(text).replace(/\{(\w+)\}/g, (m, k) => (vars && k in vars ? String(vars[k]) : m)) };
+
+function mount() {
+  const tabs = [];
+  const saves = [];
+  const intervals = [];
+  const timers = [];
+  let now = 0;
+  let timerId = 0;
+  const setTimeoutFake = (fn, ms = 0) => { const id = ++timerId; timers.push({ id, fn, at: now + ms }); return id; };
+  const clearTimeoutFake = (id) => { const i = timers.findIndex((x) => x.id === id); if (i >= 0) timers.splice(i, 1); };
+  const advance = (ms) => {
+    now += ms;
+    let t;
+    while ((t = timers.find((x) => x.at <= now))) { timers.splice(timers.indexOf(t), 1); t.fn(); }
+  };
+  let document = null;
+  const doc = () => document;
+  const el = (tag, props = {}, children = []) => {
+    const p = { ...props };
+    if (p.class) { p.className = p.class; delete p.class; }
+    if (p.text != null) { p.textContent = p.text; delete p.text; }
+    return makeNode(tag, p, children, doc);
+  };
+  const UI = {
+    el,
+    api: {
+      deckSave(l) { saves.push(JSON.parse(JSON.stringify(l))); },
+      deckState: async () => ({}), deckPick: async () => null, deckRun: async () => ({ ok: true }),
+      deckApps: async () => [], deckGitHub: async () => ({ hasToken: false }),
+      deckObs: async () => null, deckSetObs: async () => ({}),
+    },
+    tab: (def) => tabs.push(def),
+    button: (label, onClick) => { const b = el('button', { text: label }); b.onclick = onClick; return b; },
+    card: (title, children = []) => el('div', { class: 'card' }, children),
+    row: (label, hint, controls = []) => el('div', { class: 'row' }, controls),
+    segmented: () => ({ el: el('div', { class: 'seg' }), set() {} }),
+    select: () => { const n = makeNode('select', {}, [], doc); return { el: n, options() {}, set(v) { n.value = String(v); } }; },
+    slider: () => ({ el: el('div', { class: 'slider' }), set() {} }),
+    switch: () => ({ el: el('input', { type: 'checkbox' }), set() {}, disable() {} }),
+  };
+  const listeners = [];
+  document = {
+    head: makeNode('head', {}, [], doc), body: makeNode('body', {}, [], doc), activeElement: null, hidden: false,
+    createElement: (tag) => makeNode(tag, {}, [], doc),
+    addEventListener(type, fn, capture) { listeners.push({ type, fn, capture: !!capture }); },
+    removeEventListener(type, fn, capture) {
+      const i = listeners.findIndex((x) => x.type === type && x.fn === fn && x.capture === !!capture);
+      if (i >= 0) listeners.splice(i, 1);
+    },
+  };
+  document.activeElement = document.body;
+  const window = {
+    DeckModel: M, DeckCatalog: C, DeckIcons: { svg: () => makeNode('svg', {}, [], doc) },
+    I18n, innerWidth: 1400,
+    addEventListener() {}, removeEventListener() {}, confirm: () => true,
+  };
+  const context = {
+    UI, window, document, I18n, navigator: { platform: 'MacIntel' },
+    setTimeout: setTimeoutFake, clearTimeout: clearTimeoutFake, setInterval: (fn) => intervals.push(fn), clearInterval() {},
+  };
+  vm.runInNewContext(source, context, { filename });
+  assert.equal(tabs.length, 1, 'the Deck page is registered once');
+  const body = makeNode('main', {}, [], doc);
+  document.body.append(body); // the page is a child of body, beside the sheet's shade
+  const render = tabs[0].build(body);
+  const settle = async () => { await Promise.resolve(); await new Promise((r) => setImmediate(r)); };
+  // The key the page hears, as the document listener receives it.
+  const press = (key, shiftKey = false) => {
+    let prevented = false;
+    for (const l of listeners.filter((x) => x.type === 'keydown')) l.fn({ key, shiftKey, preventDefault() { prevented = true; } });
+    return prevented;
+  };
+  const shade = () => document.body.children.find((n) => hasClass(n, 'deck-sheet-shade')) || null;
+  const sheet = () => { const s = shade(); return s ? s.children[0] : null; };
+  // What Tab may land on: the same rule the sheet uses, read here to check it.
+  const stops = () => [...sheet().querySelectorAll('button, input, select, textarea, a[href], [tabindex]')]
+    .filter((n) => !n.disabled && n.getAttribute('tabindex') !== '-1' && n.getClientRects().length);
+  return { body, render, document, saves, settle, advance, press, shade, sheet, stops, el };
+}
+
+const flat = (n) => [n, ...(n.children || []).filter((c) => c && c.children).flatMap(flat)];
+const layout = () => M.normalize({ orient: 'landscape', spaces: [{ id: 's', kind: 'tiles', pages: [{ id: 'p', cols: 4, rows: 4, tiles: [
+  { id: 'one', x: 0, y: 0, label: 'One', action: { k: 'sys', what: 'lock' } },
+] }] }] });
+const state = (l) => ({ deck: { layout: l, can: [], caps: {}, platform: 'mac', surface: ['Pixel'] } });
+
+// Open the picker from an empty grid cell, with that cell as the opener.
+function open(h) {
+  const cell = flat(h.body).find((n) => hasClass(n, 'deck-cell') && n.getAttribute('aria-label') === 'Add a tile here');
+  assert.ok(cell, 'an empty cell is drawn');
+  cell.focus();
+  cell.onclick();
+  assert.ok(h.shade(), 'the picker opened');
+  return cell;
+}
+
+test('the page behind the picker is inert while it is open, and restored on Escape', () => {
+  const h = mount();
+  h.render(state(layout()));
+  const behind = h.el('button', { text: 'Behind' });
+  const alreadyInert = h.el('div');
+  alreadyInert.inert = true;
+  h.document.body.append(behind, alreadyInert);
+  const opener = open(h);
+  assert.equal(h.body.inert, true, 'the page is inert');
+  assert.equal(behind.inert, true, 'so is another control beside it');
+  assert.notEqual(h.shade().inert, true, 'the sheet itself is not');
+  assert.equal(h.press('Escape'), true, 'Escape is handled');
+  assert.equal(h.shade(), null, 'the sheet is gone');
+  assert.equal(h.body.inert, false, 'the page works again');
+  assert.equal(behind.inert, false, 'and so does the control beside it');
+  assert.equal(alreadyInert.inert, true, 'an inert one stays inert');
+  assert.equal(h.document.activeElement, opener, 'the opener has the focus back');
+});
+
+test('Tab and Shift+Tab stay inside the picker and cycle its controls, skipping disabled ones', () => {
+  const h = mount();
+  h.render(state(layout()));
+  open(h);
+  const items = h.stops();
+  assert.ok(items.length > 2, 'the sheet has several stops');
+  assert.ok(items.every((n) => !n.disabled), 'a disabled action is not a stop');
+  const first = items[0];
+  const last = items[items.length - 1];
+  assert.equal(h.document.activeElement, first, 'the search field starts with the focus');
+
+  // Forward from the first, one full turn: every stop in order, then back to the first.
+  for (const want of [...items.slice(1), first]) {
+    assert.equal(h.press('Tab'), true, 'Tab is handled');
+    assert.equal(h.document.activeElement, want, 'Tab goes to the next stop');
+    assert.ok(h.sheet().contains(h.document.activeElement), 'and never leaves the sheet');
+  }
+  // Back from the first: the last stop, then the one before it.
+  assert.equal(h.press('Tab', true), true, 'Shift+Tab is handled');
+  assert.equal(h.document.activeElement, last, 'Shift+Tab wraps to the last stop');
+  assert.equal(h.press('Tab', true), true);
+  assert.equal(h.document.activeElement, items[items.length - 2], 'and goes backwards');
+  // A focus that is not on a stop is pulled to the first (or last) one.
+  h.document.activeElement = h.document.body;
+  h.press('Tab');
+  assert.equal(h.document.activeElement, first);
+  h.document.activeElement = h.document.body;
+  h.press('Tab', true);
+  assert.equal(h.document.activeElement, last);
+});
+
+test('a chosen action still closes the sheet and lands on the tile', () => {
+  const h = mount();
+  h.render(state(layout()));
+  open(h);
+  const pick = h.sheet().querySelectorAll('.deck-sheet-item').find((n) => !n.disabled);
+  assert.ok(pick, 'an action can be chosen');
+  pick.onclick();
+  assert.equal(h.shade(), null, 'choosing closes the sheet');
+  h.advance(300);
+  assert.equal(h.saves.length, 1, 'the new tile is saved');
+  assert.equal(h.saves[0].spaces[0].pages[0].tiles.length, 2, 'the tile was added');
+});
