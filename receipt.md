@@ -20431,3 +20431,129 @@ Node: `~/orca/tmp/node-22.24.0/bin/node`, `NODE_PATH=$HOME/Projects/mj/bobo-audi
 - The Electron `ipc.js`/services layer is not instantiated; the hub and link paths it calls are.
 - `notif-launch.test.js`'s fixture now names the saved lifetime; it passes on the base too, since the base derives the same value from the token hash.
 - `android/` was not edited (Lane 632 owns it).
+
+## Lane 626 round 3: the lifetime belongs to each credential
+
+Base `td/android666` (cb22fc96). Branch `t3/626-lifetime3`. Only `mac/`, `shared/`, `docs/` and this file.
+
+### Design as built
+
+- `paired.json` entry: `tokenHash` + `lifetime` for the accepted credential, `oldHashes` (plain strings, as the released version reads them) with a parallel `oldLifetimes`, and `lastIn { lifetime: credentialHash }` for proofs. `mac/mesh/pairing.js` `normalize` makes an old record whole once and saves it before use.
+- `_credential(e, token)` says which credential a hello presented; `ctx.pairId` is that credential's lifetime, never the record's current one.
+- `grantFor` always makes a new lifetime for the new credential. The receiver proves continuity in its first hello with it: optional `pl {v:1, of, h}`, HMAC-SHA256 keyed by sha256(the last credential let in), over `twindesk-pair-lifetime-v1`, host id, guest id and sha256(the new credential) (`P.pairProof`). `lastIn` keeps the last credential for a lifetime even after `oldHashes` drops it. A right proof sets the credential's lifetime to `of`, saved before the welcome; wrong, missing or replayed leaves the new one.
+- `Session.pairId` is a snapshot taken in `_transition(up)`, cleared on down, never read live from a record.
+- Guest `hosts.json`: `lastIn` is updated only after a welcome; a grant with the same pinned certificate keeps the lifetime; a grant with another certificate is refused whole with one log line.
+- Made: `_maybeFinish` (manual/QR, both pairing files), `_onPairOk` (guest), `addGrant` (new mesh host), `grantFor` (host, always new). Kept: in the saved record through grants, and on `b.pair`, entry `pair`, `last.pair`. Shared: only inside one record; two directions keep two lifetimes (no saved fingerprint proves one installation). Dropped: Forget (`pairing.forget`, `links.forget`, `link.forget`) and a new manual/QR pairing.
+
+### Upgrade
+
+| Saved | Becomes | When |
+|---|---|---|
+| `paired.json`, no `lifetime` | `P.pairIdOfHash(tokenHash)` | once at load, saved |
+| `paired.json`, `oldHashes` strings, no `oldLifetimes` | each takes the record's lifetime (round 2) | once at load, saved |
+| `hosts.json` (Direct or Mesh), no `lifetime` | `P.pairIdOfToken(token)` | once at load, saved |
+| outbox entry with a round-2 `pair` | unchanged; it matches the upgraded record | — |
+| outbox entry from main (no `pair`) | unchanged; listed for Remove, never sent on a guess | — |
+| `{}` instead of a list | an empty list in memory; the file is not overwritten | at load |
+
+The released version still reads `oldHashes` as plain strings and ignores the new fields.
+
+### Items
+
+| # | Before (cb22fc96) | After | Test |
+|---|---|---|---|
+| 1 | `mac/mesh/test/sendset.test.js` exit 1 | exit 0 | per-credential `ctx.pairId`, snapshot |
+| 2 | same | same | the retained credential authenticates as its own lifetime |
+| 3 | changed-cert grant froze the send | refused whole, session untouched | `autojoin.test.js` (same cert) |
+| 4 | late BAD_TOKEN forgot the newer credential | reconnects with the saved one | `filesend-guest-forget.test.js` (Direct) |
+| 5 | tagged `last` accepted with no record | checked by `pairKnown` for a new send only | `shared/test/outbox.js` |
+| 6 | `mac/test/filesend-owner.test.js` exit 1 (4 pass, 1 fail) | exit 0 (5 pass) | the test unchanged |
+| 7 | chosen away device fell back to `last` | explicit add, no `last` fallback | `mac/mesh/ipc.js`, `shared/filedrop-mesh.js` |
+| 8 | `{}` threw in the constructor | empty list | `mac/pairing.js`, `mac/link.js` |
+| 9 | docs promised grant keeps it without condition | corrected | docs |
+| 10 | rules could be removed silently | `lifetime-proof.test.js` exit 1 on base, 0 here | see mutations |
+
+Not fully closed: item 3's changed-certificate refusal has no failing test of its own; item 4's late BAD_TOKEN on the Mesh link has no test; item 5's `pairKnown` has no dedicated test; item 7's IPC path is not instantiated. The window message for a refused Resume (item 6) was left out rather than adding a new visible string.
+
+### Mutations (scratch copy in `~/orca/tmp/lane662-mut`, made with rsync, no symlink, deleted with find -delete)
+
+| Rule removed | Test | Result |
+|---|---|---|
+| the proof move in `_hello` | `lifetime-proof.test.js` | exit 1 (`the right proof moves it to the old lifetime`) |
+| `b.pair` captured at batch creation | `sendset.test.js` | exit 1 (`the batch captured its lifetime at creation`) |
+| the session lifetime snapshot | `sendset.test.js` | exit 1 (4 tests, starting with the direction one) |
+
+### Exits
+
+| Check | Exit |
+|---|---|
+| `node mac/mesh/test/lifetime-proof.test.js` | `0` |
+| `node mac/mesh/test/sendset.test.js` | `0` |
+| `node shared/test/outbox.js` | `0` |
+| `node shared/test/filedrop-mesh.js` | `0` |
+| every `mac/test/filesend-*.test.js` | `0` |
+| `node mac/test/direct-pairing.test.js` | `0` (5 pass) |
+| `node mac/test/notif-launch.test.js` | `0` (36 pass) |
+| `node mac/mesh/test/autojoin.test.js` | `0` |
+| `node mac/mesh/test/regrant.test.js` | `0` |
+| all 40 `mac/mesh/test/*.test.js` | see the coordinator log; run on the final tree |
+| `node --check` on every changed `.js` | `0` |
+| `git diff --check` | `0` |
+
+Node: `~/orca/tmp/node-22.24.0/bin/node`, `NODE_PATH=$HOME/Projects/mj/bobo-audio/twindesk/mac/node_modules`.
+
+### Not checked
+
+- No real device, radio or transfer; the tests use loopback sockets, a raw client and memory storage. Nothing was launched, signed or installed.
+- The Electron IPC layer is not instantiated; the hub, link and pairing paths it calls are.
+- `android/` and `ios/` were not edited. The new `pl` hello field is optional: Android's `Link.kt` builds hello from named fields and ignores unknown ones; the same for the released Mac.
+- Downgrade to v3.3.4-168 and back strands rows bound to a random id; Remove works (known and accepted).
+
+## Lane 632: a pairing lifetime id on Android, and the owner of a cut batch
+
+Base `td/waiting632` (7cd77adf, fork main plus the Forget fix and the waiting-files work). Branch `t3/632-android-waiting`. The design changed under the lane: an entry is bound to a random pairing lifetime id kept in the saved record, not to a hash of the current token. This lane does Android only.
+
+### a) The lifetime id (files waiting, and what is remembered per pairing): FIXED
+
+- `Store.kt`: `Host.pairLifetime` is saved in the record. An older record without one gets a random id on its first read and is written back before anything uses it, under the store's lock so one record cannot get two ids. `putHost` keeps the id for a renewal (the saved record read back with a new token, same id and certificate), for an ordinary update of the same saved pair, and makes a new one for a first pairing, a new certificate, or a record built from scratch. `saveHosts` revokes a widget's pairing on a changed lifetime (and certificate), not on a changed token.
+- `Link.kt` (`onPairOk`, the TwinDesk Network branch): a pairing made again starts with no lifetime, even when it copies the old record's other fields.
+- `Files.kt`: `Files.Waiting.pair` is the computer's lifetime id. An entry saved by an older version carries the token-derived value: it is converted once at load, only when the saved record still proves it, and saved. The saved record is read before the conversion, so an old record has its id first. A live `Host` that does not carry the id is resolved against the saved record for the same credential.
+- `FilesWaitingOwnerTest.kt`: the old record and its entry; a renewal; a grant message that changes nothing; a new token under the same id; the same pairing reconnecting; a restart; an entry with no pairing; Forget; the two cases below.
+
+### b) A cut batch kept the rest for whatever computer was connected later: FIXED (High, also on main)
+
+- `Files.kt`: `OutBatch` records its owner (id, name and lifetime) when it is made, and `keepRest` keeps the remainder for that owner only, never for `lastHost()` read at close time. `forgetHost` retires the computer's batches in the same critical section as the waiting list, so the later close writes no remainder for another computer, and cancels their notifications. `flush` takes an entry with the result of `waiting.remove(w)`, so two flushes cannot both send it, and every change to the waiting list and its saved copy is under one lock.
+- `FilesWaitingOwnerTest.kt`: a batch cut off while another computer is connected waits for its own; Forget A while B is saved, then A's close, then B connects: B gets no offer.
+
+### c) Test determinism
+
+`settle` submits a barrier to every thread of a pool at once (the rendezvous releases only when all of them are inside it), because a plain barrier can run beside an earlier task on the background pool's other thread. The restart case also waits for the offer instead of asserting frames right after `settle`.
+
+### What is remembered per pairing after a renewal
+
+| Remembered thing | Saved as | After a renewal | Why |
+|---|---|---|---|
+| Files waiting | `files.waiting`, entry `pair` | kept | the lifetime id is kept (this lane) |
+| Laptop battery choice | `laptopPower.<id>`, `laptopPower.fired.<id>` | kept | `putHost` now clears them only on a changed lifetime |
+| Task alerts | `taskAlerts.<id>` | kept | same |
+| Saved widget pairing | `widget.pair.<id>` | kept | `saveHosts` keeps it while the lifetime and certificate stay |
+| `pair.sync` switches | `sync.<id>` | kept | keyed by host id, not touched by `putHost`; also kept after a replacement (wrong direction), in `PairSync.kt`, which lane 617 owns |
+| Clipboard queue while away | in memory, by host id and fingerprint | kept | `Clip.knownPair` uses id and fingerprint, not the token |
+| Photo backup | `pb.pair.<id>` = hash(certificate + token) | lost | it still hashes the token; not changed here (it needs a saved-value migration) |
+
+### Exits
+
+| Check | Command | Base 7cd77adf | Here |
+|---|---|---|---|
+| Waiting owner suite | `./gradlew :app:testFullDebugUnitTest --tests '*FilesWaitingOwnerTest' --offline` | `1` (10 tests, 4 failed: renewal, old record, cut batch owner, forgotten computer) | `0` (10 tests, 0 failed) |
+| Related suites | the same task with `MacWidgetTest`, `LaptopPower*`, `EmbeddedRouteTest`, `PairSyncTest`, `PhotoBackupTest`, `CableOnlyTest`, `LinkReconnectTest`, `FilesWaitingOwnerTest` | not run | `0` (70 tests, 0 failed) |
+| Full Android unit suite | `./gradlew :app:testFullDebugUnitTest --offline` | not run | `0` |
+
+Gradle ran from `android/` under the compile slot `~/orca/tmp/twindesk-compile-slot` (my own token, released after each run). The shared Gradle cache is missing `material3`'s transformed AAR, so the runs used an isolated `GRADLE_USER_HOME` (`~/orca/tmp/lane632-gradle-home`, with `modules-2` and `wrapper` symlinked to the real one); nothing in the shared cache was changed. The base run was a detached worktree at `~/orca/tmp/lane632-base` with only this test file copied in.
+
+### Limits
+
+- No device, emulator, APK or signing: Robolectric only.
+- No renewal message reaches Android today: `Link` handles no grant or mesh introduction, so the lifetime rule is exercised through `Store.putHost` and `Files`, not a real grant. If a grant handler is added, it must call `putHost` with the saved record's lifetime.
+- The Mac rows in `docs/tests.md` and the Mac grant code still describe the token-hash lifetime and moving entries; the Mac lane changes them.
+- The phone-to-phone path (`Peer.kt`, `peer.rev`) writes a fresh `Host` each session; its waiting files would not follow that token. Left to lane 617.

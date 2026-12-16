@@ -142,9 +142,12 @@ test('each direction reads its own saved lifetime, and a grant keeps it', async 
 
     const granted = B.pairing.grantFor({ id: A.id, name: 'A', os: P.OS.MAC });
     assert.ok(granted && granted.token);
-    assert.strictEqual(B.pairing.pairIdOf(A.id), lifeB, 'a grant keeps the lifetime');
-    assert.strictEqual(B.hub.sessions.get(A.id).pairId, lifeB, 'and the live session still carries it');
-    assert.strictEqual(setB._pairOf(A.id), lifeB);
+    const rec = B.pairing.paired.find((x) => x.id === A.id);
+    assert.notStrictEqual(rec.lifetime, lifeB, 'the new credential has its own lifetime');
+    assert.ok(rec.oldLifetimes.includes(lifeB), 'the old credential keeps the old one');
+    assert.strictEqual(B.pairing.pairIdOf(A.id), '', 'two lifetimes: not clear which one a wait belongs to');
+    assert.strictEqual(B.hub.sessions.get(A.id).pairId, lifeB, 'the live session keeps its snapshot, not the record');
+    assert.strictEqual(setB._pairOf(A.id), lifeB, 'the live session decides while it is up');
   } finally {
     close(A, B);
   }
@@ -167,7 +170,7 @@ test('a grant while paused keeps the entry, and Resume sends it on the same conn
 
     const granted = A.pairing.grantFor({ id: p1.id, name: 'One', os: P.OS.ANDROID });
     assert.ok(granted && granted.token);
-    assert.strictEqual(A.pairing.pairIdOf(p1.id), life, 'the grant kept the saved lifetime');
+    assert.strictEqual(A.hub.sessions.get(p1.id).pairId, life, 'the live session keeps its snapshot');
     assert.strictEqual(set._pairOf(p1.id), life, 'and this connection still proves it');
     assert.strictEqual(set.resume(entryId), true);
     await waitFor(() => p1.client.inbox.some((m) => m.t === T.FILE_OFFER), 'the waiting file is offered on the same connection');
@@ -188,15 +191,20 @@ test('two grants then Pause and reconnect still deliver', async () => {
     clients.push(p1.client);
     await helloPhone(p1.client, { id: p1.id, name: 'One', token: p1.token });
     await waitFor(() => set.byId.has(p1.id), 'a FileSend for One');
+    const life = A.pairing.pairIdOf(p1.id);
+    const lastIn = P.sha256Hex(p1.token); // the credential this welcome let in
+    assert.strictEqual(A.pairing.paired.find((x) => x.id === p1.id).lastIn[life], lastIn);
     A.pairing.grantFor({ id: p1.id, name: 'One', os: P.OS.ANDROID });
     const second = A.pairing.grantFor({ id: p1.id, name: 'One', os: P.OS.ANDROID });
     set.box.viewFor(p1.id).keep([{ path: __filename, rel: 'h.js', size: 1 }], { why: 'paused', cont: 'h1' });
     const entryId = set.outbox.view[0].id;
+    // The grant was lost twice; the guest still holds the lifetime and the last credential it used.
+    const pl = { v: 1, of: life, h: P.pairProof(lastIn, A.id, p1.id, second.token) };
 
     p1.client.close();
     const c2 = await rawConnect(A.port);
     clients.push(c2);
-    await helloPhone(c2, { id: p1.id, name: 'One', token: second.token });
+    await helloPhone(c2, { id: p1.id, name: 'One', token: second.token, pl });
     await waitFor(() => A.hub.sessions.get(p1.id)?.connected, 'the new connection');
     assert.strictEqual(set.resume(entryId), true);
     await waitFor(() => c2.inbox.some((m) => m.t === T.FILE_OFFER), 'the waiting file is offered after the reconnect');
@@ -316,6 +324,8 @@ test('a manual re-pair under the same id does not take the old batch’s remaind
     const oldLife = A.pairing.pairIdOf(p1.id);
     const sent = set.sendBatch([__filename], 'send');
     assert.ok(sent && sent.batch);
+    const made = [...set.units.find((f) => f.batches.has(sent.batch)).batches.values()][0];
+    assert.strictEqual(made.pair, oldLife, 'the batch captured its lifetime at creation');
     assert.ok(set.pause(sent.batch), 'the batch is paused under the old lifetime');
     const entry = set.outbox.view[0];
 

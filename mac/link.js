@@ -29,7 +29,10 @@ class Link extends EventEmitter {
     this.id = id;
     this.canConnect = canConnect;
     this.resolve = resolve; // hostId -> {address, port} seen by discovery
-    this.hosts = store.read('hosts.json', []); // [{id, name, os, address, port, fp, token, lifetime, lastSeen}]
+    const savedHosts = store.read('hosts.json', []); // [{id, name, os, address, port, fp, token, lifetime, lastSeen}]
+    // {} or another non-list is treated as an empty list, as broken JSON is, and is not written back
+    // until something is really saved.
+    this.hosts = Array.isArray(savedHosts) ? savedHosts : [];
     // A saved host from before the lifetime id gets one once, from the pairing value the waiting
     // entries of that version already carry, saved before it is used.
     let upgraded = false;

@@ -566,9 +566,15 @@ function setupIpc(ctx) {
       if (!list.length) return;
       // Multi-device: the devices picked on File Sharing (each its own send, now or when it's back), else the selected one.
       const ids = Array.isArray(to) ? to.filter((x) => typeof x === 'string').slice(0, 10) : [];
-      const units = ids.map((id) => ctx.fileSend.unit && ctx.fileSend.unit(id)).filter(Boolean);
-      if (units.length) for (const u of units) u.send(list);
-      else ctx.fileSend.send(list); // now, or when the device is back (shared/outbox.js)
+      if (ids.length) {
+        // An explicit choice never changes to another device: what cannot go now is queued for it,
+        // or nothing is (never `last`).
+        for (const id of ids) {
+          const u = ctx.fileSend.unit && ctx.fileSend.unit(id);
+          if (u) u.send(list);
+          else if (ctx.fileSend.queueFor) ctx.fileSend.queueFor(id, list);
+        }
+      } else ctx.fileSend.send(list); // now, or when the device is back (shared/outbox.js)
     },
     cancelSend() { if (ctx.fileSend) ctx.fileSend.cancelSending(); },
     pauseSend(batch) { if (typeof batch === 'string') ctx.fileSend.pause(batch); },

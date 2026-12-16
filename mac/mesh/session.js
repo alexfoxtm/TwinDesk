@@ -34,6 +34,7 @@ class Session extends EventEmitter {
     this.swapOut = P.newRoleSwapState('');
     this._subscribed = new WeakSet();
     this._up = false;
+    this._pairId = ''; // the authenticated connection's lifetime, snapshotted on coming up
     this._linkMesh = false; // the guest link's welcome said mesh: 1
     this.meshCapable = false; // the device speaks the mesh (hello/welcome `mesh: 1`); set when it comes up
     this.taps = []; // hub: fn(msg, source) -> true when it consumed the message (see _deliver)
@@ -121,14 +122,12 @@ class Session extends EventEmitter {
     return this.linkUp ? 'host' : 'guest';
   }
 
-  // The pairing lifetime id of the live connection, from the saved record: the host's ctx or the
-  // guest link's entry. A notification click carries it, so a click from before Forget + a fresh
-  // pairing refuses, while a reconnect or a token grant of the same pairing stays valid.
+  // The pairing lifetime id of the live connection, a snapshot taken when it was authenticated
+  // (both directions): never read live from a saved record that a grant or Forget can change under
+  // it. A notification click carries it, so a click from before Forget + a fresh pairing refuses,
+  // while a reconnect or a token grant of the same pairing stays valid.
   get pairId() {
-    if (this.linkUp && this.link && this.link.pairing) {
-      return typeof this.link.pairing.lifetime === 'string' ? this.link.pairing.lifetime : '';
-    }
-    return this.hostUp && this.ctx.pairId ? this.ctx.pairId : '';
+    return this._pairId || '';
   }
 
   // The device's OS: from the live connection, else from the stored pairing.
@@ -337,10 +336,18 @@ class Session extends EventEmitter {
     this.fx.reset(); // a new session: its own token, nothing of the last one in flight
     if (this.fx2v) this.fx2v.need(up); // the files engine stays up while the session is
     if (up) {
+      // Snapshotted now, for the whole life of this connection: the host's credential's lifetime
+      // (its ctx) or the guest link's saved one. A later grant or Forget changes the record, not this.
+      this._pairId = this.linkUp
+        ? (this.link && this.link.pairing && typeof this.link.pairing.lifetime === 'string' ? this.link.pairing.lifetime : '')
+        : (this.ctx && this.ctx.pairId) || '';
       this.meshCapable = this.linkUp ? this._linkMesh : !!(this.ctx && this.ctx.mesh);
       const welcome = this.linkUp ? (msg || {}) : { macId: this.ctx.deviceId, macName: this.ctx.name, os: this.ctx.os };
       this._emit('welcome', welcome);
-    } else this._emit('closed', {});
+    } else {
+      this._pairId = '';
+      this._emit('closed', {});
+    }
     for (const fn of this.lifeFns) fn(up, replaced);
   }
 

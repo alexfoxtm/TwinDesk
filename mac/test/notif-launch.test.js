@@ -121,6 +121,7 @@ function rig({ mesh, serial = 's1', transport = 'wifi', adbFn = null } = {}) {
   const sess = new Session('phone-1', {});
   const ws = { readyState: 1 };
   sess.ctx = { authed: true, pairId: PAIR, deviceId: 'phone-1', os: P.OS.ANDROID, transport, ws };
+  sess._pairId = PAIR; // the snapshot the authenticated connection takes (session.js)
   Object.defineProperty(sess, 'transport', { get: () => transport });
   const hub = { sessions: new Map([['phone-1', sess]]) };
   const direct = { deviceId: 'phone-1', authed: true, pairId: PAIR, os: P.OS.ANDROID, transport, ws };
@@ -347,6 +348,7 @@ test('the production Mesh predicate retires a click at Forget and at release, an
   const s = new Session('mac-2', {});
   const linkPair = P.sha256Hex('notif pair:' + P.sha256Hex('b'.repeat(64))); // a legacy saved lifetime
   s.link = { authed: true, pairing: { token: 'b'.repeat(64), lifetime: linkPair }, ws: { readyState: 1 } };
+  s._pairId = linkPair;
   const guest = meshPairLiveFrom({ sessions: new Map([['mac-2', s]]) }, { pairIdOf: (id) => MeshPairing.prototype.pairIdOf.call(store, id) });
   assert.equal(guest('mac-2', linkPair), true, 'a guest link is unchanged');
 

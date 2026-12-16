@@ -933,6 +933,10 @@ app.whenReady().then(() => {
       const h = link.hosts.find((x) => x.id === id);
       return h ? (typeof h.lifetime === 'string' ? h.lifetime : '') : pairing.pairIdOf(id);
     },
+    pairKnown: (id, pair) => {
+      const h = link.hosts.find((x) => x.id === id);
+      return !!(h && h.lifetime === pair) || pairing.hasLifetime(id, pair);
+    },
     clipboardPair: (ctx) => !ctx ? null : ctx.role === 'host'
       ? !link.stopped && link.hosts.find((it) => it.id === ctx.deviceId)
       : pairing.paired.find((it) => it.id === ctx.deviceId),

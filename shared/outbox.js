@@ -34,9 +34,9 @@ class Outbox extends EventEmitter {
   // connected since (just updated): files then wait for it. pairOf(id): that device's saved pairing
   // lifetime id, or '' when it is not paired (or two saved directions disagree); absent: no pairing
   // identity here.
-  constructor({ file = null, hours = () => DEFAULT_HOURS, send, peer, paired = () => null, pairOf = null, now = Date.now } = {}) {
+  constructor({ file = null, hours = () => DEFAULT_HOURS, send, peer, paired = () => null, pairOf = null, pairKnown = null, now = Date.now } = {}) {
     super();
-    Object.assign(this, { file, hours, sendFn: send, peer, paired, pairOf, now });
+    Object.assign(this, { file, hours, sendFn: send, peer, paired, pairOf, pairKnown, now });
     this.entries = [];
     this.last = null; // the last device connected {id, name}: where files sent while offline go
     this._resuming = new Set(); // ids whose explicit resume is being sent (no second copy on reentry)
@@ -92,11 +92,19 @@ class Outbox extends EventEmitter {
 
   // Off-line (or right now while connected: then it simply goes). paths: what Send files got.
   // Returns 'sent' | 'queued' | null (nothing to keep: off, or no device ever connected).
-  add(paths) {
+  // chosen: a device chosen explicitly (Multi-device), which must be the one queued for, never `last`.
+  add(paths, chosen = null) {
     const p = this.peer();
     if (p && p.id && this.sendFn({ paths })) return 'sent';
-    const from = (p && p.id) ? p : this.last || this._paired();
+    const from = chosen || ((p && p.id) ? p : this.last || this._paired());
     if (!from || this.keepMs <= 0) return null;
+    // A tagged last whose lifetime no saved record can open any more is not promised a delivery.
+    // Only a NEW send: an existing entry is never moved.
+    if (!chosen && this.last && from === this.last && from.pair && typeof this.pairKnown === 'function' && !this.pairKnown(from.id, from.pair)) {
+      this.last = null;
+      this._changed();
+      return null;
+    }
     const to = this._proven(from);
     // Nothing can prove that old last device any more: it stops being where away files wait, rather
     // than the page promising a delivery that will never happen.
@@ -161,10 +169,11 @@ class Outbox extends EventEmitter {
     // Keep files to send off: nothing can be kept, so a resumed entry can only go now, explicitly.
     // Otherwise it is left paused, its expiry untouched, for the user to try again or remove.
     if (this.keepMs <= 0) return this._resumeNow(e);
-    // Another lifetime holds the device id right now: it is not this entry's, so Resume reports no
-    // success and leaves it paused, visibly waiting, for the connection it belongs to.
+    // Another lifetime of the SAME device id holds it right now: it is not this entry's, so Resume
+    // reports no success and leaves it paused, visibly waiting, for the connection it belongs to.
+    // Another device connected changes nothing: the entry becomes waiting for its own, as on main.
     const now = this.peer();
-    if (now && now.id && !this._for(e, now)) return false;
+    if (now && now.id && now.id === e.peer && !this._for(e, now)) return false;
     e.state = 'waiting';
     e.at = this.now(); // its wait starts again
     this._changed();
@@ -198,10 +207,12 @@ class Outbox extends EventEmitter {
 
   // The device was forgotten: nothing it queued may go to it, or to a later device that takes its
   // id, and it is no longer where files sent while away wait. Its entries' paths leave the file.
-  forgetDevice(id) {
+  // pair: the lifetime of the direction forgotten; another direction's entries under the same id
+  // have another lifetime and stay. No pair (an old entry), or none given: all of that id go.
+  forgetDevice(id, pair = '') {
     if (typeof id !== 'string' || !id) return;
     const n = this.entries.length;
-    this.entries = this.entries.filter((e) => e.peer !== id);
+    this.entries = this.entries.filter((e) => e.peer !== id || (!!pair && !!e.pair && e.pair !== pair));
     const hadLast = !!(this.last && this.last.id === id);
     if (hadLast) this.last = null;
     if (n !== this.entries.length || hadLast) this._changed();

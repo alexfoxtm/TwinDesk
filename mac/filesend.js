@@ -71,7 +71,7 @@ function planDrag(paths) {
 class FileSend extends EventEmitter {
   // outboxFile: where Send files keeps what waits for the other device (shared/outbox.js).
   // outbox: given in Multi-device, each device's FileSend a view of one list (mac/mesh/sendset.js).
-  constructor(server, getSettings, { outboxFile = null, outbox = null, pairOf = null } = {}) {
+  constructor(server, getSettings, { outboxFile = null, outbox = null, pairOf = null, pairKnown = null } = {}) {
     super();
     this.server = server;
     this.getSettings = getSettings;
@@ -79,6 +79,7 @@ class FileSend extends EventEmitter {
       file: outboxFile,
       hours: () => (getSettings().files || {}).outboxHours,
       pairOf,
+      pairKnown,
       peer: () => (server.current && server.current.authed !== false ? { id: server.current.deviceId || server.current.name || '', name: server.current.name || '', pair: server.current.pairId || '' } : null),
       send: (e) => {
         const c = server.current;
@@ -285,20 +286,22 @@ class FileSend extends EventEmitter {
   // The device is forgotten (Files page, General › Devices): its waiting files go with it, and so do
   // its active batches. Retiring them first is what keeps a closing socket from writing their
   // remainder back into the outbox after it was cleared, and a late async step from reviving them.
-  forgetDevice(id) {
+  forgetDevice(id, pair = '') {
     if (typeof id !== 'string' || !id) return;
-    this.outbox.forgetDevice(id);
-    this.retireDevice(id);
+    this.outbox.forgetDevice(id, pair);
+    this.retireDevice(id, pair);
   }
 
   // The device's active batches, dropped before its socket tears down (the outbox is another's).
-  retireDevice(id) {
+  // pair: the direction forgotten; another direction's batch under the same id stays.
+  retireDevice(id, pair = '') {
     if (typeof id !== 'string' || !id) return;
     for (const [batch, b] of [...this.batches]) {
       // The batch's own device first: a replacement in the slot is not who it was made for.
       const c = b.owner || this.server.current;
       const dev = b.device || (c ? (c.deviceId || c.name || '') : '');
       if (dev !== id) continue; // another device's, or unknown: a Forget of this id cannot claim it
+      if (pair && b.pair && b.pair !== pair) continue; // another direction's lifetime
       this._retireBatch(batch);
     }
   }
