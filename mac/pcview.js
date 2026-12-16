@@ -44,12 +44,22 @@ class PcView extends EventEmitter {
     this.remote = null; // the peer's screen.state {on, mode, remote, modes}
     this.startedByUs = false; // we switched the PC's sharing on (switch it off again when we close)
 
+    // Only the live session's primary socket drives this view. A newer client replaces the old
+    // session (server.authenticate), and a resumed session keeps its old socket as a fallback
+    // (server._resume): neither may change the screen state, answer an offer, forward ICE or stop
+    // the view. Messages the app sends itself carry no ws; the session's context still decides those.
+    const live = (ctx, ws) => {
+      const c = server.current;
+      if (!c) return !ctx?.released; // a test's stub server tracks no session
+      return !!ctx && ctx.ws === c.ws && (ws == null || ws === c.ws);
+    };
     server.on('client', () => {
       this.remote = null;
       this.startedByUs = false;
       this._policy();
     });
-    server.on(`t:${T.SCREEN_STATE}`, (m) => {
+    server.on(`t:${T.SCREEN_STATE}`, (m, ctx, ws) => {
+      if (!live(ctx, ws)) return;
       const was = this.remote;
       this.remote = { on: !!m.on, mode: String(m.mode || ''), remote: m.remote !== false, modes: Array.isArray(m.modes) ? m.modes.slice(0, 4).map(String) : [], place: typeof m.place === 'string' ? m.place.slice(0, 40) : '' };
       this._place();
@@ -65,10 +75,10 @@ class PcView extends EventEmitter {
     server.on('closed', () => {
       if (!server.current) this._end('');
     });
-    server.on(`t:${T.RTC2_OFFER}`, (m) => this._onOffer(m));
+    server.on(`t:${T.RTC2_OFFER}`, (m, ctx, ws) => live(ctx, ws) && this._onOffer(m));
     // App-window sessions carry `win` (pcapps.js / appsend.js): never the screen's.
-    server.on(`t:${T.RTC2_ICE}`, (m) => !m.win && m.session === this.session && this._toWin({ ...m }));
-    server.on(`t:${T.RTC2_STOP}`, (m) => !m.win && (m.session === undefined || m.session === this.session) && this._end(`${this.server.current ? this.server.current.name : 'It'} stopped sharing`, this.server.current ? '{name} stopped sharing' : 'The other computer stopped sharing', this.server.current ? { name: this.server.current.name } : undefined));
+    server.on(`t:${T.RTC2_ICE}`, (m, ctx, ws) => live(ctx, ws) && !m.win && m.session === this.session && this._toWin({ ...m }));
+    server.on(`t:${T.RTC2_STOP}`, (m, ctx, ws) => live(ctx, ws) && !m.win && (m.session === undefined || m.session === this.session) && this._end(`${this.server.current ? this.server.current.name : 'It'} stopped sharing`, this.server.current ? '{name} stopped sharing' : 'The other computer stopped sharing', this.server.current ? { name: this.server.current.name } : undefined));
     for (const ev of ['display-added', 'display-removed', 'display-metrics-changed']) screen.on(ev, () => this._policy());
 
     ipcMain.on('pcview:out', (e, m) => {

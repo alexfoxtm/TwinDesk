@@ -22375,3 +22375,22 @@ Every apps message was registered as `on(t, fn)` with no socket check: a newer c
 | Dragged-file guard removed | same | 1 (`a dragged file is noted only from the live primary socket`) |
 
 Each mutant was restored before the next, and the file was compared with its saved copy afterward. Not run: the full Mac suite, a build, a device, or a screen.
+
+## Lane 784, PC view: only the live socket changes the view
+
+`mac/pcview.js` now takes `screen.state`, an offer, ICE and a stop only from the live session's primary socket, through `live(ctx, ws)` (the same shape as `mac/input.js`: `server.current.ws`, and a message with no ws belongs to the live context). A replaced session, or a resumed session's fallback socket that is no longer primary, changes nothing; with no `server.current`, a context that is not released still applies as before. The app-window (`win`) and session filters are unchanged. `mac/test/pcview-replaced-socket.js` stubs Electron, opens no window and touches no network.
+
+| Check | Command | Exit |
+|---|---|---|
+| The new test (5 cases) | `node mac/test/pcview-replaced-socket.js` | 0 (`# pass 5`) |
+
+Mutations, one guard removed at a time from a copy of `mac/pcview.js`, the test run, the file restored:
+
+| Guard removed | Exit |
+|---|---|
+| `screen.state`: `if (!live(ctx, ws)) return;` | 1 |
+| the offer's `live(ctx, ws) &&` | 1 |
+| the ICE `live(ctx, ws) &&` | 1 |
+| the stop's `live(ctx, ws) &&` | 1 |
+
+Not pushed: `t3/784-pcview-live` is local, as the task asked.
