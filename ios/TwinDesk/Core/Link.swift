@@ -979,18 +979,21 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
                      address: viaTailnet ? "" : p.address, port: viaTailnet ? Proto.port : p.port,
                      fp: seenFp, token: token, lastSeen: Date().timeIntervalSince1970, tailnetNode: embeddedTarget?.node)
         if !viaTailnet {
-            store.putHost(findable(h), list, newPairing: true)
-            if let saved = store.host(id, list), saved.fp == h.fp, saved.token == h.token {
+            // The record it just wrote, not a second read that could see another pairing.
+            if let saved = store.putHost(findable(h), list, newPairing: true), saved.fp == h.fp, saved.token == h.token {
                 h.tailnetNode = saved.tailnetNode
             }
-        } else if list == "hosts" {
-            store.setString(TaskAlerts.preferenceKey(id), "")
-            store.setString(LaptopPower.preferenceKey(id), "")
-            store.setString(LaptopPower.firedKey(id), "")
+            // A welcome may commit only while this is still what is saved.
+            startedPair = PairRecord(h)
+        } else {
+            if list == "hosts" {
+                store.setString(TaskAlerts.preferenceKey(id), "")
+                store.setString(LaptopPower.preferenceKey(id), "")
+                store.setString(LaptopPower.firedKey(id), "")
+            }
+            // Nothing was written yet: the welcome commits over the record it replaces.
+            startedPair = PairRecord(store.host(id, list))
         }
-        // The pairing just made, or the old record a QR pairing is about to replace: a welcome may
-        // commit only while this is still what is saved.
-        startedPair = PairRecord(store.host(id, list))
         pair = nil
         mode = "session"
         host = h

@@ -29,6 +29,11 @@ final class Store {
     static let shared = Store()
     private let d = UserDefaults.standard
     private let lock = NSLock()
+    // Under `lock`: pairings a Forget ended even though the Keychain still holds them (a failed
+    // read or write). Every commit checks these, whatever the disk says. `ending` is an id whose
+    // removal could not even be read, retried when its record shows up again.
+    private var ended: Set<PairRecord> = []
+    private var ending: Set<String> = []
 
     let deviceId: String
 
@@ -124,28 +129,29 @@ final class Store {
 
     func host(_ id: String, _ list: String = "hosts") -> Computer? { hosts(list).first { $0.id == id } }
 
-    func putHost(_ h: Computer, _ list: String = "hosts", newPairing: Bool = false) {
+    @discardableResult
+    func putHost(_ h: Computer, _ list: String = "hosts", newPairing: Bool = false) -> Computer? {
         lock.lock(); defer { lock.unlock() }
-        guard let hosts = readHostsOrNil(list) else { return }
-        putHostLocked(h, list, newPairing: newPairing, hosts: hosts)
+        guard let hosts = readHostsOrNil(list) else { return nil }
+        return putHostLocked(h, list, newPairing: newPairing, hosts: hosts)
     }
 
     // Writes a welcomed host only while the pairing this connection started from is still the
-    // saved one (or nothing was saved then and nothing is now). A Forget or a re-pairing that
-    // lands while its welcome is on the way replaces the record under this same lock, so the
-    // old welcome writes nothing back. One successful read; the write's real result is returned,
-    // and a failed read writes nothing.
+    // saved one (or nothing was saved then and nothing is now), and none of it was ended. A Forget
+    // or a re-pairing that lands while its welcome is on the way replaces the record under this
+    // same lock, so the old welcome writes nothing back. One successful read; the write's real
+    // result is returned, and a failed read writes nothing.
     @discardableResult
     func commitWelcome(_ h: Computer, _ list: String = "hosts", from started: PairRecord?) -> Bool {
         lock.lock(); defer { lock.unlock() }
-        guard let hosts = readHostsOrNil(list) else { return false }
+        guard let hosts = readHostsOrNil(list), mayCommitLocked(started, list, hosts) else { return false }
         let saved = hosts.first { $0.id == h.id }
-        guard PairRecord.allows(started, saved: saved.map { PairRecord(id: $0.id, fp: $0.fp, token: $0.token) }) else { return false }
-        return putHostLocked(h, list, hosts: hosts)
+        guard PairRecord.allows(started, saved: saved.flatMap { PairRecord(id: $0.id, fp: $0.fp, token: $0.token) }) else { return false }
+        return putHostLocked(h, list, hosts: hosts) != nil
     }
 
     @discardableResult
-    private func putHostLocked(_ h: Computer, _ list: String, newPairing: Bool = false, hosts: [Computer]) -> Bool {
+    private func putHostLocked(_ h: Computer, _ list: String, newPairing: Bool = false, hosts: [Computer]) -> Computer? {
         if list == "hosts", newPairing || !hosts.contains(where: { $0.id == h.id && $0.fp == h.fp && $0.os == h.os && $0.token == h.token }) {
             d.removeObject(forKey: TaskAlerts.preferenceKey(h.id))
             d.removeObject(forKey: LaptopPower.preferenceKey(h.id))
@@ -159,7 +165,30 @@ final class Store {
                 saved.port = old.port
             }
         }
-        return writeHosts([saved] + hosts.filter { $0.id != h.id }, list)
+        guard writeHosts([saved] + hosts.filter { $0.id != h.id }, list) else { return nil }
+        // A saved replacement makes a failed Forget's retry moot.
+        ending.remove(h.id)
+        return saved
+    }
+
+    // Under `lock`: no commit for a pairing that was ended, even while the Keychain still holds it.
+    // An id whose Forget could not be read is retried here, on the record that comes back.
+    private func mayCommitLocked(_ started: PairRecord?, _ list: String, _ hosts: [Computer]) -> Bool {
+        guard let started else { return true }
+        if ended.contains(started) {
+            // The removal failed before: retry it, and never commit it.
+            _ = writeHosts(hosts.filter { $0.id != started.id }, list)
+            return false
+        }
+        guard ending.contains(started.id) else { return true }
+        let saved = hosts.first { $0.id == started.id }
+        guard saved.flatMap({ PairRecord(id: $0.id, fp: $0.fp, token: $0.token) }) == started else {
+            ending.remove(started.id) // a replacement took the id: the old end is over
+            return true
+        }
+        ended.insert(started)
+        _ = writeHosts(hosts.filter { $0.id != started.id }, list)
+        return false
     }
 
     // Discovery updates only the endpoint. Pairing owns the certificate, token and tailnet binding.
@@ -177,6 +206,7 @@ final class Store {
     // endpoint and never recreate a forgotten pair or replace a different node.
     func welcomeTailnet(_ host: Computer, node: String) -> Bool {
         lock.lock(); defer { lock.unlock() }
+        guard !ended.contains(PairRecord(id: host.id, fp: host.fp, token: host.token)) else { return false }
         var saved = readHosts("hosts")
         guard host.tailnetNode == nil || host.tailnetNode == node,
               let index = saved.firstIndex(where: { $0.sameMacPair(host) }) else { return false }
@@ -190,6 +220,7 @@ final class Store {
     // Discovery may have updated the LAN address between these two writes.
     func welcomeLocalMac(_ host: Computer) -> Bool {
         lock.lock(); defer { lock.unlock() }
+        guard !ended.contains(PairRecord(id: host.id, fp: host.fp, token: host.token)) else { return false }
         var saved = readHosts("hosts")
         guard let index = saved.firstIndex(where: { $0.sameMacPair(host) }) else { return false }
         saved.remove(at: index)
@@ -204,34 +235,48 @@ final class Store {
         return writeHosts(saved)
     }
 
-    func forgetHost(_ id: String, _ list: String = "hosts") {
+    // Ends id's saved pairing. It is retired in memory first, so a welcome already in flight finds
+    // it ended even when the Keychain read or write fails; that removal stays queued for a retry.
+    // False: it could not be removed (the person is told).
+    @discardableResult
+    func forgetHost(_ id: String, _ list: String = "hosts") -> Bool {
         lock.lock(); defer { lock.unlock() }
-        // A failed read is not "nothing saved": write nothing rather than drop the other computers.
-        if let hosts = readHostsOrNil(list) { _ = writeHosts(hosts.filter { $0.id != id }, list) }
+        guard let hosts = readHostsOrNil(list) else {
+            ending.insert(id)
+            forgetDefaults(id, list)
+            return false
+        }
+        ended.formUnion(hosts.filter { $0.id == id }.map { PairRecord(id: $0.id, fp: $0.fp, token: $0.token) })
+        let ok = writeHosts(hosts.filter { $0.id != id }, list)
+        if ok { ending.remove(id) } else { ending.insert(id) }
         forgetDefaults(id, list)
+        return ok
     }
 
     // Removes id only while the saved record is exactly this pairing (id, certificate and token,
     // compared under this lock), and says whether it did. A refused token must not touch a
-    // replacement that took the id meanwhile.
+    // replacement that took the id meanwhile. Whatever the disk says, the record stays ended for
+    // this process, so a queued welcome cannot commit it again.
     @discardableResult
     func forgetHost(_ record: PairRecord, _ list: String = "hosts") -> Bool {
         lock.lock(); defer { lock.unlock() }
+        ended.insert(record)
         guard let hosts = readHostsOrNil(list),
-              hosts.first(where: { $0.id == record.id }).map({ PairRecord(id: $0.id, fp: $0.fp, token: $0.token) }) == record,
+              hosts.first(where: { $0.id == record.id }).flatMap({ PairRecord(id: $0.id, fp: $0.fp, token: $0.token) }) == record,
               writeHosts(hosts.filter { $0.id != record.id }, list) else { return false }
+        ending.remove(record.id)
         forgetDefaults(record.id, list)
         return true
     }
 
-    // Runs `write` under the Keychain lock only while the exact pairing is still saved. The
-    // reverse credential (a phone's guest token) is issued from that record, so a Forget or a
-    // re-pairing in between must not let it be written.
+    // Runs `write` under the Keychain lock only while the exact pairing is still saved and not
+    // ended. The reverse credential (a phone's guest token) is issued from that record, so a
+    // Forget or a re-pairing in between must not let it be written.
     @discardableResult
     func whileSaved(_ record: PairRecord, _ list: String = "hosts", _ write: () -> Void) -> Bool {
         lock.lock(); defer { lock.unlock() }
-        guard let hosts = readHostsOrNil(list),
-              hosts.first(where: { $0.id == record.id }).map({ PairRecord(id: $0.id, fp: $0.fp, token: $0.token) }) == record else { return false }
+        guard let hosts = readHostsOrNil(list), mayCommitLocked(record, list, hosts),
+              hosts.first(where: { $0.id == record.id }).flatMap({ PairRecord(id: $0.id, fp: $0.fp, token: $0.token) }) == record else { return false }
         write()
         return true
     }

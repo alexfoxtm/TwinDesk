@@ -34,8 +34,7 @@ final class Peer: NSObject, LinkEvents, PeerServerHandler {
     private(set) var waitingFor = ""
     private var waitUntil = Date.distantPast
     private var key = ""
-    private var resumeFor = "" // the phone that window belongs to: the last session that dropped
-    private var resumeUntil = Date.distantPast
+    private var resume = ResumeWindow() // one phone's resume window: its deadline is that phone's
     var connected: Bool { !role.isEmpty }
     // The other phone: its os (pairing, its hello) and what it can do (peer.info's caps).
     private(set) var peerOs = ""
@@ -137,8 +136,8 @@ final class Peer: NSObject, LinkEvents, PeerServerHandler {
     func cancelWait() { waitingFor = ""; changed() }
 
     func disconnect() {
-        // Only this phone's resume window: ending B must leave A's alone (resumeFor says whose).
-        if resumeFor.isEmpty || resumeFor == peerId { resumeFor = ""; resumeUntil = .distantPast }
+        // Only this phone's resume window: ending B must leave A's alone (resume.owner says whose).
+        if resume.owner.isEmpty || resume.owner == peerId { resume.close() }
         if role == "host", let w = hostWs {
             // End the incoming session now, not when its socket's close callback arrives: a
             // queued message from it must find no host session to act on.
@@ -160,12 +159,13 @@ final class Peer: NSObject, LinkEvents, PeerServerHandler {
     // refused token ends only the saved pairing that was refused, never the guest token we issued
     // for the other direction, nor the incoming session that authenticated by itself.
     private func end(_ id: String, _ what: PairEnd, refused: PairRecord? = nil) {
-        if what.ends(resumeFor, id) { resumeFor = ""; resumeUntil = .distantPast }
+        if what.ends(resume.owner, id) { resume.close() }
         if what.ends(waitingFor, id) { waitingFor = "" }
         // The saved record goes before this returns, so a welcome already queued has nothing to
-        // commit. A refusal removes only its exact record; a person's Forget removes the id's.
+        // commit. A refusal removes only its exact record; a person's Forget removes the id's,
+        // and says when the Keychain would not save the removal (it is retired in memory anyway).
         if let refused { _ = core.store.forgetHost(refused, Self.hostsList) }
-        else { core.store.forgetHost(id, Self.hostsList) }
+        else if !core.store.forgetHost(id, Self.hostsList) { message = tr("The operation failed") }
         if peerId == id && connected && what.guestRecord {
             send(msg("peer.forget"))
             disconnect()
@@ -238,7 +238,7 @@ final class Peer: NSObject, LinkEvents, PeerServerHandler {
                 if self.link.host?.id == host.id { self.link.disconnect() }
                 return
             }
-            if self.resumeFor.isEmpty || self.resumeFor == host.id { self.resumeFor = ""; self.resumeUntil = .distantPast }
+            if self.resume.owner.isEmpty || self.resume.owner == host.id { self.resume.close() }
             self.role = "guest"
             self.peerId = host.id
             self.peerName = host.name
@@ -278,10 +278,9 @@ final class Peer: NSObject, LinkEvents, PeerServerHandler {
             let deliberate = ["local", Proto.E.released, Proto.E.replaced, Proto.E.badToken, Proto.E.busy]
             if let c = code, deliberate.contains(c) { return }
             if self.link.state == "failed" { return }
-            self.resumeFor = host.id
-            if self.resumeUntil == .distantPast { self.resumeUntil = Date().addingTimeInterval(Proto.phoneGrace) }
+            self.resume.open(host.id, Date().addingTimeInterval(Proto.phoneGrace))
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
-                guard Date() < self.resumeUntil, !self.connected, self.link.state != "connecting", self.link.pair == nil,
+                guard self.resume.isOpen(host.id, at: Date()), !self.connected, self.link.state != "connecting", self.link.pair == nil,
                       var h = self.paired().first(where: { $0.id == host.id }) else { return }
                 if let f = self.core.discovery.phone(h.id), f.port > 0 { h.address = f.address; h.port = f.port }
                 self.link.connect(h)

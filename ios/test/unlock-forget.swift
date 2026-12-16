@@ -21,6 +21,9 @@ struct UnlockForgetTest {
         completionForAChangedLinkSendsNothing()
         refusalForgetUsesTheKeyItRead()
         refusalLeavesAReplacementKey()
+        savedKeyFollowsItsMaker()
+        legacyKeyAdoptsOnce()
+        declineForAChangedHostSendsNothing()
         print("unlock forget: ok")
     }
 
@@ -185,6 +188,45 @@ struct UnlockForgetTest {
         precondition(h.pointer() == "k2", "a replacement's key is kept")
     }
 
+    // 13. A saved key follows the pairing that made it; a re-pairing under the id drops it.
+    static func savedKeyFollowsItsMaker() {
+        let h = Harness(macA)
+        h.enroll(rid: "r1", key: "k1")
+        h.answer(0)
+        h.wait("the key was sent") { h.sentKey("k1") }
+        h.saved("k1")
+        precondition(h.owner("k1") == Unlock.owner(macA), "the owner is the pairing that saved it")
+        h.welcome(macA)
+        precondition(h.pointer() == "k1" && h.files("k1") == (true, true), "a reconnect keeps it")
+        h.welcome(macB)
+        precondition(h.pointer() == "", "another pairing drops the pointer")
+        precondition(h.files("k1") == (false, false), "and the key files")
+    }
+
+    // 14. A key from before owners is adopted once by the pairing saved now, and kept if the store cannot be read.
+    static func legacyKeyAdoptsOnce() {
+        let h = Harness(macA)
+        h.saveLegacyKey("k1")
+        h.core.store.hostsUnreadable = true
+        h.welcome(macA)
+        precondition(h.pointer() == "k1" && h.files("k1") == (true, true), "an unreadable store deletes nothing")
+        precondition(h.owner("k1") == "", "and guesses no owner")
+        h.core.store.hostsUnreadable = false
+        h.welcome(macA)
+        precondition(h.owner("k1") == Unlock.owner(macA), "the current pairing adopts it when the store reads")
+        precondition(h.pointer() == "k1" && h.files("k1") == (true, true), "an adopted key stays")
+    }
+
+    // 15. A decline after the link moved to another host reaches no computer.
+    static func declineForAChangedHostSendsNothing() {
+        let h = Harness(macA)
+        h.enroll(rid: "r1", key: "k1") // the prompt is held
+        h.core.link.host = macB       // no welcome block ran
+        h.answer(0, false)
+        h.drain()
+        precondition(h.core.sent.allSatisfy { $0["t"] as? String != "unlock.no" }, "a decline reaches no other host")
+    }
+
     static let macA = Computer(id: "mac-1", name: "Mac", os: "mac", fp: String(repeating: "a", count: 64), token: "token-a")
     static let macB = Computer(id: "mac-1", name: "Mac", os: "mac", fp: String(repeating: "b", count: 64), token: "token-b")
 
@@ -212,9 +254,18 @@ struct UnlockForgetTest {
 
         func welcome(_ mac: Computer) {
             core.link.host = mac
+            core.store.hosts = [mac]
             u.onWelcome(mac, [:])
             UnlockForgetTest.drain()
         }
+
+        // A key saved before owners existed: the pointer and its files, no owner file.
+        func saveLegacyKey(_ key: String) {
+            try? Data("sign".utf8).write(to: u.file(key, "sign"))
+            try? Data("open".utf8).write(to: u.file(key, "open"))
+            core.store.setString(Unlock.preferenceKey("mac-1"), key)
+        }
+        func owner(_ key: String) -> String { (try? String(contentsOf: u.file(key, "owner"), encoding: .utf8)) ?? "" }
 
         // Starts an enrolment; its prompt is captured in asks, and the key work may be held.
         func enroll(rid: String, key: String, gate: DispatchSemaphore? = nil, started: DispatchSemaphore? = nil, fail: Bool = false) {
@@ -303,6 +354,9 @@ final class Store {
     static let shared = Store()
     var values: [String: String] = [:]
     var deviceName = "iPhone"
+    var hosts: [Computer] = []
+    var hostsUnreadable = false
+    func hostsRead(_ list: String = "hosts") -> [Computer]? { hostsUnreadable ? nil : hosts }
     func flag(_ key: String, _ def: Bool) -> Bool { values[key].map { $0 == "1" } ?? def }
     func setFlag(_ key: String, _ on: Bool) { values[key] = on ? "1" : "0" }
     func string(_ key: String, _ fallback: String) -> String { values[key] ?? fallback }
