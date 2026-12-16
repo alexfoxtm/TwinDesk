@@ -16,11 +16,13 @@ struct WaitingSharesTest {
         let real: ShareRecordStore
         var failLoad = false
         var failPut = Set<String>()
+        var failPutOnce = Set<String>()
         var failRemove = Set<String>()
         init(_ dir: URL) { real = ShareRecordStore(dir: dir) }
         func load() -> [ShareRecordStore.Found]? { failLoad ? nil : real.load() }
         func put(_ record: ShareRecord, for key: String) -> Bool {
-            failPut.contains(key) ? false : real.put(record, for: key)
+            if failPutOnce.contains(key) { failPutOnce.remove(key); return false }
+            return failPut.contains(key) ? false : real.put(record, for: key)
         }
         func remove(_ key: String) -> Bool {
             failRemove.contains(key) ? false : real.remove(key)
@@ -224,9 +226,9 @@ struct WaitingSharesTest {
             _ = h.store.put(ShareOwner.record(file: p.lastPathComponent, owner: wrong, state: "waiting"), for: key(p))
             let w = h.restart(hosts: onlyA)
             precondition(state(h.store, u) == "choice", "an old record is a choice")
-            precondition(state(h.store, v) == "choice", "an old Outbox copy is a choice")
+            precondition(!exists(v), "a released Outbox copy is deleted, never listed")
             precondition(state(h.store, p) == "choice", "the same id with another pairing is not trusted")
-            precondition(w.rows.count == 3, "all are shown")
+            precondition(w.rows.count == 2, "the old record and the untrusted pair are shown")
             w.flush(hosts: onlyA, targets: false)
             precondition(h.transport.sent.isEmpty, "neither is auto-sent")
         }
@@ -274,14 +276,130 @@ struct WaitingSharesTest {
             precondition(w.sendPrompt(target: "", h.transport.send), "the person chooses")
             check()
             w = h.restart(hosts: onlyA); check()
+            precondition(accepted[u] == 1, "u went once")
+
+            let g = harness("walk-b")
+            let v = copy(g.outbox, "v.txt")
+            var wb = g.w
+            wb.queue([v], owner: b)
+            wb.flush(hosts: WaitingShares.Hosts(connected: a, saved: [a, b], lastUsed: nil), targets: false)
+            precondition(g.transport.sent.isEmpty, "B's file never goes to A")
+            wb = g.restart(hosts: onlyB)
+            g.transport.host = b
+            wb.flush(hosts: onlyB, targets: false)
+            precondition(g.transport.sent.map(\.urls) == [[v]], "B takes its own once: \(wb.rows)")
+        }
+
+        // Rule 1: after acceptance, a restart has no row, no prompt; Remove, Forget and Cancel
+        // delete the copy; a copy without a record is deleted at start.
+        do {
+            let h = harness("rule1")
+            let u = copy(h.outbox, "u.txt")
+            h.w.queue([u], hosts: onlyA)
+            h.w.flush(hosts: onlyA, targets: false)
+            precondition(h.transport.sent.count == 1)
+            let w = h.restart(hosts: onlyA)
+            precondition(w.rows.isEmpty && w.prompt == nil, "accepted: nothing comes back")
+
             let v = copy(h.outbox, "v.txt")
-            expected[v] = b
-            w.queue([v], owner: b)
-            w.flush(hosts: onlyA, targets: false); check()
-            w = h.restart(hosts: onlyB)
-            h.transport.host = b
-            w.flush(hosts: onlyB, targets: false); check()
-            precondition(accepted[u] == 1 && accepted[v] == 1, "each went once")
+            h.w.queueAsking([v])
+            h.w.remove(v)
+            precondition(!exists(v) && record(h.store, v) == nil, "Remove deletes the copy")
+
+            let z = copy(h.outbox, "z.txt")
+            h.w.queue([z], hosts: onlyA)
+            h.w.forget("mac-a")
+            precondition(!exists(z) && record(h.store, z) == nil, "Forget deletes the copy")
+
+            let p = copy(h.outbox, "p.txt")
+            h.w.queueAsking([p])
+            h.w.flush(hosts: onlyA, targets: true)
+            h.w.dismissPrompt()
+            precondition(!exists(p) && record(h.store, p) == nil, "Cancel deletes the copy")
+        }
+
+        // A failed record write is shown as a choice, not left waiting.
+        do {
+            let h = harness("unsaved")
+            let u = copy(h.outbox, "u.txt")
+            h.store.failPut = [key(u)]
+            h.w.queue([u], hosts: onlyA)
+            precondition(h.w.rows.first?.saved == false && h.w.rows.first?.state == "choice", "not saved, not waiting")
+        }
+
+        // The exact pairing, and a forgotten session, are checked on a flush too.
+        do {
+            let h = harness("flush-owner")
+            let u = copy(h.outbox, "u.txt")
+            let wrong = ShareOwner(id: a.id, fp: a.fp, token: "tok-other")
+            h.w.queue([u], owner: wrong)
+            h.w.flush(hosts: onlyA, targets: false)
+            precondition(state(h.store, u) == "choice", "the same id with another pairing is a choice")
+
+            let v = copy(h.outbox, "v.txt")
+            h.w.queue([v], owner: a)
+            h.store.failPutOnce = [key(v)] // its owner cannot be demoted to choice now
+            let forgotten = WaitingShares.Hosts(connected: a, saved: [b], lastUsed: "mac-b")
+            h.w.flush(hosts: forgotten, targets: false)
+            h.store.failPut = []
+            precondition(h.transport.sent.isEmpty, "a forgotten session gets nothing: \(h.transport.sent.map(\.urls))")
+        }
+
+        // Rule 2: with targets, nothing is sent before a person picks; the entry is a choice.
+        do {
+            let h = harness("rule2")
+            let u = copy(h.outbox, "u.txt")
+            h.w.queue([u], hosts: onlyA)
+            h.w.flush(hosts: onlyA, targets: true)
+            precondition(h.transport.sent.isEmpty, "nothing before the pick")
+            precondition(state(h.store, u) == "choice" && h.w.prompt?.files == [u])
+            let v = copy(h.outbox, "v.txt")
+            let g = harness("rule2-direct")
+            g.w.queue([v], hosts: onlyA)
+            g.w.flush(hosts: onlyA, targets: false)
+            precondition(g.transport.sent.map(\.urls) == [[v]], "no targets: straight to the connected computer")
+        }
+
+        // Rule 3: Send… belongs to the computer it names; a target of the sheet works for a
+        // re-owned entry.
+        do {
+            let h = harness("rule3")
+            let u = copy(h.outbox, "u.txt")
+            h.w.queue([u], hosts: onlyA)
+            h.w.choose(u, owner: b)
+            precondition(state(h.store, u) == "choice" && h.w.prompt?.owner == b, "the confirmed computer owns it")
+            h.transport.answer = .accepted
+            precondition(h.w.sendPrompt(target: "desk_2", h.transport.send), "a target works for it")
+            precondition(h.transport.sent.first?.target == "desk_2")
+        }
+
+        // Rule 5: a needs-retry is cleared when a flush starts; an unreadable capture is resolved
+        // at the next readable flush, to its owner or to choice.
+        do {
+            let h = harness("rule5")
+            let u = copy(h.outbox, "u.txt")
+            h.w.queue([u], hosts: onlyA)
+            h.transport.answer = .refused
+            h.w.flush(hosts: onlyA, targets: false)
+            precondition(h.w.needsRetry)
+            h.w.flush(hosts: onlyA, targets: true)
+            precondition(!h.w.needsRetry, "a flush starts clean")
+
+            let v = copy(h.outbox, "v.txt")
+            h.w.queue([v], hosts: unreadable) // the seen A is written, not verified
+            h.w.flush(hosts: WaitingShares.Hosts(connected: b, saved: [b], lastUsed: "mac-b"), targets: false)
+            precondition(state(h.store, v) == "choice", "unproved owner becomes a choice")
+        }
+
+        // Rule 6: a damaged record with its file there is a choice row, not a silent delete.
+        do {
+            let h = harness("damaged")
+            let dir = h.outbox.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            try! fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            let u = file(dir, "d.txt")
+            try! Data("{not json".utf8).write(to: h.base.appendingPathComponent("Records/\(dir.lastPathComponent).json"))
+            let w = h.restart(hosts: onlyA)
+            precondition(w.rows.first?.state == "choice" && exists(u), "shown as a choice")
         }
 
         // Files wires the list and the decisions; ShareIn and DropIn keep the capture.
@@ -291,8 +409,13 @@ struct WaitingSharesTest {
         let shareIn = (try? String(contentsOf: root.appendingPathComponent("ios/TwinDesk/Core/ShareIn.swift"), encoding: .utf8)) ?? ""
         let dropIn = (try? String(contentsOf: root.appendingPathComponent("ios/TwinDesk/UI/DropIn.swift"), encoding: .utf8)) ?? ""
         precondition(files.contains("waiting.restore(") && files.contains("waiting.flush("), "Files runs the model")
+        precondition(files.contains("outboxCopies ? { [weak self] in self?.waiting.discard(it.0) }"), "the transfer owns the copy")
+        precondition(files.contains("No computer is connected."), "offline Send… says why")
+        precondition(files.contains("fileRouteSessionCurrent"), "a prompt send survives a transport move")
+        precondition(files.contains("waiting.forget("), "Forget reaches the waiting list")
         precondition(view.contains("Waiting to send") && view.contains("Choose a computer"), "the list is on the Files page")
         precondition(shareIn.contains("queue(files, owner: s.owner)") && shareIn.contains("queueAsking(files)"), "ShareIn keeps the capture")
+        precondition(shareIn.contains("s.owner = st.2") && shareIn.contains("s.ownerKnown = st.3"), "ShareIn keeps what hello captured")
         precondition(dropIn.contains("adopt(u, owner: capture.owner)") && dropIn.contains("adoptAsking(u)"), "DropIn keeps the capture")
         print("waiting shares: record states, failed steps, restart, upgrade, and the two rules at every step")
     }

@@ -20201,3 +20201,59 @@ Each removal was applied alone in a scratch copy under `~/orca/tmp`, compiled an
 # iPhone stack: the three new waiting-files texts in eight languages (coordinator)
 
 `Not saved`, `Send {name}` and `Send…` had no translation, and the Remove button's spoken name used a new text where `Remove {label}` already exists. Added the three to the eight `ios/TwinDesk/Lang/*.json`, and the button now uses the existing text. `docs/tests.md` keeps the newest version of the iPhone welcome, refused token and unlock rows. `node shared/test/ios-i18n.js` exits 0 (it failed before); the whole-app typecheck exits 0. Translations were not read by a native speaker.
+
+# Receipt: lane 627 round 5, waiting files after Opus 678
+
+- Base: `cb86a54953216dfee68c18a7589ed0e331a1641b` (`git checkout -b t3/627-waiting5 td/ioswait682`). The pairing half goes out alone; this is one commit on top.
+- Files: `WaitingShares.swift`, `Files.swift`, `FilesView.swift`, `ShareIn.swift`, `ShareRecords.swift`, `ios/test/waiting-shares.swift`, `ios/test/run-files-transfer-typecheck.py`, the eight `ios/TwinDesk/Lang/*.json`. `Store`, `PairRun`, `Unlock` and `Peer` were not changed.
+
+## Findings
+
+| Finding | Fix | Test | Exit before | Exit after |
+|---|---|---|---|---|
+| 1 sent files return after restart; old copies listed | a copy with no record is deleted at start; the transfer, Remove, Forget and Cancel remove the copy | `rule1`, `upgrade` | review | `0` |
+| 2 target sheet lost in Multi-device | with targets, a waiting entry is written `choice` and prompted, never sent first; no targets sends directly | `rule2` | review | `0` |
+| 3 Send… sends to B unnamed; every choice refused | Send… re-owns the row for the confirmed connected computer; prompt owner is that computer; targets work | `rule3`, `flush-owner` | review | `0` |
+| 5 needsRetry never cleared; Keychain read every 2 s | `flush` clears it at start; `flushShares` returns before any Keychain read when nothing waits | `rule5` | review | `0` |
+| 6 stuck entries; restore never runs again | `flush` re-resolves owners against a readable store, or writes `choice`; `choose` sets the owner | `rule5`, `flush-owner` | review | `0` |
+| 7 mutations still passing | source checks for the captured owner and session, plus exact-proof and forgotten-session tests | `walk`, source checks | review | `0` |
+| nit damaged record deleted silently | a damaged record with its file is a `choice` row | `damaged` | review | `0` |
+
+## One function per step
+
+- Record write: `WaitingShares.write` (from `add`, `flush`, `send`, `sendPrompt`, `restore`).
+- Copy removal: `WaitingShares.discard` (from the accepted transfer's cleanup, `remove`, `forget`, `dismissPrompt`, and the start scan for no-record folders).
+- Owner lookup: `ownerOf` (restore) and `choiceFor` (flush).
+
+## Mutation table
+
+Each removal was applied alone in a scratch copy under `~/orca/tmp`, compiled and run. `-5` is SIGTRAP from a failed precondition (shell `133`).
+
+| Removal | Exit |
+|---|---|
+| ShareIn owner cleared at hello | `-5` |
+| ownerKnown forced true | `-5` |
+| id-only comparison in flush | `-5` |
+| forgotten-session guard removed | `-5` |
+| unsaved entry left waiting | `-5` |
+| `WaitingShares.forget` does nothing | `-5` |
+| `Files.forget` does not reach it | `-5` |
+| session check in sendShare removed | `-5` |
+| transfer does not own the copy | `-5` |
+| targets auto-send | `-5` |
+| choose ignores the confirmed owner | `-5` |
+| needsRetry not cleared at flush | `-5` |
+| damaged record deleted | `-5` |
+
+## Checks
+
+| Check | Exit |
+|---|---|
+| `share-owner`, `share-records`, `waiting-shares`, `share-session`, `file-share-targets` | `0` each |
+| `ioschk.sh tc`: pairing fixtures, `ios-pair-lifecycle`, `ios-i18n`, files view typecheck, whole-app typecheck | `0` each |
+
+## Limits
+
+- No xcodebuild, simulator, device, signing, Keychain, push, stash or reset. The whole app was typechecked and the model ran as plain Swift; the Files page, `Files`, `ShareIn` and `DropIn` were not driven on iOS.
+- The "before" results are the review's reproductions. I did not run the new fixture on `cb86a549`; the round-5 API does not exist there.
+- The commit is local and not pushed.
