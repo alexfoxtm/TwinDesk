@@ -199,5 +199,19 @@ assert.strictEqual(o.view.length, 0);
   assert.strictEqual(o6.last, null, 'and it is no longer where files sent while away wait');
 }
 
+// A grant gave the same pair a new token: only that device's entries at the lifetimes it replaces
+// move. Another device on the same old lifetime, and the same device under a manual pairing, stay.
+{
+  const o7 = new Outbox({ hours: () => 24, peer: () => null, now: () => now, send: () => true });
+  const e = (id, peer, pair) => ({ id, state: 'waiting', paths: [a], peer, pair, at: now });
+  o7.entries.push(e('mine', 'A', 'old'), e('other-device', 'B', 'old'), e('after-manual-pair', 'A', 'manual'));
+  o7.last = { id: 'A', name: 'A', pair: 'old' };
+  o7.rebind('A', ['old'], 'new');
+  assert.deepStrictEqual(o7.entries.map((x) => [x.id, x.pair]), [['mine', 'new'], ['other-device', 'old'], ['after-manual-pair', 'manual']]);
+  assert.strictEqual(o7.last.pair, 'new', 'the last device follows too');
+  o7.rebind('A', [], 'newer');
+  assert.strictEqual(o7.entries[0].pair, 'new', 'no old lifetime named: nothing moves');
+}
+
 fs.rmSync(dir, { recursive: true, force: true });
 console.log('outbox: ok');

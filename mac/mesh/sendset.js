@@ -32,6 +32,11 @@ class SendSet extends EventEmitter {
     this.box = new MeshOutbox({ hub, file: outboxFile, hours: () => (getSettings().files || {}).outboxHours, senderOf: (id) => this.byId.get(id) || null, pairOf: (id) => this._pairOf(id) });
     this.outbox = this.box.outbox;
     this.outbox.on('change', () => this.emit('change'));
+    // A grant is the same pair with a new token, on either side (the host's pairing, the guest's
+    // link): its waiting files move with it. Nothing else rotates them.
+    const grant = (g) => g && this.box.rebind(g.id, g.oldPairs, g.pair);
+    if (hub.pairing) hub.pairing.on('grant', grant);
+    if (hub.links) hub.links.on('grant', grant);
     hub.bus.onPeer('welcome', (id) => this._ensure(id));
     // A Forget takes the device's waiting files with it, from the saved list too (shared/outbox.js).
     hub.bus.onPeer('forgotten', (id) => this.forgetDevice(id));
