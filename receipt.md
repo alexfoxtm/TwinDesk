@@ -21103,3 +21103,41 @@ Mutation checked: removing the close handler's `if (isPhone(server.current)) ret
 
 - No Electron launch and no device: Electron, adb and the phone hub are stubbed.
 - `mac/mesh/test/phones.test.js` was not run here: this checkout has no `node_modules` (`ws` is missing).
+
+# Receipt: lane 769 follow-up, the input owner when none is known
+
+- Branch: `t3/769-mesh-phone-input` (tip before this commit `ac621246`)
+- Code file: `mac/mesh/phone-bridge.js`; this receipt.
+
+## What was wrong
+
+`shared/test/phoneinput.test.js` (the Mac bridge launcher check, run for Direct and Mesh)
+turns Accessibility input on by assigning `bridge.phoneInput = true` directly, without the
+phone's `phone.input {on}` message. The lane's new owner check sent nothing in that state:
+`_inputId` is only set by that message, so `drives(null)` was false and the ALL_APPS key
+down/up never left. The same assertion passes for `mac/phone-bridge.js`, whose check asks
+only that the current peer is the phone.
+
+## The fix
+
+The `PhoneInput` callback sends while the current peer is an Android phone and either no
+owner is known yet or the owner is that phone:
+
+    if (isPhone(this.server.current) && (!this._inputId || this.drives(this._inputId))) ...
+
+No owner means no phone ever turned this input on, so there is no previous phone's input to
+protect against and the current phone is the only candidate. Once an owner is known (the
+`phone.input {on}` message set it), only that phone receives the touch, scroll or pinch, so
+the lane's takeover case is unchanged.
+
+## Tests (exit read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| The failing regression | `NODE_PATH=<mac node_modules> node shared/test/phoneinput.test.js` (Node 22.24.0) | 0 (`phoneinput + bridge launcher/mouse tests ok`) |
+| Lane takeover suite | `node --test mac/test/phone-bridge-takeover.js` | 0 (8 pass, 0 fail) |
+| Pointer diagnostic | `node --test mac/test/phone-pointer-diag.test.js` | 0 (10 pass, 0 fail) |
+| Phone pan, pinch, enter | `node shared/test/phonepan.js`, `node mac/test/phone-pinch.test.js`, `node mac/test/phone-enter.test.js` | 0 each |
+| Cable only, phone mic | `node shared/test/cableonly.js`, `node shared/test/phone-mic.js` | 0 each |
+
+No device and no Electron launch: the suites stub Electron, adb and the phone hub.

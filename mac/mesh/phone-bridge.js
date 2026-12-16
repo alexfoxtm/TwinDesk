@@ -91,7 +91,9 @@ class PhoneBridge extends EventEmitter {
     // over must not receive the last one's touch, scroll or pinch.
     this._inputId = null;
     this.input = new PhoneInput((m) => {
-      if (isPhone(this.server.current) && this.drives(this._inputId)) this.server.sendToClient(m);
+      // No owner yet means no other phone ever turned this input on (the current one is the only
+      // candidate); once an owner is known, only that phone receives the touch, scroll or pinch.
+      if (isPhone(this.server.current) && (!this._inputId || this.drives(this._inputId))) this.server.sendToClient(m);
     });
     this.phoneInput = false;
     this.kvm = null; // the pointer while the Mac drives the phone: {route, x, y, push}
