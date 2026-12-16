@@ -4135,3 +4135,74 @@ No runtime file changed. No device, input, contact, credential, real signing, he
 Coordinator verification for 0f188149 on ae704d7d
 
 Astra passed the routing change. The first sweep passed 509 of 510 checks. The sole failure was the two-device signing fixture at line 621. After integrating ae704d7d the corrected fixture, Mesh actions and adjacent notification tests all exited 0. The unchanged network cache suite passed 36 of 36 on 40e22365. No real messages or device input.
+
+---
+
+# Receipt: Mac upgrade signing continuity diagnostic (SubQ writer, round 1/3)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-45eb1d1b-120492c8cef64a18`
+- Branch: `t3/mac-signing-continuity-diagnostic`, base `0e4afed0` (the round's starting commit)
+- Head: this commit (the receipt is committed with it)
+- Files: `tools/build/mac-upgrade-continuity.js`, `tools/build/mac-upgrade-continuity.test.js`, `docs/tests.md`, this receipt.
+- Direction: a read-only diagnostic only. No app runtime, installer behavior or held keychain-gate change; no signing, profile, key, certificate or device operation; no push.
+
+## What it checks
+
+`node tools/build/mac-upgrade-continuity.js <old.app> <new.app> [--team TEAMID]` opens two existing Mac apps and, for each, requires the fork bundle id `io.github.alexfoxtm.twindesk`, a matching signature `Identifier`, a non-ad-hoc signature with `TeamIdentifier` `5H4D7574Z4` (or `--team`), `codesign --verify --deep --strict` success, and one non-empty designated requirement. It then tests each app against the other's designated requirement (`codesign --verify --test-requirement <file> <app>`), both directions, per TN3127.
+
+Every `codesign` and `plutil` call is `spawnSync(file, argv)`; no shell is used. Missing tools, non-zero exits, missing or duplicate fields, and empty requirements refuse with exit 1.
+
+## Tests (exit read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| Fixture | `node tools/build/mac-upgrade-continuity.test.js` | 0 (`mac upgrade continuity: ok`) |
+| Syntax | `node --check tools/build/mac-upgrade-continuity.js`, `node --check tools/build/mac-upgrade-continuity.test.js` | 0 each |
+| Mutant: team check removed | the fixture | 1 |
+| Mutant: reverse requirement check removed | the fixture | 1 |
+| Mutant: ad-hoc check removed | the fixture | 1 |
+| Restored | the fixture | 0 |
+
+The fixture's unit layer stubs codesign and plutil and records argv; its command layer runs the real CLI against synthetic app bundles with stub tools on PATH, including an app path containing a space and a semicolon, and asserts no file was created from it.
+
+## Limits
+
+- Mutual satisfaction of designated requirements is necessary, not sufficient, for every stored keychain ACL or TCC record. A stored requirement can be narrower than either app's current designated requirement, and an item can also be bound to an access group or a partition list.
+- It reads no entitlements, keychain-access-group, application identifier, provisioning profile or keychain item. A changed access group can break continuity even when both designated requirements are mutually satisfied.
+- It checks no notarization, Gatekeeper assessment, stapling, hardened-runtime flag, launch, helper, or nested code identity beyond what `--deep --strict` verifies.
+- It trusts codesign's exit status and display text. It fails closed on unreadable output, but it does not parse the code directory or the certificate independently.
+- Only synthetic bundles and stub tools ran. No real app was opened, no build ran, and no device was touched.
+
+---
+
+# Receipt: Mac upgrade signing continuity, round 2 (numeric relative folder)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-45eb1d1b-120492c8cef64a18`
+- Branch: `t3/mac-signing-continuity-diagnostic`, base `d0adf863` (round 1)
+- Head: this commit (the receipt is committed with it)
+- Files: `tools/build/mac-upgrade-continuity.js`, `tools/build/mac-upgrade-continuity.test.js`, `docs/tests.md`, this receipt.
+- Direction: fix the round-1 review HOLD only. No push, no signing, no device, no build.
+
+## Finding (review HOLD)
+
+`codesign` reads an argument whose first character is a digit as a process id. A relative app path such as `168/TwinDesk Fork.app` therefore named process 168, not the bundle, and every check that followed was against the wrong target.
+
+## Fix
+
+`diagnose` now resolves both app paths once with `path.resolve`, before the team check's first `checkApp`, and passes only the resolved absolute paths to `checkApp` and `mutuallySatisfied`. The report carries `oldApp`/`newApp` resolved, and the CLI prints those. An absolute path starts with `/`, so `codesign` can no longer read it as a number.
+
+## Tests (exit read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| Fixture | `node tools/build/mac-upgrade-continuity.test.js` | 0 (`mac upgrade continuity: ok`) |
+| Syntax | `node --check tools/build/mac-upgrade-continuity.js`, `node --check tools/build/mac-upgrade-continuity.test.js` | 0 each |
+| Mutant: resolution removed (relative paths passed through) | the fixture | 1 (`plutil -extract failed with exit 1` from the numeric-relative case) |
+| Restored | the fixture | 0 |
+
+The new `numericRelative` case runs `diagnose` from inside a temp directory on `168/TwinDesk Fork.app` and `169/TwinDesk Fork.app`, asserts the report holds their absolute paths, that every `.app` argument to `codesign`/`plutil` is absolute, that neither relative path is passed through, and pins the `--display --verbose=4` argv to `['--display', '--verbose=4', <resolved old path>]`. The existing pass case also asserts every `.app` argument is absolute.
+
+## Limits
+
+- Unchanged from round 1: mutual satisfaction is necessary, not sufficient, for every stored keychain ACL or TCC record; no entitlements, access group, profile or keychain item is read; no notarization, Gatekeeper, hardened runtime or launch is checked; codesign's exit status and display text are trusted.
+- `path.resolve` makes the path absolute but does not resolve symlinks or require existence; `checkApp` still refuses a missing app.
