@@ -16,5 +16,9 @@ class IdleTimersTest {
         assertFalse(bleTimerNeeded(true, true, true, true, false))
         assertTrue(bleTimerNeeded(true, true, true, true, true))
         assertTrue(bleTimerNeeded(false, true, true, true, true))
+        assertFalse(performanceTimerNeeded(false, true, false))
+        assertFalse(performanceTimerNeeded(true, false, false))
+        assertFalse(performanceTimerNeeded(true, true, true))
+        assertTrue(performanceTimerNeeded(true, true, false))
     }
 }

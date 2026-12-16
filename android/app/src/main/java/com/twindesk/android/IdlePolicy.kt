@@ -17,6 +17,10 @@ internal fun peerTimerNeeded(host: Boolean, pairing: Boolean, waiting: Boolean, 
 
 internal fun netTimerNeeded(heldMessages: Boolean, expiringNeeds: Boolean) = heldMessages || expiringNeeds
 
+// The performance wake and Wi-Fi locks are for a live network session; nothing else reads them.
+internal fun performanceTimerNeeded(performance: Boolean, connected: Boolean, bluetooth: Boolean) =
+    performance && connected && !bluetooth
+
 internal const val BEACON_CONNECTED_MS = 45_000L
 
 internal fun beaconDelay(interactive: Boolean, connected: Boolean, peerOn: Boolean): Long = when {
