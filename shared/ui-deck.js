@@ -53,6 +53,7 @@
       let layoutId = ''; // the window space's layout being edited
       let apps = null; // the app picker's list, asked for once
       let dev = null; // sound devices, Bluetooth devices, displays, levels (deckState)
+      let devKey = ''; // a digest of dev as refresh last drew it; '' makes the next refresh draw
       let can = [];
       let caps = {};
       let saveTimer = null;
@@ -295,7 +296,7 @@
         const selected = tl.id === selId;
         const n = el('div', {
           class: `deck-tile${selected ? ' selected' : ''}${tl.w > 1 || tl.h > 1 ? ' big' : ''}${tl.w >= tl.h * 2 ? ' wide' : ''}`,
-          attrs: { tabindex: '0', role: 'button', 'aria-label': tl.label || t(C.name(tl.action, platform)), 'aria-pressed': String(selected) },
+          attrs: { tabindex: '0', role: 'button', 'aria-label': tl.label || t(C.name(tl.action, platform)), 'aria-pressed': String(selected), 'data-tile': tl.id },
         });
         n.style.gridArea = `${tl.y + 1} / ${tl.x + 1} / span ${tl.h} / span ${tl.w}`;
         n.style.setProperty('--tile', tl.color);
@@ -679,6 +680,7 @@
               if (!result || result.refused) return;
               ghHas = result.hasToken;
               dev = null;
+              devKey = '';
               draw();
               refresh();
             } catch {
@@ -704,6 +706,7 @@
           pass.value = '';
           obsCfg = api.deckObs ? await api.deckObs() : obsCfg;
           dev = { ...(dev || {}), obs: r };
+          devKey = ''; // drawn now, but not by refresh: ask it to draw this state again
           save.disabled = false;
           draw();
         }, 'small');
@@ -1117,6 +1120,20 @@
             M.widgets(L).some((w) => ['agents', 'quota', 'build', 'mixer'].includes(w.what))) refresh();
       }, 3000);
       let asking = false;
+      // A short digest of the widget state, so an unchanged 3 s fetch draws nothing. It is a
+      // digest, never the state: deckState can carry app, session, build and device names.
+      function stateDigest(v) {
+        let s = '';
+        try { s = JSON.stringify(v || {}); } catch { return ''; }
+        let a = 0x811c9dc5;
+        let b = 5381;
+        for (let i = 0; i < s.length; i++) {
+          const c = s.charCodeAt(i);
+          a = Math.imul(a ^ c, 0x01000193);
+          b = Math.imul(b, 33) ^ c;
+        }
+        return `${s.length}:${(a >>> 0).toString(36)}:${(b >>> 0).toString(36)}`;
+      }
       function refresh() {
         if (asking || !api.deckState) return;
         asking = true;
@@ -1124,7 +1141,17 @@
         Promise.resolve(api.deckState(tl && tl.action.k === 'obs' ? true : tl && (tl.action.k === 'mix' || (tl.action.k === 'slider' && tl.action.what === 'app')) ? 'mix' : false)).then((s) => { dev = s || {}; }).catch(() => {}).finally(() => {
           asking = false;
           const typing = body.contains(document.activeElement) && document.activeElement.matches('input, textarea, select');
-          if (L && !typing) draw();
+          const key = stateDigest(dev);
+          if (!L || typing || (key && key === devKey)) return;
+          // The redraw replaces every node: give the tile that had the keyboard its focus back,
+          // and nothing else (a control that was not a tile is not followed).
+          const had = document.activeElement;
+          const tileId = had && had.getAttribute ? had.getAttribute('data-tile') : null;
+          draw();
+          devKey = key;
+          if (!tileId) return;
+          const again = [...stage.querySelectorAll('.deck-tile')].find((n) => n.getAttribute('data-tile') === tileId);
+          if (again) again.focus({ preventScroll: true });
         });
       }
 
