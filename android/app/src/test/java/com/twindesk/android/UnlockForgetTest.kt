@@ -9,6 +9,7 @@ import java.util.concurrent.ExecutorService
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -60,6 +61,16 @@ class UnlockForgetTest {
         core.onClosed(h, Proto.E.BAD_TOKEN)
 
         assertTrue("a refused token dropped a newer pairing's key", prefs.contains("host.${h.id}"))
+    }
+
+    @Test fun forgetClearsAPendingPrompt() = use { core ->
+        val h = paired(core)
+        core.unlock.onWelcome(h)
+        core.unlock.write("pending", Unlock.Pending(h.id, "rid", false, "", "nonce", "", "", ""))
+
+        core.unlock.forget(h.id)
+
+        assertNull("a prompt for the forgotten pairing stayed", core.unlock.pending)
     }
 
     @Test fun theSamePairingReconnectingKeepsItsKey() = use { core ->
@@ -136,7 +147,7 @@ class UnlockForgetTest {
         core.store.setFlag("unlock", true)
         core.unlock.onWelcome(h)
         val proof = core.unlock.savedProof(h.id)
-        prefs(core).edit().putString("host.${h.id}", "k-old").putString("hostProof.${h.id}", proof).commit()
+        prefs(core).edit().putString("host.${h.id}", "k-old").putString("hostProof.${h.id}", "k-old|$proof").commit()
         val again = paired(core, id = h.id, token = "new-token")
         val socket = RecordingSocket()
         core.link.write("host", again)
@@ -154,7 +165,7 @@ class UnlockForgetTest {
         core.store.setFlag("unlock", true)
         core.unlock.onWelcome(h)
         val proof = core.unlock.savedProof(h.id)
-        prefs(core).edit().putString("host.${h.id}", "k-kept").putString("hostProof.${h.id}", proof).commit()
+        prefs(core).edit().putString("host.${h.id}", "k-kept").putString("hostProof.${h.id}", "k-kept|$proof").commit()
         val socket = RecordingSocket()
         core.link.write("host", h)
         core.link.write("ws", socket)

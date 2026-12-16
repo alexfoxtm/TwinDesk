@@ -88,15 +88,19 @@ class Unlock(core: Core) : Feature(core) {
         km != null && km.isDeviceSecure && bm != null && bm.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG) == BiometricManager.BIOMETRIC_SUCCESS
     }.getOrDefault(false)
 
-    // A saved key is usable only while the pairing that saved it is still the saved one: a token
-    // replaced without Forget must not make the old key travel in unlock.hi.
+    // A saved key is usable only while the pairing that saved it is still the saved one, and the
+    // proof is for this key: a token replaced without Forget must not make the old key travel in
+    // unlock.hi. The proof saves the key's id beside it ("<key>|<proof>"); an id-less proof is an
+    // old install and is adopted once.
     private fun keyFor(host: String): String {
         val key = rawKey(host)
         if (key.isEmpty()) return ""
         val saved = prefs.getString("hostProof.$host", "") ?: ""
+        val savedKey = saved.substringBefore('|', "")
+        val savedProof = if (savedKey.isEmpty()) "" else saved.substringAfter('|', "")
         val now = pairNow(host)
-        if (saved.isNotEmpty()) {
-            if (now is PairNow.Saved && now.proof == saved) return key
+        if (savedKey == key && savedProof.isNotEmpty()) {
+            if (now is PairNow.Saved && now.proof == savedProof) return key
             // A store that could not be read decides nothing and deletes nothing.
             if (now is PairNow.Unreadable) return ""
             // Never adopt a different pairing's key. The pointer goes first, then the key: a
@@ -105,10 +109,11 @@ class Unlock(core: Core) : Feature(core) {
             delete(key)
             return ""
         }
-        // A key saved by the released app has no proof. Adopt it once, only from a store that
-        // could really be read and still has this pairing, and write the proof before it is used.
+        // No proof, or one that names another key: a released or downgraded install. Adopt it once,
+        // only from a store that could really be read and still has this pairing, and write the
+        // proof before it is used.
         if (now !is PairNow.Saved) return ""
-        prefs.edit().putString("hostProof.$host", now.proof).commit()
+        prefs.edit().putString("hostProof.$host", "$key|${now.proof}").commit()
         return key
     }
 
@@ -158,7 +163,8 @@ class Unlock(core: Core) : Feature(core) {
     // the refused pairing, never a newer pairing's that took the same id.
     fun forgetRefused(host: Host) {
         val saved = prefs.getString("hostProof.${host.id}", "") ?: ""
-        if (saved.isNotEmpty() && saved != pairProof(host)) return
+        val proof = if (saved.contains('|')) saved.substringAfter('|') else saved
+        if (proof.isNotEmpty() && proof != pairProof(host)) return
         forget(host.id)
     }
 
@@ -228,7 +234,7 @@ class Unlock(core: Core) : Feature(core) {
                 val key = m.optString("key")
                 if (staged.saved(host, key, savedProof(host), m.optBoolean("ok"))) {
                     rawKey(host).let { if (it.isNotEmpty() && it != key) delete(it) }
-                    prefs.edit().putString("host.$host", key).putString("hostProof.$host", savedProof(host)).apply()
+                    prefs.edit().putString("host.$host", key).putString("hostProof.$host", "$key|${savedProof(host)}").apply()
                     note = tr("{name} can now be unlocked from this phone. Key {fp}", "name" to shown(host), "fp" to m.optString("fp"))
                 }
                 core.changed()
