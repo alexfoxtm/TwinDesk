@@ -319,17 +319,19 @@ UI.tab({
     body.append(offNote);
     function paint() {
       const on = activityOn;
-      offNote.hidden = on;
-      card.hidden = !on;
+      if (offNote.hidden !== on) offNote.hidden = on;
+      if (card.hidden !== !on) card.hidden = !on;
       page?.classList?.toggle('off', !on);
       if (!on) { list.replaceChildren(); lastKey = ''; lastBucket = -1; rows = []; return; }
       if (!TL) return;
       const items = TL.build(UI.state || {});
       const c = TL.counts(items, query.trim());
       for (const [id] of CATS) {
-        chips[id].count.textContent = String(c[id] || 0);
-        chips[id].b.classList.toggle('on', id === category);
-        chips[id].b.setAttribute('aria-checked', id === category ? 'true' : 'false');
+        const count = String(c[id] || 0);
+        if (chips[id].count.textContent !== count) chips[id].count.textContent = count;
+        if (chips[id].b.classList.contains('on') !== (id === category)) chips[id].b.classList.toggle('on', id === category);
+        const checked = id === category ? 'true' : 'false';
+        if (chips[id].b.getAttribute('aria-checked') !== checked) chips[id].b.setAttribute('aria-checked', checked);
       }
       refreshChipStop();
       const q = query.trim();
@@ -337,8 +339,8 @@ UI.tab({
       const key = JSON.stringify([category, q,
         shownItems.map((it) => [it.id, it.at, it.meta.state, it.meta.copy, it.meta.historyId])]);
       const none = !shownItems.length;
-      empty.hidden = !none;
-      list.hidden = none;
+      if (empty.hidden !== !none) empty.hidden = !none;
+      if (list.hidden !== none) list.hidden = none;
       if (none) empty.textContent = !q && category === 'all' && !items.length ? t('No activity yet') : t('No matching items');
       const bucket = Math.floor(Date.now() / 15000);
       if (key === lastKey && rows.length === shownItems.length) {

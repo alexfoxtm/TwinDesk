@@ -22,8 +22,14 @@
       el: card,
       update(r) {
         r = r || {};
-        if (!typed || document.activeElement !== addr) { addr.value = r.addr || ''; if (!typed) key.value = r.key || ''; }
-        remove.hidden = !r.addr;
+        if (!typed || document.activeElement !== addr) {
+          const a = r.addr || '';
+          if (addr.value !== a) addr.value = a;
+          const k = r.key || '';
+          if (!typed && key.value !== k) key.value = k;
+        }
+        const hasAddr = !!r.addr;
+        if (remove.hidden !== !hasAddr) remove.hidden = !hasAddr;
         const why = r.error ? `, ${t(r.error)}` : '';
         row.setHint(!r.addr ? t('None: the phone connects on this network, the cable, Bluetooth or Tailscale')
           : r.state === 'ready' ? t('Connected to the relay: a phone away from here can reach this computer')

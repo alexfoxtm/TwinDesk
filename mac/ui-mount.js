@@ -34,17 +34,21 @@ UI.tab({
       const ph = s.phone || {};
       const adb = ph.adb || {};
       const adbOff = !!ph.connected && !ph.connected.usb && !d.mounted && (adb.wifi === false || (ph.bridge && ph.bridge.state === 'waitingWifi'));
-      adbNote.hidden = !d.on || !adbOff;
-      adbText.textContent = adb.devOptions === false
+      const adbHide = !d.on || !adbOff;
+      if (adbNote.hidden !== adbHide) adbNote.hidden = adbHide;
+      const adbMsg = adb.devOptions === false
         ? I18n.t('Mount works through ADB, and Developer options are off on the phone. Switch on Developer options and Wireless debugging (Connection), or plug the phone in with USB debugging on. Phone Files works without it.')
         : I18n.t('Mount works through ADB, and wireless debugging is off on the phone. Switch it on (Connection), or plug the phone in with USB debugging on. Phone Files works without it.');
+      if (adbText.textContent !== adbMsg) adbText.textContent = adbMsg;
       onSw.set(!!d.on);
-      driveRow.hidden = !d.on;
-      mountBtn.hidden = !!d.mounted;
-      mountBtn.textContent = d.busy === 'mounting' ? I18n.t('Mounting…') : I18n.t('Mount');
-      mountBtn.disabled = !!d.busy;
-      showBtn.hidden = unmountBtn.hidden = !d.mounted;
-      unmountBtn.disabled = !!d.busy;
+      if (driveRow.hidden !== !d.on) driveRow.hidden = !d.on;
+      if (mountBtn.hidden !== !!d.mounted) mountBtn.hidden = !!d.mounted;
+      const mountText = d.busy === 'mounting' ? I18n.t('Mounting…') : I18n.t('Mount');
+      if (mountBtn.textContent !== mountText) mountBtn.textContent = mountText;
+      if (mountBtn.disabled !== !!d.busy) mountBtn.disabled = !!d.busy;
+      if (showBtn.hidden !== !d.mounted) showBtn.hidden = !d.mounted;
+      if (unmountBtn.hidden !== !d.mounted) unmountBtn.hidden = !d.mounted;
+      if (unmountBtn.disabled !== !!d.busy) unmountBtn.disabled = !!d.busy;
       const message = d.message && d.message.startsWith('Couldn’t mount the phone: ')
         ? I18n.t('Couldn’t mount the phone: {error}', { error: d.message.slice('Couldn’t mount the phone: '.length) }) : I18n.t(d.message || '');
       driveRow.setHint(message || (d.mounted ? I18n.t(d.via === 'usb' ? 'In Finder under Locations (through the cable).' : 'In Finder under Locations (over wireless debugging).')

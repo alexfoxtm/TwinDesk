@@ -28,7 +28,7 @@ UI.tab({
     const recvRow = UI.row(I18n.t('Show {name}’s notifications on {me}'), '', [recvSw]);
     const nativeBtn = UI.button(I18n.t('Allow'), () => api.allowNativeNotifications(), 'small primary');
     // Both permission buttons read just “Allow”: name each for a screen reader by its action and its row.
-    const nameNative = () => nativeBtn.setAttribute('aria-label', `${nativeBtn.textContent}: ${I18n.t('macOS notifications')}`);
+    const nameNative = () => { const label = `${nativeBtn.textContent}: ${I18n.t('macOS notifications')}`; if (nativeBtn.getAttribute('aria-label') !== label) nativeBtn.setAttribute('aria-label', label); };
     nameNative();
     const nativeRow = UI.row(I18n.t('macOS notifications'), '', [nativeBtn]);
     const apps = el('div');
@@ -72,7 +72,7 @@ UI.tab({
     const silence = (s) => {
       const v = s.silence;
       const on = !!(v && v.peerId && v.mac && s.client && s.client.os === 'android');
-      silCard.hidden = !on;
+      if (silCard.hidden !== !on) silCard.hidden = !on;
       if (!on) return;
       const m = v.mac;
       const peer = v.peer;
@@ -179,7 +179,8 @@ UI.tab({
       batSw.set(!!(n && n.batteryAlerts));
       discSw.set(!!(n && n.disconnectAlerts));
       otpKey.set(n?.otpShortcut);
-      otpClear.disabled = !n?.otpShortcut;
+      const canClear = !n?.otpShortcut;
+      if (otpClear.disabled !== canClear) otpClear.disabled = canClear;
       otpRow.setHint(n?.otpShortcut && !n.otpShortcutRegistered ? I18n.t('Shortcut unavailable. Choose different keys.') : '');
       if (showing && n) showing.update(s);
       if (across) across.render(s.matrix, s.notifs);
@@ -191,15 +192,17 @@ UI.tab({
       hideSw.set(n.hideText);
       recvSw.set(n.receive);
       const native = n.nativeAccess || {};
-      nativeRow.hidden = !n.receive || (native.authorization === 'authorized' && native.alerts === 'enabled' && !n.nativeFailure);
-      nativeBtn.textContent = I18n.t(native.authorization === 'not-determined' ? 'Allow' : 'Open Settings');
+      const nativeHide = !n.receive || (native.authorization === 'authorized' && native.alerts === 'enabled' && !n.nativeFailure);
+      if (nativeRow.hidden !== nativeHide) nativeRow.hidden = nativeHide;
+      const nativeText = I18n.t(native.authorization === 'not-determined' ? 'Allow' : 'Open Settings');
+      if (nativeBtn.textContent !== nativeText) nativeBtn.textContent = nativeText;
       nameNative();
       nativeRow.setHint(native.authorization === 'denied' ? I18n.t('Notifications are disabled for this app in macOS Settings.')
         : native.alerts === 'disabled' ? I18n.t('Enable alerts for this app in macOS Notifications settings.')
         : n.nativeFailure ? I18n.t('macOS could not show the notification. Check this app’s notification settings.')
         : native.authorization === 'not-determined' ? I18n.t('Allow macOS notifications to see alerts from your paired device.')
         : I18n.t('Notification authorization could not be checked. Open macOS Notifications settings.'));
-      fdaRow.hidden = n.access !== 'noAccess';
+      if (fdaRow.hidden !== (n.access !== 'noAccess')) fdaRow.hidden = n.access !== 'noAccess';
       sendRow.setHint(!n.send ? '' : n.access === 'noAccess' ? I18n.t('Needs Full Disk Access')
         : !s.client ? I18n.t('Also switches it on the other computer') : n.sent ? I18n.t('{count} sent', { count: n.sent }) : I18n.t('As native notifications there'));
       recvRow.setHint(n.receive && n.shown ? I18n.t('{count} shown', { count: n.shown }) : (n.style === 'none' ? I18n.t('In Recent only, no pop-ups') : n.style === 'twindesk' ? I18n.t('In TwinDesk’s own pop-ups') : I18n.t('As native notifications, from TwinDesk')));

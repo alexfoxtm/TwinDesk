@@ -46,7 +46,8 @@ UI.notifShowCard = () => {
   const pauseBtn = UI.button('', () => { paused = !paused; api.setNotifPause(paused); paintPause(); }, 'small');
   const pauseRow = UI.row(t('Pause pop-ups'), '', [pauseBtn]);
   function paintPause() {
-    pauseBtn.textContent = paused ? t('Resume pop-ups') : t('Pause pop-ups');
+    const label = paused ? t('Resume pop-ups') : t('Pause pop-ups');
+    if (pauseBtn.textContent !== label) pauseBtn.textContent = label;
     pauseRow.setHint(paused
       ? t('Paused until you resume or TwinDesk restarts: Recent and Messages still get everything')
       : t('For this session only: nothing is saved, and Recent and Messages keep getting everything'));
@@ -65,21 +66,21 @@ UI.notifShowCard = () => {
     el: card,
     update(s) {
       const n = s.notifs || {};
-      card.hidden = !n.receive;
+      if (card.hidden !== !n.receive) card.hidden = !n.receive;
       if (card.hidden) return;
       const st = n.style === 'twindesk' || n.style === 'none' ? n.style : 'system';
       style.set(st);
       styleRow.setHint(st === 'none' ? t('No pop-ups, and nothing in the system’s notification center: they go in Recent only') : st === 'twindesk' ? t('TwinDesk’s own: Reply, the app’s buttons, pictures and progress right in it') : mac ? t('macOS notifications, with Reply and the app’s buttons') : t('The system’s notifications'));
-      lookRow.hidden = st !== 'twindesk';
+      if (lookRow.hidden !== (st !== 'twindesk')) lookRow.hidden = st !== 'twindesk';
       look.set(n.look === 'capsule' ? 'capsule' : 'card');
       lookRow.setHint(n.look === 'capsule' ? t('A capsule at the top of the screen; point at it to see all of it') : t('A card in the corner the system’s notifications use'));
       otp.set(!!n.otpCopy);
       const q = n.quiet || { on: false, from: '22:00', to: '07:00' };
       quiet.set(!!q.on);
       quietRow.setHint(q.on ? t('Notifications still go in Recent and Messages') : t('No pop-ups at night or in meetings; they still go in Recent'));
-      hoursRow.hidden = !q.on;
-      if (document.activeElement !== from) from.value = q.from || '22:00';
-      if (document.activeElement !== to) to.value = q.to || '07:00';
+      if (hoursRow.hidden !== !q.on) hoursRow.hidden = !q.on;
+      if (document.activeElement !== from && from.value !== (q.from || '22:00')) from.value = q.from || '22:00';
+      if (document.activeElement !== to && to.value !== (q.to || '07:00')) to.value = q.to || '07:00';
       paused = n.paused === true;
       paintPause();
 
@@ -91,7 +92,7 @@ UI.notifShowCard = () => {
       const icons = n.historyIcons || {};
       const list = [...seen].sort((a, b) => a[1].localeCompare(b[1]));
       const k = JSON.stringify([list, own, Object.keys(icons)]);
-      appsHead.hidden = !list.length;
+      if (appsHead.hidden !== !list.length) appsHead.hidden = !list.length;
       if (k === key) return;
       key = k;
       appsBox.replaceChildren(...list.map(([app, name]) => {

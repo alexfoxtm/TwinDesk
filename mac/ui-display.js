@@ -22,6 +22,10 @@ UI.tab({
   badge: (s) => (s.sharing && s.sharing.on ? 'on' : ''),
   build(body) {
     const { el, api } = UI;
+    // Write only what changed: a state push repeats most of this page.
+    const setText = (n, v) => { v = String(v == null ? '' : v); if (n.textContent !== v) n.textContent = v; };
+    const setHidden = (n, v) => { v = !!v; if (n.hidden !== v) n.hidden = v; };
+    const setDisabled = (n, v) => { v = !!v; if (n.disabled !== v) n.disabled = v; };
     const PRESETS = [
       { label: '1280 × 720', width: 1280, height: 720, hiDPI: false },
       { label: '1920 × 1080', width: 1920, height: 1080, hiDPI: false },
@@ -46,9 +50,9 @@ UI.tab({
     permGate.hidden = true;
     const gate = (s) => {
       const denied = screenDenied(s);
-      permGate.hidden = !denied;
-      permOpen.disabled = !denied;
-      if (denied) permText.textContent = I18n.t('Screen Recording isn’t allowed, so this Mac’s screen can’t be shared. Allow TwinDesk in System Settings › Privacy & Security › Screen Recording.');
+      setHidden(permGate, !denied);
+      setDisabled(permOpen, !denied);
+      if (denied) setText(permText, I18n.t('Screen Recording isn’t allowed, so this Mac’s screen can’t be shared. Allow TwinDesk in System Settings › Privacy & Security › Screen Recording.'));
       for (const child of body.children) if (child !== permGate) child.inert = denied;
       return denied;
     };
@@ -132,7 +136,7 @@ UI.tab({
 
     return (s) => {
       gate(s);
-      helperNote.hidden = !!(s.helper && s.helper.running);
+      setHidden(helperNote, !!(s.helper && s.helper.running));
       const sh = s.sharing;
       if (!sh) return;
       mode.set(s.displayMode);
@@ -150,7 +154,7 @@ UI.tab({
       if (!presetDirty) {
         const i = PRESETS.findIndex((p) => p.width === v.width && p.height === v.height && p.hiDPI === !!v.hiDPI);
         preset.set(i < 0 ? 1 : i);
-        applyBtn.disabled = true;
+        setDisabled(applyBtn, true);
       }
       const vd = sh.displays.find((d) => d.virtual);
       virtRow.setHint(v.error ? I18n.t('Couldn’t create it: {error}', { error: v.error }) : vd ? I18n.t('On, {width} × {height}{pixels}', { width: vd.width, height: vd.height, pixels: vd.pixelWidth !== vd.width ? ` (${vd.pixelWidth} × ${vd.pixelHeight} px)` : '' }) : v.enabled ? I18n.t('On while sharing') : '');
@@ -169,21 +173,21 @@ UI.tab({
       const st = s.stream || { status: 'off' };
       const live = st.status === 'live';
       const p = UI.peer(s);
-      statVals.status.textContent = !sh.on ? I18n.t('Off') : !c ? I18n.t('Waiting for {device}', { device: p.name }) : UI.fill(STATUS[st.status] || st.status);
+      setText(statVals.status, !sh.on ? I18n.t('Off') : !c ? I18n.t('Waiting for {device}', { device: p.name }) : UI.fill(STATUS[st.status] || st.status));
       const shown = sh.displays.find((d) => d.id === sh.targetId);
-      statVals.display.textContent = shown ? `${shown.virtual ? I18n.t('TwinDesk virtual display') : UI.monitorLabel(shown.label)}, ${shown.pixelWidth} × ${shown.pixelHeight}` : '';
-      statVals.picture.textContent = live ? `${st.width} × ${st.height}, ${st.fps} fps` : '';
-      statVals.rate.textContent = live ? (st.targetMbps ? I18n.t('{mbps} Mbps of {targetMbps}', { mbps: st.mbps, targetMbps: st.targetMbps }) : `${st.mbps} Mbps`) : '';
-      statVals.rtt.textContent = c && c.rttMs != null ? `${c.rttMs} ms` : '';
+      setText(statVals.display, shown ? `${shown.virtual ? I18n.t('TwinDesk virtual display') : UI.monitorLabel(shown.label)}, ${shown.pixelWidth} × ${shown.pixelHeight}` : '');
+      setText(statVals.picture, live ? `${st.width} × ${st.height}, ${st.fps} fps` : '');
+      setText(statVals.rate, live ? (st.targetMbps ? I18n.t('{mbps} Mbps of {targetMbps}', { mbps: st.mbps, targetMbps: st.targetMbps }) : `${st.mbps} Mbps`) : '');
+      setText(statVals.rtt, c && c.rttMs != null ? `${c.rttMs} ms` : '');
       // The ping changes every second: the row alone is repainted, not the page.
       UI.rttView?.('share-rtt', (st) => {
-        statVals.rtt.textContent = st.client && st.client.rttMs != null ? `${st.client.rttMs} ms` : '';
-        stats.rtt.hidden = !statVals.rtt.textContent;
+        setText(statVals.rtt, st.client && st.client.rttMs != null ? `${st.client.rttMs} ms` : '');
+        setHidden(stats.rtt, !statVals.rtt.textContent);
       });
-      statVals.codec.textContent = live && st.codec ? st.codec : '';
-      statVals.encoder.textContent = live && st.encoder ? st.encoder : '';
-      statVals.encode.textContent = live && st.encodeMs != null ? `${st.encodeMs} ms` + (st.limit && st.limit !== 'none' ? I18n.t(' · limited by {limit}', { limit: I18n.t(st.limit) }) : '') : '';
-      for (const k of ['codec', 'encoder', 'encode', 'rtt', 'display']) stats[k].hidden = !statVals[k].textContent;
+      setText(statVals.codec, live && st.codec ? st.codec : '');
+      setText(statVals.encoder, live && st.encoder ? st.encoder : '');
+      setText(statVals.encode, live && st.encodeMs != null ? `${st.encodeMs} ms` + (st.limit && st.limit !== 'none' ? I18n.t(' · limited by {limit}', { limit: I18n.t(st.limit) }) : '') : '');
+      for (const k of ['codec', 'encoder', 'encode', 'rtt', 'display']) setHidden(stats[k], !statVals[k].textContent);
     };
   },
 });

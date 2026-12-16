@@ -14,6 +14,7 @@ function node(kind, data = {}) {
     kind, children: [], hidden: false, attrs: {}, ...data,
     append(...nodes) { this.children.push(...nodes); },
     setAttribute(key, value) { this.attrs[key] = value; },
+    getAttribute(key) { return Object.prototype.hasOwnProperty.call(this.attrs, key) ? this.attrs[key] : null; },
   };
 }
 

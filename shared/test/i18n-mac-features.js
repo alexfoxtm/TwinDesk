@@ -16,7 +16,7 @@ function load(file, language = I18n) {
       append(...items) { this.children.push(...items); }, replaceChildren(...items) { this.children = items; },
       prepend(...items) { this.children.unshift(...items); },
       querySelector() { return node('div'); }, set(v) { this.value = v; }, disable(v) { this.disabled = v; },
-      setHint(v) { this.hint.textContent = v; }, options() {}, setAttribute(k, v) { (n.attrs ||= {})[k] = v; } };
+      setHint(v) { this.hint.textContent = v; }, options() {}, setAttribute(k, v) { (n.attrs ||= {})[k] = v; }, getAttribute(k) { return n.attrs ? n.attrs[k] : null; } };
     n.textContent = opts.text || '';
     nodes.push(n);
     return n;

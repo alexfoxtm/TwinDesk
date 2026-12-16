@@ -11,6 +11,10 @@
 (() => {
   const tr = (text, vars) => window.I18n ? window.I18n.t(text, vars)
     : text.replace(/\{(\w+)\}/g, (m, k) => vars && Object.prototype.hasOwnProperty.call(vars, k) ? String(vars[k]) : m);
+  // Write only what changed: a state push repeats most of this page.
+  const setText = (n, v) => { v = String(v == null ? '' : v); if (n.textContent !== v) n.textContent = v; };
+  const setHidden = (n, v) => { v = !!v; if (n.hidden !== v) n.hidden = v; };
+  const setDisabled = (n, v) => { v = !!v; if (n.disabled !== v) n.disabled = v; };
 
 UI.tab({
   id: 'media',
@@ -101,7 +105,7 @@ UI.tab({
     const main = el('div', { class: 'hub-media-main' }, [bar, moveBar, grid, sentinel]);
     const wrap = el('div', { class: 'hub-media' }, [albumList, main]);
     function paintAlbums() {
-      albumList.hidden = !albums.length;
+      setHidden(albumList, !albums.length);
       wrap.classList.toggle('with-albums', !!albums.length);
       if (!albums.length) { albumList.replaceChildren(); return; }
       const total = albums.reduce((a, x) => a + x.n, 0);
@@ -134,7 +138,7 @@ UI.tab({
         UI.api.hub({ do: 'savePhotoAs', id: viewing.id, name: viewing.name, key: viewing.saveKey });
       }
     });
-    bigSaveAs.hidden = true;
+    setHidden(bigSaveAs, true);
     let confirmBig = null;
     const bigRemove = UI.button(tr('Remove'), () => {
       if (!viewing) return;
@@ -146,7 +150,7 @@ UI.tab({
     const bigCopy = UI.button(tr('Copy'), () => {
       if (!viewing || !bigData) return;
       Promise.resolve(UI.api.hub({ do: 'copyImage', data: bigData })).then(() => {
-        bigCopy.textContent = tr('Copied');
+        setText(bigCopy, tr('Copied'));
         setTimeout(() => { bigCopy.textContent = tr('Copy'); }, 1500);
       }).catch(() => {});
     });
@@ -169,7 +173,7 @@ UI.tab({
     const alertSw = UI.switch((v) => UI.api.hub({ do: 'opt', mediaAlerts: v }), { label: tr('Notify about new photos and videos') });
     const alertCard = UI.card('', [UI.row(tr('Notify about new photos and videos'),
       tr('Shows a notification on {me} when the phone’s camera takes a photo or a video, not for screenshots or pictures saved from elsewhere. Nothing is copied here until you save it.'), [alertSw])]);
-    alertCard.hidden = true;
+    setHidden(alertCard, true);
     // New camera photos into a folder on this Mac. Only the direct Mac window has state.photoBackup,
     // so mesh, Windows and Linux keep this card hidden. Save and the count notification are unchanged.
     const backup = (arg) => UI.api.photoBackup({ ...arg, generation: UI.state.photoBackup?.generation });
@@ -178,7 +182,7 @@ UI.tab({
     const backupRow = UI.row(tr('Back up new camera photos'), '', [backupSw], { literalHint: true });
     const folderRow = UI.row(tr('Folder'), '', [backupChoose], { literalHint: true });
     const backupCard = UI.card('', [backupRow, folderRow]);
-    backupCard.hidden = true;
+    setHidden(backupCard, true);
     // The viewer stays a direct child of the page body, beside the grid (#413). The page entry
     // animation (rise, fill both) is on each child of .page-body, and Chromium then holds a
     // position: fixed descendant inside that child. Inside the grid, the viewer covered only the
@@ -387,7 +391,7 @@ UI.tab({
       scrollRoot?.removeEventListener('scroll', onDragScroll);
       try { grid.releasePointerCapture(id); } catch (_) {}
       clearDragHits();
-      dragBox.hidden = true;
+      setHidden(dragBox, true);
       grid.classList.remove('dragging');
       drag = null;
       paint();
@@ -399,7 +403,7 @@ UI.tab({
       scrollRoot?.removeEventListener('scroll', onDragScroll);
       try { grid.releasePointerCapture(id); } catch (_) {}
       clearDragHits();
-      dragBox.hidden = true;
+      setHidden(dragBox, true);
       grid.classList.remove('dragging');
       drag = null;
       if (!active) return;
@@ -456,7 +460,7 @@ UI.tab({
         if (Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) < DRAG_THRESHOLD) return;
         drag.active = true;
         if (dragBox.parentNode !== grid) grid.append(dragBox);
-        dragBox.hidden = false;
+        setHidden(dragBox, false);
         grid.classList.add('dragging');
         try { grid.setPointerCapture(drag.id); } catch (_) {}
         scrollRoot?.addEventListener('scroll', onDragScroll, { passive: true });
@@ -631,41 +635,41 @@ UI.tab({
     }
 
     function warnSelectionLimit(show) {
-      selectionLimit.textContent = show ? tr('Can’t select more than {max} items at once', { max: MAX_SELECTED }) : '';
+      setText(selectionLimit, show ? tr('Can’t select more than {max} items at once', { max: MAX_SELECTED }) : '');
     }
 
     function paintRemoveBtn() {
-      removeBtn.hidden = !selecting || !canRemove();
-      removeBtn.disabled = !chosen.size;
+      setHidden(removeBtn, !selecting || !canRemove());
+      setDisabled(removeBtn, !chosen.size);
       const count = confirmRemove?.ids.length;
-      removeBtn.textContent = confirmRemove
+      setText(removeBtn, confirmRemove
         ? tr(confirmRemove.trash
           ? (count === 1 ? 'Move 1 item to Trash?' : 'Move {count} items to Trash?')
           : (count === 1 ? 'Remove 1 item from the phone?' : 'Remove {count} items from the phone?'), { count })
-        : tr(canTrash() ? 'Move to Trash' : 'Remove');
+        : tr(canTrash() ? 'Move to Trash' : 'Remove'));
       removeBtn.classList.toggle('danger', !!confirmRemove);
     }
 
     function paintMove() {
-      startMove.hidden = !canStartMove();
-      startMove.disabled = moveActive();
-      moveBar.hidden = !moveStatus || !samePhone(phoneOf(), moveStatus.phone) || (moveUnfinished() && !canActOnMove());
+      setHidden(startMove, !canStartMove());
+      setDisabled(startMove, moveActive());
+      setHidden(moveBar, !moveStatus || !samePhone(phoneOf(), moveStatus.phone) || (moveUnfinished() && !canActOnMove()));
       if (moveBar.hidden) {
-        moveTrash.hidden = moveKeep.hidden = moveRetry.hidden = true;
+        setHidden(moveTrash, true); setHidden(moveKeep, true); setHidden(moveRetry, true);
         return;
       }
       const { state, done, total: count, folder } = moveStatus;
       const verified = state === 'verified' || state === 'armed';
       const canAct = canActOnMove();
-      moveTrash.hidden = !canAct || !verified;
+      setHidden(moveTrash, !canAct || !verified);
       const trashLabel = count === 1
         ? (state === 'armed' ? 'Move 1 original to Trash on the phone?' : 'Move 1 original to Trash')
         : (state === 'armed' ? 'Move {count} originals to Trash on the phone?' : 'Move {count} originals to Trash');
-      moveTrash.textContent = tr(trashLabel, { count });
+      setText(moveTrash, tr(trashLabel, { count }));
       moveTrash.classList.toggle('danger', state === 'armed');
-      moveKeep.hidden = !canAct || !moveActive();
-      moveKeep.textContent = tr(state === 'checking' || state === 'waiting' ? 'Cancel request' : state === 'copying' ? 'Stop' : 'Keep originals');
-      moveRetry.hidden = !canAct || state !== 'partial';
+      setHidden(moveKeep, !canAct || !moveActive());
+      setText(moveKeep, tr(state === 'checking' || state === 'waiting' ? 'Cancel request' : state === 'copying' ? 'Stop' : 'Keep originals'));
+      setHidden(moveRetry, !canAct || state !== 'partial');
       const message = {
         copying: 'Saving and checking {done} of {count}…',
         partial: 'Saved and checked {done} of {count}. Originals kept.',
@@ -684,7 +688,7 @@ UI.tab({
         busy: 'Wait for the current photo transfer to finish.',
         destination: 'Couldn’t open the folder for saved photos.',
       }[state];
-      moveNote.textContent = message ? tr(message, { done, count, folder }) : '';
+      setText(moveNote, message ? tr(message, { done, count, folder }) : '');
     }
 
     function paint() {
@@ -722,19 +726,19 @@ UI.tab({
       }
       const sel = selecting ? daySelection(pickedDay, days) : null;
       const exceeds = !!(sel && sel.exceeds);
-      dayWrap.hidden = !selecting || !days.length;
-      dayBtn.disabled = !sel || !sel.add.length || exceeds;
+      setHidden(dayWrap, !selecting || !days.length);
+      setDisabled(dayBtn, !sel || !sel.add.length || exceeds);
       warnSelectionLimit(exceeds || selectionLimitNote);
       paintRemoveBtn();
       paintMove();
-      selectBtn.textContent = selecting ? tr('Done') : tr('Select');
-      saveBtn.hidden = !selecting;
-      saveBtn.disabled = !chosen.size;
-      saveBtn.textContent = chosen.size ? tr('Save {count} to {me}', { count: chosen.size, me: UI.fill('{me}') }) : tr('Save');
+      setText(selectBtn, selecting ? tr('Done') : tr('Select'));
+      setHidden(saveBtn, !selecting);
+      setDisabled(saveBtn, !chosen.size);
+      setText(saveBtn, chosen.size ? tr('Save {count} to {me}', { count: chosen.size, me: UI.fill('{me}') }) : tr('Save'));
       for (const id of paintedChosen) if (!chosen.has(id)) tiles.get(id)?.classList.remove('chosen');
       for (const id of chosen) if (!paintedChosen.has(id)) tiles.get(id)?.classList.add('chosen');
       paintedChosen = new Set(chosen);
-      status.textContent = items.length ? tr(kind === 'videos' ? '{count} videos' : kind === 'photos' ? '{count} photos' : kind === 'screenshots' ? '{count} screenshots' : '{count} items', { count: `${items.length}${more ? '+' : ''}` }) : '';
+      setText(status, items.length ? tr(kind === 'videos' ? '{count} videos' : kind === 'photos' ? '{count} photos' : kind === 'screenshots' ? '{count} screenshots' : '{count} items', { count: `${items.length}${more ? '+' : ''}` }) : '');
     }
 
     // The tiles on screen get their pictures, those first (what scrolled past is dropped).
@@ -799,7 +803,7 @@ UI.tab({
     function save(ids) {
       if (!ids.length) return;
       UI.hubAsk({ t: 'media.save', ids });
-      status.textContent = tr('Saving {count} to {me}’s {folder}…', { count: ids.length, me: UI.fill('{me}'), folder: UI.receivedName(UI.state) });
+      setText(status, tr('Saving {count} to {me}’s {folder}…', { count: ids.length, me: UI.fill('{me}'), folder: UI.receivedName(UI.state) }));
       if (selecting) { cancelDrag(); selecting = false; chosen.clear(); pickedDay = ''; selectionLimitNote = false; }
       paint();
     }
@@ -836,7 +840,7 @@ UI.tab({
       paintBig();
       // Remove leaves with Select mode; a keyboard user stays on the bar, not on the body.
       if (hadFocus) selectBtn.focus();
-      status.textContent = tr(trash ? 'Moving {count} to Trash…' : 'Removing {count}…', { count: ids.length });
+      setText(status, tr(trash ? 'Moving {count} to Trash…' : 'Removing {count}…', { count: ids.length }));
       void remove(armed);
       return null;
     }
@@ -850,7 +854,7 @@ UI.tab({
         sent = false;
       }
       if (sent === false && samePhone(phone, phoneOf())) {
-        status.textContent = tr(trash ? '{count} couldn’t be moved to Trash' : '{count} couldn’t be removed', { count: ids.length });
+        setText(status, tr(trash ? '{count} couldn’t be moved to Trash' : '{count} couldn’t be removed', { count: ids.length }));
       }
     }
 
@@ -929,7 +933,7 @@ UI.tab({
       if (it !== viewing) closeMenu(!!it);
       resetZoom();
       viewing = it;
-      viewer.hidden = !it;
+      setHidden(viewer, !it);
       confirmBig = null;
       bigData = '';
       paintBig();
@@ -950,8 +954,8 @@ UI.tab({
         closeBtn.focus();
       }
       if (thumbs.get(it.id)) bigImg.src = thumbs.get(it.id); else bigImg.removeAttribute('src');
-      bigName.textContent = it.name;
-      bigSub.textContent = [new Date(it.at).toLocaleString(), it.w && it.h ? `${it.w} × ${it.h}` : '', UI.bytes(it.size || 0), it.album].filter(Boolean).join(', ');
+      setText(bigName, it.name);
+      setText(bigSub, [new Date(it.at).toLocaleString(), it.w && it.h ? `${it.w} × ${it.h}` : '', UI.bytes(it.size || 0), it.album].filter(Boolean).join(', '));
       if (!UI.onBle(UI.state)) UI.hubAsk({ t: 'media.view', id: it.id });
       paintSteps();
     }
@@ -960,18 +964,18 @@ UI.tab({
     function paintBig() {
       const focused = document.activeElement;
       const photo = !!viewing && !viewing.video;
-      bigRemove.hidden = !viewing || !canRemove();
-      bigRemove.textContent = tr(confirmBig
+      setHidden(bigRemove, !viewing || !canRemove());
+      setText(bigRemove, tr(confirmBig
         ? (confirmBig.trash ? 'Move to Trash?' : 'Remove from the phone?')
-        : (canTrash() ? 'Move to Trash' : 'Remove'));
+        : (canTrash() ? 'Move to Trash' : 'Remove')));
       bigRemove.classList.toggle('danger', !!confirmBig);
-      bigSaveAs.disabled = moveActive();
-      bigSaveAs.hidden = !photo || !viewing.saveKey || viewing.saveKey !== UI.state?.hub?.photoSaveKey;
-      bigCopy.hidden = bigOpen.hidden = !photo;
-      bigOpenWith.hidden = !photo || !winPc;
-      bigOpen.disabled = bigOpenWith.disabled = !bigData;
-      bigShare.hidden = !photo || !(UI.state && UI.state.hub && UI.state.hub.shareSheet);
-      bigCopy.disabled = bigShare.disabled = !bigData;
+      setDisabled(bigSaveAs, moveActive());
+      setHidden(bigSaveAs, !photo || !viewing.saveKey || viewing.saveKey !== UI.state?.hub?.photoSaveKey);
+      setHidden(bigCopy, !photo); setHidden(bigOpen, !photo);
+      setHidden(bigOpenWith, !photo || !winPc);
+      setDisabled(bigOpen, !bigData); setDisabled(bigOpenWith, !bigData);
+      setHidden(bigShare, !photo || !(UI.state && UI.state.hub && UI.state.hub.shareSheet));
+      setDisabled(bigCopy, !bigData); setDisabled(bigShare, !bigData);
       rehomeViewerFocus(focused);
     }
 
@@ -998,8 +1002,8 @@ UI.tab({
     function paintSteps() {
       const focused = document.activeElement;
       const i = viewing ? items.indexOf(viewing) : -1;
-      prev.disabled = i <= 0;
-      next.disabled = i < 0 || i >= items.length - 1;
+      setDisabled(prev, i <= 0);
+      setDisabled(next, i < 0 || i >= items.length - 1);
       rehomeViewerFocus(focused);
     }
 
@@ -1072,7 +1076,7 @@ UI.tab({
       const box = el('div', { class: 'hub-menu hub-viewer-menu', attrs: { role: 'menu' } }, items.map((item) => {
         if (!item) return el('div', { class: 'hub-menu-sep' });
         const b = el('button', { class: 'hub-menu-item', text: item[0], attrs: { role: 'menuitem' } });
-        b.disabled = !!item[2];
+        setDisabled(b, !!item[2]);
         b.onclick = () => {
           if (menu !== box || viewing !== owner) return;
           closeMenu(true);
@@ -1299,7 +1303,7 @@ UI.tab({
     // The shell renders the active tab only. A disconnect still clears a hidden Photos page.
     UI.api.onState?.((s) => {
       if ((loaded || thumbsPhone) && (page.hidden || document.visibilityState === 'hidden') && !mediaReady(s)) {
-        wrap.hidden = true;
+        setHidden(wrap, true);
         loaded = false;
         clearGallery();
       }
@@ -1337,15 +1341,15 @@ UI.tab({
     return (s) => {
       top.render(s);
       folderBtn.update(s);
-      bigSave.textContent = tr('Save to {me}', { me: UI.fill('{me}') });
-      alertCard.hidden = !(s.hub && s.hub.canMediaAlerts && UI.hubReady(s, 'media') && s.hub.perm.media.alerts && s.hub.perm.media.perm === 'ok'); // not with only chosen photos allowed
+      setText(bigSave, tr('Save to {me}', { me: UI.fill('{me}') }));
+      setHidden(alertCard, !(s.hub && s.hub.canMediaAlerts && UI.hubReady(s, 'media') && s.hub.perm.media.alerts && s.hub.perm.media.perm === 'ok')); // not with only chosen photos allowed
       alertSw.set(!!(s.hub && s.hub.mediaAlerts));
       const b = s.photoBackup;
-      backupCard.hidden = !b;
+      setHidden(backupCard, !b);
       if (b) {
         backupSw.set(!!b.on);
         backupSw.disable(!b.available && !b.on);
-        backupChoose.disabled = !b.available;
+        setDisabled(backupChoose, !b.available);
         backupRow.setHint(backupHint(b));
         folderRow.setHint(b.folder || tr('Choose a folder on this Mac.'));
       }
@@ -1353,7 +1357,7 @@ UI.tab({
       const nextMoveKey = s.hub?.photoMoveKey || '';
       const owner = galleryPhone || thumbsPhone;
       const ready = mediaReady(s); // over Bluetooth: the Wi-Fi Direct note only
-      wrap.hidden = !ready;
+      setHidden(wrap, !ready);
       if (!ready || saveKey !== key || lastMoveKey !== nextMoveKey || (owner && !samePhone(phoneOf(), owner))) {
         saveKey = key;
         lastMoveKey = nextMoveKey;

@@ -227,15 +227,15 @@
     // Its look: .sf-* in shared/ui-look.css (the pages' policy allows no inline style sheet).
 
     const update = (s) => {
-      folders.hidden = !s.folders;
+      if (folders.hidden !== !s.folders) folders.hidden = !s.folders;
       if (s.folders) { last = s.folders; drawSheet(s.folders); drawFolders(s.folders); }
       const d = s.drive;
-      card.hidden = !d;
+      if (card.hidden !== !d) card.hidden = !d;
       if (!d) return;
       sw.set(d.on);
       folderRow.setHint(tilde(d.folder));
-      resetBtn.hidden = !d.custom;
-      openBtn.disabled = !d.on;
+      if (resetBtn.hidden !== !d.custom) resetBtn.hidden = !d.custom;
+      if (openBtn.disabled !== !d.on) openBtn.disabled = !d.on;
       let hint;
       if (!d.on) hint = t('One folder, synced across your devices');
       else if (d.error) hint = t('Error: {error}', { error: d.error });

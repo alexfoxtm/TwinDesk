@@ -32,11 +32,11 @@
       el: card,
       update(s) {
         const h = s.history;
-        card.hidden = !h;
+        if (card.hidden !== !h) card.hidden = !h;
         if (!h) return;
         keep.set(h.save);
         days.set(String(h.days));
-        daysRow.hidden = !h.save;
+        if (daysRow.hidden !== !h.save) daysRow.hidden = !h.save;
         keepRow.setHint(h.save ? t('Encrypted on this computer, and opened only when you look at it') : t('Off: forgotten when TwinDesk quits'));
         err.set(h.error || '');
         // Looked at with Keep history on: the kept ones come back (once a session).

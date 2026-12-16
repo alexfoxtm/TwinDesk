@@ -142,7 +142,9 @@
         // Computers only: with a phone, an iPhone or iPad (or a TV) in session or picked in the sidebar, the
         // Controller tab is gone.
         const phone = phoneShown(s);
-        sendCard.hidden = recvCard.hidden = !s.pads || phone;
+        const hide = !s.pads || phone;
+        if (sendCard.hidden !== hide) sendCard.hidden = hide;
+        if (recvCard.hidden !== hide) recvCard.hidden = hide;
         if (s.pads && !phone) paint(s);
         else if (!s.pads) setSending(false); // a controller already shared to computers keeps playing while a phone is shown
       },

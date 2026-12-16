@@ -497,7 +497,7 @@
       set(show) {
         show = !!show && !gone;
         if (show && !built) build();
-        el.hidden = !show;
+        if (el.hidden !== !show) el.hidden = !show;
       },
     };
   }

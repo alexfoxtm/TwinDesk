@@ -177,9 +177,13 @@ UI.tab({
       return mine.kind === 'invite' ? { wait: true, text: tr('Asked {name} to pair. Confirm there…', { name: dev.name }) } : { busy: true, text: mine.kind === 'take' ? tr('Taking over…') : tr('Connecting…') };
     }
 
+    // Write only what changed: a state push repeats most of this page.
+    const setText = (n, v) => { v = String(v == null ? '' : v); if (n.textContent !== v) n.textContent = v; };
+    const setHidden = (n, v) => { v = !!v; if (n.hidden !== v) n.hidden = v; };
+    const setDisabled = (n, v) => { v = !!v; if (n.disabled !== v) n.disabled = v; };
     const update = (s) => {
       if (webCard) webCard.render(s);
-      if (unlockPeers) { unlockPeers.render(s.unlocker); unlockCard.hidden = !s.unlocker || !(s.unlocker.can || s.unlocker.on); }
+      if (unlockPeers) { unlockPeers.render(s.unlocker); setHidden(unlockCard, !s.unlocker || !(s.unlocker.can || s.unlocker.on)); }
       last = s;
       if (doctor) doctor.update(s);
       const p = UI.names(s);
@@ -188,32 +192,32 @@ UI.tab({
       const c = s.client;
       const g = s.guest || { status: {}, hosts: [] };
       const returning = s.phone && s.phone.returning;
-      returnCard.hidden = !returning;
+      setHidden(returnCard, !returning);
       if (returning) returnRow.label.textContent = returning.name;
 
       // this Mac
-      addrVal.textContent = s.addresses.length ? s.addresses[0] : tr('No network');
-      copyBtn.hidden = !s.addresses.length;
+      setText(addrVal, s.addresses.length ? s.addresses[0] : tr('No network'));
+      setHidden(copyBtn, !s.addresses.length);
       const cn = s.connect || {};
       const gp = g.pairing;
-      ipBtn.disabled = !!cn.busy || !!(gp && gp.phase !== 'failed');
+      setDisabled(ipBtn, !!cn.busy || !!(gp && gp.phase !== 'failed'));
       const staleHint = c && ((cn.pending && cn.pending.id === c.id) || (cn.inviting && cn.inviting.id === c.id));
       ipRow.setHint(gp && gp.phase === 'failed' ? gp.error : staleHint ? '' : cn.messageKey ? tr(cn.messageKey, cn.messageVars) : cn.error ? cn.message : tr(cn.message || ''));
       ipRow.hint.classList.toggle('bad', !!(cn.error || (gp && gp.phase === 'failed')));
 
       // permissions
       const lost = s.permissions && s.ui && s.ui.setupDone ? PERMS.filter(([, , miss]) => miss(s.permissions)).map(([, label]) => tr(label)) : [];
-      permCard.hidden = !lost.length;
-      permRow.label.textContent = tr(lost.length > 1 ? '{permissions} aren’t allowed' : '{permissions} isn’t allowed', { permissions: lost.join(', ') });
+      setHidden(permCard, !lost.length);
+      setText(permRow.label, tr(lost.length > 1 ? '{permissions} aren’t allowed' : '{permissions} isn’t allowed', { permissions: lost.join(', ') }));
       permRow.setHint(tr('TwinDesk needs it to share this Mac with the other computer. After an update, allow it again.'));
 
       // nearby
       const d = s.discovery || { on: true, localNetwork: true };
       const blocked = !d.on || !d.localNetwork;
-      discRow.hidden = !blocked;
-      discRow.label.textContent = tr('Can’t look for computers on this network.');
+      setHidden(discRow, !blocked);
+      setText(discRow.label, tr('Can’t look for computers on this network.'));
       discRow.setHint(!d.localNetwork ? tr('Allow Local Network for TwinDesk, or connect by address.') : d.error);
-      discFix.hidden = d.localNetwork;
+      setHidden(discFix, d.localNetwork);
       const pairedIds = new Set([...s.paired.map((x) => x.id), ...g.hosts.map((x) => x.id)]);
       const phoneGoing = s.phone && s.phone.connecting ? s.phone.connecting.id : ''; // a phone connecting: its row turns
       const fk = JSON.stringify([s.found, [...pairedIds], c && c.id, blocked, s.pairing, g.pairing, Object.keys(pending), phoneGoing]);
@@ -245,18 +249,18 @@ UI.tab({
       }
 
       // hero
-      macName.textContent = s.macName;
-      peerName.textContent = c ? c.name : p.Name;
+      setText(macName, s.macName);
+      setText(peerName, c ? c.name : p.Name);
       peerDev.className = `device ${UI.osClass(p.ico || p.os)}`;
       if (p.os === 'ios') {
         const ph = s.phone || {};
         UI.deviceParts.iosPic(peerDev, ph.info || {}, UI.deviceParts.iosPreview(ph, ph.connected?.id), 70);
-      } else if (UI.phoneWall && p.phone) peerDev.style.setProperty('--phone-wall', UI.phoneWall)
+      } else if (UI.phoneWall && p.phone) { if (peerDev.style.getPropertyValue('--phone-wall') !== UI.phoneWall) peerDev.style.setProperty('--phone-wall', UI.phoneWall); }
       else peerDev.style.removeProperty('--phone-wall');
       linkLine.className = `hero-link ${c ? 'up' : ''}`;
       const connecting = ['connecting', 'reconnecting'].includes(g.status.state);
-      linkText.textContent = c ? `${c.rttMs != null ? `${c.rttMs} ms, ` : ''}${UI.via(s)}`
-        : s.pairing || gp ? tr('Pairing…') : connecting ? tr('Connecting…') : tr('Not connected');
+      setText(linkText, c ? `${c.rttMs != null ? `${c.rttMs} ms, ` : ''}${UI.via(s)}`
+        : s.pairing || gp ? tr('Pairing…') : connecting ? tr('Connecting…') : tr('Not connected'));
       // The ping changes every second: this line alone is repainted, not the page.
       UI.rttView?.('overview-link', (st) => {
         const cc = st.client;
@@ -264,24 +268,24 @@ UI.tab({
       });
       const inp = s.input || { where: 'home' };
       const bad = s.serverError || (g.status.state === 'identity_changed' && tr(g.status.message || ''));
-      status.textContent = bad
+      setText(status, bad
         || (c ? tr(WHERE[inp.where] || 'Connected', p)
           : pairedIds.size ? tr('Open TwinDesk on the other computer to connect.')
-            : tr('Pick a computer above, or connect by address.'));
+            : tr('Pick a computer above, or connect by address.')));
       // Disconnected (here or by the other side), taken over, or the Mac we connect to is in use.
       const gStopped = !c && g.hosts.length && g.status.state === 'stopped';
       const gBusy = !c && g.hosts.length && !gStopped && g.status.busy;
       if (!bad && (gStopped || gBusy)) status.textContent = tr('{status}.', { status: tr(gStopped ? g.status.message || 'Disconnected' : gBusy) });
-      discBtn.hidden = !c;
-      againBtn.hidden = !(gStopped || gBusy);
-      againBtn.textContent = gBusy || (gStopped && g.status.message) ? tr('Take over') : tr('Connect');
-      sessionBtns.hidden = discBtn.hidden && againBtn.hidden;
+      setHidden(discBtn, !c);
+      setHidden(againBtn, !(gStopped || gBusy));
+      setText(againBtn, gBusy || (gStopped && g.status.message) ? tr('Take over') : tr('Connect'));
+      setHidden(sessionBtns, discBtn.hidden && againBtn.hidden);
       status.classList.toggle('bad', !!bad);
       const n = s.net || {};
       wifiOn = (n.why || []).includes('user') || !!n.linked; // made for the screen or files too
-      wifiBtn.textContent = wifiOn ? tr('Back to Bluetooth') : tr('Connect with Wi-Fi Direct');
-      wifiBtn.hidden = !c || !(wifiOn || c.transport === 'ble');
-      hotspotBtn.hidden = !c || wifiOn || n.state === 'hotspot' || c.transport !== 'ble' || !UI.isPhone(s);
+      setText(wifiBtn, wifiOn ? tr('Back to Bluetooth') : tr('Connect with Wi-Fi Direct'));
+      setHidden(wifiBtn, !c || !(wifiOn || c.transport === 'ble'));
+      setHidden(hotspotBtn, !c || wifiOn || n.state === 'hotspot' || c.transport !== 'ble' || !UI.isPhone(s));
 
       // the phone's wireless debugging, and pairing a phone with a QR code
       adb.update(s);

@@ -234,7 +234,7 @@ test('a paired iPad snapshot reaches the oriented card, stays after Stop and cle
     const style = new Map();
     const card = {
       classList: { add: (k) => classes.add(k), toggle: (k, on) => on ? classes.add(k) : classes.delete(k) },
-      style: { setProperty: (k, v) => style.set(k, v), removeProperty: (k) => style.delete(k) },
+      style: { setProperty: (k, v) => style.set(k, v), removeProperty: (k) => style.delete(k), getPropertyValue: (k) => style.get(k) || '' },
     };
     const D = UI.deviceParts;
     const info = f.phone.info;

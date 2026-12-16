@@ -10,7 +10,7 @@ function page() {
   let tab;
   const rows = [];
   const calls = [];
-  const node = (kind, data = {}) => ({ kind, ...data, append() {}, replaceChildren() {}, set() {}, setAttribute() {} });
+  const node = (kind, data = {}) => ({ kind, attrs: {}, ...data, append() {}, replaceChildren() {}, set() {}, setAttribute(k, v) { this.attrs[k] = v; }, getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; } });
   const UI = {
     tab(v) { tab = v; }, el: () => node('div'), peer: () => ({}),
     api: { allowNativeNotifications() { calls.push('allow'); } },

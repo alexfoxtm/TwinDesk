@@ -68,8 +68,10 @@
     }, 'small');
     b.setAttribute('data-literal', '');
     b.update = (s) => {
-      b.textContent = tr('Into {folder}…', { folder: UI.receivedName(s) });
-      b.title = tr('Choose the folder saved files go to');
+      const text = tr('Into {folder}…', { folder: UI.receivedName(s) });
+      if (b.textContent !== text) b.textContent = text;
+      const title = tr('Choose the folder saved files go to');
+      if (b.title !== title) b.title = title;
     };
     return b;
   };
@@ -177,14 +179,16 @@
           : tr('Some of {feature} needs more on {phone}: {permissions}.', { feature: tr(LABEL[what]), phone, permissions: (st.missing || []).map((m) => NEEDS[what][m]).filter(Boolean).map(v => tr(v)).join(', ') });
         canAllow = true;
       }
-      box.hidden = !msg;
-      box.className = `note hub-top ${kind}`;
-      text.textContent = msg;
-      allow.hidden = !canAllow;
-      install.hidden = !canInstall;
+      if (box.hidden !== !msg) box.hidden = !msg;
+      const cls = `note hub-top ${kind}`;
+      if (box.className !== cls) box.className = cls;
+      if (text.textContent !== msg) text.textContent = msg;
+      if (allow.hidden !== !canAllow) allow.hidden = !canAllow;
+      if (install.hidden !== !canInstall) install.hidden = !canInstall;
       const recently = Number(allow.dataset.at || 0) > Date.now() - 60000;
-      asked.textContent = canAllow && recently ? (h.perm && h.perm.opens ? tr('Check {phone}: Android asks there.', { phone }) : tr('Tap the notification on {phone}.', { phone })) : '';
-      asked.hidden = !asked.textContent;
+      const askedText = canAllow && recently ? (h.perm && h.perm.opens ? tr('Check {phone}: Android asks there.', { phone }) : tr('Tap the notification on {phone}.', { phone })) : '';
+      if (asked.textContent !== askedText) asked.textContent = askedText;
+      if (asked.hidden !== !askedText) asked.hidden = !askedText;
     };
     return { el: box, render };
   };
@@ -199,7 +203,7 @@
     const box = el('div', { class: 'note warn hub-top wifi-note' }, [el('div', { class: 'hub-top-body' }, [text]), el('div', { class: 'hub-top-actions' }, [go])]);
     box.hidden = true;
     const render = (s, off) => {
-      box.hidden = !off;
+      if (box.hidden !== !off) box.hidden = !off;
       if (!off) return;
       const n = s.net || {};
       const moving = ['asking', 'hosting', 'joining'].includes(n.state);
@@ -207,9 +211,10 @@
       text.textContent = moving ? tr('Only available over Wi-Fi Direct. Connecting…')
         : n.state === 'failed' ? tr('Only available over Wi-Fi Direct. {error}.', { error: tr(n.error || 'Wi-Fi Direct didn’t come up') })
           : tr(can ? 'Only available over Wi-Fi Direct: you’re connected over Bluetooth. Or join the same Wi-Fi network.' : 'Only available over Wi-Fi Direct or the same Wi-Fi network: you’re connected over Bluetooth.');
-      go.hidden = !can;
-      go.disabled = moving;
-      go.textContent = tr(moving ? 'Connecting…' : n.state === 'failed' ? 'Try again' : 'Connect with Wi-Fi Direct');
+      if (go.hidden !== !can) go.hidden = !can;
+      if (go.disabled !== moving) go.disabled = moving;
+      const goText = tr(moving ? 'Connecting…' : n.state === 'failed' ? 'Try again' : 'Connect with Wi-Fi Direct');
+      if (go.textContent !== goText) go.textContent = goText;
     };
     return { el: box, render };
   };

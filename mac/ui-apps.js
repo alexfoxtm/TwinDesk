@@ -80,7 +80,7 @@ UI.tab({
       vdSw.set(!!a.onVirtual);
       moveSw.set(!!a.moveWindows);
       moveKey.set(a.moveKey || 'MetaRight');
-      moveKeyRow.hidden = !a.moveWindows;
+      if (moveKeyRow.hidden !== !a.moveWindows) moveKeyRow.hidden = !a.moveWindows;
       moveRow.setHint(a.moveWindows && !s.permissions.accessibility ? I18n.t('Needs Accessibility (General)') : I18n.t('Drag a window past the edge with the key held: it opens on {name} and leaves this screen. Drag it back or close it there to bring it home'));
       offerRow.setHint(!a.offer ? ''
         : !s.permissions.accessibility ? I18n.t('Needs Accessibility (General)')
@@ -91,7 +91,8 @@ UI.tab({
         pcSw.set(p.on);
         pcRow.setHint(p.on && !s.client ? I18n.t('Waiting for {device}', { device: UI.peer(s).name }) : p.on && p.windows.length ? I18n.t(p.windows.length === 1 ? '{count} window open here' : '{count} windows open here', { count: p.windows.length }) : '');
         pcUsage.setHint(p.windows.length ? I18n.t(p.windows.length === 1 ? '{count} window' : '{count} windows', { count: p.windows.length }) : I18n.t('Nothing open'));
-        gridCard.hidden = !p.on || !s.client;
+        const gridHide = !p.on || !s.client;
+        if (gridCard.hidden !== gridHide) gridCard.hidden = gridHide;
         draw(p);
       }
       usage.setHint(a.launched.length ? I18n.t(a.launched.length === 1 ? '{count} app' : '{count} apps', { count: a.launched.length }) : I18n.t('Nothing open'));

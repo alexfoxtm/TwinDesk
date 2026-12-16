@@ -13,6 +13,10 @@
 'use strict';
 
 (function () {
+  // Write only what changed: a state push repeats most of this page.
+  const setText = (n, v) => { v = String(v == null ? '' : v); if (n.textContent !== v) n.textContent = v; };
+  const setHidden = (n, v) => { v = !!v; if (n.hidden !== v) n.hidden = v; };
+  const setDisabled = (n, v) => { v = !!v; if (n.disabled !== v) n.disabled = v; };
   const t = (text, vars) => window.I18n ? window.I18n.t(text, vars)
     : text.replace(/\{(\w+)\}/g, (m, k) => vars && Object.prototype.hasOwnProperty.call(vars, k) ? String(vars[k]) : m);
   const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -45,6 +49,9 @@
   const label = (b, text) => { const n = [...b.childNodes].find((x) => x.nodeType === 3); if (n) n.nodeValue = text; else b.append(text); };
   // Grids that cache a phone projection register here: a covered window drops their rows.
   const hiddenHooks = [];
+  // The sidebar page tiles last drawn: a push with the same pages keeps the same tile objects.
+  let pageTilesKey = '';
+  let pageTilesLast = [];
 
   const P = {
     t, glyph, linked, viaOf,
@@ -75,14 +82,14 @@
       const paint = () => {
         label(btn, ringing ? t('Stop ringing') : t('Ring'));
         btn.classList.toggle('danger', ringing);
-        note.textContent = ringing ? t('Rings at full volume, even on silent, until you stop it here or there.') : '';
-        note.hidden = !ringing;
+        setText(note, ringing ? t('Rings at full volume, even on silent, until you stop it here or there.') : '');
+        setHidden(note, !ringing);
       };
       const btn = P.button(t('Ring'), 'ring', () => { ringing = !ringing; doIt({ do: ringing ? 'ring' : 'ringStop' }); paint(); });
       return {
         btn, note,
         update(ctl) {
-          btn.hidden = !(ctl && ctl.can && ctl.can.ring);
+          setHidden(btn, !(ctl && ctl.can && ctl.can.ring));
           if (ctl && typeof ctl.ringing === 'boolean' && ctl.ringing !== ringing) ringing = ctl.ringing;
           paint();
         },
@@ -100,7 +107,7 @@
           on = (n.why || []).includes('user') || !!n.linked;
           label(btn, on ? t('Back to Bluetooth') : t('Use Wi-Fi Direct'));
           const ble = n.transport === 'ble' || !!(s.client && s.client.transport === 'ble'); // the Mac says it on s.client
-          btn.hidden = !(on || ble);
+          setHidden(btn, !(on || ble));
           return { on, ble, n };
         },
       };
@@ -117,6 +124,7 @@
       const battText = el('span', { class: 'dv-batt-text' });
       const battRow = el('div', { class: 'dv-batt-row' }, [batt, battText]);
       const facts = el('dl', { class: 'dv-facts' });
+      let factsKey = '';
       const card = el('div', { class: 'card dv-hero' }, [
         pic,
         el('div', { class: 'dv-hero-main' }, [name, sub, battRow, el('div', { class: 'dv-actions' }, actions), note || null]),
@@ -125,21 +133,26 @@
       return {
         el: card, pic, name, sub,
         battery(level, charging) {
-          battRow.hidden = level == null;
+          setHidden(battRow, level == null);
           if (level == null) return;
           batt.firstChild.style.width = Math.max(2, Math.min(100, level)) + '%';
           batt.classList.toggle('low', level <= 20);
-          battText.textContent = t('{level}%{charging}', { level, charging: charging ? ', ' + t('Charging') : '' });
+          setText(battText, t('{level}%{charging}', { level, charging: charging ? ', ' + t('Charging') : '' }));
         },
         // [[label, value]…]: the ones with a value; dd: an element in place of a value.
         setFacts(list) {
-          const out = [];
-          for (const [k, v] of list) {
-            if (!v) continue;
-            out.push(el('dt', { text: k }), v instanceof Node ? v : el('dd', { text: v }));
+          const key = JSON.stringify(list.filter(([, v]) => v).map(([k, v]) => [k, v instanceof Node ? v.textContent : String(v)]));
+          if (key !== factsKey) {
+            factsKey = key;
+            const out = [];
+            for (const [k, v] of list) {
+              if (!v) continue;
+              out.push(el('dt', { text: k }), v instanceof Node ? v : el('dd', { text: v }));
+            }
+            facts.replaceChildren(...out);
           }
-          facts.replaceChildren(...out);
-          facts.hidden = !facts.childElementCount;
+          const hide = !facts.childElementCount;
+          if (facts.hidden !== hide) facts.hidden = hide;
         },
       };
     },
@@ -169,8 +182,10 @@
       const iphone = platform !== 'ipados' && (platform === 'ios' || /^iPhone/i.test(info.model || ''));
       const ratio = reliable ? w / h : iphone ? 9 / 19.5 : 3 / 4;
       pic.classList.add('ios-frame');
-      pic.style.setProperty('--ios-width', Math.round(longSide * Math.min(1, ratio)) + 'px');
-      pic.style.setProperty('--ios-height', Math.round(longSide * Math.min(1, 1 / ratio)) + 'px');
+      const iosW = Math.round(longSide * Math.min(1, ratio)) + 'px';
+      if (pic.style.getPropertyValue('--ios-width') !== iosW) pic.style.setProperty('--ios-width', iosW);
+      const iosH = Math.round(longSide * Math.min(1, 1 / ratio)) + 'px';
+      if (pic.style.getPropertyValue('--ios-height') !== iosH) pic.style.setProperty('--ios-height', iosH);
       const jpeg = preview?.data;
       if (jpeg) pic.style.setProperty('--phone-wall', `url("${jpeg}")`);
       else pic.style.removeProperty('--phone-wall');
@@ -213,10 +228,14 @@
       const order = [...document.querySelectorAll('#nav .nav-item[data-base]')].map((b) => b.dataset.base);
       const rank = (d) => { const i = order.indexOf(UI.baseOf(d)); return i < 0 ? 999 : i; };
       const seen = new Set();
-      return UI.tabs.filter((d) => UI.baseOf(d) !== 'overview' && !d.navHidden && !d.web && !(d.hidden && d.hidden(s)))
+      const list = UI.tabs.filter((d) => UI.baseOf(d) !== 'overview' && !d.navHidden && !d.web && !(d.hidden && d.hidden(s)))
         .sort((a, b) => rank(a) - rank(b) || (a.order ?? 50) - (b.order ?? 50))
-        .filter((d) => !seen.has(UI.baseOf(d)) && seen.add(UI.baseOf(d)))
-        .map((d) => P.pageTile(d.id, s));
+        .filter((d) => !seen.has(UI.baseOf(d)) && seen.add(UI.baseOf(d)));
+      // The same pages: keep the tiles (and their icons), so a state push makes no new ones and
+      // the tiles' own key sees no change. A page's icon is made only when this changes.
+      const key = JSON.stringify(list.map((d) => [d.id, d.title, !(d.hidden && d.hidden(s))]));
+      if (key !== pageTilesKey) { pageTilesKey = key; pageTilesLast = list.map((d) => P.pageTile(d.id, s)); }
+      return pageTilesLast;
     },
     pageTile(id, s) {
       const def = UI.tabs.find((d) => d.id === id);
@@ -264,7 +283,7 @@
 
       const grid = el('div', { class: 'dv-tiles' });
       const editor = el('div', { class: 'dv-tiles-edit' });
-      editor.hidden = true;
+      setHidden(editor, true);
       const rowsSeg = UI.select([1, 2, 3, 4, 5, 6, 7, 8].map((n) => ({ value: String(n), label: String(n) })), (v) => { layout.rows = Number(v) || 1; save(); draw(); });
       const sizeSeg = UI.segmented([{ value: 's', label: t('Small') }, { value: 'w', label: t('Wide') }, { value: 'b', label: t('Large') }], (v) => {
         const it = layout.items.find((x) => x.id === sel);
@@ -427,28 +446,28 @@
         }
 
         // the editor
-        editor.hidden = !editing;
+        setHidden(editor, !editing);
         if (!editing) return;
         rowsSeg.set(String(layout.rows));
         const it = layout.items.find((x) => x.id === sel);
         const d = it && byId.get(it.id);
-        selRow.hidden = !d;
-        selHint.hidden = !!d;
+        setHidden(selRow, !d);
+        setHidden(selHint, !!d);
         if (d) {
-          selName.textContent = d.label;
+          setText(selName, d.label);
           const near = layout.items.filter(isShown);
           const i = near.findIndex((x) => x.id === it.id);
-          earlier.disabled = i <= 0;
-          later.disabled = i >= near.length - 1;
+          setDisabled(earlier, i <= 0);
+          setDisabled(later, i >= near.length - 1);
           // Each control points where it takes the tile: right is earlier in RTL.
-          earlier.textContent = rtl() ? '→' : '←';
-          later.textContent = rtl() ? '←' : '→';
+          setText(earlier, rtl() ? '→' : '←');
+          setText(later, rtl() ? '←' : '→');
           // Large is two by two: with one row, small or wide.
           sizeSeg.el.querySelectorAll('button')[2].hidden = layout.rows === 1;
           sizeSeg.set(it.s === 'b' && layout.rows === 1 ? 'w' : it.s);
         }
         const rest = defs.filter((x) => x.has !== false && !layout.items.some((y) => y.id === x.id));
-        addHead.hidden = !rest.length;
+        setHidden(addHead, !rest.length);
         addList.replaceChildren(...rest.map((x) => {
           const c = el('button', { class: 'dv-tiles-chip' }, [badge(x), el('span', { text: x.label }), el('span', { class: 'dv-tiles-plus', text: '+' })]);
           c.onclick = () => { layout.items.push({ id: x.id, s: 's' }); sel = x.id; save(); draw(); };
@@ -514,7 +533,7 @@
         el: card,
         update(s, ov) {
           if (media) media.update(s);
-          card.hidden = !media || media.el.hidden || (s.audio || {}).phoneMedia === false || ov.media === false;
+          setHidden(card, !media || media.el.hidden || (s.audio || {}).phoneMedia === false || ov.media === false);
         },
       };
     },
@@ -527,7 +546,7 @@
       return {
         el: rz.el,
         update(s, devName) {
-          if (title) title.textContent = t('Continue from {name}', { name: devName });
+          if (title) setText(title, t('Continue from {name}', { name: devName }));
           rz.update(s, true);
         },
       };
@@ -565,9 +584,9 @@
       const narrow = window.matchMedia('(max-width: 860px)');
       const flow = () => {
         const shown = cards.filter((c) => !c.hidden);
-        lower.hidden = !shown.length;
+        setHidden(lower, !shown.length);
         if (lower.hidden) return;
-        left.hidden = right.hidden = false; // a card in a hidden column measures 0
+        setHidden(left, false); setHidden(right, false); // a card in a hidden column measures 0
         for (const c of cards) c.classList.remove('dv-fill'); // measured at their own height
         const one = shown.length < 2 || narrow.matches;
         let hl = 0;
@@ -582,8 +601,8 @@
           const have = [...col.children].filter((c) => !c.hidden);
           if (want.length !== have.length || want.some((c, i) => c !== have[i])) col.append(...want);
         }
-        left.hidden = !plan.some(([, x]) => x === left);
-        right.hidden = !plan.some(([, x]) => x === right);
+        setHidden(left, !plan.some(([, x]) => x === left));
+        setHidden(right, !plan.some(([, x]) => x === right));
         lower.classList.toggle('one', left.hidden || right.hidden);
         // The last card of each column reaches down to the other's bottom: the two end level (#224).
         if (!lower.classList.contains('one')) {
@@ -622,7 +641,7 @@
           const nf = s.notifs || {};
           const otpOffer = nf.otp && nf.otp.id && nf.otp.code ? nf.otp : null;
           const history = (nf.history || []).slice(0, 6);
-          notifCard.hidden = (!nf.receive && !otpOffer) || ov.notifs === false;
+          setHidden(notifCard, (!nf.receive && !otpOffer) || ov.notifs === false);
           const nk = JSON.stringify([otpOffer && [otpOffer.id, otpOffer.label], history.map((h) => [h.id, h.from, h.at, h.actions, h.copySession]), Object.keys(nf.historyIcons || {}).length, devName, phone]);
           if (nk !== notifKey) {
             notifKey = nk;
@@ -631,14 +650,14 @@
             if (otpOffer && api.useOtp) {
               const useBtn = UI.button(t('Use code'), async () => {
                 if (useBtn.disabled) return;
-                useBtn.disabled = true;
+                setDisabled(useBtn, true);
                 const res = await api.useOtp(otpOffer.id);
                 if (res && res.ok && res.mode === 'filled') useBtn.textContent = t('Filled');
                 else if (res && res.ok && res.mode === 'copied') { useBtn.textContent = t('Copied'); useBtn.disabled = false; }
               }, 'small primary');
               const copyBtn = UI.button(t('Copy {code}', { code: otpOffer.code }), () => {
                 void copyCode(otpOffer.code);
-                copyBtn.textContent = t('Copied');
+                setText(copyBtn, t('Copied'));
               }, 'small');
               const r = row(otpOffer.label || t('Verification code'), t('Verification code'), [useBtn, copyBtn]);
               r.classList.add('dv-notif');
@@ -676,7 +695,7 @@
           // the clipboard's recent items: while Clipboard is on
           const cb = s.clipboard || {};
           const recent = (cb.history || []).slice(0, 4);
-          clipCard.hidden = !cb.enabled || ov.clipboard === false;
+          setHidden(clipCard, !cb.enabled || ov.clipboard === false);
           const ck = JSON.stringify([recent.map((h) => [h.historyId, h.at, h.dir, h.truncated, h.clipped, !!(h.image && h.image.copy)]), cb.historySize, devName, Math.floor(Date.now() / 15000)]);
           if (!clipCard.hidden && ck !== clipKey) {
             clipKey = ck;
@@ -710,14 +729,14 @@
           // send files: while sending files is on (the Mac has no switch for it: always)
           const fl = s.files || {};
           canSend = fl.dropToMac !== false;
-          dropCard.hidden = !canSend || ov.files === false;
-          dropHint.textContent = t('They go to {name}’s Downloads', { name: devName });
+          setHidden(dropCard, !canSend || ov.files === false);
+          setText(dropHint, t('They go to {name}’s Downloads', { name: devName }));
 
           // most used apps: the phone's own order (Usage access), else what was opened from here
           if (appsCard) {
             const apps = (UI.phoneAssets && UI.phoneAssets.apps) || [];
             const list = top.map((id) => apps.find((a) => a.id === id)).filter(Boolean).slice(0, 8);
-            appsCard.hidden = !list.length || ov.apps === false;
+            setHidden(appsCard, !list.length || ov.apps === false);
             const ak = JSON.stringify([list.map((a) => a.id), ready]);
             if (ak !== appsKey) {
               appsKey = ak;
@@ -811,8 +830,8 @@
           }
         } else if (ready && !apps.length && !extra) text = t('Loading the phone’s apps…');
         if (label.textContent !== text) label.textContent = text;
-        notice.hidden = !text;
-        if (retry) retry.hidden = !failed;
+        if (notice.hidden !== !text) notice.hidden = !text;
+        if (retry && retry.hidden !== !failed) retry.hidden = !failed;
       },
     };
   };

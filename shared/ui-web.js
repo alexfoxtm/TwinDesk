@@ -95,8 +95,9 @@
     return {
       el: card,
       target(n) {
-        name.textContent = n;
-        items[2].lastChild.textContent = tr('Select {target}', { target: n });
+        if (name.textContent !== n) name.textContent = n;
+        const sel = tr('Select {target}', { target: n });
+        if (items[2].lastChild.textContent !== sel) items[2].lastChild.textContent = sel;
       },
     };
   };
@@ -150,18 +151,22 @@
       return (s) => {
         const w = W(s);
         last = w;
-        err.hidden = !w.error;
-        err.textContent = w.error || '';
-        pairCard.hidden = addrCard.hidden = !w.running;
-        visitHint.textContent = !w.running ? tr('Turn on TwinDesk Web, then type it in the browser on an iPhone, iPad or any device on this network.')
+        if (err.hidden !== !w.error) err.hidden = !w.error;
+        const errText = w.error || '';
+        if (err.textContent !== errText) err.textContent = errText;
+        if (pairCard.hidden !== !w.running) pairCard.hidden = !w.running;
+        if (addrCard.hidden !== !w.running) addrCard.hidden = !w.running;
+        const visit = !w.running ? tr('Turn on TwinDesk Web, then type it in the browser on an iPhone, iPad or any device on this network.')
           : w.links && !w.links.short ? tr('Another computer on this network answers to twindesk.local now: open one of the addresses below instead.')
             : tr('Type it in the browser on an iPhone, iPad or any device on this network: it opens the pairing page.');
+        if (visitHint.textContent !== visit) visitHint.textContent = visit;
         if (w.running && w.links && w.links.qr !== qrKey) {
           qrKey = w.links.qr;
           qrBox.replaceChildren(window.Qr ? window.Qr.canvas(w.links.qr, 176) : el('div', { class: 'mono', text: w.links.qr }));
         }
-        code.textContent = w.code ? `${w.code.slice(0, 3)} ${w.code.slice(3)}` : '';
-        shortRow.hidden = !(w.links && w.links.short);
+        const codeText = w.code ? `${w.code.slice(0, 3)} ${w.code.slice(3)}` : '';
+        if (code.textContent !== codeText) code.textContent = codeText;
+        if (shortRow.hidden !== !(w.links && w.links.short)) shortRow.hidden = !(w.links && w.links.short);
         if (w.links && w.links.short) shortRow.setHint(`${w.links.short}  ·  ${tr('opens the pairing page, then moves to this computer’s own address')}`);
         if (w.links) {
           secureRow.setHint(w.links.secure);
@@ -224,11 +229,15 @@
         shareSw.disable(!!m.busy);
         shareRow.setHint(m.busy ? tr('Working…') : on ? tr('Shared as {share}', { share: m.name || 'MacShare' }) : tr('Asks for an administrator password once.'));
         folderRow.setHint(m.folder || '');
-        shareErr.hidden = !m.error;
-        shareErr.textContent = m.error ? tr(m.error) : '';
+        if (shareErr.hidden !== !m.error) shareErr.hidden = !m.error;
+        const shareErrText = m.error ? tr(m.error) : '';
+        if (shareErr.textContent !== shareErrText) shareErr.textContent = shareErrText;
         const host = (w.links && w.links.host) || (w.links && w.links.ip) || '';
         addr = host ? `smb://${host}/${m.name || 'MacShare'}` : '';
-        addrRow.hidden = userRow.hidden = pwRow.hidden = howCard.hidden = !on;
+        if (addrRow.hidden !== !on) addrRow.hidden = !on;
+        if (userRow.hidden !== !on) userRow.hidden = !on;
+        if (pwRow.hidden !== !on) pwRow.hidden = !on;
+        if (howCard.hidden !== !on) howCard.hidden = !on;
         addrRow.setHint(addr || tr('Turn on TwinDesk Web to get this computer’s network name'));
         userRow.setHint(m.user || 'macshare');
         guide.target(me(s));
@@ -788,7 +797,7 @@
       el: card,
       update(s) {
         const a = W(s).audio;
-        card.hidden = !a;
+        if (card.hidden !== !a) card.hidden = !a;
         if (!a) return;
         sel.options(a.engines.map((x) => ({ value: x.id, label: x.label })));
         sel.set(a.engine);
@@ -906,7 +915,7 @@
     let was = null;
     hero.render = (s) => {
       const d = UI.webDevOf(s);
-      hero.hidden = !d;
+      if (hero.hidden !== !d) hero.hidden = !d;
       const page = hero.closest('.page, section');
       if (page) page.classList.toggle('web-mode', !!d);
       if (!d) { was = null; return; }
@@ -948,7 +957,8 @@
         if (!placed && card.parentNode) { placed = true; card.parentNode.prepend(hero); }
         hero.render(s);
         const w = W(s);
-        card.hidden = !w.cfg.on && !w.devices.length;
+        const cardHide = !w.cfg.on && !w.devices.length;
+        if (card.hidden !== cardHide) card.hidden = cardHide;
         const k = JSON.stringify([w.running, w.devices.map((d) => [d.id, d.name, d.online, d.background, d.lastSeen])]);
         if (k === key) return;
         key = k;

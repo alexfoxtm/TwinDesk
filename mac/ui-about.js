@@ -25,8 +25,10 @@ UI.tab({
       const card = UI.card(title, rows, { cls: 'keep-on' });
       card.set = (map) => labels.forEach((label, i) => {
         const t = map[label];
-        vals[label].textContent = t == null ? '' : String(t);
-        rows[i].hidden = t == null || t === '';
+        const text = t == null ? '' : String(t);
+        if (vals[label].textContent !== text) vals[label].textContent = text;
+        const hide = t == null || t === '';
+        if (rows[i].hidden !== hide) rows[i].hidden = hide;
       });
       return card;
     };
@@ -88,10 +90,12 @@ UI.tab({
     return (s) => {
       feedback.render(s);
       const a = s.about || { app: {}, pc: {} };
-      nameEl.textContent = a.app.name || 'TwinDesk';
-      verEl.textContent = t('Version {version}', { version: a.app.version || s.version || '' });
+      const nameText = a.app.name || 'TwinDesk';
+      if (nameEl.textContent !== nameText) nameEl.textContent = nameText;
+      const verText = t('Version {version}', { version: a.app.version || s.version || '' });
+      if (verEl.textContent !== verText) verEl.textContent = verText;
       thanksRow.setHint(a.app.thanks || '');
-      thanksRow.hidden = !a.app.thanks;
+      if (thanksRow.hidden !== !a.app.thanks) thanksRow.hidden = !a.app.thanks;
       pc.set({
         'Computer name': a.pc.host,
         System: a.pc.os,
@@ -104,14 +108,16 @@ UI.tab({
       const u = s.updates;
       if (u) {
         updAuto.set(u.auto);
-        updCheck.disabled = u.checking;
-        updGet.hidden = !u.available;
-        updNotes.hidden = !u.available;
-        updUnskip.hidden = !u.available || !u.skipped;
-        updStatus.textContent = u.checking ? t('Checking…')
+        if (updCheck.disabled !== !!u.checking) updCheck.disabled = !!u.checking;
+        if (updGet.hidden !== !u.available) updGet.hidden = !u.available;
+        if (updNotes.hidden !== !u.available) updNotes.hidden = !u.available;
+        const unskipHide = !u.available || !u.skipped;
+        if (updUnskip.hidden !== unskipHide) updUnskip.hidden = unskipHide;
+        const statusText = u.checking ? t('Checking…')
           : u.available
             ? t(u.skipped ? '{version} is available (skipped)' : '{version} is available', { version: u.latest })
             : u.checkedAt ? t('Up to date') : '';
+        if (updStatus.textContent !== statusText) updStatus.textContent = statusText;
         const action = u.download ? t('Download {file}', { file: u.download.name }) : t('Opens the release page');
         const checked = u.checkedAt ? t(' · checked {time}', { time: new Date(u.checkedAt).toLocaleTimeString(I18n.locale, { hour: 'numeric', minute: '2-digit' }) }) : '';
         updRow.setHint(u.error ? t('Couldn’t check: {error}', { error: u.error })
@@ -120,13 +126,15 @@ UI.tab({
               : t('Version {version}{checked}', { version: u.current, checked }));
         // In place: Update downloads and installs; the row says how far it is.
         const busy = u.stage === 'downloading' || u.stage === 'installing';
-        updGet.textContent = !u.canInstall ? t('Download')
+        const getText = !u.canInstall ? t('Download')
           : u.stage === 'downloading' ? t('Downloading… {percent}%', { percent: Math.round((u.progress || 0) * 100) })
             : u.stage === 'installing' ? t('Installing…')
               : t('Install now');
-        updGet.disabled = busy;
-        updWeb.hidden = !u.available || !u.canInstall;
-        instRow.hidden = !u.canInstall;
+        if (updGet.textContent !== getText) updGet.textContent = getText;
+        if (updGet.disabled !== busy) updGet.disabled = busy;
+        const webHide = !u.available || !u.canInstall;
+        if (updWeb.hidden !== webHide) updWeb.hidden = webHide;
+        if (instRow.hidden !== !u.canInstall) instRow.hidden = !u.canInstall;
         updInstall.set(!!u.install);
         if (u.installError) updRow.setHint(t('Couldn’t update: {error}', { error: u.installError }));
         else if (u.canInstall && u.available && !u.error) updRow.setHint(t('You have {version}. Updates in place: no reinstall, your settings and permissions stay', { version: u.current }));

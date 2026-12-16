@@ -21425,3 +21425,86 @@ The re-check passed `td/android736` and named two low findings and one older fau
 | A 168 key with no proof could outlive a refusal over Tailscale and be adopted by the next pairing | `Unlock.settleOldKeys` binds it at start to the pairing saved then | `UnlockUpgradeTest.anOlderKeyBelongsToThePairingSavedAtStart` |
 | A flush inside a Forget could leave a stale waiting row | `Core.forget` clears the waiting files again once the record is gone | none: read only, the gap cannot be held open in a unit test |
 | A refusal over Tailscale dropped the clipboard queue of a pairing that stays (older) | `Core.onLinkClosed` | `UnlockUpgradeTest.aRefusalOverTailscaleKeepsTheClipboardQueue` |
+## Lane 644: the Mac window's rooms on an unchanged state push
+
+Measured before changing anything: every script `mac/control.html` loads (modload's data-src written out, `ui-start.js`'s chrome left out) in one synthetic DOM that counts the nodes made and dropped and every write that set a value a node already had (text, attribute, value, hidden, disabled, checked, style property). Each registered room built its own page (`ui-start.js`'s header included, since some pages read its `h1 span` and `p` back), rendered one state, then rendered a deep copy of it, and the second render was counted. `class` toggles are recorded apart, not counted: they neither move focus nor change what is read.
+
+| Room | 2nd identical push before (made / dropped / rewrote) | After | Status |
+|---|---|---|---|
+| meshmgr | 0 / 0 / 4 | 0 / 0 / 0 | fixed |
+| connection | 0 / 0 / 43 | 0 / 0 / 10 | left: the 10 are `shared/ui-qrpair.js`, the pairing lane |
+| share | 0 / 0 / 36 | 0 / 0 / 0 | fixed |
+| receive | 0 / 0 / 0 | 0 / 0 / 0 | clean |
+| cursor | 0 / 0 / 4 | 0 / 0 / 0 | fixed |
+| keyboard | 0 / 0 / 0 | 0 / 0 / 0 | clean |
+| activity | 0 / 0 / 14 | 0 / 0 / 0 | fixed |
+| clipboard | 0 / 0 / 38 | 0 / 0 / 0 | fixed |
+| audio | 0 / 0 / 37 | 0 / 0 / 11 | left: the 11 are `shared/ui-sound-mix.js`, the Mixer lane |
+| camera | 0 / 0 / 51 | 0 / 0 / 0 | fixed |
+| remote | 0 / 0 / 8 | 0 / 0 / 0 | fixed |
+| deck | 0 / 0 / 0 | 0 / 0 / 0 | left alone (the Deck lane) |
+| terminal | 0 / 0 / 7 | 0 / 0 / 0 | fixed |
+| notifications | 0 / 0 / 40 | 0 / 0 / 0 | fixed |
+| files | 0 / 0 / 49 | 0 / 0 / 0 | fixed |
+| mount | 0 / 0 / 11 | 0 / 0 / 0 | fixed |
+| rezume | 0 / 0 / 66 | 0 / 0 / 0 | fixed |
+| apps | 0 / 0 / 13 | 0 / 0 / 0 | fixed |
+| overview | 44 / 2 / 28 | 0 / 0 / 0 | fixed |
+| android-overview | 44 / 4 / 28 | 0 / 0 / 0 | fixed |
+| tv-overview | 42 / 2 / 6 | 0 / 0 / 0 | fixed |
+| ios-overview | 42 / 2 / 26 | 0 / 0 / 0 | fixed |
+| mirror | 0 / 0 / 26 | 0 / 0 / 0 | fixed |
+| papps | 0 / 0 / 8 | 0 / 0 / 0 | fixed |
+| ios-mirror | 0 / 0 / 6 | 0 / 0 / 0 | fixed |
+| iossign | 0 / 0 / 41 | 0 / 0 / 0 | fixed |
+| general | 0 / 0 / 112 | 0 / 0 / 0 | fixed (the 112 remained after the earlier General fix because it counted only the page, with the cards stubbed; its Modules, Engines, Relay, media and accent cards are real here) |
+| about | 0 / 0 / 38 | 0 / 0 / 0 | fixed |
+| multi | 0 / 0 / 0 | 0 / 0 / 0 | clean |
+| calls | 0 / 0 / 35 | 0 / 0 / 0 | fixed |
+| messages | 0 / 0 / 37 | 0 / 0 / 0 | fixed |
+| media | 0 / 0 / 44 | 0 / 0 / 0 | fixed |
+| pfiles | 0 / 0 / 19 | 0 / 0 / 0 | fixed |
+| web | 0 / 0 / 11 | 0 / 0 / 0 | fixed |
+| airplay | 0 / 0 / 14 | 0 / 0 / 0 | fixed |
+| wd-overview, wd-share, wd-receive, wd-remote, wd-clipboard, wd-notifications, wd-files, wd-drop, wd-camera | 0 / 0 / 0 | 0 / 0 / 0 | clean |
+| wd-audio | 0 / 0 / 1 | 0 / 0 / 0 | fixed |
+| drop | 0 / 0 / 0 | 0 / 0 / 0 | clean |
+
+### What was wrong
+
+The Mac window's UI kit wrote every control again on every push: a switch's `set` set `checked` even when it matched, a segmented control rewrote each button's `aria-checked` and class (and its tab stops), a select wrote its value, a slider its value and readout, a row's hint its hidden flag, and a note's `set` its hidden flag. Each room then wrote its own texts and hidden flags unconditionally, and the Overview pages made the whole sidebar tile strip again (21 icons, 42 nodes) on every push, and the device facts again, because the page list was rebuilt before anything compared it.
+
+### What changed
+
+- `mac/control.js`: the kit's `switch.set` / `switch.disable`, `segmented.set` / `disable` (and its tab stops), `select.set`, `slider.set`, `row.setHint` and `note.set` write only a value that differs. This is the existing helper's rule (`if (x !== v) x = v`, as `ui-general.js` wrote it) put where every page gets it. `ui-general.js` keeps its own guards; they still hold.
+- Each room's own writes are guarded the same way, with a local `setText` / `setHidden` / `setDisabled` where a file had many (the earlier fix's helpers, reused as they were): `mac/ui-about.js`, `mac/ui-apps.js`, `mac/ui-audio.js`, `mac/ui-clipboard.js`, `mac/ui-display.js`, `mac/ui-files.js`, `mac/ui-mount.js`, `mac/ui-notifs.js`, `mac/ui-overview.js`, `mac/ui-terminal.js`, `shared/feature-art.js`, `shared/ui-adb.js`, `shared/ui-calls.js`, `shared/ui-camera.js`, `shared/ui-device-android.js`, `shared/ui-device-ios.js`, `shared/ui-device-parts.js`, `shared/ui-device-pc.js`, `shared/ui-device-tv.js`, `shared/ui-drive.js`, `shared/ui-engines.js`, `shared/ui-feed.js`, `shared/ui-history.js`, `shared/ui-hub.js`, `shared/ui-ios-screen.js`, `shared/ui-ios-sign.js`, `shared/ui-localsend.js`, `shared/ui-look.js`, `shared/ui-media.js`, `shared/ui-meshmgr.js`, `shared/ui-messages.js`, `shared/ui-mic.js`, `shared/ui-mirror.js`, `shared/ui-modules.js`, `shared/ui-notifrules.js`, `shared/ui-nowplaying.js`, `shared/ui-pads.js`, `shared/ui-pfiles.js`, `shared/ui-relay.js`, `shared/ui-remote.js`, `shared/ui-rezume.js`, `shared/ui-timeline.js`, `shared/ui-web.js`.
+- `shared/ui-device-parts.js`: the sidebar page tiles are kept while the same pages are offered (the key is each page's id, title and whether it shows), and the hero facts are written only when a label or value differs. `shared/ui-device-pc.js` keeps its screen tile the same way.
+- A guard compares against the node's own value, never a remembered one, so a changed state still writes, and the focus checks stay: `select.set` still returns while its select has the keyboard, the relay address and the notification times and the iOS signing fields still leave what is being typed, and the tiles keep a field's focus.
+
+### Tests
+
+- New: `shared/test/mac-window-refresh.js` (the whole window, every room, asserted except the two left). `node shared/test/mac-window-refresh.js` exits 0 here (46 rooms, 2 left). With the base `13d1585445` versions of the changed scripts it exits 1: the table above is its output then (overview 44 nodes made, general 112 rewritten, camera 51, files 49, …).
+- Every existing test that names a changed script was run: all pass. The stand-ins that lacked a read the pages now make first were given the real control's shape, as the earlier General test was: `getAttribute` in `shared/test/ui-camera.js`, `shared/test/ui-messages.js` (both nodes), `shared/test/ui-ios-sign.js`, `mac/test/notif-gear-settings.js`, `mac/test/notification-permission.js` and `shared/test/i18n-mac-features.js`; `classList.contains` in `shared/test/ui-messages.js` and `shared/test/timeline.js`; `style.getPropertyValue` in `mac/test/ios-native-screen.test.js`; `classList.contains` in the `createElement` stub of `shared/test/emergency-shortcut-settings.js`.
+
+### Commands and exit codes
+
+Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node`, `NODE_PATH` the Mac app's `node_modules`.
+
+| Command | Exit |
+|---|---|
+| `node shared/test/mac-window-refresh.js` | 0 |
+| the same test with the base versions of the changed scripts (scratch override) | 1 |
+| `node shared/test/ui-general-refresh.js` | 0 |
+| `node shared/test/ui-nowplaying-refresh.js` | 0 |
+| `node shared/test/ui-segmented-keyboard.js` | 0 |
+| `node shared/test/ui-camera.js`, `ui-media.js`, `ui-messages.js`, `ui-pfiles.js`, `ui-hub.js`, `ui-drive.js`, `ui-feed.js`, `ui-feed-focus.js`, `ui-ios-sign.js`, `timeline.js`, `modules.js`, `page-scripts.js`, `kinds-mac-window.js`, `ui-files-focus.js`, `ui-files-narrow.js`, `look-still.js`, `hotkey-picker.js`, `device-tiles-keyboard.js`, `device-overview-focus.js`, `device-overview-top.js` | 0 |
+| `node shared/test/emergency-shortcut-settings.js`, `i18n-mac-features.js` | 0 (after the stand-in change) |
+| `node mac/test/ios-native-screen.test.js`, `notif-gear-settings.js`, `notification-permission.js` | 0 (after the stand-in change) |
+| every other `shared/test/*.js` and `mac/test`, `mac/mesh/test` script that names a changed file | 0 |
+
+### Limits
+
+- Synthetic DOM and one synthetic state (a Mac window with a paired Mac as its peer): a branch that state does not reach is not measured. No real Electron focus, selection, menu, scroll or CSS, and no device or input.
+- The counting DOM records a write by comparing with the node's current value; it counts `textContent` only when the node had no children (setting it always replaces children, which `removed` counts).
+- `class` changes are recorded apart and not counted: a class toggle is not what loses focus or is announced again.
+- The Mixer (`shared/ui-sound-mix.js`, the audio room's 11) and pairing (`shared/ui-qrpair.js`, connection's 10) are left to their lanes and only printed.

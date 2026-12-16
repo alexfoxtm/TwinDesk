@@ -146,7 +146,7 @@ UI.tab({
     const tilde = (p) => String(p || '').replace(/^(\/Users\/[^/]+|\/home\/[^/]+|[A-Z]:\\Users\\[^\\]+)/, '~');
     function renderShare(s) {
       const sh = s.hub && s.hub.share;
-      shareCard.hidden = !sh; // over Bluetooth too: Open moves the session onto Wi-Fi Direct first
+      if (shareCard.hidden !== !sh) shareCard.hidden = !sh; // over Bluetooth too: Open moves the session onto Wi-Fi Direct first
       if (shareCard.hidden) return;
       const ph = UI.phoneName(s);
       const p = sh.phone;
@@ -616,8 +616,8 @@ UI.tab({
       importCard.inert = ble;
       renderShare(s);
       const imp = (s.files && s.files.importTo) || null;
-      importCard.hidden = !imp;
-      folderRow.hidden = !!imp;
+      if (importCard.hidden !== !imp) importCard.hidden = !imp;
+      if (folderRow.hidden !== !!imp) folderRow.hidden = !!imp;
       folderRow.update(s);
       if (imp) {
         importRow.label.textContent = tr(imp.why === 'capture' ? 'Capturing into {folder}' : 'Importing into {folder}', { folder: imp.name });
@@ -629,8 +629,8 @@ UI.tab({
         if (loaded) paint();
       }
       const ready = UI.hubReady(s, 'files') && !ble;
-      browser.hidden = !ready;
-      for (const control of fileControls) control.hidden = !ready;
+      if (browser.hidden !== !ready) browser.hidden = !ready;
+      for (const control of fileControls) if (control.hidden !== !ready) control.hidden = !ready;
       if (!ready) { loaded = false; return; }
       uploadBtn.setAttribute('data-literal', '');
       uploadBtn.textContent = tr('Upload from {me}…', { me: UI.fill('{me}') });

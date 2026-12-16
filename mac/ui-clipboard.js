@@ -104,7 +104,7 @@ UI.tab({
       receive.set(c.receive);
       mode.set(c.mode);
       modeRow.setHint(c.mode === 'instant' ? I18n.t('As soon as you copy') : I18n.t('When you move to the other computer'));
-      picturesRow.hidden = !c.imageSupport;
+      if (picturesRow.hidden !== !c.imageSupport) picturesRow.hidden = !c.imageSupport;
       pictures.set(!!c.images);
       // ⇧⌘4 saves a screenshot to a file; with ⌃ it goes on the clipboard, and over.
       picturesRow.setHint(!c.images ? I18n.t('Pictures you copy and screenshots taken with ⌃⇧⌘4, up to 10 MB, both ways')
@@ -113,13 +113,14 @@ UI.tab({
         : !c.noPictures && s.client && !c.peerImages ? I18n.t('Turn on Pictures on {device} too (TwinDesk 2.3 or later there)', { device: s.client.name })
           : I18n.t('Pictures you copy and screenshots taken with ⌃⇧⌘4, up to 10 MB, both ways. Not over Bluetooth'));
       concealed.set(c.skipConcealed);
-      if (!skipDirty) skipApps.value = (c.skipApps || []).join(', ');
+      if (!skipDirty) { const apps = (c.skipApps || []).join(', '); if (skipApps.value !== apps) skipApps.value = apps; }
       maxKB.set(c.maxKB);
       maxKBRow.setHint(c.imageSupport ? I18n.t('Longer text isn’t sent. Pictures: up to 10 MB') : I18n.t('Longer text isn’t sent'));
       historySize.set(c.historySize);
       paused.set(!!c.historyPaused);
       toTop.set(c.historyToTop !== false);
-      awayCard.hidden = c.queued === undefined; // Multi-device: not yet
+      const away = c.queued === undefined; // Multi-device: not yet
+      if (awayCard.hidden !== away) awayCard.hidden = away;
       queue.set(c.queue !== false);
       latest.set(!!c.queueLatest);
       queueRow.setHint(c.queue === false ? I18n.t('Copies made while {name} is away aren’t kept')

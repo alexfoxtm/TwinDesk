@@ -38,14 +38,14 @@ UI.tab({
     const gridCard = grid ? UI.card(I18n.t('Devices'), [grid.el]) : null;
     if (gridCard) body.append(gridCard);
     return (s) => {
-      if (gridCard) { gridCard.hidden = !s.mesh; if (s.mesh) grid.render(s.matrix); }
+      if (gridCard) { if (gridCard.hidden !== !s.mesh) gridCard.hidden = !s.mesh; if (s.mesh) grid.render(s.matrix); }
       if (tm) tm.render(s.termMesh);
       const t = s.terminal;
       if (!t) return;
       const pc = UI.peer(s).name;
       const o = t.toPc || {};
       outSw.set(t.connectPc);
-      shellBtn.hidden = !o.ready;
+      if (shellBtn.hidden !== !o.ready) shellBtn.hidden = !o.ready;
       const WHY = { waiting: I18n.t('Waiting for {device}…', { device: pc }), not_allowed: I18n.t('Turned off on {device}', { device: pc }), remote_login_off: UI.peer(s).os === 'mac' ? I18n.t('Turn on Remote Login on {device}', { device: pc }) : I18n.t('Set up the SSH server in TwinDesk on {device}', { device: pc }),
         bluetooth: I18n.t('The terminal doesn’t work over Bluetooth. Connect with Wi-Fi Direct, or join {device}’s network.', { device: pc }) };
       outRow.setHint(!t.connectPc ? '' : o.ready ? I18n.t('Ready, signed in as {user}', { user: o.user }) : WHY[o.why] || (o.why ? I18n.t('Not ready: {why}', { why: o.why }) : I18n.t('Waiting for {device}', { device: pc })));

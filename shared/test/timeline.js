@@ -341,7 +341,7 @@ function harness(api, src = 'shared/ui-timeline.js', platform = 'MacIntel', opts
     constructor(tag, props = {}, children = []) {
       this.tag = tag; this.children = []; this.attrs = {}; this.hidden = false; this._text = '';
       this.ownerDocument = doc;
-      this.classList = { toggle: (c, on) => { const set = new Set((this.className || '').split(/\s+/).filter(Boolean)); if (on) set.add(c); else set.delete(c); this.className = [...set].join(' '); } };
+      this.classList = { toggle: (c, on) => { const set = new Set((this.className || '').split(/\s+/).filter(Boolean)); if (on) set.add(c); else set.delete(c); this.className = [...set].join(' '); }, contains: (c) => (this.className || '').split(/\s+/).includes(c) };
       for (const [k, v] of Object.entries(props || {})) {
         if (k === 'class') this.className = v;
         else if (k === 'text') this.textContent = v;
