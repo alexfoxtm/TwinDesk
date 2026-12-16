@@ -15295,3 +15295,43 @@ Node pinned to `~/orca/tmp/node-22.24.0/bin/node` (`v22.24.0`) for every check.
 - Runs were capped at `timeout 300` s for the camera test and `timeout 600` s for each translation suite, and all finished within them. No `node_modules` install was needed and no per-worktree install was made.
 - No camera use, real data, devices or input, contacts, signing, push, stash, delegation or heavy build; no build output or DerivedData. The Git actions are the fast-forward and one local commit.
 - Only these checks ran, not the full hosted gate.
+
+---
+
+# Receipt: the Sync gear is a synced disclosure (SubQ implementation sub-agent)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-671f53f7-449c6c0db4147f87`, branch `t3/sync-sound-gear-disclosure`, clean at `94eb6cd1`; fast-forwarded with `git merge --ff-only 744ae44d` to `744ae44d` (origin/main). No push, no stash.
+- Production code changed: `shared/ui-sound-mix.js` only. Tests and docs: `shared/test/ui-sound-mix-gear.js` (new) and one `docs/tests.md` row.
+- Code head: `d8259c48`; this receipt commit is on top.
+
+## Why
+
+The gear that reveals a speaker's delay slider only toggled `row.hidden` and a CSS class. A screen reader had no expanded state and no relation to the row, and a render that hid the row (the speaker or device was unticked) left the gear looking unchanged.
+
+## What changed
+
+`shared/ui-sound-mix.js` (+12/−7 in the diff):
+
+- Each `syncer()` row gets a unique id from a module counter (`smx-sync-<n>`); the gear carries `aria-controls` for it and starts `aria-expanded="false"`.
+- One `show(on)` sets `row.hidden`, the `on` class and `aria-expanded` together. The click calls it, and the existing gates in `paintOwn()` and `outRow.update()` call `sync.hide()` instead of assigning `row.hidden` directly, so a render cannot hide the row while the gear still says expanded.
+- No routing change: the gear still sends no route, and the volume/delay commit paths are untouched.
+
+`shared/test/ui-sound-mix-gear.js` (new): a synthetic DOM and the real `shared/ui-sound-mix.js`. With two speakers it checks one gear per speaker, each `aria-controls` equal to its own row's id and distinct from the other, every gear starting collapsed over a hidden row, a click opening and a second click closing with no route sent, and a render after unticking the device collapsing every gear with its row.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| Regression before the fix | `shared/test/ui-sound-mix-gear.js` at `744ae44d` | 1 (missing `aria-controls`; no `aria-expanded` existed) |
+| Mutant: render hides the row without collapsing the gear | the same test against a scratch copy with `if (!hit) sync.hide();` reverted to `sync.row.hidden = true;` | 1 (`the render leaves no gear expanded over a hidden row`, `'true' !== 'false'`) |
+| Sync gear disclosure | `shared/test/ui-sound-mix-gear.js` | 0 |
+| Syntax | `node --check shared/ui-sound-mix.js` | 0 |
+| Syntax | `node --check shared/test/ui-sound-mix-gear.js` | 0 |
+| Whitespace | `git diff --check` | 0 |
+
+## Limits
+
+- The fixture's DOM is a stub: it proves the attribute values, not what VoiceOver speaks.
+- Runs were capped at `timeout 120` s for the test and `timeout 60` s for each `--check`, and all finished within them. No `node_modules` install was needed and no per-worktree install was made.
+- No playback, real data, devices or input, contacts, signing, push, stash, delegation or heavy build; no build output or DerivedData. The Git actions are the fast-forward and local commits only.
+- Only these checks ran, not the full hosted gate.
