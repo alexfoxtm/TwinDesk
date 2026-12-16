@@ -15012,3 +15012,37 @@ The viewer's right-click menu is appended to the document body, outside the view
 - Synthetic DOM in a Node `vm`, not a real browser: menu placement, real key event order and real focus on removal are modeled, not observed. The fixture's selector engine does not implement `:not()`, so the menu's own first-item focus is only asserted by setting it in the test.
 - The regression proof ran in a throwaway copy of `shared/` in the lane folder; it was deleted afterwards. Only this receipt is kept.
 - No real data, device or screen input, contacts, signing, stash, push, delegation or heavy build was used. No per-worktree install was needed.
+
+# Receipt: Photos tile and step names (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-c1e057c6-ebc40369571d61ac`, branch `t3/integrate-photos-receipts`, clean at `94eb6cd1`, fast-forwarded with `git merge --ff-only c99c5974` to `c99c5974bbe47ec1d5c952901c914ac1289e12ee`. No push.
+- Integrated only `b13b68a7..2ec1c08d`: that range held one commit, `2ec1c08d`, cherry-picked as `9f03799a`. `b13b68a7` and the media viewer menu commits were already in the base.
+- No upstream port: `UPSTREAMS.md` has no row for these labels, so the change is fork-local.
+
+## Why
+
+A Photos tile had no name of its own for a screen reader, only a `title` holding the path and date, and the viewer's Previous and Next buttons were named by their glyphs. A video tile also had to keep saying what it shows, its duration or Video.
+
+## What changed
+
+- `shared/ui-media.js`: a tile's `aria-label` is its file name, never the folder, and a video adds the duration or the Video fallback, the same text its visible span shows. Previous and Next keep their glyphs and get `aria-label` from the existing translated `Previous` and `Next` keys. The open context menu's Escape and arrow handling from the base is untouched.
+- `shared/test/ui-media.js`: one test, with both Photos tests kept: the context-menu test from the base and the new tile and step names, including the Russian names.
+- `docs/tests.md`: the new Photos tile and step names row. The cherry-pick conflicted here because the base's Photos grid keyboard row also states the context-menu order; the resolution kept that row from the base and added the new row.
+
+## Exits
+
+| Check | Command | Exit |
+|---|---|---|
+| Fast-forward | `git merge --ff-only c99c5974` | `0` |
+| Integrate | `git cherry-pick 2ec1c08d` | `1` (one conflict, `docs/tests.md`, resolved; `0` after `--continue`) |
+| ui-media | `~/orca/tmp/node-22.24.0/bin/node --test shared/test/ui-media.js` | `0` (`31` pass, `0` fail) |
+| photo-move | `~/orca/tmp/node-22.24.0/bin/node shared/test/photo-move.js` | `0` (`3` pass, `0` fail) |
+| Whitespace | `git diff --check c99c5974..HEAD` | `0` |
+
+## Limits
+
+- Synthetic DOM in a Node `vm`, not a real browser: tile names and focus are modeled, not observed by a screen reader. The counts are synthetic data only.
+- `photo-move` runs real local file I/O on a synthetic route, with no phone, provider or device.
+- English, Russian and German are the only catalogs witnessed here; the other catalogs are covered by the shared i18n suites.
+- No real data, device or screen input, contacts, signing, stash, push, delegation, network or heavy build was used. `mac/node_modules` is shared from the main checkout, so no per-worktree install.
+- No scratch files were kept; this receipt is the only evidence.
