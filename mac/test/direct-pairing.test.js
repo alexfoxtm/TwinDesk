@@ -14,6 +14,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { once } = require('node:events');
 const { test } = require('node:test');
+const WebSocket = require('ws');
 const { Server } = require('../server.js');
 const { Pairing } = require('../pairing.js');
 const { Link } = require('../link.js');
@@ -125,5 +126,108 @@ test('Direct mode pairing', async (t) => {
     assert.strictEqual(guest.authed, true, 'the guest is authenticated');
     assert.strictEqual(guest.host.id, hostId, 'the guest is connected to this host');
     assert.strictEqual(guest.host.token, stored.token, 'the connected host is the stored one');
+  });
+});
+
+// A raw client, as a phone or another Mac: it sends one hello and records what comes back.
+function dial(port) {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(`wss://127.0.0.1:${port}`, { rejectUnauthorized: false });
+    const seen = [];
+    ws.on('message', (data) => { try { seen.push(JSON.parse(String(data))); } catch {} });
+    ws.on('open', () => resolve({ ws, seen }));
+    ws.on('error', reject);
+  });
+}
+const closed = (ws) => new Promise((resolve) => {
+  if (ws.readyState === 3) return resolve();
+  ws.on('close', resolve);
+});
+
+test('a hello waiting for the files engine rechecks its pairing before the welcome', async (t) => {
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), `twindesk-direct-pending-${process.pid}-`));
+  store.init(profile);
+  const tls = loadTestCert();
+  const hostId = crypto.randomUUID();
+  const deviceId = crypto.randomUUID();
+  let token = P.randomHex(32);
+  const server = new Server({ keyPem: tls.keyPem, certPem: tls.certPem }, { hold: true });
+  const pairing = new Pairing(server, { macId: hostId, macName: 'Host Mac', fp: tls.fp });
+  pairing.paired = [{ id: deviceId, name: 'Phone', os: P.OS.MAC, tokenHash: P.sha256Hex(token), pairedAt: Date.now(), lastSeen: Date.now() }];
+  pairing._save();
+  t.after(async () => {
+    server.close();
+    await waitFor(() => server.sockets.size === 0, 'the host sockets to close', 5000);
+    fs.rmSync(profile, { recursive: true, force: true });
+  });
+  server.https.listen(0, '127.0.0.1');
+  await once(server.https, 'listening');
+  const port = server.https.address().port;
+  const welcomed = [];
+  server.on('client', (ctx) => welcomed.push(ctx));
+
+  // The files engine is cold: the welcome waits on this promise until the case lets it go.
+  const holdEngine = () => {
+    let release;
+    const ready = new Promise((resolve) => { release = resolve; });
+    server.fxOn = true;
+    server.fx2Port = () => 4711;
+    server.fx2Wait = () => ready;
+    return release;
+  };
+  const hello = (withToken) => ({ t: P.T.HELLO, v: P.PROTOCOL_VERSION, id: deviceId, name: 'Phone', os: P.OS.MAC, token: withToken, fx: 1, fx2: 1 });
+  const waiting = () => [...server.sockets].some((ctx) => !ctx.authed && ctx.pendingId === deviceId && ctx.fx2Waited);
+  const errorOf = (seen) => seen.find((m) => m.t === P.T.ERROR);
+
+  await t.test('still paired: the welcome comes once the engine is ready', async () => {
+    const release = holdEngine();
+    const { ws, seen } = await dial(port);
+    ws.send(JSON.stringify(hello(token)));
+    await waitFor(waiting, 'the hello to wait for the files engine');
+    assert.strictEqual(seen.length, 0, 'no welcome before the engine is ready');
+    release();
+    await waitFor(() => seen.some((m) => m.t === P.T.WELCOME), 'the welcome');
+    assert.strictEqual(errorOf(seen), undefined, 'no refusal for a current pairing');
+    assert.strictEqual(welcomed.length, 1, 'the feature side saw it once');
+    ws.close();
+    await closed(ws);
+    await waitFor(() => server.sockets.size === 0, 'its socket to go');
+  });
+
+  await t.test('re-paired under the same id with a new token: refused, no welcome', async () => {
+    const release = holdEngine();
+    const before = welcomed.length;
+    const { ws, seen } = await dial(port);
+    ws.send(JSON.stringify(hello(token)));
+    await waitFor(waiting, 'the hello to wait for the files engine');
+    token = P.randomHex(32);
+    pairing.paired = pairing.paired.map((x) => (x.id === deviceId ? { ...x, tokenHash: P.sha256Hex(token) } : x));
+    pairing._save();
+    release();
+    await waitFor(() => errorOf(seen), 'the refusal');
+    assert.strictEqual(errorOf(seen).code, P.E.BAD_TOKEN, 'the same code an unknown token gets');
+    await new Promise((r) => setImmediate(r));
+    assert.strictEqual(seen.some((m) => m.t === P.T.WELCOME), false, 'no welcome after a re-pair');
+    assert.strictEqual(welcomed.length, before, 'no feature saw it');
+    ws.close();
+    await closed(ws);
+    await waitFor(() => server.sockets.size === 0, 'its socket to go');
+  });
+
+  await t.test('forgotten while waiting: refused at once, and no welcome when the engine is ready', async () => {
+    const release = holdEngine();
+    const before = welcomed.length;
+    const { ws, seen } = await dial(port);
+    ws.send(JSON.stringify(hello(token)));
+    await waitFor(waiting, 'the hello to wait for the files engine');
+    pairing.forget(deviceId);
+    await waitFor(() => errorOf(seen), 'the refusal before the engine is ready');
+    assert.strictEqual(errorOf(seen).code, P.E.BAD_TOKEN, 'the same code an unknown token gets');
+    release();
+    await new Promise((r) => setImmediate(r));
+    assert.strictEqual(seen.some((m) => m.t === P.T.WELCOME), false, 'the deferred welcome never commits');
+    assert.strictEqual(welcomed.length, before, 'no feature saw it');
+    assert.strictEqual(server.current, null, 'no session was made');
+    await closed(ws);
   });
 });

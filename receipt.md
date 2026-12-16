@@ -18899,3 +18899,60 @@ It also never hands the keyboard behind a shown `[aria-modal="true"]` dialog, an
 ## Limits
 
 - Synthetic DOM only: `activeElement` and modeled `hidden`, no paint, accessibility tree, speaker or sound. The real-engine check is the Deck browser harness (`shared/test/deck-browser-focus.js`, lane 599).
+
+# Receipt: a forgotten device's waiting welcome (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-d2160a0f-57a6a3fbd4b8805c`, branch `t3/d2160a0f`.
+- Start `94eb6cd1`; `git merge --ff-only 5a05c8b9` exited 0; HEAD is `5a05c8b9`.
+- One local commit holds the fix, the tests, the docs row and this receipt. No push, no stash, no force.
+
+## The bug and the fix
+
+A hello that passed the token check could wait for the files engine before its welcome. Forget during
+that wait compared only `deviceId`, and the waiting ctx had only `pendingId`; the deferred callback then
+committed the welcome without asking the store again.
+
+- `mac/server.js` and `mac/mesh/server.js`: `closeDevice` now also matches `pendingId`, and marks an
+  unauthenticated ctx `released` before failing it, so the deferred callback cannot run. `authenticate`
+  now calls a `credentialCheck` at the commit (after the wait, before eviction or welcome); a false is
+  the same `BAD_TOKEN` refusal an unknown token gets.
+- `mac/pairing.js` and `mac/mesh/pairing.js` set `credentialCheck` from the entry and token hash the
+  hello was accepted with. Direct requires that exact entry and hash; Mesh re-applies its own rule
+  (current or retained hash, and the witnessed node for an embedded peer), so rotation is unchanged.
+
+## Places with the same pattern
+
+| Place | Pattern | Verdict |
+|---|---|---|
+| Direct server, `mac/server.js` `authenticate` / `closeDevice` | token check, fast-files wait, commit; Forget looked only at `deviceId` | **Faulty, fixed** |
+| Multi-device hub, `mac/mesh/server.js` `authenticate` / `closeDevice` | same wait and same Forget gap | **Faulty, fixed** |
+| Direct dialling side, `mac/link.js` `_onWelcome` | fingerprint check, hello, welcome | Safe: `forget()` closes the socket, and the message handler is bound to that exact socket (`ws === this.ws`), so a late welcome is dropped |
+| Approving a new pairing, `mac/pairing.js` `respond` / `_maybeFinish` | code check, then commit | Safe: the check and the commit are synchronous, and `forget` clears the pending request and fails its ctx |
+
+## Exits (read from the logs)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node`; `NODE_PATH` the existing
+`~/Projects/mj/bobo-audio/twindesk/mac/node_modules` (no install).
+
+| Check | Before (`5a05c8b9`) | After |
+|---|---|---|
+| `node --test mac/test/direct-pairing.test.js` | `1`: re-pair and forgotten timed out; still paired passed | `0` |
+| `node --test mac/mesh/test/pending-forget.test.js` (new) | `1`: both cases | `0` |
+| `node --test mac/test/peer-held-owner.test.js` | not changed | `0` |
+| `node --test mac/test/identity-startup.test.js` | not changed | `0` |
+| `node shared/test/netlink-regressions.js` | not changed | `0` |
+| `node mac/mesh/test/load-all.js` | not changed | `0` |
+| Every other test naming `server.js` or the hub (57 files) | not changed | `0` each |
+| `node --check` on each changed JS | | `0` |
+| `git diff --check` | | `0` |
+
+Mutation, in scratch copies (never a symlink into a checkout): removing only the pending-socket half
+makes the forgotten case fail in both suites; removing only the commit check makes the re-pair case
+fail in both suites.
+
+## Limits
+
+- Loopback sockets with a held readiness promise and raw clients; no phone, device, window or input.
+- The Mesh re-pair case replaces the stored entry directly, as `_maybeFinish` does; it does not run the
+  full Mesh pairing dialog.
+- No app was built or signed, and the commit was not pushed.
