@@ -325,6 +325,11 @@ select { padding: 3px 24px 3px 8px; border-radius: 6px; border: 1px solid var(--
 .no-peer #page-files .switch:not(.local-setting):focus-visible::after { opacity: 0.45; }
 .no-peer #page-files .switch:not(.local-setting):focus-visible:not(:checked) { background: color-mix(in srgb, var(--track-off) 45%, transparent); }
 .no-peer #page-files .switch:not(.local-setting):focus-visible:checked { background: color-mix(in srgb, var(--faint) 45%, transparent); }
+/* A held Files switch cannot toggle while no peer, so its track needs no transition: the
+   background-color transition would run from the undimmed paint while the opacity snaps, flashing
+   the track on focus and back on blur (the knob keeps its own ::after transition). Scoped to the
+   held switch, not :focus-visible, so the blur edge snaps too. */
+.no-peer #page-files .switch:not(.local-setting) { transition: none; }
 
 /* The dark icon on a dark appearance (the light one above). */
 @media (prefers-color-scheme: dark) {

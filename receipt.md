@@ -13561,3 +13561,39 @@ With nothing connected, a switch that needs a device is held: still in the tab o
 - Source-level CSS and contrast arithmetic plus a synthetic rendered layout check: no real browser focus state for every accent, mode and style, and no accessibility tree.
 - Only these three checks ran; not the full hosted gate, and no Android, iOS or Mac build.
 - The receipt deltas are copied verbatim from their source commits; their own Limits sections still apply.
+
+---
+
+# Receipt: a held Files switch drops its track transition, so focus and blur do not flash (SubQ test sub-agent)
+
+- Worktree: `~/.t3/worktrees/twindesk/t3-14dce864-6940ecc68a63f373`, clean at `93f967bd` before this change.
+- Files: `mac/control.css`, `mac/mesh/control.css`, `shared/test/ui-files-focus.js`, `docs/tests.md`, this receipt. No push, no device or screen input, no real data, no signing, no stash, no delegation, no heavy build.
+
+## Finding
+
+A focused held Files switch snaps its element opacity from 45% to 1 while its track moves to the 45% `color-mix` (`93f967bd`'s held-switch rules). `.switch` keeps `transition: background-color 0.22s`, so the track animates from the undimmed paint and the switch flashes bright for the first frames on focus, and the same transition runs back on blur. The knob is unaffected (`::after` has its own transform transition). Measured by sampling the `background-color` `CSSTransition` at paused `currentTime` in a synthetic DOM in headless Chrome: `93f967bd` flashes 16 held lines, for example `direct|light|files-on focus` `#a1a1a6 -> #d5d5d7` (alpha 1.000 -> 0.451) over 220 ms and `direct|light|files-on blur` `#ececed -> #d5d5d7` (0.203 -> 0.450).
+
+## Fix
+
+- Both `control.css`, in the `.no-peer #page-files` block: `.no-peer #page-files .switch:not(.local-setting) { transition: none; }`. It is scoped to the held Files switch, not to `:focus-visible`, so both focus and blur snap. It does not reach a local (`.local-setting`) switch, another page, the free dir card, or a connected page (the rule is under `.no-peer`), and it stops at the element, so the knob keeps its `::after` transition.
+- `shared/test/ui-files-focus.js`: a third check, written and run before the CSS fix, resolves the switch cascade (now modelling `.local-setting` and `no-peer`/connected states) and asserts `transition: none` for the held Files switch focused and not, on and off, disabled or not; `background-color` kept for a local switch, another page, the free dir card and a connected Files switch; `transform` kept on the knob.
+
+## Tests (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| Focus and contrast, regression first | `node shared/test/ui-files-focus.js` before the CSS change | 1 (2 failed: `files held off unfocused: the track still transitions`, Direct and Multi-device) |
+| Focus and contrast | `node shared/test/ui-files-focus.js` | 0 (6 tests, 6 pass, 0 fail) |
+| Syntax | `node --check shared/test/ui-files-focus.js` | 0 |
+| Long names | `node shared/test/ui-files-narrow.js` | 0 (3 tests, 3 pass, 0 fail) |
+| Rendered layout | `node mac/dev/files-layout-check.js` | 0 (Chrome; 760/1200 px English, 760 px German, Direct and Multi-device) |
+| Transition harness, `93f967bd` as candidate | `TWINDESK_CSS_FROM=~/orca/tmp/t3-93f967bd-transition/css node ~/orca/tmp/t3-93f967bd-transition/check.js base base` | 1 (FLASH: 16 held lines) |
+| Transition harness, this tree | `TWINDESK_CSS_FROM=~/orca/tmp/t3-93f967bd-transition/css node ~/orca/tmp/t3-93f967bd-transition/check.js cand base` | 0 (NO FLASH; every held focus/blur leg is `0ms no transition`) |
+
+The harness is `~/orca/tmp/switch-ring-transition/check.js` copied to `~/orca/tmp/t3-93f967bd-transition/` so the shared scratch directory is not written to. Its CSS comes from snapshots in that copy's `css/base` (`git show 93f967bd`) and `css/cand` (this working tree) through `TWINDESK_CSS_FROM`; logs are `log-base-as-candidate.txt` and `log-cand.txt` there.
+
+## Limits
+
+- The transition sample is a synthetic DOM in headless Chrome, not the real app's focus animation; it proves the `background-color` transition is gone and the steady paint is unchanged, not the rendered app feel.
+- The pinned Node run covers the CSS cascade and the colour arithmetic, not a rendered focus state for every accent, mode and style, and no accessibility tree.
+- Only these checks ran: not the full hosted gate, and no Android, iOS or Mac build.

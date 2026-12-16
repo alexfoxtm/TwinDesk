@@ -239,11 +239,14 @@ function specificity(selector) {
 }
 // Equal specificity keeps the later rule, so a tie counts as a win for the rule being read.
 const beats = (a, b) => (a.ids !== b.ids ? a.ids > b.ids : a.classes >= b.classes);
-// Would this selector match a switch in body.no-peer, on the Files page, on another page, or in a
-// free page's dir-card, in that state? :not(...) is read before the plain form it contains.
-function matchesHeld(selector, { path, disabled, checked, focused }) {
+// Would this selector match a switch in body.no-peer (unless peer is false), on the Files page, on
+// another page, or in a free page's dir-card, in that state? :not(...) is read before the plain
+// form it contains.
+function matchesHeld(selector, { path, disabled, checked, focused, local = false, peer = true }) {
   if (!/(?:^|[\s>])\.switch(?![\w-])/.test(selector)) return false;
-  if (selector.includes('.local-setting') && !selector.includes(':not(.local-setting)')) return false;
+  if (selector.includes('.no-peer') && !peer) return false;
+  if (selector.includes('.local-setting') && !selector.includes(':not(.local-setting)') && !local) return false;
+  if (selector.includes(':not(.local-setting)') && local) return false;
   if (selector.includes('.dir-card') && path !== 'free') return false;
   if (selector.includes('#page-files') && path !== 'files') return false;
   if (selector.includes('.page:not(.free)') && path === 'free') return false;
@@ -317,5 +320,41 @@ for (const window of WINDOWS) {
         }
       }
     }
+  });
+}
+
+// ---- held switches: the track snaps, so neither focus nor blur flashes ----
+// A focused held Files switch snaps its element opacity from 45% to 1 while its track moves to a
+// 45% mix. If the track keeps `.switch`'s background-color transition, it animates from the
+// undimmed paint and the switch flashes bright for the first frames; on blur the same transition
+// runs back. A held switch cannot toggle while no peer, so its track needs no transition at all.
+// The rule is scoped to the held switch, not to :focus-visible, so the blur edge snaps too, and it
+// must not reach a local switch, another page, the free dir card, a connected page, or the knob.
+
+for (const window of WINDOWS) {
+  test(`only a held Files switch drops its track transition, on focus and on blur (${window.name})`, () => {
+    const css = read(window.control);
+    const rules = (state) => heldRules(css, { path: 'files', disabled: false, checked: false, focused: false, ...state });
+    for (const focused of [false, true]) {
+      for (const checked of [false, true]) {
+        for (const disabled of [false, true]) {
+          const where = `files held ${checked ? 'on' : 'off'} ${disabled ? 'disabled ' : ''}${focused ? 'focused' : 'unfocused'}`;
+          assert.equal(rules({ focused, checked, disabled })['element:transition']?.value, 'none', `${where}: the track still transitions`);
+        }
+      }
+    }
+    // Everything else keeps its transition: a local switch, another page, the free dir card and a
+    // Files switch while something is connected (no .no-peer).
+    for (const [where, state] of [
+      ['local switch', { local: true }],
+      ['other page', { path: 'other' }],
+      ['free dir card', { path: 'free' }],
+      ['connected Files switch', { peer: false }],
+    ]) {
+      const t = rules(state)['element:transition']?.value || '';
+      assert.match(t, /background-color/, `${where}: the track transition is ${JSON.stringify(t)}`);
+    }
+    // The knob keeps its own transform transition; the new rule stops at the element.
+    assert.match(rules({ focused: true })['after:transition']?.value || '', /transform/, 'the knob transition is dropped');
   });
 }
