@@ -59,6 +59,7 @@ UI.tab({
     const awakeSeg = UI.segmented([
       { value: 'off', label: t('Off') }, { value: 'connected', label: t('While connected') }, { value: 'always', label: t('Always') },
     ], (v) => api.setApp({ keepAwake: v !== 'off', keepAwakeAlways: v === 'always' })); // #240, shared/keepawake.js
+    awakeSeg.el.setAttribute('aria-label', t('Keep the display awake')); // the row's label, as the group's name
     const proximityLockLabel = t('Lock Mac when the phone disconnects');
     const proximityLockSw = UI.switch((v) => api.setProximityLock(v), { label: proximityLockLabel });
     const lockSw = UI.switch((v) => api.setApp({ lockTogether: v }), { label: t('Lock together') }); // #322, shared/locksync.js

@@ -84,6 +84,10 @@ function render(locale) {
   const protocol = generalNodes.find((n) => n.tag === 'select' && n.options.some((o) => o.value === 'udp'));
   assert.ok(protocol, 'General draws the input protocol picker');
   assert.strictEqual(protocol.attrs['aria-label'], t('Input protocol'));
+  // Startup's Keep the display awake radiogroup is named by the row label it already shows.
+  const awake = generalNodes.find((n) => n.tag === 'segmented' && n.options.some((o) => o.value === 'always'));
+  assert.ok(awake, 'General draws the keep-awake segmented group');
+  assert.strictEqual(awake.attrs['aria-label'], t('Keep the display awake'));
   assert.ok(nodes.some((n) => n.label === translated('Screen Recording')));
   assert.strictEqual(nodes.filter((n) => n.tag === 'row' && n.label === t('mac.accessibility')).length, 2, 'both macOS permission lists use the contextual Accessibility label');
   assert.ok(nodes.some((n) => n.textContent === translated('Allowed by Accessibility')));

@@ -13635,3 +13635,51 @@ The red proof ran in `~/orca/tmp/red-general-labels.SbRGpE`, a scratch copy of t
 - The reference check is an external read-only harness in `~/orca/tmp`, not part of this repo. Its remaining failures (label argument, row association, initial `aria-checked`, roving tab stop, keyboard, click state) are in the shared kit and were left alone by instruction. Only the two `ui-look.js` groups are named here.
 - Only `en` and `zh-CN` run. `accentRow` was already named; `bigTextRow` is a switch.
 - No device or screen input, contacts, real data, signing, push, stash, delegation or heavy build; the Git actions are the fast-forward and one local commit.
+
+---
+
+# Receipt: Mac General Startup's Keep the display awake segmented group is named (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-7d92bdc6-dca16ac72b9663ec`, branch `t3/label-awake-segment`.
+- Base: fast-forward `94eb6cd1..788415a5` on a clean checkout (`git merge --ff-only 788415a5`). No push, no stash.
+- Files: `mac/ui-general.js`, `shared/test/i18n-mac-general.js`, `docs/tests.md`, this receipt.
+
+## Why
+
+Chrome's accessibility tree found one General group still unnamed in both modes (Direct and Multi-device): Startup's "Keep the display awake" radiogroup. `UI.segmented` (`mac/control.js:98`) draws a `div` with `role="radiogroup"` and no accessible name, and `UI.row` associates no label with its controls, so the group was announced with an empty name. This is the awake group the previous two receipts left out of scope.
+
+## What changed
+
+- `mac/ui-general.js:62`: `awakeSeg.el.setAttribute('aria-label', t('Keep the display awake'))` right after the segment is built. It reuses the translated row label the row at line 142 already shows, so no new `tr()` literal is added.
+- `shared/test/i18n-mac-general.js`: pinned first, before the fix. It finds General's segmented node whose options include `always` and asserts `attrs['aria-label'] === t('Keep the display awake')`, in `en` and `zh-CN`. The existing select and Style/Theme cases are unchanged and still run.
+- `docs/tests.md`: the Mac General translations row now also states that Startup's Keep the display awake group is named like the selects.
+
+## Actual API, verified
+
+- `UI.segmented(options, onChange)` returns `{ el, set, disable }`; `el` is the `role="radiogroup"` element and has `setAttribute`.
+- `UI.row` gives the group no `aria-labelledby`, so naming the group itself is the only in-call-site option.
+- `mac/control.js` is untouched: one attribute on one group, no kit or behavior change.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0)
+
+| Check | Command | Exit |
+|---|---|---|
+| Reference AX check (read-only, before the fix) | `node ~/orca/tmp/td-coord-backlog.0l8rGw/ax403.js --candidate $PWD` | 1 (2 findings: direct and mesh "Startup › Keep the display awake" radiogroup name EMPTY) |
+| Regression fixture, before the fix | `node shared/test/i18n-mac-general.js` | 1 (`AssertionError` at `shared/test/i18n-mac-general.js:90`, `undefined !== 'Keep the display awake'`) |
+| Reference AX check, after the fix | same | 0 (`PASS: 0 finding(s)`, both modes named) |
+| Regression fixture, after the fix | same | 0 (`i18n-mac-general: ...`) |
+| Mac source-scan translations | `node shared/test/mac-i18n.js` | 0 |
+| Catalog selection and interpolation | `node shared/test/i18n.js` | 0 (3919 catalog entries passed) |
+| Page script loads | `node shared/test/page-scripts.js` | 0 (`page-scripts: ok`) |
+| Camera page | `node shared/test/ui-camera.js` | 0 |
+| Screen permission | `node shared/test/ui-mac-screen-permission.js` | 0 |
+| Mac shell first run | `node shared/test/ui-mac-shell-first-run.js` | 0 |
+| Syntax | `node --check mac/ui-general.js` and on the test | 0 |
+| Whitespace | `git diff --check` | 0 |
+
+## Limits
+
+- The fixture's DOM is a stub; it proves the attribute value equals the translated row text, not what VoiceOver speaks. The AX harness corroborates the computed name in both modes.
+- The reference check is an external read-only harness in `~/orca/tmp`, not part of this repo; it was run against this checkout, not committed.
+- Only `en` and `zh-CN` run.
+- No device or screen input, contacts, real data, signing, push, stash, delegation or heavy build; the Git actions are the fast-forward and one local commit.
