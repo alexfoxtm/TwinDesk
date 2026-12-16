@@ -149,4 +149,13 @@ class LaptopPowerTest {
         assertTrue(take(sample.copy(seq = 8)))
         assertFalse("a late, older sequence is refused", take(sample.copy(seq = 6)))
     }
+
+    @Test
+    fun aRemovalClearsOnlyTheExactPairing() {
+        val host = Host("mac", "Mac", "mac", "192.0.2.1", 47800, "fp", "token", 0)
+        assertTrue(pairRemovedClears("mac", "fp", host))
+        assertFalse("a replacement under the same id keeps its watch", pairRemovedClears("mac", "another-fp", host))
+        assertFalse(pairRemovedClears("another-id", "fp", host))
+        assertFalse(pairRemovedClears("", "", host))
+    }
 }
