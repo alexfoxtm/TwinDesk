@@ -34,7 +34,14 @@ final class Store {
     // or write). `ending` is a list and id whose Forget is not saved yet: the record that shows up
     // there is ended, unless a new pairing was saved first. Empty again once a removal is saved.
     private var ended: Set<PairRecord> = []
-    private var ending: Set<String> = []
+    private var ending: Set<String> = [] {
+        didSet {
+            guard ending != oldValue else { return }
+            DispatchQueue.main.async { self.onForgetUnsaved?() }
+        }
+    }
+    // On the main thread when forgetUnsaved changes: any read may save the removal (Discovery's too).
+    var onForgetUnsaved: (() -> Void)?
 
     let deviceId: String
 

@@ -19902,7 +19902,7 @@ Limits: no Xcode build, simulator, device or real Keychain. The ended set lives 
 ## After review Opus 702 (HOLD on `a5223514`)
 
 - A Forget the Keychain had not saved was said only with no session and no other message: `Hero` draws `message` in no other state. `Core.forgetUnsaved` is its own flag, looked up on every refresh, and the Connection page draws it on a line of its own whatever the session is. The text is new and translated in all eight languages. `ios-pair-lifecycle.js` fails if the line goes back inside `Hero`'s conditions or the flag back into `message`.
-- Also on main: a phone that was asked just before Phones was switched off could answer within 30 s and be dialed. The switch ends that wait too.
+- Also on main: a phone that was asked just before Phones was switched off could still be dialed within 30 s, if its answer was already in or Phones was switched back on. The switch ends that wait too.
 - The two rows for tests that are not in this branch are gone from the tables above.
 # Lane 675: idle work in the Mac app with no device connected
 

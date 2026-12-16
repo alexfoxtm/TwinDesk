@@ -201,6 +201,9 @@ const coreForget = declaration(CORE, '    func forget(_ id: String) {');
   const refresh = declaration(CORE, '    private func refresh() {');
   assert.match(refresh, /self\.store\.hosts\(\)[\s\S]*self\.message = l\.message\n[\s\S]*let unsaved = self\.store\.forgetUnsaved\(\)[\s\S]*self\.forgetUnsaved = unsaved/,
     'an unsaved Forget is looked up on every refresh, after the read that retries it, apart from the link\'s message');
+  assert.match(CORE, /@Published private\(set\) var forgetUnsaved\b/, 'the page is drawn again when it changes');
+  assert.match(CORE, /store\.onForgetUnsaved = \{ \[weak self\] in self\?\.refresh\(\) \}/,
+    'a removal saved by any read, Discovery\'s too, takes the line away');
   // Drawn outside Hero, which says nothing while connected, connecting or pairing.
   const home = fs.readFileSync(path.join(ROOT, 'ios/TwinDesk/UI/HomeView.swift'), 'utf8');
   const page = declaration(home, 'struct ConnectionView: View {');
