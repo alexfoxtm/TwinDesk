@@ -212,5 +212,20 @@ assert.strictEqual(o.view.length, 0);
   assert.strictEqual(sent.length, 1);
 }
 
+
+// A one-direction Forget drops only that direction's waiting files: entries carry their own
+// pairing lifetime. An entry with no lifetime cannot be told apart and goes.
+{
+  const o8 = new Outbox({ hours: () => 24, peer: () => null, now: () => now, send: () => true });
+  o8.entries.push(
+    { id: 'host-1', state: 'waiting', paths: [a], peer: 'A', pair: 'pair-host', at: now },
+    { id: 'guest-1', state: 'waiting', paths: [a], peer: 'A', pair: 'pair-guest', at: now },
+    { id: 'old-1', state: 'waiting', paths: [a], peer: 'A', at: now },
+  );
+  o8.forgetDevice('A', 'pair-host');
+  assert.deepStrictEqual(o8.entries.map((e) => e.id), ['guest-1'],
+    'the other direction stays; an entry with no lifetime cannot be told apart and goes');
+}
+
 fs.rmSync(dir, { recursive: true, force: true });
 console.log('outbox: ok');

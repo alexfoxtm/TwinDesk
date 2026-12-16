@@ -416,6 +416,7 @@ class Server extends EventEmitter {
     }
     if (old && old !== ctx) {
       this.clients.delete(deviceId);
+      old.replacedBy = ctx; // the synchronous close below is a replacement, not a loss
       this.fail(old, P.E.REPLACED, 'Another connection from a paired device replaced this one');
       this._finishClose(old);
     }

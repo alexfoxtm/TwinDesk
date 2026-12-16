@@ -26,7 +26,7 @@ const { EventEmitter } = require('events');
 const P = require('./protocol.js');
 
 const T = P.T;
-const { FRESH_OFF } = require('./pairsync-mesh.js');
+const { FRESH_OFF } = require('./pairsync-fresh.js');
 
 class Consent extends EventEmitter {
   constructor({ features, settings, selectedId, send = () => false, save = () => {} }) {

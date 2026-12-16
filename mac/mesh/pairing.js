@@ -171,6 +171,7 @@ class Pairing extends EventEmitter {
     this.paired = this.paired.filter((x) => x.id !== id);
     this.paired.push(entry);
     this._save();
+    if (!prev || prev.lifetime !== lifetime) this.server.emit('paired', { id, lifetime });
     console.log(`[pairing] introduced ${entry.name} (${id}) by the mesh`);
     this.emit('change');
     return { token, macId: this.id.macId, macName: this.id.macName, os: P.OS.MAC, fp: this.id.fp };
@@ -301,6 +302,10 @@ class Pairing extends EventEmitter {
       ...(p.embeddedNonce ? { tailNode: p.ctx.embeddedPeer } : {}),
     });
     this._save();
+    this.server.emit('paired', { id: p.id, lifetime: this.pairIdOf(p.id) }); // a new pairing: fresh switches
+    // A re-pair replaces the credential: the session already live under this id loses its authority
+    // now, not when its socket closes. It is not a Forget, so no 'forget' event.
+    this.server.revokeDevice(p.id, P.E.BAD_TOKEN, 'This Mac paired again');
     this.fails.clear(p.ctx.address);
     this.server.send(p.ctx, { t: P.T.PAIR_OK, token, macId: this.id.macId, macName: this.id.macName, os: P.OS.MAC, mesh: 1 });
     console.log(`[pairing] paired with ${p.name} (${p.id})`);

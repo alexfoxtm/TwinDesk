@@ -291,8 +291,9 @@ function setupIpc(ctx) {
       ctx.link.cancelPair();
     },
     forgetHost(hostId) {
-      if (ctx.fileSend) ctx.fileSend.forgetDevice(String(hostId));
       const id = String(hostId);
+      const host = ctx.link.hosts.find((h) => h.id === id);
+      if (ctx.fileSend) ctx.fileSend.forgetDevice(id, host && host.lifetime); // only that direction's waiting files
       // A one-direction Forget keeps the pair while the same device is still paired the other way.
       ctx.pairSync?.forget?.(id, { drop: !ctx.pairing.list().some((p) => p.id === id) });
       forgetHotspot(id);

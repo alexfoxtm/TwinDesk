@@ -483,4 +483,37 @@ test('a session that lost its pairing is not resumed, and Forget leaves no grace
     }
   });
 
+  await t.test('a same-id replacement finishes the old session once', async () => {
+    const a = await openSession();
+    a.ctx.ws.close = () => {};
+    let closedEvents = 0;
+    server.on('closed', (ctx) => { if (ctx === a.ctx) closedEvents += 1; });
+    const b = await openSession(P.OS.MAC, deviceId, token);
+    try {
+      assert.strictEqual(server.sockets.has(a.ctx), false, 'the old session is finished synchronously');
+      server._onSocketClose(a.ctx.ws); // the real close, arriving late
+      assert.strictEqual(closedEvents, 1, 'one close event for the old session');
+    } finally {
+      await settle([b.ws, a.ws]);
+      seed();
+    }
+  });
+
+  await t.test('the resume refuses each closing flag on its own', async () => {
+    for (const flag of ['released', 'expectedClose']) {
+      const session = await openSession();
+      const move = await newSocket();
+      const resumeKey = session.ctx.resumeKey;
+      try {
+        session.ctx[flag] = true;
+        resume(session, move, resumeKey);
+        await waitFor(() => move.seen.some((m) => m.t === P.T.ERROR), `the refusal for ${flag}`);
+        assert.strictEqual(resumed(move.seen), false, `no resumed welcome for ${flag}`);
+      } finally {
+        await settle([move.ws, session.ws]);
+        seed();
+      }
+    }
+  });
+
 });

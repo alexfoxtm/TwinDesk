@@ -72,6 +72,7 @@ class Peer extends EventEmitter {
       if (!server.current) link.poke();
     });
     server.on('rtt', (ctx) => this.emit('rtt', ctx));
+    server.on('paired', (info) => this.emit('paired', info)); // a pairing was made (mac/pairing.js)
     server.on('transport', (ctx) => this.emit('transport', ctx));
     server.on('message', (msg, ctx, ws, bytes) => (ctx !== server.current || !this.fx.incoming(msg)) && this._deliver(msg, ctx, ws, bytes));
 
@@ -90,6 +91,7 @@ class Peer extends EventEmitter {
       this.emit('closed', ctx);
     });
     link.on('rtt', (ctx) => this.emit('rtt', ctx));
+    link.on('paired', (info) => this.emit('paired', info)); // we dialled and paired (mac/link.js)
     link.on('message', (msg, ws) => {
       const ctx = link.ctx;
       if (!ctx) return;
