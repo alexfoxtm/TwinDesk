@@ -20872,3 +20872,13 @@ Not reproduced here: 3 serial runs, 12 parallel, and 16 parallel beside 8 CPU-bu
 - Storage events across real tabs are driven as the event in a VM, not with two windows.
 - The computer cannot be told when no tab is connected at Forget: the docs say the device stays there until it next hears from it; that path is not exercised.
 - The `viewer-*`, `remote-*` and other tests that only mention the shared `web/` assets, and the Mac packaging tests, are outside these two files and were not run.
+
+## 731 push and Save All follow-up
+
+Muse held `c25c8365` on two points.
+
+The wrong-key branch of `subscribe` awaited `unsubscribe()` and then subscribed with whatever `S.pc.vapid` was after that wait. If the pairing had been replaced, `PushManager.subscribe` returns the subscription the new pairing already made, and the next line removed it. If the pairing was only forgotten, `S.pc` was null and the loud path toasted a push error. After that unsubscribe, the same `S.creds` and a still-present vapid are required before a new subscribe. A changed pairing returns without subscribing and without removing a subscription this call did not make.
+
+Save All already returned from each download timer when `S.creds` was no longer the pairing that started it. The existing Forget check also sees an empty link, so removing only that comparison left `web-browser-a11y.js` green. The comparison is now covered by a re-pair: a new creds object, a non-empty link, and the old files must not download.
+
+`shared/test/web-capture-forget.js`: with the recheck removed, exit 1 (it subscribed under the new key). With only the timer comparison removed, exit 1 (it downloaded under the new token). With both restored, exit 0 (Node v26.15.0). `shared/test/web-browser-a11y.js` is 423/423 with the comparison, and the new re-pair check fails when only that comparison is removed. The parent is not in `61bcb525`. Not pushed.

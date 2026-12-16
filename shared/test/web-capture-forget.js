@@ -27,6 +27,7 @@ class Element {
     this.value = '';
     this.scrollTop = 0;
     this.className = '';
+    this.dataset = {};
   }
 
   get textContent() { return this.children.map((n) => (n instanceof Element ? n.textContent : String(n))).join(''); }
@@ -260,6 +261,78 @@ function run() {
       await subP;
       assert.strictEqual(made.unsubscribed, 1, 'a subscription made after Forget is removed');
       assert.ok(!s3.sent.some((m) => m.t === 'push.sub'), 'and nothing is sent for it');
+
+      // A subscription for another computer's key: Forget or a new pairing during that
+      // unsubscribe must not subscribe again, and must not remove the new pairing's subscription.
+      S.creds = { id: 'dev', key: 'key', token: 'told' };
+      S.pc = { id: 'pc1', name: 'Test Mac', cable: [], vapid: 'AAAA' };
+      const toast = document.getElementById('toast');
+      toast.textContent = '';
+      let releaseWrong;
+      let subscribeCalls = 0;
+      const wrong = {
+        options: { applicationServerKey: new Uint8Array([1, 2, 3]) },
+        unsubscribe: () => new Promise((r) => { releaseWrong = () => r(true); }),
+      };
+      const newer = { unsubscribed: 0, toJSON: () => ({ endpoint: 'https://push.example/new' }), unsubscribe: async () => { newer.unsubscribed++; return true; } };
+      navigator.serviceWorker = { ready: Promise.resolve({ pushManager: {
+        getSubscription: async () => wrong,
+        subscribe: async () => { subscribeCalls++; return newer; },
+      } }) };
+      const wrongP = subscribe(true);
+      for (let i = 0; i < 20 && !releaseWrong; i++) await Promise.resolve();
+      assert.ok(releaseWrong, 'the other key’s subscription is being removed');
+      S.creds = { id: 'dev', key: 'key', token: 'tnew' };
+      S.pc = { id: 'pc2', name: 'New Mac', cable: [], vapid: 'CCCC' };
+      releaseWrong();
+      assert.strictEqual(await wrongP, false, 'the old subscribe stops once the pairing changed');
+      assert.strictEqual(subscribeCalls, 0, 'it does not subscribe under the new pairing’s key');
+      assert.strictEqual(newer.unsubscribed, 0, 'and does not remove the subscription the new pairing made');
+      assert.ok(!s3.sent.some((m) => m.t === 'push.sub'), 'nothing is sent for the old attempt');
+
+      S.creds = { id: 'dev', key: 'key', token: 'tgone' };
+      S.pc = { id: 'pc1', name: 'Test Mac', cable: [], vapid: 'AAAA' };
+      toast.textContent = '';
+      releaseWrong = null;
+      navigator.serviceWorker = { ready: Promise.resolve({ pushManager: {
+        getSubscription: async () => wrong,
+        subscribe: async () => { subscribeCalls++; return newer; },
+      } }) };
+      const goneP = subscribe(true);
+      for (let i = 0; i < 20 && !releaseWrong; i++) await Promise.resolve();
+      S.creds = null;
+      S.pc = null;
+      releaseWrong();
+      assert.strictEqual(await goneP, false, 'Forget during the key change does not throw');
+      assert.strictEqual(toast.textContent, '', 'and does not say push failed to turn on');
+
+      // Save All after a new pairing: the download timers belong to the pairing that started
+      // them. A non-empty link under the new token must not be clicked.
+      S.creds = { id: 'demo', key: 'example', token: 'old-token' };
+      S.conn = 'online';
+      S.chat = [
+        { id: 'f1', from: 'pc', kind: 'files', at: Date.now(), file: { name: 'a.txt', size: 3, fid: 'fa', got: 3, saved: 0 } },
+        { id: 'f2', from: 'pc', kind: 'files', at: Date.now(), file: { name: 'b.txt', size: 3, fid: 'fb', got: 3, saved: 0 } },
+      ];
+      show('files');
+      const clicks = [];
+      const proto = Object.getPrototypeOf(document.createElement('a'));
+      const click = proto.click;
+      proto.click = function () { clicks.push(this.getAttribute('href') || ''); };
+      const walk = (n, pred) => {
+        if (!n || typeof n !== 'object') return null;
+        if (pred(n)) return n;
+        for (const c of n.children || []) { const f = walk(c, pred); if (f) return f; }
+        return null;
+      };
+      const saveAll = walk(document.getElementById('root'), (n) => n.tag === 'button' && n.textContent === 'Save All');
+      assert.ok(saveAll && saveAll.onclick, 'Save All is on the page');
+      const saving = saveAll.onclick();
+      S.creds = { id: 'demo', key: 'example', token: 'new-token' };
+      for (const t of timers) if (t.live) { t.live = false; t.fn(); }
+      await saving;
+      proto.click = click;
+      assert.deepStrictEqual(clicks, [], 'Save All does not download the old files under the new token');
 
       // Another tab forgot the pairing: this tab drops it, tells the computer while it can, and
       // never adopts what another tab writes back.

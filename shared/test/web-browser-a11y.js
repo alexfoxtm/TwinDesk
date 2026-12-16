@@ -354,6 +354,24 @@ function html() {
       return { clicked: clicks.length, empty: clicks.filter((h) => !h).length };
     })()`);
     check('Save All after Forget clicks nothing, and never an empty link', saveAll.clicked === 0 && saveAll.empty === 0, saveAll);
+    const saveAllRepair = await ev(`(async () => {
+      window.t.S.creds = { id: 'demo', key: 'example', token: 'old-token' };
+      window.t.S.conn = 'online';
+      window.t.frame();
+      window.t.S.chat = [
+        { id: 'f1', from: 'pc', kind: 'files', at: Date.now(), file: { name: 'a.txt', size: 3, fid: 'fa', got: 3, saved: 0 } },
+      ];
+      window.t.show('files');
+      const clicks = [];
+      const real = HTMLAnchorElement.prototype.click;
+      HTMLAnchorElement.prototype.click = function () { clicks.push(this.getAttribute('href') || ''); };
+      [...window.t.ctx().querySelectorAll('button')].find((n) => n.textContent === 'Save All').click();
+      window.t.S.creds = { id: 'demo', key: 'example', token: 'new-token' };
+      await new Promise((r) => setTimeout(r, 500));
+      HTMLAnchorElement.prototype.click = real;
+      return { clicked: clicks.length, href: clicks[0] || '' };
+    })()`);
+    check('Save All after a new pairing does not download the old files', saveAllRepair.clicked === 0, saveAllRepair);
     const fileLink = await ev(`(() => {
       window.t.S.creds = { id: 'demo', key: 'example', token: 'fake' };
       const paired = window.t.fileUrl({ file: { fid: 'x' } });

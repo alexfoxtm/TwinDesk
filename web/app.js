@@ -3073,7 +3073,14 @@
       if (S.creds !== cred) return false; // an existing one may belong to the newer pairing: leave it
       // A subscription for another computer's key (this page served by another one before): anew.
       const key = sub && sub.options && sub.options.applicationServerKey;
-      if (sub && key && btoa(String.fromCharCode(...new Uint8Array(key))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '') !== S.pc.vapid) { await sub.unsubscribe(); sub = null; }
+      if (sub && key && btoa(String.fromCharCode(...new Uint8Array(key))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '') !== S.pc.vapid) {
+        await sub.unsubscribe();
+        // Forgotten or paired again while that unsubscribe waited. Subscribing now would use
+        // the new computer's key, and subscribe() hands back the subscription that pairing
+        // already made: removing it would turn the new computer's push off. Leave it.
+        if (S.creds !== cred || !S.pc || !S.pc.vapid) return false;
+        sub = null;
+      }
       if (!sub) {
         sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64uBytes(S.pc.vapid) });
         if (S.creds !== cred) { await sub.unsubscribe().catch(() => {}); return false; }
