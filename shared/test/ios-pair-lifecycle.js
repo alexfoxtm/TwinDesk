@@ -17,6 +17,7 @@ const PEER = read('ios/TwinDesk/Core/Peer.swift');
 const LINK = read('ios/TwinDesk/Core/Link.swift');
 const STORE = read('ios/TwinDesk/Core/Store.swift');
 const CORE = read('ios/TwinDesk/Core/Core.swift');
+const UNLOCK = read('ios/TwinDesk/Core/Unlock.swift');
 
 // A Swift declaration from its anchor to the line that closes it at the given indentation.
 function declaration(src, anchor, indent = '    ') {
@@ -43,14 +44,14 @@ assert.ok(!/\.forget\(/.test(refused),
   'a refused token is not a person\'s Forget: the guest token of the other direction stays');
 
 const end = declaration(PEER, '    private func end(_ id: String, _ what: PairEnd, refused: PairRecord? = nil) {');
-assert.match(end, /if what\.ends\(resumeFor, id\) \{ resumeFor = ""; resumeUntil = \.distantPast \}/,
+assert.match(end, /if what\.ends\(resume\.owner, id\) \{ resume\.close\(\) \}/,
   'ending a pairing ends only a resume of that phone');
-assert.equal(count(end, /resumeUntil =/g), 1, 'no other line ends a resume, whoever it belongs to');
+assert.equal(count(end, /resume\.close\(\)/g), 1, 'no other line ends a resume, whoever it belongs to');
 assert.match(end, /if what\.ends\(waitingFor, id\) \{ waitingFor = "" \}/, 'and only a wait for that phone');
 assert.match(end, /if let refused \{ _ = core\.store\.forgetHost\(refused, Self\.hostsList\) \}/,
   'a refusal removes only its exact record, synchronously');
-assert.match(end, /else \{ core\.store\.forgetHost\(id, Self\.hostsList\) \}/,
-  'a person\'s Forget removes the id\'s record synchronously, before it returns');
+assert.match(end, /else if !core\.store\.forgetHost\(id, Self\.hostsList\) \{ message = tr\("The operation failed"\) \}/,
+  'a person\'s Forget removes the id\'s record synchronously, and says when it could not');
 {
   const retire = end.indexOf('forgetHost(');
   const close = end.indexOf('link.forget(');
@@ -66,9 +67,12 @@ assert.ok(!/disconnect\(\)/.test(end) || /what\.guestRecord/.test(end),
 // ---- A disconnect clears only its own resume window and ends a host session now ----
 
 const disconnect = declaration(PEER, '    func disconnect() {');
-assert.match(disconnect, /if resumeFor\.isEmpty \|\| resumeFor == peerId \{ resumeFor = ""; resumeUntil = \.distantPast \}/,
+assert.match(disconnect, /if resume\.owner\.isEmpty \|\| resume\.owner == peerId \{ resume\.close\(\) \}/,
   'ending B leaves A\'s resume window alone');
-assert.equal(count(disconnect, /resumeUntil =/g), 1, 'no other line clears a resume');
+assert.equal(count(disconnect, /resume\.close\(\)/g), 1, 'no other line clears a resume');
+assert.match(declaration(PEER, '    func linkClosed(_ host: Computer, _ code: String?) {'),
+  /self\.resume\.isOpen\(host\.id, at: Date\(\)\)/,
+  'the delayed resume checks the window\'s owner, not only its deadline');
 {
   const clearWs = disconnect.indexOf('hostWs = nil');
   const closeWs = disconnect.indexOf('w.close()');
@@ -82,10 +86,12 @@ assert.equal(count(disconnect, /resumeUntil =/g), 1, 'no other line clears a res
 const welcome = declaration(PEER, '    func linkWelcome(_ host: Computer, _ m: JSON) {');
 {
   const guardAt = welcome.indexOf('PairRecord.allows(record');
+  const resumeAt = welcome.indexOf('self.resume.owner.isEmpty || self.resume.owner == host.id');
   const reverseAt = welcome.indexOf('whileSaved(record');
   const guestWrite = welcome.indexOf('g[host.id] =');
   const sendToken = welcome.indexOf('peer.rev');
   assert.ok(guardAt !== -1, 'the guest welcome rechecks the saved pairing');
+  assert.ok(resumeAt !== -1 && resumeAt < guestWrite, 'and ends only its own resume before issuing a token');
   assert.ok(guestWrite !== -1 && reverseAt !== -1 && guardAt < reverseAt && guestWrite < reverseAt && reverseAt < sendToken,
     'the reverse token is written under the store lock, only while the exact pairing is saved, and sent after');
 }
@@ -97,8 +103,12 @@ assert.match(connect, /startedPair = PairRecord\(self\.host\)/,
   'a session keeps the record the person chose, not what the store says when the dial runs');
 
 const pairOk = declaration(LINK, '    private func onPairOk(_ m: JSON) {');
-assert.match(pairOk, /startedPair = PairRecord\(store\.host\(id, list\)\)/,
-  'a pairing commits from the record it made, or the one a QR pairing replaces');
+assert.match(pairOk, /if let saved = store\.putHost\(findable\(h\), list, newPairing: true\)/,
+  'a pairing uses the record it wrote, not a second read');
+assert.match(pairOk, /startedPair = PairRecord\(h\)/,
+  'a pairing commits from the record it made');
+assert.equal(count(pairOk, /store\.host\(/g), 1,
+  'the only saved-record read left is the tailnet pairing it replaces');
 
 const onWelcome = declaration(LINK, '    private func onWelcome(_ m: JSON) {');
 const elseAt = onWelcome.indexOf('} else {');
@@ -128,28 +138,39 @@ assert.match(linkForget, /_ = self\.store\.forgetHost\(refused, self\.list\)/,
 const commit = declaration(STORE, '    func commitWelcome(_ h: Computer, _ list: String = "hosts", from started: PairRecord?) -> Bool {');
 assert.equal(count(commit, /readHostsOrNil\(/g), 1, 'commitWelcome reads once');
 assert.ok(!/readHosts\(/.test(commit), 'no second read that could come back empty');
-assert.match(commit, /guard let hosts = readHostsOrNil\(list\) else \{ return false \}/,
+assert.match(commit, /guard let hosts = readHostsOrNil\(list\), mayCommitLocked\(started, list, hosts\) else \{ return false \}/,
   'a failed read refuses instead of writing');
-assert.match(commit, /return putHostLocked\(h, list, hosts: hosts\)/,
+assert.match(commit, /lock\.lock\(\); defer \{ lock\.unlock\(\) \}\n\s+guard let hosts = readHostsOrNil/,
+  'the read, the decision and the write are under the store lock');
+assert.match(commit, /return putHostLocked\(h, list, hosts: hosts\) != nil/,
   'the real write result is returned, not true');
-assert.match(commit, /PairRecord\.allows\(started, saved:/, 'the commit guard stays');
+assert.match(commit, /guard PairRecord\.allows\(started, saved:/, 'the commit guard is the check itself, not `true ||` it');
+assert.match(commit, /mayCommitLocked\(started, list, hosts\)/, 'an ended pairing refuses the commit');
 
-const putLocked = declaration(STORE, '    private func putHostLocked(_ h: Computer, _ list: String, newPairing: Bool = false, hosts: \[Computer\]) -> Bool {');
+const putLocked = declaration(STORE, '    private func putHostLocked(_ h: Computer, _ list: String, newPairing: Bool = false, hosts: \[Computer\]) -> Computer? {');
 assert.ok(!/readHosts/.test(putLocked), 'putHostLocked writes the snapshot it was given, never a fresh read');
-assert.match(putLocked, /return writeHosts\(/, 'it returns the write result');
+assert.match(putLocked, /guard writeHosts\(/, 'it returns the write result, nil on failure');
+assert.match(putLocked, /return saved/, 'and the record it wrote');
 
-const forgetHost = declaration(STORE, '    func forgetHost(_ id: String, _ list: String = "hosts") {');
-assert.match(forgetHost, /if let hosts = readHostsOrNil\(list\)/, 'a failed read never drops the other computers');
+const forgetHost = declaration(STORE, '    func forgetHost(_ id: String, _ list: String = "hosts") -> Bool {');
+assert.match(forgetHost, /guard let hosts = readHostsOrNil\(list\) else \{/,
+  'a failed read never drops the other computers');
+assert.match(forgetHost, /ended\.formUnion\(/, 'the records are ended in memory before the write');
+assert.match(forgetHost, /if ok \{ ending\.remove\(id\) \} else \{ ending\.insert\(id\) \}/,
+  'a removal that did not save stays queued for a retry');
 
 const forgetExact = declaration(STORE, '    func forgetHost(_ record: PairRecord, _ list: String = "hosts") -> Bool {');
 assert.match(forgetExact, /PairRecord\(id: \$0\.id, fp: \$0\.fp, token: \$0\.token\)[^\n]*== record/,
   'a refusal compares id, certificate and token under the lock');
+assert.ok(forgetExact.indexOf('ended.insert(record)') < forgetExact.indexOf('guard let hosts = readHostsOrNil'),
+  'the refused record is ended in memory before the disk is read');
 assert.match(forgetExact, /guard let hosts = readHostsOrNil\(list\)/, 'the exact removal needs a successful read');
 assert.match(forgetExact, /writeHosts\(hosts\.filter/, 'it writes from that one snapshot');
 assert.match(forgetExact, /forgetDefaults\(record\.id, list\)/, 'only the removed record\'s defaults go');
 
 const whileSaved = declaration(STORE, '    func whileSaved(_ record: PairRecord, _ list: String = "hosts", _ write: \(\) -> Void\) -> Bool {');
 assert.match(whileSaved, /== record else \{ return false \}/, 'the reverse write needs the exact saved record');
+assert.match(whileSaved, /mayCommitLocked\(record, list, hosts\)/, 'and no ended pairing writes it');
 assert.match(whileSaved, /write\(\)/, 'and runs the reverse write only then');
 
 const defaults = declaration(STORE, '    private func forgetDefaults(_ id: String, _ list: String) {');
@@ -165,17 +186,69 @@ const coreForget = declaration(CORE, '    func forget(_ id: String) {');
   const close = coreForget.indexOf('link.forget(id)');
   assert.ok(local !== -1 && retire !== -1 && close !== -1 && local < retire && retire < close,
     'the record is gone before Forget returns, after the state it names');
+  assert.match(coreForget, /if !store\.forgetHost\(id\) \{ message = tr\("The operation failed"\) \}/,
+    'a removal that could not be saved is said');
 }
 
 const coreRefused = declaration(CORE, '    func linkRefused(_ host: Computer) {');
 {
   const key = coreRefused.indexOf('Unlock.preferenceKey');
-  const retire = coreRefused.indexOf('store.forgetHost(record)');
-  const cleanup = coreRefused.indexOf('forgetLocal(host.id, unlockKey: key)');
-  assert.ok(key !== -1 && retire !== -1 && cleanup !== -1 && key < retire && retire < cleanup,
-    'the saved key is read, the exact record retired, and only then cleaned up');
-  assert.match(coreRefused, /guard self\.store\.forgetHost\(record\) else \{ return \}/,
-    'a replacement that took the id keeps its unlock state and waiting files');
+  const run = coreRefused.indexOf('PairRefusal.run(record');
+  const retire = coreRefused.indexOf('retire: { self.store.forgetHost($0) }');
+  const saved = coreRefused.indexOf('saved: { self.store.hostsRead()');
+  const cleanup = coreRefused.indexOf('cleanup: {');
+  const local = coreRefused.indexOf('self.forgetLocal(host.id, unlockKey: key, unlockOwner:');
+  assert.ok(key !== -1 && run !== -1 && retire !== -1 && saved !== -1 && cleanup !== -1 && local !== -1 &&
+    key < run && run < retire && retire < saved && saved < cleanup && cleanup < local,
+    'the saved key is read, the exact record retired, the id read again, and only then cleaned up');
+  assert.match(coreRefused, /unlockOwner: Unlock\.owner\(fp: record\.fp, token: record\.token\)/,
+    'the cleanup compares the owner, not only the id');
+assert.match(coreRefused, /cancelRoute: false/,
+  'a refusal does not cancel a connection being made to another computer');
 }
+
+// ---- Unlock: the saved key belongs to the pairing that made it ----
+
+const ownerFn = declaration(UNLOCK, '    static func owner(fp: String, token: String) -> String {');
+assert.match(ownerFn, /SHA256\.hash\(data: Data\("\\\(fp\)\\n\\\(token\)"\.utf8\)\)/,
+  'the owner is a one-way digest of the fingerprint and token');
+
+const keep = declaration(UNLOCK, '    private func keepOwnKey(_ host: Computer) {');
+{
+  const read = keep.indexOf('hostsRead("hosts")');
+  const write = keep.indexOf('guard setOwner(key, adopted) else { return }');
+  const same = keep.indexOf('guard owner != mine else { return }');
+  const pointer = keep.indexOf('setKey(host.id, nil)');
+  const files = keep.indexOf('remove(key)');
+  assert.ok(read !== -1 && write !== -1 && same !== -1 && pointer !== -1 && files !== -1 &&
+    read < write && write < same && same < pointer && pointer < files,
+    'adopt only from a readable store and a written owner, then drop another pairing\'s key pointer first');
+}
+
+const unlockWelcome = declaration(UNLOCK, '    override func onWelcome(_ host: Computer, _ m: JSON) {');
+{
+  const decide = unlockWelcome.indexOf('self.keepOwnKey(host)');
+  const offer = unlockWelcome.indexOf('self.hi(host.id)');
+  assert.ok(decide !== -1 && offer !== -1 && decide < offer,
+    'a welcome decides the saved key before it offers it');
+}
+
+const savedCase = declaration(UNLOCK, '    private func handle(_ t: String, _ m: JSON, _ host: String) {');
+{
+  const at = savedCase.indexOf('case "unlock.saved":');
+  const owner = savedCase.indexOf('setOwner(key, Self.owner(fp: s.fp, token: s.token))', at);
+  const pointer = savedCase.indexOf('setKey(host, key)', at);
+  assert.ok(owner !== -1 && pointer !== -1 && owner < pointer, 'the owner is written before the pointer');
+}
+
+const forgetFn = declaration(UNLOCK, '    func forget(_ id: String, key: String? = nil, owner: String? = nil) {');
+assert.match(forgetFn, /if let owner, !saved\.isEmpty, ownerOf\(saved\) != owner \{ return \}/,
+  'a saved key of another pairing is never deleted');
+
+const decline = declaration(UNLOCK, '    private func decline(_ p: Pending, _ why: String) {');
+assert.match(decline, /guard current\(p\) else \{ return core\.changed\(\) \}/,
+  'a decline reaches no other host');
+assert.match(UNLOCK, /guard self\.pending\?\.id == p\.id, self\.run\.owns\(p\.host, p\.gen\), self\.current\(p\) else \{ return \}/,
+  'nor does a failed key work send its refusal');
 
 console.log('ios pairing lifetime: ok');
