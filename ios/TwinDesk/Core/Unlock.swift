@@ -15,7 +15,7 @@ import UserNotifications
 
 final class Unlock: Feature {
     struct State { let on, set, locked: Bool; let name, key, off: String }
-    struct Pending { let host, id: String; let enroll: Bool; let user, nonce, wrapped, wrap: String }
+    struct Pending { let host, id: String; let enroll: Bool; let user, nonce, wrapped, wrap: String; let gen: Int }
 
     private static let prefix = "twindesk-unlock-v1"
     private static let salt = Data("twindesk-unlock-wrap-v1".utf8)
@@ -28,6 +28,9 @@ final class Unlock: Feature {
     private var staged: [String: String] = [:]
     private var refusals: [String: [Date]] = [:]
     private var quiet: [String: Date] = [:]
+    // The pairing lifetime of the session here: a welcome or Forget moves it, so a prompt or a
+    // write that was waiting for the earlier pairing cannot commit into one that reuses the id.
+    private var run = PairRun()
 
     var on: Bool {
         get { core.store.flag("unlock", false) }
@@ -52,17 +55,40 @@ final class Unlock: Feature {
     var connected: Bool { !hostId.isEmpty && core.connected } // and no state from it: not TwinDesk Professional there
     func stateOf(_ id: String) -> State? { states[id] }
 
-    private func keyFor(_ host: String) -> String { UserDefaults.standard.string(forKey: "unlock.host.\(host)") ?? "" }
-    private func setKey(_ host: String, _ key: String?) { UserDefaults.standard.set(key, forKey: "unlock.host.\(host)") }
+    // The saved key is kept under the computer's id alone, which a new pairing reuses, so Store
+    // clears it too whenever a computer is forgotten.
+    static func preferenceKey(_ id: String) -> String { "unlock.host.\(id)" }
+    private func keyFor(_ host: String) -> String { core.store.string(Self.preferenceKey(host), "") }
+    private func setKey(_ host: String, _ key: String?) { core.store.setString(Self.preferenceKey(host), key ?? "") }
 
     override func onWelcome(_ host: Computer, _ m: JSON) {
         DispatchQueue.main.async {
+            self.run.begin(host.id)
             self.hostId = host.id
             self.hostName = host.name
             self.states = [:]
             self.said = []
+            self.pending = nil
             self.hi(host.id)
         }
+    }
+
+    // Forget: the saved key, the Secure Enclave keys it names, and anything waiting for this
+    // computer go. A later pairing with the same id starts empty.
+    func forget(_ id: String) {
+        run.forget(id)
+        if pending?.host == id { pending = nil }
+        staged[id] = nil
+        refusals[id] = nil
+        quiet[id] = nil
+        states[id] = nil
+        if hostId == id { hostId = ""; hostName = "" }
+        let key = keyFor(id)
+        if !key.isEmpty {
+            remove(key)
+            setKey(id, nil)
+        }
+        core.changed()
     }
 
     override func onClosed() {
@@ -109,14 +135,14 @@ final class Unlock: Feature {
             if !on || keyFor(host).isEmpty { return no(host, nonce, "off") }
             if let q = quiet[host], q > Date() { return no(host, nonce, "busy") }
             if pending != nil { return no(host, nonce, "busy") }
-            pending = Pending(host: host, id: nonce, enroll: false, user: m.str("user", max: 64), nonce: nonce, wrapped: m.str("wrapped", max: 1000), wrap: "")
+            pending = Pending(host: host, id: nonce, enroll: false, user: m.str("user", max: 64), nonce: nonce, wrapped: m.str("wrapped", max: 1000), wrap: "", gen: run.generation)
             if core.inFront { prompt() } else { notify(tr("Unlock {name}?", ["name": shown(host)]), tr("Open TwinDesk to confirm with Face ID or Touch ID")) }
         case "unlock.enroll":
             let rid = m.str("rid", max: 40)
             if !on { return send(host, msg("unlock.no", ["rid": rid, "why": tr("Turn on Biometric unlock on this phone first")])) }
             if !supported { return send(host, msg("unlock.no", ["rid": rid, "why": tr("Face ID or Touch ID isn’t set up on this phone")])) }
             if pending != nil { return send(host, msg("unlock.no", ["rid": rid, "why": "Busy"])) }
-            pending = Pending(host: host, id: rid, enroll: true, user: m.str("user", max: 64), nonce: m.str("nonce", max: 80), wrapped: "", wrap: m.str("wrap", max: 80))
+            pending = Pending(host: host, id: rid, enroll: true, user: m.str("user", max: 64), nonce: m.str("nonce", max: 80), wrapped: "", wrap: m.str("wrap", max: 80), gen: run.generation)
             if core.inFront { prompt() } else { notify(tr("Add this phone to {name}?", ["name": shown(host)]), tr("Open TwinDesk to confirm with Face ID or Touch ID")) }
         case "unlock.saved":
             let key = m.str("key", max: 64)
@@ -209,7 +235,7 @@ final class Unlock: Feature {
         let reason = p.enroll ? tr("Let {name} be unlocked from this phone?", ["name": shown(p.host)]) : tr("Unlock {name}", ["name": shown(p.host)])
         ctx.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: reason) { ok, _ in
             DispatchQueue.main.async {
-                guard self.pending?.id == p.id else { return }
+                guard self.pending?.id == p.id, self.run.owns(p.host, p.gen) else { return }
                 guard ok else { return self.decline(p, tr("Not confirmed on the phone")) }
                 DispatchQueue.global(qos: .userInitiated).async { self.finish(p, ctx) }
             }
@@ -250,6 +276,7 @@ final class Unlock: Feature {
             }
         } catch {
             DispatchQueue.main.async {
+                guard self.pending?.id == p.id, self.run.owns(p.host, p.gen) else { return }
                 if p.enroll { self.send(p.host, msg("unlock.no", ["rid": p.id, "why": tr("This phone couldn’t make a key")])) }
                 else { self.note = tr("Add this phone again on {name}: its key is gone (a new face or fingerprint?)", ["name": self.shown(p.host)]); self.no(p.host, p.nonce, "gone") }
                 if self.pending?.id == p.id { self.pending = nil }
@@ -258,6 +285,13 @@ final class Unlock: Feature {
             return
         }
         DispatchQueue.main.async {
+            // The person may have forgotten this computer, or paired it again, while the
+            // prompt or the key work was running: then nothing is sent and a key made now is
+            // removed instead of being staged for the next pairing.
+            guard self.pending?.id == p.id, self.run.owns(p.host, p.gen) else {
+                if p.enroll, let key = self.staged[p.host] { self.remove(key); self.staged[p.host] = nil }
+                return
+            }
             self.send(p.host, out)
             if self.pending?.id == p.id { self.pending = nil }
             self.core.changed()
