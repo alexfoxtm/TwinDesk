@@ -21851,3 +21851,32 @@ Turning a guard off (`if (false && …)`) skips the rebuild, so the held 0/0/0 a
 After the always-write run, `cmp` matched both JS files to the copies taken before the mutants, and `node shared/test/mac-window-refresh.js` was exit 0 again.
 
 OpenCode helpers started failing at 3:57 PM ET with `Account authentication is unavailable`. One probe, `td-auth-probe`, was started and was still running when this section was written (status running). No further OpenCode refill or review was started from this commit. Finished branches stay on their own tips until that probe returns.
+
+# Receipt: lane 782, replaced-socket answer and ICE (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-44ae1e1b-f99021a51068b451`, branch `t3/782-stream-live`, switched from `1f27c1ef`. Clean before the work. No push, fetch, merge, rebase or PR.
+- Commits: this section's commit.
+
+## What changed
+
+`mac/stream.js`: the `rtc.answer` and `rtc.ice` listeners relay to the capture window only when the message is live. With a session, the context is unreleased and its `ws` is the session's primary socket, and a message with no `ws` still applies. A replaced socket, or a fallback that is not the primary, is dropped. With no session (a stub server), an unreleased context is accepted as before. `SCREEN_POLICY`, `RTC_DETAIL`, the transport handler and the `ipcMain` capture handlers are untouched.
+
+`mac/test/stream-replaced-socket.js`: Electron is stubbed before the module loads; no capture window opens and no network is touched. `docs/tests.md`: the existing Mac screen capture recovery row names the new test and what it covers.
+
+## Test (read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| For answer and ICE: the live socket, no `ws`, the promoted fallback and the no-session cases are delivered; a replaced socket, an unpromoted fallback and a released context are dropped (18 checks) | `NODE_PATH=/Users/AleksandrSlobodanyuk/Projects/mj/bobo-audio/twindesk/mac/node_modules /Users/AleksandrSlobodanyuk/orca/tmp/node-22.24.0/bin/node mac/test/stream-replaced-socket.js` | 0 (`stream-replaced-socket: ok (18 checks)`) |
+
+## Mutations (one guard removed from a copy of the file, the test run, the file restored)
+
+| Rule removed | Test | Exit |
+|---|---|---|
+| the answer listener's `live(ctx, ws)` guard | `stream-replaced-socket.js` | 1 |
+| the ICE listener's `live(ctx, ws)` guard | `stream-replaced-socket.js` | 1 |
+
+## What was not checked
+
+- No capture window, display, device, screen, tap or network was used; Electron and the audio module are stubs.
+- Nothing was pushed: the branch is local, as the task asked.
