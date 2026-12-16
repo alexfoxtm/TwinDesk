@@ -540,6 +540,9 @@ a session with no pairing identity to tell it apart, never on a guess. An entry 
 unreleased token-hash version keeps its value; an upgraded record takes that same value as its id
 once, so those entries still match, and any other entry stays waiting. Android's `Files.Waiting`
 records the computer and its pairing lifetime the same way.
+An Android record from an older version gets a random id at its first
+read, saved before it is used, and a waiting entry bound to the token-derived value is moved to it
+once, only when the saved record still proves that value.
 
 - **`file.cancel {id, pause: true}`:** the sender paused its batch. The receiver drops that file as
   for a cancel, ends the batch without `files.done` and remembers its folders.
