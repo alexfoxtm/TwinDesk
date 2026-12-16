@@ -252,6 +252,34 @@ async function streamError() {
   assert.strictEqual(hub.streams.size, 0, 'and it is no longer tracked');
 }
 
+// 5: a subscription the push service says is gone is dropped; a temporary error keeps it.
+async function pushResult() {
+  const { hub, dev } = hubWith();
+  dev.alerts = { notifs: true };
+  dev.push = { endpoint: 'https://push.example/x', keys: {} };
+  hub.push = { send: () => Promise.resolve({ ok: false, gone: true, status: 410 }) };
+  hub._alert(dev, 'notifs', { title: 'x' });
+  await tick();
+  assert.strictEqual(dev.push, undefined, 'a gone subscription is dropped');
+  dev.push = { endpoint: 'https://push.example/x', keys: {} };
+  hub.push = { send: () => Promise.resolve({ ok: false, gone: false, status: 503 }) };
+  hub._alert(dev, 'notifs', { title: 'x' });
+  await tick();
+  assert.ok(dev.push, 'a temporary error keeps it');
+}
+
+// A2: a forgotten device is not back after the hub restarts, and its token matches nothing.
+async function restart() {
+  const { hub, dev } = hubWith();
+  const token = hub._token(dev);
+  dev.push = { endpoint: 'https://push.example/x', keys: {} };
+  hub._saveDevices();
+  hub.forget(dev.id);
+  const again = new WebHub({ dir: hub.dir, getCfg: () => ({}), self: () => ({ id: 'pc', name: 'PC', os: 'mac' }) });
+  assert.strictEqual(again.devices.length, 0, 'the forgotten device is not back after a restart');
+  assert.strictEqual(again._byToken(token), null, 'and its token matches nothing');
+}
+
 // 5: a device state read that answers after Forget is not sent.
 async function devState() {
   const { hub, dev } = hubWith();
@@ -313,7 +341,7 @@ async function uploadPublish() {
 }
 
 (async () => {
-  const all = { shortcut, shortcutPost, alert, alertPush, download, range, flush, other, devState, chatAdd, uploadPublish, streamError };
+  const all = { shortcut, shortcutPost, alert, alertPush, pushResult, restart, download, range, flush, other, devState, chatAdd, uploadPublish, streamError };
   const pick = process.argv[2];
   if (pick && !all[pick]) throw new Error(`unknown test ${pick}`);
   for (const [name, fn] of Object.entries(all)) if (!pick || pick === name) { await fn(); console.log(`web-forget ${name}: ok`); }

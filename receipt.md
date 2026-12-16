@@ -21562,3 +21562,63 @@ Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node`, `NODE_PATH` the existing 
 - The side-by-side comparison needs `WEB_MAIN_APP`; without it the check asserts the same values but does not compare to a live main.
 - The stand-in DOM test (`web-refresh.js`) is kept for fast per-view runs; it is not the proof of the page.
 - Not touched: `dropCreds` and `stopListen` in `web/app.js` and `shared/web/webhub.js` (lane 641), the Mac rooms in `shared/ui-*.js` (lane 644), the Deck, pairing and Forget. The pairing page is still measured and left.
+
+# Receipt: Lane 641 round 4 · Web notifications after Forget, and Web accessibility
+
+- Branch `t3/641-web-push-a11y` from `td/webtv697` (`24f22704`), in the lane's own worktree.
+- Web only. No forbidden file was edited. No push, stash, reset, sign, device or subagent. The Chrome tests use the scratch profile of `shared/test/deck-browser/cdp.js`; scratch is under `~/orca/tmp` and cleaned with `find -delete`.
+
+## A · Browser notifications after Forget
+
+| Item | Fault on `td/webtv697` | Fix | Test |
+|---|---|---|---|
+| A1 | A 4001 close, a `forgotten` message or a refused token dropped the credentials but kept the push subscription, the shown notifications and the badge | `dropCreds` calls `unsubscribePush()`, `clearShownNotifications()` and `markPairing(false)`; a 4002/offline path does none of them | `web-viewer-reconnect.js` (4002 keeps, 4001 and forgotten clear) |
+| A2 | The Mac side already removed the device and its subscription, cleared the waiting alert and rechecked the push answer (round 3) | No production change; the restart case is now pinned | `web-forget.js restart` |
+| A3 | The service worker showed every push's title and body, with no idea whether a pairing was left | The page writes a pairing marker to Cache Storage (`markPairing`) on welcome and clears it at Forget; `sw.js` reads it and, with none, shows only `TwinDesk` with an empty body, no tag of a real alert and no action data. That is the least revealing notification a delivered push can lawfully show; the marker survives a worker restart | `web-sw-pairing.js` (real `sw.js` in a VM) |
+| A4 | Two Macs in one browser profile are two origins (each Mac serves its own address), so each has its own localStorage, service worker and push subscription | Nothing to change: forgetting one origin leaves the other alone. Not exercised in a browser here | — |
+| A5 | A 404/410 already dropped the subscription and a temporary error kept it | No production change; both are now pinned | `web-forget.js pushResult` |
+
+## B · Screen readers and keyboard, at desktop and phone widths
+
+Measured in real headless Chrome over CDP (`shared/test/web-browser-a11y.js`), on `td/webtv697` and after.
+
+| Fault on `td/webtv697` | Fix | Check |
+|---|---|---|
+| The toast had no live region | `role="status" aria-live="polite"` on `#toast` in `index.html` | one polite live region |
+| Clickable rows were plain divs: not in the Tab order, dead to Return/Space, and the More menu had nothing focusable | `row()` gives a row with an action `role="button"`, `tabindex="0"`, and Enter/Space; named by its text | More moves focus in |
+| The More menu did not take focus and did not close with Escape | `showMore` focuses its first control; Escape returns to the page and focuses the More button | focus in, Escape returns |
+| The selected page and segmented choices were shown by colour only | `aria-current="page"` on the active nav button (bottom and side); `role="radio"` and `aria-checked` on `seg` buttons | selected page, segmented selection |
+| Switches were already native checkboxes with `role="switch"` | No change | switches expose on/off |
+| Focus was already visible and zoom was not blocked on the Web page | No change | focus visible, zoom |
+
+Before: `12/19` checks passed on `td/webtv697` (exit `1`). After: `19/19` (exit `0`).
+
+## Mutation table (each rule removed in a scratch copy, then restored)
+
+| Rule removed | Check | Mutant | Restored |
+|---|---|---|---|
+| A1 unsubscribe/clear/mark at Forget | `web-viewer-reconnect` | `1` | `0` |
+| A2 device saved at Forget | `web-forget restart` | `1` | `0` |
+| A3 no-pairing notification guard | `web-sw-pairing` | `1` | `0` |
+| A5 drop a gone subscription | `web-forget pushResult` | `1` | `0` |
+| B1 toast live region | `web-browser-a11y` | `1` | `0` |
+| B2 row role/tabindex | `web-browser-a11y` | `1` | `0` |
+| B3 More focus | `web-browser-a11y` | `1` | `0` |
+| B4 Escape returns | `web-browser-a11y` | `1` | `0` |
+| B5 bottom nav `aria-current` | `web-browser-a11y` | `1` | `0` |
+| B5b side nav `aria-current` | `web-browser-a11y` | `1` | `0` |
+| B6 segmented `aria-checked` | `web-browser-a11y` | `1` | `0` |
+
+## Exits
+
+| Check | Exit |
+|---|---|
+| All Web suites (`node shared/test/web-*.js`, 14 files) | `0` each |
+| `node --check` on the changed JS | `0` |
+
+## Not checked
+
+- No real push service, browser permission prompt, phone or device: the service worker is a VM with Cache Storage, and the browser is headless Chrome with a made-up state.
+- Two Macs in one browser profile is reasoned from origins, not run.
+- The viewer's display sheet, the Remote overlay and the other 15 pages were not audited for names, focus traps or state exposure; the Tab walk and AX check ran on Overview (and the More menu and Files segment at phone width).
+- A push already accepted by the push service cannot be recalled; A3 is what keeps its content unshown.

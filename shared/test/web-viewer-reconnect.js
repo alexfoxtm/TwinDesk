@@ -125,6 +125,11 @@ function run() {
       S.creds = { id: 'dev', key: 'key', token: 'tok' };
       S.pc = { id: 'pc1', name: 'Test Mac', cable: [] };
       S.conn = 'online';
+      // What a lost pairing does with notifications; a computer only away must not do it.
+      let unsubscribed = 0, cleared = 0, marks = [];
+      unsubscribePush = async () => { unsubscribed++; };
+      clearShownNotifications = async () => { cleared++; };
+      markPairing = async (on) => { marks.push(on); };
       connect();
       const first = WebSocket.last;
       first.open();
@@ -167,6 +172,9 @@ function run() {
       second.drop(4002);
       assert.equal(overlay, null, 'a disconnect from the computer closes the viewer');
       assert.equal(S.paused, 'computer', 'and the page waits for Connect');
+      assert.equal(unsubscribed, 0, 'a computer only away keeps the push subscription');
+      assert.equal(cleared, 0, 'and its notifications');
+      assert.equal(marks.filter((x) => x === false).length, 0, 'and is still marked as paired');
 
       // A removed pairing is deliberate too: Connect, open the viewer, then the 4001 close.
       reconnect();
@@ -191,6 +199,9 @@ function run() {
       third.drop(4001);
       assert.equal(overlay, null, 'a removed pairing closes the viewer');
       assert.equal(S.creds, null, 'and the page forgets the pairing');
+      assert.equal(unsubscribed, 1, 'the push subscription is dropped');
+      assert.equal(cleared, 1, 'shown notifications and the badge are cleared');
+      assert.equal(marks.filter((x) => x === false).length, 1, 'and the service worker is told there is no pairing');
       assert.deepEqual(stopped.sort(), ['cam', 'mic', 'scr'], 'the camera, microphone and screen stop');
       assert.equal(audioClosed, true, 'the sound from the computer stops');
       assert.equal(S.listening, false, 'the page is no longer listening');
@@ -203,6 +214,9 @@ function run() {
       lpc = { close() {} };
       fourth.receive({ t: 'forgotten' });
       assert.ok(!fourth.sent.some((m) => m.t === 'screen.stop'), 'a forgotten socket is told nothing');
+      assert.equal(unsubscribed, 2, 'a page told it was forgotten drops its subscription too');
+      assert.equal(cleared, 2, 'and its notifications');
+      assert.equal(marks.filter((x) => x === false).length, 2, 'and marks itself unpaired');
     })();
   `;
 
