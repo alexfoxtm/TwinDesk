@@ -20079,3 +20079,68 @@ Each removal was applied alone in a scratch copy under `~/orca/tmp`, compiled, a
 - `docs/permissions.md` has no waiting-share line to correct; Lane B's line 64 was left alone.
 - If a record write itself fails, the entry stays in memory only, as before; a restart then loses it rather than sending it without its choice need.
 - The commit is local and not pushed.
+
+---
+
+# Receipt: iPhone pairing round 2, the Astra 642 findings on Lane B (SubQ implementation sub-agent)
+
+- Branch `t3/631-ios-pairing2`, from `td/ios642-hold` (`e6a4b598`), which holds lane 619's unlock work and the coordinator's `resumeFor` change. Code head: this commit.
+- Scope: `ios/TwinDesk/Core/{Peer,Link,Store,Core,Unlock}.swift`, `ios/test/{pair-commit,unlock-forget}.swift`, `shared/test/ios-pair-lifecycle.js`, `docs/permissions.md`, `docs/tests.md`, this receipt. Lane A (`WaitingShares`, `Files`, `ShareIn`, `DropIn`, `ShareRecords` and their tests) was not edited. No Xcode build, simulator, device, real Keychain, signing, push, stash or reset. Scratch was `mktemp -d` under `~/orca/tmp`.
+
+## The findings
+
+| # | Finding | Fix | Before | After |
+|---|---|---|---|---|
+| 3 | A welcome whose main callback is queued wrote a new guest entry after Forget | `Peer.end` retires the saved record synchronously (by id for a Forget, exactly for a refusal) before it returns; `Peer.linkWelcome` writes the reverse token through `Store.whileSaved`, under the same Keychain lock, and sends `peer.rev` only then | source check against `e6a4b598`: 1 (first mismatch: `a refused token carries the exact refused record`); mutation `M7` (plain assignment): 1 | source check: 0; `unlock-forget`: 0 |
+| 4 | A queued refusal of an old outgoing credential disconnected the live incoming session and deleted the replacement by id | `Peer.linkRefused` passes the exact refused record; `Peer.end` removes only that record and never disconnects for a refusal (only a person's Forget ends the incoming session); `Link.forget(_:matching:)` closes only a link still on it. `Core.linkRefused` reads the saved key, removes the exact record, and only then cleans up | mutation `M8` (remove by id): 1; `M5` (disconnect clears any resume): 1; source check on old code: 1 | source check: 0 |
+| 7 | `Store.commitWelcome` read twice and reported success even when the write failed | One `readHostsOrNil`; `putHostLocked` takes that snapshot and returns `writeHosts`; `commitWelcome` returns it. A failed read writes nothing in `putHost`, `commitWelcome` and `forgetHost` | `M9` (return true): 1; `M10` (second read): 1 | source check: 0 |
+| 8 | Removals that still passed | Tests added or tightened: an already saved unlock key's files and pointer at Forget, a second completed enrolment's replaced staged key, a completion after the link changed host, a refusal that keeps a replacement's key, the reverse-token lock, the exact refusal, the resume owner, the synchronous host end | `M1` 1, `M2` 1, `M3` 133, `M4` 1, `M6` 1, `M11` 1, `M12` 1 | all 0 |
+| resume | `Peer.end` cleared A's resume window through `disconnect()` | `Peer.disconnect` clears `resumeFor`/`resumeUntil` only when the window is empty or belongs to `peerId`; a host session is ended synchronously (`hostWs = nil`, `ended()`) so a queued message finds no session | `M5`: 1 | source check: 0 |
+| older | Late `peer.rev` after Forget restored a host record | Same synchronous host end: `disconnect()` no longer leaves `hostWs` and `role` live until the socket's close callback, so a queued `peer.rev` is answered as a message from an unowned socket | `M6`: 1 | source check: 0 |
+| older | Two completed enrolments overwrote the first staged key, leaving its files | `Unlock.finish` calls `discard(p.host)` before staging the new key | new test against `e6a4b598`'s `Unlock`: 133 (`the replaced staged key's files go`) | `unlock-forget`: 0 |
+| older | An unlock completion could reach `Core.send` after the Link changed host | The final commit requires `core.link.host` to be the pending request's exact id, certificate and token | new test against `e6a4b598`'s `Unlock`: 133 (`a completion sends nothing to a changed host`) | `unlock-forget`: 0 |
+
+## Correction of the earlier `resumeFor` section
+
+The earlier receipt said ending a pairing ends only that phone's resume. That was not fully true: `Peer.end` checked `resumeFor` before clearing, but it calls `disconnect()` for a connected phone, and `disconnect()` still cleared `resumeUntil` unconditionally. Ending phone B therefore still ended phone A's window. `disconnect()` now clears only a window whose `resumeFor` is empty or names this peer, and the source check counts the single `resumeUntil =` line in `end` and in `disconnect`.
+
+## Mutation table (one removal at a time, in scratch copies)
+
+| Mutation | Test that caught it | Exit |
+|---|---|---|
+| `M1` Store commit guard removed | `shared/test/ios-pair-lifecycle.js` | 1 |
+| `M2` Link refusal callback back to `store.forgetHost` | same | 1 |
+| `M3` Unlock Forget keeps the saved key files | `ios/test/unlock-forget.swift` | 133 |
+| `M4` Store unlock pointer not cleared | `shared/test/ios-pair-lifecycle.js` | 1 |
+| `M5` `disconnect` clears any resume | same | 1 |
+| `M6` host session not ended synchronously | same | 1 |
+| `M7` reverse token written without the lock | same | 1 |
+| `M8` refusal removes by id | same | 1 |
+| `M9` `commitWelcome` reports true regardless | same | 1 |
+| `M10` second read inside `commitWelcome` | same | 1 |
+| `M11` `PairEnd.refused` drops the guest token | `ios/test/pair-commit.swift` | 1 (`a refused token keeps the guest token of the other direction`) |
+| `M12` `PairEnd.ends` ignores the owner | `ios/test/pair-commit.swift` | 1 (`another phone's resume goes on`) |
+
+## Left
+
+- `Unlock.onWelcome` (`Unlock.swift:78`): the saved unlock key still outlives a re-pairing under the same id. Telling a reconnect from a re-pairing needs the fingerprint and token persisted with the key (the pointer holds only the key name), with a migration for existing installs: a schema change, not small. A refusal no longer reaches it, because `Core.linkRefused` retires only the exact record and `Unlock.forget(key:)` keeps a replacement's key.
+- The exact removal in `Core.linkRefused` is atomic, but the per-id cleanup runs just after it on the main queue; a replacement saved by the link queue in that window could still lose its unlock/files state. The named repro (a replacement already saved when the refusal arrives) is refused by the exact compare and is covered.
+- Lane A items 1, 2, 5, 6 and 8's Lane A removals are lane 627's; not edited.
+
+## Checks
+
+| Check | Exit |
+|---|---|
+| `ios/test/pair-run.swift` | 0 |
+| `ios/test/pair-commit.swift` | 0 |
+| `ios/test/unlock-forget.swift` | 0 |
+| `ios/test/share-owner.swift` | 0 |
+| `ios/test/waiting-shares.swift` | 0 |
+| `shared/test/ios-pair-lifecycle.js` | 0 |
+| whole-app `swiftc -typecheck` (docs/tests.md command) | 0, no errors |
+
+## Not checked
+
+- No device, simulator, Xcode build, real Keychain, real socket, real welcome or real biometric prompt. `Link` and `Peer` are pinned in their production text, not driven; the held-queue runs are `Unlock`'s.
+- The reverse-token lock is proven by the source check, not by a concurrent run against the real `Store`.
+- No real Drop room or notification was exercised (that report is the earlier receipt's).
