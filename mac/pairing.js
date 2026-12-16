@@ -48,7 +48,7 @@ class Pairing extends EventEmitter {
   // '' when it is not paired any more. Forget removes it at once, so a waiting click retires then.
   pairIdOf(id) {
     const e = this.paired.find((x) => x.id === id);
-    return e ? P.sha256Hex('notif pair:' + e.tokenHash) : '';
+    return e ? P.pairIdOfHash(e.tokenHash) : '';
   }
 
   // What the control window shows about an in-progress request.
@@ -280,7 +280,7 @@ class Pairing extends EventEmitter {
   _accept(ctx, msg, e, gate) {
     // The pairing lifetime a notification click is bound to: the same across a reconnect of this
     // pairing, different after Forget and a fresh pairing (a new token).
-    ctx.pairId = P.sha256Hex('notif pair:' + e.tokenHash);
+    ctx.pairId = P.pairIdOfHash(e.tokenHash);
     // A route update can arrive long after hello. Retained grants and replaced pairs cannot authorize one.
     const { tokenHash, os } = e;
     ctx.canShareMacRoute = P.isPhoneOs(os) && msg.os === os

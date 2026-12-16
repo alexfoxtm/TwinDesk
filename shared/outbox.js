@@ -31,10 +31,11 @@ class Outbox extends EventEmitter {
   // peer(): {id, name, pair?} of the device connected now, or null (pair: its pairing lifetime, so an
   // entry never goes to another pairing that takes the same device id). paired(): {id, name} of the
   // device this one is paired with, for before any has connected since (just updated): files then
-  // wait for it.
-  constructor({ file = null, hours = () => DEFAULT_HOURS, send, peer, paired = () => null, now = Date.now } = {}) {
+  // wait for it. pairOf(id): the pairing lifetime that device's current stored credential proves,
+  // or '' when it is not paired (the computers' pairing store); absent: no pairing identity here.
+  constructor({ file = null, hours = () => DEFAULT_HOURS, send, peer, paired = () => null, pairOf = null, now = Date.now } = {}) {
     super();
-    Object.assign(this, { file, hours, sendFn: send, peer, paired, now });
+    Object.assign(this, { file, hours, sendFn: send, peer, paired, pairOf, now });
     this.entries = [];
     this.last = null; // the last device connected {id, name}: where files sent while offline go
     this._resuming = new Set(); // ids whose explicit resume is being sent (no second copy on reentry)
@@ -93,8 +94,13 @@ class Outbox extends EventEmitter {
   add(paths) {
     const p = this.peer();
     if (p && p.id && this.sendFn({ paths })) return 'sent';
-    const to = (p && p.id) ? p : this.last || this._paired();
-    if (!to || this.keepMs <= 0) return null;
+    const from = (p && p.id) ? p : this.last || this._paired();
+    if (!from || this.keepMs <= 0) return null;
+    const to = this._proven(from);
+    // Nothing can prove that old last device any more: it stops being where away files wait, rather
+    // than the page promising a delivery that will never happen.
+    if (!to && this.last && from.id === this.last.id) { this.last = null; this._changed(); }
+    if (!to) return null;
     const list = paths.filter((x) => typeof x === 'string').slice(0, MAX_FILES);
     if (!list.length) return null;
     this._push({ id: crypto.randomUUID(), state: 'waiting', paths: list, name: nameOf(list), peer: to.id, peerName: to.name, ...(to.pair ? { pair: to.pair } : {}), at: this.now() });
@@ -105,7 +111,7 @@ class Outbox extends EventEmitter {
   // why: 'paused' (waits for Resume) or 'cut' (goes again on reconnect). cont: the first batch's id.
   keep(list, { why, cont, name, peer }) {
     const files = list.filter((f) => f && typeof f.path === 'string' && typeof f.rel === 'string').slice(0, MAX_FILES);
-    const to = peer || this.peer() || this.last || this._paired();
+    const to = this._proven(peer || this.peer() || this.last || this._paired());
     if (!files.length || !to || !to.id) return null;
     if (why !== 'paused' && this.keepMs <= 0) return null;
     const e = { id: crypto.randomUUID(), state: why === 'paused' ? 'paused' : 'waiting', list: files, name: name || nameOf(files.map((f) => f.path)), cont, peer: to.id, peerName: to.name || '', ...(to.pair ? { pair: to.pair } : {}), at: this.now() };
@@ -116,6 +122,17 @@ class Outbox extends EventEmitter {
   _paired() {
     const p = this.paired && this.paired();
     return p && typeof p.id === 'string' && p.id ? { id: p.id, name: String(p.name || ''), ...(p.pair ? { pair: p.pair } : {}) } : null;
+  }
+
+  // A destination saved before pairing was recorded (an upgraded `last`, or a session with no
+  // pairing value) is proven by the pairing store's current credential. No store here (Mesh), or
+  // one that still has no pairing identity, keeps the old rule; a store that says it is gone
+  // proves nothing, and the send is not promised.
+  _proven(to) {
+    if (!to || !to.id || to.pair) return to;
+    if (typeof this.pairOf !== 'function') return to;
+    const pair = this.pairOf(to.id);
+    return typeof pair === 'string' && pair ? { ...to, pair } : null;
   }
 
   // An entry is for one device and one pairing lifetime: an id alone is no proof, since a new
