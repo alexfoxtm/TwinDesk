@@ -44,7 +44,15 @@ class DirectDeckApps {
       stream.on('sharing-remote', (on) => on ? this.sync() : this.exchange.drop());
     }
     if (kvm && typeof kvm.on === 'function') kvm.on('change', sync);
-    peer.on(`t:${T.SCREEN_POLICY}`, (m) => { sync(); if (!m || m.accept !== true || m.dockApps !== 1) this.exchange.drop(); });
+    // Only the live primary socket's policy speaks for this session: a replaced context, or a
+    // fallback socket, must not drop the row's exchange. A policy with no ws still applies.
+    peer.on(`t:${T.SCREEN_POLICY}`, (m, ctx, ws) => {
+      const c = peer.current;
+      const live = c ? !!ctx && ctx.ws === c.ws && (!ws || ws === c.ws) : !!ctx && ctx.released !== true;
+      if (!live) return;
+      sync();
+      if (!m || m.accept !== true || m.dockApps !== 1) this.exchange.drop();
+    });
     this.sync();
   }
 

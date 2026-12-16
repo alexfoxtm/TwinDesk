@@ -22606,3 +22606,18 @@ discarded.
 ## Push
 
 - Not pushed. One commit on `t3/793-ssh-key-live`.
+
+## Lane 794: `t3/794-deck-apps-policy` (SCREEN_POLICY only from the live primary socket)
+
+- `mac/deck-apps.js`: the `SCREEN_POLICY` listener now acts only from the live primary socket.
+  When `peer.current` exists, `ctx.ws` must be `peer.current.ws` and a provided `ws` must be that
+  same socket; a replaced context or a fallback socket does nothing. With no live session, a
+  context that is not released may still act. A message with no ws for the live context still
+  acts. The live socket still syncs, and still drops when `accept` is not true or `dockApps` is
+  not 1.
+- Not changed: `SCREEN_APPS`, `SCREEN_APP_ACTIVATE`, `shared/deck-apps.js`, `shared/deck-model.js`.
+- Test: `mac/test/deck-apps-policy-replaced-socket.js` exited 0 (stubbed peer, stream and Deck; no
+  Electron). A scratch copy of `mac/deck-apps.js` with the guard removed exited 1
+  (`a replaced context’s policy drops nothing`, 1 !== 0); the copy was discarded.
+- `mac/test/deck-apps.js` still prints `mac deck-apps: ok`.
+- No `docs/tests.md` row added: none names this check.
