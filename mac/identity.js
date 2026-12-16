@@ -83,8 +83,14 @@ function loadTlsIdentity() {
   store.write(identityFile, { encryptedKey, certPem });
   try {
     const saved = JSON.parse(readOptional(store.filePath(identityFile)));
-    const readBack = safeStorage.decryptString(Buffer.from(saved.encryptedKey, 'base64'));
-    checkedIdentity(readBack, saved.certPem); // the saved certificate is the one just written
+    const readBack = checkedIdentity(
+      safeStorage.decryptString(Buffer.from(saved.encryptedKey, 'base64')), saved.certPem);
+    // It must be the identity sealed above, not merely a key and certificate that agree with
+    // each other: a damaged certificate or a substituted pair would pass that check.
+    if (readBack.keyPem !== identity.keyPem || readBack.certPem !== identity.certPem
+      || readBack.fp !== identity.fp) {
+      throw new Error('The saved Mac identity did not read back');
+    }
   } catch (err) {
     // Drop the copy that did not verify. The legacy pair is kept and still starts; a fresh
     // identity has nothing to fall back to, so it fails instead of keeping a dead seal.
