@@ -21309,3 +21309,12 @@ and `python3 ios/test/run-files-view.py` pass.
   and the loaded private page. The tests are JVM only.
 - The iPhone on a device or simulator.
 - The source check above, unrun.
+Forget took an entry out of `<file>.kept` only when the copy parsed, and the usual reason for a copy is that it does not. A copy that cannot be parsed and names the forgotten device now goes whole; one that does not name it stays. `mac/test/store-read.js` exits 1 with the old `mac/store.js` (`Forget A with a cut-off copy`) and 0 with this one.
+
+# Receipt: a revoked shell key with a Windows line ending (lane 727, `t3/727-terminal-input`)
+
+`mac/terminal.js` matched a device's marker at the exact end of a line. An `authorized_keys` edited or synced on Windows has `\r` before each `\n` (an editor may add trailing spaces), and sshd still honours that key. So turning "Allow shells here" off, or Forget, left the revoked key in the file and the shell open. The marker match now ignores a line's insignificant end, in both the removal and the switch-off scan.
+
+`shared/test/terminal-revoke.js` exits 1 on the old file (`revoked crlf is gone`) and 0 now. It also pins that an allowed key stays, that an unmanaged line is kept, and that a longer device id sharing a prefix is not removed. `shared/test/terminal-authorized-keys.js`, `mac/test/fork-isolation.js` and `shared/test/modules.js` stay 0.
+
+Not fixed, reported: a device id is any non-empty string the peer sends (`mac/pairing.js`), but the marker keeps only `[A-Za-z0-9._-]`, so two ids differing only in other characters share one marker. Real ids are UUIDs; an injective marker needs a migration of the lines already written, and validating the id belongs to pairing.
