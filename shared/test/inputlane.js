@@ -17,6 +17,13 @@ const until = async (fn, ms = 2000) => {
     await wait(5);
   }
 };
+// Race `p` against a limit, and take the limit's timer with it when `p` wins: a pending 4 s timer
+// would otherwise outlive a passing check and stretch the process under a blocked event loop.
+const within = (p, ms, message) => {
+  let timer;
+  const limit = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(message)), ms); });
+  return Promise.race([p, limit]).finally(() => clearTimeout(timer));
+};
 
 const keepAlive = setInterval(() => {}, 1000); // the lane's own timers don't hold the process
 (async () => {
@@ -178,6 +185,40 @@ const keepAlive = setInterval(() => {}, 1000); // the lane's own timers don't ho
     delete process.env.TWINDESK_NO_IL;
   }
 
+  // ---- a tail is exactly two timers: a missing or a third resend fails ----
+  // Isolated from the clock: the lane schedules its tail through setTimeout, so the timers are
+  // captured instead of run. The real flush path sends once and schedules two timers, in order; a
+  // newer move refreshes those two rather than adding a third; running them resends twice, no more.
+  {
+    const realSetTimeout = global.setTimeout;
+    const timers = [];
+    global.setTimeout = (fn, ms) => {
+      const t = { fn, ms, unref() {}, refresh() { this.refreshed = true; } };
+      timers.push(t);
+      return t;
+    };
+    try {
+      const lane = new L.InputLane({ role: 'guest' });
+      const sent = [];
+      lane._send = (type, body) => sent.push({ type, body: Buffer.from(body) });
+      lane.keys = {}; // a session, enough for the flush path
+      lane.move = { route: 1, mn: 1, es: 0, cx: 2, cy: 3 };
+      lane._flushMove();
+      assert.strictEqual(timers.length, 2, 'the tail is exactly two timers');
+      assert.ok(timers[0].ms < timers[1].ms, 'the later resend waits longer');
+      assert.deepStrictEqual(sent.map((s) => s.type), [L.TYPE.MOVE], 'the move itself, once');
+      lane._flushMove(); // a newer move: sent again, and the same two timers refreshed
+      assert.strictEqual(timers.length, 2, 'a refresh adds no third timer');
+      assert.ok(timers.every((t) => t.refreshed), 'both refreshed');
+      const beforeResends = sent.length;
+      for (const t of timers) t.fn();
+      assert.strictEqual(sent.length, beforeResends + 2, 'exactly two resends');
+      assert.ok(sent.every((s) => s.type === L.TYPE.MOVE && s.body.equals(sent[0].body)), 'the resends are the same move');
+    } finally {
+      global.setTimeout = realSetTimeout;
+    }
+  }
+
   // ---- two lanes on 127.0.0.1 ----
   {
     const g = new L.InputLane({ role: 'guest' });
@@ -197,7 +238,18 @@ const keepAlive = setInterval(() => {}, 1000); // the lane's own timers don't ho
 
     const moves = [];
     const evs = [];
-    h.on('move', (s) => moves.push({ ...s })); // the lane reuses its move object
+    // Counted in the receiver itself, at the first mn 50 delivery, and resolved on the second
+    // packet after it: a 5 ms poll can return after one or both tail resends (8 and 24 ms after the
+    // last send) have already arrived, so moves.length read after polling is not a baseline.
+    let first50 = 0;
+    let twoResends;
+    const both = new Promise((r) => { twoResends = r; });
+    h.on('move', (s) => {
+      moves.push({ ...s }); // the lane reuses its move object
+      if (!first50) {
+        if (s.mn === 50) first50 = moves.length;
+      } else if (moves.length === first50 + 2) twoResends();
+    });
     h.on('event', (m) => evs.push(m));
 
     // Packets from someone without the key: ignored. Before any legitimate send: once the lane has
@@ -215,12 +267,25 @@ const keepAlive = setInterval(() => {}, 1000); // the lane's own timers don't ho
 
     g.active(true);
     for (let i = 0; i < 50; i++) g.sendMove(mt2.add(1, -1));
-    await until(() => moves.length && moves[moves.length - 1].mn === 50);
+    // While active, the 250 ms ping also resends the latest move; a delayed event loop can stretch
+    // the wait below past that ping, so the tail window is watched with the lane not active (the
+    // tail timers do not need it) and active again afterwards for the down detection.
+    g.active(false);
+    await within(both, 4000, 'no two tail resends');
     assert.ok(moves.length < 20, `throttled (${moves.length} packets for 50 moves)`);
-    const tail = moves.length;
-    await wait(40);
-    assert.strictEqual(moves.length, tail + 2, 'two tail resends');
-    assert.deepStrictEqual([moves[moves.length - 1].cx, moves[moves.length - 1].cy], [50, -50]);
+    // Not just the count the promise resolved on: the tail is one move and its two resends, and
+    // nothing follows them. The wait is longer than the last tail (24 ms after the send), and the
+    // lane is inactive, so the idle ping (1 s) cannot add a copy in it.
+    const tailPkts = moves.slice(first50 - 1);
+    assert.deepStrictEqual(tailPkts.map((m) => [m.mn, m.cx, m.cy]), [[50, 50, -50], [50, 50, -50], [50, 50, -50]], 'the first delivery and two resends of one move');
+    const settled = moves.length;
+    await wait(60);
+    assert.strictEqual(moves.length, settled, 'no third tail resend');
+    g.active(true);
+    // The resends are the same move, not new ones: the driven side applies the first and drops the rest.
+    const ma3 = new L.MoveApply();
+    ma3.reset(1);
+    assert.deepStrictEqual(tailPkts.map((m) => (ma3.take({ ...m }) ? 'applied' : 'duplicate')), ['applied', 'duplicate', 'duplicate'], 'one move, two duplicates');
 
     g.sendEvent({ t: 'k.kd', code: 'KeyA', es: g.nextEs(), route: 1, mn: 50, mc: [50, -50] });
     await until(() => evs.length);
