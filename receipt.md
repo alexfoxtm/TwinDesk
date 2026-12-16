@@ -19910,3 +19910,54 @@ No Xcode build, simulator or device run.
 `Peer.end` cleared `resumeUntil` for any id, so a Forget or a refused token of phone B stopped the reconnect to phone A after a dropped session. The window now has an owner (`resumeFor`), and `PairEnd.ends` decides by id. The same fault was found on Android in review 639.
 
 Tests: `ios/test/pair-commit.swift` (the decision) and `shared/test/ios-pair-lifecycle.js` (the wiring in `Peer.swift`). Not driven on a phone.
+
+# Receipt: lane 627 round 3, the iPhone waiting shares after Astra's HOLD
+
+- Base: `e6a4b598` (`git checkout -B t3/627-ios-waiting3 td/ios642-hold`), main + the iPhone Forget work + the four earlier waiting-share commits.
+- Files: `WaitingShares.swift`, `Files.swift`, `ShareIn.swift`, `DropIn.swift`, `ShareRecords.swift`, `ios/test/waiting-shares.swift`. Lane B's `Peer`, `Link`, `Store`, `Core`, `PairRun` and `Unlock` were not edited.
+
+## Lane A items
+
+1. **A choice need was erased by closePrompt.** `closePrompt` set `ask = ask` (false by default), so a failed choice followed by a dropped connection could auto-send. Now `closePrompt` only ever keeps or sets the need (`e.ask || ask`), the need is written in the record (`ShareRecord.ask`), and restore reads it back. A failed choice writes the record with `ask`; a successful send removes it. Test: `ask-restart` (close, restore, no targets: no send; targets: prompt again).
+2. **An unreadable store let a later computer take the share.** The computer seen at capture is kept: `choice` returns the connected computer when the store is unreadable, and its record is written. With no connected computer the entry is recorded with no owner and `ask`, never bound to a later computer. `ShareIn` and `DropIn` now call `queueAsking`/`adoptAsking` when the capture was unknown instead of choosing again. Restore under an unreadable store keeps the record and deletes nothing. Probe at `e6a4b598` for the later-computer case: exit `133`; after: `0`. Tests: `capture`, source checks.
+5. **A refused send lost its record.** The record is put back after a refused transport or a failed choice (with the same owner and choice need), and a failed removal restores the records already removed in that batch. Probe at `e6a4b598`: exit `133`; after: `0`. Tests: `refused-record`, `batch-remove`.
+6. **One choice need held back the rest and new targets did not flush.** `flush` now sends the entries that do not need a choice, and `receiveTargets` calls `flushShares`. Probe at `e6a4b598`: exit `133`; after: `0`. Test: `separate`, source check.
+8. **Tests.** Each removal now fails `waiting-shares` (see the table). The fixture runs the production `WaitingShares` with a recording transport, a fake host store and a real temporary folder.
+
+The new fixture cannot compile against `e6a4b598` (`ShareRecord.ask`, `queueAsking` and `adoptAsking` do not exist there): exit `1`. The individual probes above use only the old API for the items they name.
+
+## Mutation table
+
+Each removal was applied alone in a scratch copy under `~/orca/tmp`, compiled, and run. Exit `-5` is SIGTRAP from a failed `precondition` (shell `133`).
+
+| Removal | Exit |
+|---|---|
+| `e.ask = true` after a failed choice | `-5` |
+| the no-auto-send guard (`sendable = eligible`) | `-5` |
+| cancel cleanup (`discard` in `dismissPrompt`) | `-5` |
+| send record removal | `-5` |
+| missing-copy validation | `-5` |
+| exact pairing proof at restore | `-5` |
+| retry scheduler call | `-5` |
+| captured owner in `ShareIn` | `-5` |
+| captured owner in `DropIn` | `-5` |
+
+## Checks
+
+| Check | Command | Exit |
+|---|---|---|
+| Waiting shares | `swiftc ios/TwinDesk/Core/ShareOwner.swift ios/TwinDesk/Core/ShareRecords.swift ios/TwinDesk/Core/WaitingShares.swift ios/test/waiting-shares.swift -o /tmp/waiting-shares && /tmp/waiting-shares` | `0` |
+| Share records | `swiftc ios/TwinDesk/Core/ShareOwner.swift ios/TwinDesk/Core/ShareRecords.swift ios/test/share-records.swift -o /tmp/share-records && /tmp/share-records` | `0` |
+| Share owner | `swiftc ios/TwinDesk/Core/ShareOwner.swift ios/test/share-owner.swift -o /tmp/share-owner && /tmp/share-owner` | `0` |
+| Share targets | `swiftc ios/TwinDesk/Core/FileShareTarget.swift ios/test/file-share-targets.swift -o /tmp/file-share-targets && /tmp/file-share-targets` | `0` |
+| Share session | `swiftc ios/Share/ShareSession.swift ios/test/share-session.swift -o /tmp/share-session && /tmp/share-session` | `0` |
+| Files transfer typecheck | `python3 ios/test/run-files-transfer-typecheck.py` | `0` |
+| Whole app typecheck | `xcrun swiftc -typecheck -swift-version 5 -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" -target arm64-apple-ios16.0-simulator -I network/bridge/include $(git ls-files 'ios/TwinDesk/*.swift')` | `0` |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- No Xcode build, simulator, device, signing or push. The whole app was typechecked and the waiting decisions were run as pure code; `Files`, `ShareIn` and `DropIn` were not driven on iOS.
+- `docs/permissions.md` has no waiting-share line to correct; Lane B's line 64 was left alone.
+- If a record write itself fails, the entry stays in memory only, as before; a restart then loses it rather than sending it without its choice need.
+- The commit is local and not pushed.

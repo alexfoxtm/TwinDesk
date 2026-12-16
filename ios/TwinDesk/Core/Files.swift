@@ -42,6 +42,7 @@ final class Files: Feature {
             for batch in stale { cancel(batch) }
         }
         core.changed()
+        flushShares() // new targets are a reason to ask or send now
     }
 
     func dismissShare(_ id: UUID) {
@@ -714,6 +715,11 @@ final class Files: Feature {
         waiting.adopt(url, owner: owner)
     }
 
+    // No usable identity was known when it was taken: ask, never resolve it again later.
+    func adoptAsking(_ url: URL) {
+        waiting.adoptAsking(url)
+    }
+
     // Files already in Outbox (ShareIn): sent now, or once connected.
     func queue(_ urls: [URL]) {
         waiting.queue(urls, hosts: shareHosts())
@@ -722,6 +728,11 @@ final class Files: Feature {
 
     func queue(_ urls: [URL], owner: ShareOwner?) {
         waiting.queue(urls, owner: owner)
+        flushShares()
+    }
+
+    func queueAsking(_ urls: [URL]) {
+        waiting.queueAsking(urls)
         flushShares()
     }
 
