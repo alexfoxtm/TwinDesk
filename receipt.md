@@ -20750,3 +20750,55 @@ Each removal was applied alone in a scratch copy under `~/orca/tmp`, compiled an
 - Files picked in the sheet kept their copy until the next start. Their transfer owns the copy now, with or without a target.
 
 `waiting-shares` exits 0; with round 5's model it fails at the first of these.
+# Receipt: Android pairing at the commit (lane 617)
+
+- Worktree: `.t3/worktrees/twindesk/t3-dc9f2aa2-e2569a80c54bc518`, branch `t3/dc9f2aa2`.
+- Base: `8a98f6a9c21b7f61e1a1f4e50254b4631a77956a` (`git merge --ff-only`, exit 0, clean before and after).
+- Scope: the Android app only (`Link.kt`, `Peer.kt`, `PeerScreen.kt`, `Store.kt`), its JVM tests, `docs/permissions.md`, `docs/tests.md`, this receipt. No Mac, iOS, device, signing, push or stash. The Android waiting-files queue (lane 602) was not touched.
+
+## What was checked
+
+The two faults the Mac reviews found were looked for on Android: an accepted hello that waits and then commits after Forget, and per-id state that outlives a forgotten pairing.
+
+| Area | Where | Verdict |
+|---|---|---|
+| Guest welcome commit | `Link.kt:1888`, `Link.kt:1956` | Protected: `store.savedPair(h)` is asked again inside `synchronized(store)` at the commit, so a forgotten or re-paired host is refused. A test now pins it (`LinkReconnectTest.aWelcomeAfterForgetIsRefused`). |
+| Resume welcome | `Link.kt:1409` | Narrow race: the saved pair is checked in the lock, then `ws = w` is published after it. `parting` (set synchronously by Forget) still refuses every feature route, so no session follows. Reported, not changed. |
+| Host hello | `Peer.kt:443` | Fault: the token check reads `guests()`, then the commit writes the whole map back (`Peer.kt:460`). A Forget between them is undone by that write. |
+| Forget's reach | `Peer.kt:301` | Same fault: Forget disconnects only a peer that already has `peerId` set, so a hello not yet committed is not closed. |
+| `pair.sync` switches | `Store.kt:220`, `PairSync.kt:76`, `PairSync.kt:132` | Fault: `sync.<id>` was never removed by Forget or by a new pairing under the same id, and `onWelcome` restored it. Fixed. |
+| Unlock key id | `Unlock.kt:88`, `Unlock.kt:156`, `Unlock.kt:173` | Fault: `host.<id>` (the Keystore key id) survives Forget. Reported, not changed. |
+| Laptop battery consent | `LaptopPower.kt:148`, `Store.kt:147`, `Store.kt:172` | Protected: cleared on Forget, and the saved value must equal the current fingerprint. |
+| Task alerts | `TaskAlerts.kt:87`, `Store.kt:147` | Protected: cleared on Forget and on a changed pair. |
+| Widget pair reference | `Store.kt:107` | Protected: removed in the same preferences edit as the pair. |
+| Lock vault | `Store.kt:109`, `Store.kt:209` | Protected: removed with the credentials. |
+| Photo backup | `PhotoBackup.kt:925`, `PhotoBackup.kt:1054` | Protected: `pb.pair.<id>` is the fingerprint and token hash of the pairing; Forget turns it off. |
+| Clipboard while away | `ClipAway.kt:66`, `Core.kt:933` | Protected: owned by id and fingerprint, and Forget drops it. |
+| Pending replies | `Peer.kt:900`, `Peer.kt:916` | The session end clears them; a callback already posted to main can still run once after Forget (low). |
+| Auto-connect | `Core.kt:930`, `Core.kt:1216`, `Core.kt:1449` | Protected: Forget bumps the generation and removes the saved intent; a resume re-reads the saved host and fingerprint. |
+| Screen or sound consent | `PeerScreen.kt:261`, `PeerScreen.kt:430`, `PeerScreen.kt:594` | Fault: the Android consent answer was checked only against `peer.connected`, so a new pairing that took the same id could receive the capture. Fixed. |
+| Files HTTP key | `Peer.kt:1030` | The key is checked once before a long body stream; Forget clears the maps but an in-flight receive keeps writing until its socket closes. The waiting queue is lane 602. |
+
+## Fixes
+
+1. **Screen or sound consent is bound to the pairing that asked.** `CaptureGrant(peer, proof)` is remembered when `asked` or `startStandaloneSound` starts Android's prompt. `Peer.pairingProof()` is the saved guest token hash when this phone hosts, or a hash of the saved host fingerprint and token when it is the guest, so the same pairing reconnecting keeps the same proof. `captureGrantCurrent` is checked in `PeerGrantActivity.continueGrant`, `onActivityResult`, the capture service's start and `update()`, and `capturing`. A running capture is reused only for the same pairing; another one is stopped and asked again.
+2. **`pair.sync` state dies with its pair.** `Store.putHost` removes `sync.<id>` when the stored pair changes, and `Store.forgetHost` removes it on Forget. The same saved pair reconnecting still restores its switches.
+
+## Tests (written first, then run against the old behaviour)
+
+Mutating the protections back to the old behaviour fails the new tests: with `sync.<id>` left in place and `captureGrantCurrent` reduced to `connected`, the run exits 1 with `CaptureGrantTest > aNewPairingUnderTheSameIdGetsNothing FAILED`, `CaptureGrantTest > aForgottenPairingGetsNothing FAILED`, `CaptureGrantTest > anotherPhoneGetsNothing FAILED` and `PairSyncTest > aForgottenPairKeepsNoSwitchesForANewPairingWithTheSameId FAILED` (4 of 8 failed).
+
+| Check | Before | After |
+|---|---|---|
+| `./gradlew :app:testFullDebugUnitTest --tests '*PairSyncTest' --tests '*CaptureGrantTest'` (mutated protections) | `1` | - |
+| The same task (fixed) | - | `0` |
+| The same task plus `--tests '*LinkReconnectTest'` | - | `0` |
+| `git diff --check` | - | `0` |
+
+Runs took the compile slot at `~/orca/tmp/twindesk-compile-slot` with their own token and released only it. The first run failed (exit 1) on a shared Gradle transform cache entry for material3, so the runs used an isolated `GRADLE_USER_HOME` (`~/orca/tmp/twindesk-gradle-home`, with the existing `modules-2` and `wrapper` linked) rather than deleting another project's cache.
+
+## Limits
+
+- The screen-consent test is the pure decision (`CaptureGrantTest`), not an Activity, MediaProjection prompt, service or live capture. The wiring in `PeerScreen` was compiled and read, not exercised on a device.
+- The host-hello and Unlock faults are reported with their code paths, not fixed or tested here: more than three faults were found, and the two worst were fixed. Their reproduction is the sequence in the table (a Forget between the read and the write, or after the saved key id).
+- No device, emulator, APK, signing or live peer was used.
