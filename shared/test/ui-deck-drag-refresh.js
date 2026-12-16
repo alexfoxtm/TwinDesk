@@ -8,6 +8,8 @@
 //   - a changed fetch that lands during a gesture is deferred, not lost: it is drawn once the
 //     gesture ends through the normal guarded paint (a field being typed in is left alone, and
 //     the tile that had the keyboard gets it back), and an unchanged fetch still draws nothing;
+//   - a resize that changed the size updates the side's Size controls when it ends by release,
+//     cancel or blur, without replacing a Label field focused meanwhile;
 //   - the window losing focus releases the handlers instead of holding the refresh forever.
 // The synthetic DOM and stand-in UI kit follow shared/test/ui-deck-refresh.js.
 // Run with: node shared/test/ui-deck-drag-refresh.js
@@ -194,8 +196,17 @@ const layout = () => ({ orient: 'landscape', spaces: [{ id: 's', kind: 'tiles', 
   { id: 'mix', x: 0, y: 0, w: 2, h: 2, label: 'Mixer', action: { k: 'widget', what: 'mixer' } },
   { id: 'other', x: 5, y: 3, label: 'Volume', action: { k: 'volume', what: 'up' } },
 ] }] }] });
+// A page with no widget: its 3 s interval never fetches, so only a resize's own end can update
+// the side.
+const plain = () => ({ orient: 'landscape', spaces: [{ id: 's', kind: 'tiles', pages: [{ id: 'p', cols: 4, rows: 4, tiles: [
+  { id: 'other', x: 0, y: 0, w: 2, h: 2, label: 'Volume', action: { k: 'volume', what: 'up' } },
+] }] }] });
 const state = (l) => ({ deck: { layout: l, can: [], caps: {}, platform: 'mac', surface: ['Pixel'] } });
 const barWidth = (n) => { const bar = flat(n).find((x) => hasClass(x, 'deck-tile-bar')); return bar && bar.firstChild && bar.firstChild.style.width; };
+const sizeOn = (h) => {
+  const b = flat(h.body).find((n) => hasClass(n, 'deck-size') && n.attrs['aria-checked'] === 'true');
+  return b ? b.children[b.children.length - 1].textContent : null;
+};
 
 const results = [];
 async function check(name, fn) {
@@ -558,6 +569,78 @@ async function check(name, fn) {
     h.tick();
     await h.settle();
     await check('and the next changed refresh draws again', () => assert.equal(barWidth(h.tile('Mixer')), '90%'));
+  }
+
+  // 14. A resize ended by the window losing focus still updates the side's Size controls: on a
+  //     page with no widget nothing else redraws, so a stale radio would stay wrong forever.
+  {
+    const h = mount();
+    h.render(state(plain()));
+    await h.settle();
+    h.tile('Volume').onclick();
+    h.advance(0);
+    const handle = flat(h.tile('Volume')).find((n) => hasClass(n, 'deck-resize'));
+    assert.ok(handle, 'the selected tile has a resize handle');
+    handle.onpointerdown({ preventDefault() {}, stopPropagation() {}, clientX: 0, clientY: 0, pointerId: 29 });
+    h.win('pointermove', { pointerId: 29, clientX: 250, clientY: 150 });
+    h.advance(300);
+    assert.deepEqual([h.page().tiles.find((t) => t.id === 'other').w, h.page().tiles.find((t) => t.id === 'other').h], [3, 2], 'the move saved 3×2');
+    h.win('blur', {});
+    await check('a window blur after a resize shows the saved size in the Size controls', () => assert.equal(sizeOn(h), '3×2'));
+  }
+
+  // 15. A resize released while the Label field holds the keyboard updates the Size controls in
+  //     place: the field is not replaced, so it keeps the keyboard.
+  {
+    const h = mount();
+    h.render(state(layout()));
+    await h.settle();
+    h.tile('Mixer').onclick();
+    h.advance(0);
+    const handle = flat(h.tile('Mixer')).find((n) => hasClass(n, 'deck-resize'));
+    handle.onpointerdown({ preventDefault() {}, stopPropagation() {}, clientX: 0, clientY: 0, pointerId: 29 });
+    h.tick();
+    await h.settle();
+    const label = flat(h.body).find((n) => n.tag === 'input' && n.getAttribute('aria-label') === 'Label');
+    assert.ok(label, 'the selected tile has a Label field');
+    label.focus();
+    h.win('pointermove', { pointerId: 29, clientX: 250, clientY: 150 });
+    h.advance(300);
+    assert.deepEqual([h.page().tiles.find((t) => t.id === 'mix').w, h.page().tiles.find((t) => t.id === 'mix').h], [3, 2], 'the move saved 3×2');
+    h.win('pointerup', { pointerId: 29 });
+    await check('a pointerup after a resize updates the Size controls and keeps the focused Label', () => {
+      assert.ok(h.document.activeElement === label, 'the field keeps the keyboard');
+      assert.ok(flat(h.body).includes(label), 'the field is still in the page');
+      assert.equal(sizeOn(h), '3×2');
+    });
+  }
+
+  // 16. The same for a canceled pointer: it ends the session like a release (the saved size
+  //     stands) but never rebuilds the side under the field being typed in.
+  {
+    const h = mount();
+    h.render(state(layout()));
+    await h.settle();
+    h.tile('Mixer').onclick();
+    h.advance(0);
+    const handle = flat(h.tile('Mixer')).find((n) => hasClass(n, 'deck-resize'));
+    handle.onpointerdown({ preventDefault() {}, stopPropagation() {}, clientX: 0, clientY: 0, pointerId: 29 });
+    h.tick();
+    await h.settle();
+    const label = flat(h.body).find((n) => n.tag === 'input' && n.getAttribute('aria-label') === 'Label');
+    assert.ok(label, 'the selected tile has a Label field');
+    label.focus();
+    h.win('pointermove', { pointerId: 29, clientX: 250, clientY: 150 });
+    h.advance(300);
+    const saves = h.saves.length;
+    h.win('pointercancel', { pointerId: 29 });
+    await check('a pointercancel after a resize updates the Size controls, keeps the Label and the saved size', () => {
+      assert.ok(h.document.activeElement === label, 'the field keeps the keyboard');
+      assert.ok(flat(h.body).includes(label), 'the field is still in the page');
+      assert.equal(sizeOn(h), '3×2');
+      assert.equal(h.saves.length, saves, 'the cancel does not save again');
+      assert.deepEqual([h.page().tiles.find((t) => t.id === 'mix').w, h.page().tiles.find((t) => t.id === 'mix').h], [3, 2]);
+    });
   }
 
   const failed = results.filter((r) => !r.ok);

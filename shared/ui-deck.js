@@ -379,18 +379,21 @@
           window.removeEventListener('blur', blur);
           resizing = false;
         }
+        // A release, a cancel and the window losing focus end the session the same way: the
+        // deferred fetch goes through the normal guarded paint, and the side's Size controls are
+        // updated in place when it does not. Rebuilding the side would take the keyboard from a
+        // field focused while the pointer was held (the Label), so it is never done here.
+        function finish() {
+          release();
+          if (!flushStale() && moved) updateSizes();
+        }
         function up(ev) {
           if (!mine(ev)) return;
-          release();
-          // A fetch deferred during the session is drawn through the normal guarded paint; if a
-          // field kept it for the next tick, the side is not rebuilt under that field either.
-          // With nothing deferred and no size change there is nothing to redraw, and the side may
-          // hold a field focused after the fetch landed: rebuilding it would take the keyboard.
-          if (!flushStale() && !stale && moved) drawSide();
+          finish();
         }
         // The window losing focus can swallow the pointer's end: release the handlers so the
-        // refresh is not held forever, and draw what was deferred.
-        function blur() { release(); flushStale(); }
+        // refresh is not held forever, and show what was saved.
+        function blur() { finish(); }
         resizing = true;
         window.addEventListener('pointermove', move);
         window.addEventListener('pointerup', up);
@@ -484,10 +487,30 @@
       const panel = (title, kids) => el('section', { class: 'deck-panel' }, [el('h3', { text: title }), ...kids]);
       function remove(id) { change(() => { const p = page(); p.tiles = p.tiles.filter((x) => x.id !== id); selId = ''; }); }
 
+      // The Size radios as the side last drew them, and the tile they describe. A resize changes
+      // only the selected tile's size, so its controls are updated in place rather than by
+      // rebuilding the side, which would take the keyboard from a field focused during the drag.
+      let sizeButtons = null;
+      let sizeFor = '';
+      function updateSizes() {
+        const tl = sel();
+        if (!sizeButtons || !tl || tl.id !== sizeFor) return false;
+        for (const { b, w, h } of sizeButtons) {
+          const on = tl.w === w && tl.h === h;
+          const fits = M.fits(page(), tl.x, tl.y, w, h, tl.id);
+          b.classList.toggle('on', on);
+          b.setAttribute('aria-checked', String(on));
+          b.disabled = !fits && !on;
+          b.setAttribute('title', fits || on ? '' : t('No room for this size here'));
+        }
+        return true;
+      }
       function drawSide() {
         // This paints only the side. draw() records what the whole page shows once it is done;
         // called alone, it leaves the record unknown so the next refresh draws fully.
         devKey = '';
+        sizeButtons = null;
+        sizeFor = '';
         const tl = sel();
         const p = page();
         if (!p) return;
@@ -528,6 +551,7 @@
           if (ne && ne.wide && x.w === 1 && M.fits(page(), x.x, x.y, 2, 1, x.id)) x.w = 2;
           tryNote = '';
         }));
+        sizeButtons = [];
         const sizes = el('div', { class: 'deck-sizes', attrs: { role: 'radiogroup', 'aria-label': t('Size') } }, SIZES.map(([w, h]) => {
           const on = tl.w === w && tl.h === h;
           const fits = M.fits(page(), tl.x, tl.y, w, h, tl.id);
@@ -537,8 +561,10 @@
           shape.style.height = `${h * 7 + (h - 1) * 2}px`;
           b.append(shape, el('span', { text: `${w}×${h}` }));
           b.onclick = () => change(() => { L = M.resize(L, tl.id, w, h); });
+          sizeButtons.push({ b, w, h });
           return b;
         }));
+        sizeFor = tl.id;
         const rows = [
           actionRow,
           ...options(tl, set),
