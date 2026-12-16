@@ -21608,3 +21608,58 @@ Pinned Node `~/orca/tmp/node-22.24.0/bin`, `NODE_PATH` the Mac app's `node_modul
 - Light mode was Chrome's emulated `prefers-color-scheme`, not the owner's system setting.
 - The Electron window i18n tests in `docs/i18n.md` could not run here: no `mac/node_modules` Electron is installed in this worktree.
 - The app was not launched, and nothing was signed, pushed or sent to a device.
+
+---
+
+# Receipt: Mac window accessibility, lane 695, round 2
+
+- Branch: `t3/695-mac-a11y2`, from `t3/695-mac-a11y` (`43dd2e5c`)
+- Code head: `88ce0afa` (this receipt is the commit after it)
+- Files: `mac/control.js`, `shared/mesh-intro.js`, `shared/ui-meshmgr.js`, `shared/ui-history.js`, `shared/ui-web.js`, `shared/ui-remote.js`, `shared/ui-camera.js`, `shared/test/mac-window-a11y.js`, `shared/test/a11y-silence-history-labels.js` (its stand-in gained `describe()`), `docs/tests.md`, this receipt. No app launch, no VoiceOver, no device, no signing, no push.
+
+## What the test now covers
+
+`shared/test/mac-window-a11y.js` loads the real `mac/control.html` and `mac/mesh/control.html` in headless Chrome with a fake bridge and walks the accessibility tree of every room the shell can show in 11 fixture states: connected, nothing paired, a device away, a pairing in progress and refused, a feature refused by the OS, an update waiting, a long list, an error under a switch, mesh managers off, first run. It also loads the 18 small windows the Mac opens as their own HTML file (the two control windows, appsend, audio, capture, both file shelves, hud, own-sound, pcview, phoneview, callpop, both camera pages, mic, notifpop, proximity-lock, rzpick); notifpop and proximity-lock run their real preload with a stub `ipcRenderer`, the rest a fake preload global. The run fails when a room or window file is not in its lists (a source scan reads every `.html` the Mac's sources load), when an id is used twice in a room page or in the whole document, when a widget has no name, or when a clickable thing that is not a control holds no control.
+
+The two windows are the only pages that load the row kit (`mac/control.js`), so `UI.row`'s naming cannot run twice or wrongly in another window; that is asserted, not assumed.
+
+## Fixes
+
+| Room / window | Fault | Fix | Test | Exit before | Exit after |
+|---|---|---|---|---|---|
+| multi (both windows) | the Multi-device warning is an unnamed dialog; Tab leaves it though `aria-modal` promises the rest is blocked; Escape drops focus on body | `aria-labelledby` its heading, a two-stop Tab trap, focus back to the opener (or the page's first control if the row was redrawn) | `mac-window-a11y`, popup contract with real Enter/Tab/Escape | 1 (6 overlay problems: 3 for each warning) | 0 |
+| multi (Multi-device) | the mesh manager's warning has the same three faults | `aria-label` its title, a Tab trap over its controls, focus back to the opener | the same | 1 (in the 6) | 0 |
+| notifications, clipboard | the history unlock error is not tied to the Keep history switch | `UI.describe(keep.el, err)` → `aria-describedby` | `mac-window-a11y` reads the switch's AX description | 1 (`an error under a switch is read with it`) | 0 |
+| airplay | the folder-sharing error is not tied to its switch, and a busy switch does not say it is busy | `aria-describedby` the error, `aria-busy` while busy | the same (busy property and description in the AX tree) | 1 (in the same state check) | 0 |
+| remote | the gamepad switch's off/unsupported/busy reason is only the row hint | `UI.describe(padSwitch.el, padRow.hint)` | the same test loads the room; the reason path is not in a fixture state | not reached | not reached |
+| camera, wd-files | the camera picture and the files drop zone take a click but no focus; each duplicates a real button (Window, Choose…) | removed their click (and the picture's misleading title and pointer cursor); drop still works, the buttons remain | `mac-window-a11y`, clickable-not-a-control scan | 1 (2 found) | 0 |
+
+## Exits (read from the logs)
+
+Pinned `~/orca/tmp/node-22.24.0/bin/node`, `NODE_PATH` the Mac app's `node_modules`.
+
+| Check | Exit |
+|---|---|
+| `node shared/test/mac-window-a11y.js` | 0 (11 states, 46 Direct rooms, 48 Multi-device rooms, 18 window files, 0 unnamed; the pairing region; Search and both warnings named, focused, Escape, focus back) |
+| the same test on `t3/695-mac-a11y` (scratch copy `~/orca/tmp/a11y695r2/base1`) | 1 (6 overlay problems; with the describedby check it stops there first) |
+| `node shared/test/mac-window-refresh.js` | 0 (46 rooms, 2 left) |
+| `node shared/test/ui-row-name.js` | 0 |
+| `node shared/test/sharemap-default.js` | 0 |
+| `node shared/test/a11y-silence-history-labels.js` | 0 |
+| the i18n list in `docs/i18n.md` that runs without Electron, and `i18n-mac-window` (needs Electron: not run) | 0 each, `i18n-mac-window` not run |
+| every other test naming a changed file: `calls-contact-search`, `connection-doctor-session`, `cursor-portals-ui`, `deck-obs-ipc`, `emergency-shortcut-settings`, `hotkey-picker`, `i18n-mac`, `i18n`, `kinds-mac-window`, `label-literal-files`, `lang-pick`, `look-still`, `modules`, `page-scripts`, `peer-labels.test`, `search-dismiss`, `search`, `timeline`, `ui-away`, `ui-camera`, `ui-files-transfer-focus`, `ui-general-refresh`, `ui-glass-danger`, `ui-ios-sign`, `ui-segmented-keyboard`, `mac/mesh/test/forget.test`, `notif-actions.test`, `sidebar-rest.test`, `mac/test/clipboard-history.test`, `notif-reply.test`, `otp-privacy.test`, `page-idle`, `phoneview-profile.test` | 0 each |
+| `node --check` on the 9 changed JS files | 0 each |
+
+## Contrast
+
+Not re-measured, and the palette was not touched: round 1's measured list stands (text below 4.5:1 in both themes, and the 8%/60% control hairlines below 3:1). Round 2 added no colours and no visible words.
+
+## Limits: what was not checked
+
+- No VoiceOver or other real screen reader; the AX tree is Chrome's over the DevTools protocol.
+- The popup contract covers Search and the two mesh warnings. Not every menu, popover, sheet and dialog of every room was opened: the Deck's menus, Messages' Actions menu, the media viewer, the feed and drive sheets, the update dialog, the pairing prompt, the tour and the web-device menus were not driven this round.
+- The opener of each popup was a focused button and a real Enter (Search: real Cmd+K); the "row redrawn meanwhile" case is only the unchanged push, which writes nothing, so a redraw that replaces the opener is not exercised.
+- The remote gamepad switch's describedby is in the code and the room is loaded, but no fixture state shows the busy/unsupported reason, so it is not asserted.
+- The small windows run with fake preload globals except notifpop and proximity-lock, whose real preloads run with a stub ipc; the rest of their preload-filled content and any IPC state are not exercised.
+- A room path the 11 states do not reach is not measured; light mode, the owner's real window size and real Electron focus are not exercised.
+- The app was not launched, and nothing was signed, pushed or sent to a device.
