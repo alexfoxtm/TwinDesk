@@ -17574,3 +17574,44 @@ Node is the pinned `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0), exit read from
 - The node suites use a synthetic/fake DOM, not real browser focus or native Tab.
 - No real data, device, screen or input, contacts, signing, stash, push, delegation or heavy build was used. No per-worktree install was needed (`node_modules` was not used), and no build output or DerivedData was produced.
 - Held for the coordinator; nothing was pushed.
+
+---
+
+# Receipt: Messages Actions menu (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-d6e8948f-95d26365d987989e`, branch `t3/messages-actions-delta`, clean at `94eb6cd1`; fast-forwarded with `git merge --ff-only 4587f7f1` (exit `0`) to `4587f7f1`, then the Messages Actions delta `a2246f1f..cfa33ff1` was staged on it. No push, no stash.
+- Pinned Node: `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0), reused; no per-worktree install and no `node_modules` needed.
+
+## Why
+
+`shared/ui-messages.js` appended the Actions menu to `document.body` with no positioned CSS of its own, clamped only `left`, placed its `top` without a viewport check, and captured the conversation and newest message when the menu opened. A menu left open across a conversation switch, a phone-session change, a withdrawn texting-app permission or a detached node could still send an `sms.readstate` for the old context.
+
+## What changed
+
+- `shared/ui-messages.js`: the menu carries `msg-actions-menu`, `role="menu"` and the name `Message actions`; the Actions button carries `aria-haspopup="menu"` and `aria-expanded`. Opening focuses the first enabled item. ArrowDown/ArrowUp move with wrap, Home/End go to the first/last enabled. Escape and Tab close and return to the button; an outside mousedown, focus leaving, and window blur close it. Placement is fixed to the button, flips above when the bottom would not fit, and clamps both axes. Each item rechecks the same conversation, phone device and session, read permission, Texts view and connected node before running; Archive and Mark read/unread resolve the current thread and newest message at click time, and `carrierAsk` still names the current phone.
+- `shared/phonehub.css`: `.msg-actions-menu` gets the fixed positioned look adapted from upstream `9d822f25`'s `.hub-menu`, scoped so Photos' right-click menu is untouched; `z-index: 40` is above the page and photo viewer (20) and below `.pair-pop` (50) and the updater/Deck sheets (1000). Photos' `.hub-viewer-menu` rules are kept unchanged.
+- `shared/test/ui-messages.js`: two synthetic regressions (menu name/focus/keys/clamping; stale conversation/phone/permission/detached node send nothing), plus the harness's focus, connected-node, menu query and menu rect stubs.
+- `docs/tests.md`: one row. `UPSTREAMS.md`: the December 15 `9d822f25` row now credits both the Photos viewer zoom/menu style and the Messages Actions menu look, so neither attribution is lost.
+
+The red run (exit `1`, 46 pass, 2 fail) is recorded in the source lane commit `cfa33ff1`; this lane verified the staged result green.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| Messages page | `node shared/test/ui-messages.js` | `0` (48 tests: 48 pass, 0 fail) |
+| Photos page (unchanged) | `node shared/test/ui-media.js` | `0` (39 tests: 39 pass, 0 fail) |
+| Updater modal | `node shared/test/ui-updater-modal.js` | `0` |
+| Updater logic | `node shared/test/updates.js` | `0` |
+| Updater precedence | `node shared/test/updater-precedence.js` | `0` (3 tests: 3 pass, 0 fail) |
+| i18n catalogs | `node shared/test/i18n.js` | `0` (3922 catalog entries) |
+| Syntax | `node --check shared/ui-messages.js` | `0` |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- The DOM is a synthetic stub in Node (vm): the suite reads the nodes, attributes, focus calls, geometry stubs and sent messages the page makes, not a rendered Mac window, a real focus ring, an accessibility tree, a screen reader or a real phone.
+- Translation check: the delta adds no catalog entries. `Message actions` is a new source key absent from `shared/lang/en.js`, so it falls back to English, exactly like the pre-existing `Message actions (the phone must be your texting app)` title key; no locale file was changed.
+- No real data, messages, devices, screen input, contacts, signing, stash, push, delegation or heavy build was run; no build output or DerivedData was produced.
+- No `node_modules` install: the shared main checkout's modules were not needed. The pinned Node binary was reused.
+- Only these Node checks ran, not the full hosted gate. This receipt is the only kept evidence.

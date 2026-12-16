@@ -13,11 +13,51 @@ function inbox(state, api = {}, globals = {}) {
   const asked = [];
   const replies = [];
   const parents = new WeakMap();
+  const rects = globals.rects || {};
+  const zero = { left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0 };
+  const holds = (node, other) => {
+    if (node === other) return true;
+    for (const child of (node && node.children) || []) if (holds(child, other)) return true;
+    return false;
+  };
+  const attached = (node) => {
+    for (let n = node; n; n = parents.get(n)) if (n === document.body) return true;
+    return false;
+  };
+  const matches = (node, selector) => {
+    const m = /^\[role="([^"]+)"\](?::not\(\[disabled\]\))?$/.exec(selector);
+    if (!m) return false;
+    if ((node.attrs && node.attrs.role) !== m[1]) return false;
+    return !(selector.endsWith(':not([disabled])') && node.disabled);
+  };
+  const queryAll = (root, selector, found = []) => {
+    for (const child of (root && root.children) || []) {
+      if (!child || typeof child !== 'object') continue;
+      if (matches(child, selector)) found.push(child);
+      queryAll(child, selector, found);
+    }
+    return found;
+  };
   const el = (tag, props = {}, children = []) => ({
     tag, ...props, children: children.filter(Boolean), attrs: { ...props.attrs },
-    style: {}, dataset: {}, classList: { add() {}, toggle() {} },
+    style: {}, dataset: {}, disabled: false, hidden: false,
+    classList: { add() {}, toggle() {}, contains() { return false; } },
     addEventListener(type, fn) { this.listeners = this.listeners || {}; (this.listeners[type] = this.listeners[type] || []).push(fn); },
-    focus() {}, querySelectorAll() { return []; },
+    focus() { document.activeElement = this; },
+    querySelectorAll(selector) { return queryAll(this, selector); },
+    contains(node) { return holds(this, node); },
+    remove() {
+      const parent = parents.get(this);
+      if (parent) parent.children = parent.children.filter((child) => child !== this);
+      parents.delete(this);
+    },
+    get isConnected() { return this.connected === undefined ? attached(this) : this.connected; },
+    set isConnected(value) { this.connected = value; },
+    getBoundingClientRect() {
+      if (this.rect) return this.rect;
+      for (const [key, rect] of Object.entries(rects)) if (String(this.class || '').includes(key)) return rect;
+      return zero;
+    },
     setAttribute(key, value) { this.attrs[key] = value; },
     append(...nodes) {
       // DOM append moves a node, also inside its own parent. The legend is one element, not a copy.
@@ -55,6 +95,10 @@ function inbox(state, api = {}, globals = {}) {
   const given = globals.document || {};
   const document = {
     ...given,
+    body: given.body || el('body'),
+    activeElement: null,
+    listeners: {},
+    addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); },
     createElement: given.createElement || ((tag) => el(tag)),
     createElementNS: given.createElementNS || (() => el('svg')),
   };
@@ -67,7 +111,7 @@ function inbox(state, api = {}, globals = {}) {
   const rows = () => chat.children[0].children[1].children;
   const snippet = (row) => row.children[1].children[1].text;
   const show = (visible) => { page.hidden = !visible; shown?.(visible); };
-  return { received, asked, replies, paint, texts, chat, findPill, rows, snippet, show };
+  return { received, asked, replies, paint, texts, chat, findPill, rows, snippet, show, document };
 }
 
 test('Messages opens on All for recent notification chats and keeps the carrier route under Texts', () => {
@@ -1799,4 +1843,126 @@ test('Google attachment cards show filename and MIME and Save only a downloadabl
   await save[0].onclick();
   const cmd = sent.find((msg) => msg.op === 'saveAttachment');
   assert.equal(cmd.chat, 'paired'); assert.equal(cmd.message, 'attachment'); assert.equal(cmd.part, 2); assert.equal(cmd.revision, 'a'.repeat(64));
+});
+
+// The Actions menu in a Texts conversation: its name, focus and keys, where it is placed,
+// and that an action rechecks the conversation, phone, permission and node it belongs to.
+const actionsState = () => ({
+  ui: { chats: true },
+  hub: { deviceId: 'fixture-phone', session: 1, messages: true, perm: { messages: { mms: true, readState: true } } },
+});
+const openActions = (page, state, { thread = 't1', row = 0, messages = [{ id: 'm1', at: 100, body: 'One' }], rect } = {}) => {
+  page.paint(state);
+  page.findPill('Texts').onclick(); // the Actions button belongs to the Texts view
+  page.received.get('sms.threads')({ items: [
+    { id: 't1', addrs: ['+12025550100'], at: 100 },
+    { id: 't2', addrs: ['+12025550101'], at: 90 },
+  ] });
+  page.texts.children[0].children[1].children[row].onclick();
+  page.received.get('sms.thread')({ id: thread, items: messages });
+  const trigger = page.texts.children[1].children[0].children.at(-1);
+  if (rect) trigger.rect = rect;
+  trigger.onclick();
+  const menu = page.document.body.children.find((node) => String(node.class).includes('msg-actions-menu'));
+  return { trigger, menu };
+};
+
+test('the Actions menu is named, focuses its first enabled item, moves with the arrows and Home/End, returns on Escape, and stays inside the window', async () => {
+  const state = actionsState();
+  const page = inbox(state, {}, {
+    window: { innerWidth: 420, innerHeight: 300 },
+    rects: { 'msg-actions-menu': { left: 0, top: 0, width: 190, height: 120, right: 190, bottom: 120 } },
+  });
+  const { trigger, menu } = openActions(page, state, { rect: { left: 380, top: 100, bottom: 170, right: 440, width: 60, height: 20 } });
+
+  assert.ok(menu, 'the menu is in the document');
+  assert.equal(menu.attrs.role, 'menu');
+  assert.equal(menu.attrs['aria-label'], 'Message actions', 'the menu is named');
+  assert.equal(trigger.attrs['aria-haspopup'], 'menu');
+  assert.equal(trigger.attrs['aria-expanded'], 'true');
+  assert.equal(page.document.activeElement, menu.children[0], 'the first enabled item takes focus');
+
+  // The button is at the window's right edge and low enough that below would overflow:
+  // both axes are clamped (left 420 - 190 - 8, top 8 after the flip above the button).
+  assert.equal(menu.style.left, '222px');
+  assert.equal(menu.style.top, '8px');
+
+  fire(menu, 'keydown', { key: 'ArrowDown', preventDefault() {} });
+  assert.equal(page.document.activeElement, menu.children[1]);
+  fire(menu, 'keydown', { key: 'End', preventDefault() {} });
+  assert.equal(page.document.activeElement, menu.children[3]);
+  fire(menu, 'keydown', { key: 'Home', preventDefault() {} });
+  assert.equal(page.document.activeElement, menu.children[0]);
+  fire(menu, 'keydown', { key: 'ArrowUp', preventDefault() {} });
+  assert.equal(page.document.activeElement, menu.children[3], 'an arrow wraps');
+
+  fire(menu, 'keydown', { key: 'Escape', preventDefault() {} });
+  assert.equal(page.document.body.children.includes(menu), false, 'Escape closes it');
+  assert.equal(page.document.activeElement, trigger, 'Escape returns to the Actions button');
+  assert.equal(trigger.attrs['aria-expanded'], 'false');
+
+  trigger.onclick();
+  let next = page.document.body.children.find((node) => String(node.class).includes('msg-actions-menu'));
+  fire(next, 'keydown', { key: 'Tab', preventDefault() {} });
+  assert.equal(page.document.body.children.includes(next), false, 'Tab dismisses it');
+  assert.equal(page.document.activeElement, trigger, 'Tab moves on from the button');
+
+  trigger.onclick();
+  next = page.document.body.children.find((node) => String(node.class).includes('msg-actions-menu'));
+  for (const fn of page.document.listeners.mousedown || []) fn({ target: page.document.body });
+  assert.equal(page.document.body.children.includes(next), false, 'a click outside dismisses it');
+
+  trigger.onclick();
+  next = page.document.body.children.find((node) => String(node.class).includes('msg-actions-menu'));
+  page.document.activeElement = page.document.body;
+  fire(next, 'focusout', { relatedTarget: page.document.body });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(page.document.body.children.includes(next), false, 'focus leaving dismisses it');
+});
+
+test('an Actions menu never acts after its conversation, phone, permission or node is replaced', () => {
+  const state = actionsState();
+  const page = inbox(state);
+  const reads = () => page.asked.filter((msg) => msg.t === 'sms.readstate');
+  const { trigger, menu } = openActions(page, state);
+
+  menu.children.at(-1).onclick();
+  assert.equal(reads().length, 1, 'the live menu sends its action');
+  assert.equal(reads()[0].op, 'allRead');
+  assert.equal(reads()[0].phone.deviceId, 'fixture-phone');
+  assert.equal(reads()[0].phone.session, 1);
+
+  // The conversation under the open menu is replaced.
+  const staleArchive = menu.children[0];
+  page.texts.children[0].children[1].children[1].onclick();
+  staleArchive.onclick();
+  assert.equal(reads().length, 1, 'an action from another conversation sends nothing');
+
+  // The phone session is replaced while the menu is open.
+  page.received.get('sms.thread')({ id: 't2', items: [{ id: 'm2', at: 200 }] });
+  trigger.onclick();
+  const staleAll = page.document.body.children.find((node) => String(node.class).includes('msg-actions-menu')).children.at(-1);
+  state.hub.session = 2;
+  page.paint(state);
+  staleAll.onclick();
+  assert.equal(reads().length, 1, 'an action from another phone session sends nothing');
+
+  // The texting-app permission is withdrawn while the menu is open.
+  page.received.get('sms.threads')({ items: [{ id: 't2', addrs: ['+12025550101'], at: 90 }] });
+  page.texts.children[0].children[1].children[0].onclick();
+  page.received.get('sms.thread')({ id: 't2', items: [{ id: 'm2', at: 200 }] });
+  trigger.onclick();
+  const noPermission = page.document.body.children.find((node) => String(node.class).includes('msg-actions-menu')).children.at(-1);
+  state.hub.perm.messages.readState = false;
+  noPermission.onclick();
+  assert.equal(reads().length, 1, 'an action without the read permission sends nothing');
+
+  // The menu node is detached without going through its own close.
+  state.hub.perm.messages.readState = true;
+  trigger.onclick();
+  const detachedMenu = page.document.body.children.find((node) => String(node.class).includes('msg-actions-menu'));
+  const detachedAll = detachedMenu.children.at(-1);
+  detachedMenu.remove();
+  detachedAll.onclick();
+  assert.equal(reads().length, 1, 'a detached menu sends nothing');
 });

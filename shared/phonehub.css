@@ -438,6 +438,26 @@ body.notifpop.capsule { background: transparent; padding: 4px; }
 .msg-apps { margin: 0 0 12px; border-radius: 10px; background: var(--card); box-shadow: var(--card-shadow, none); border: 1px solid var(--line); overflow: hidden; }
 .msg-apps[hidden] { display: none; }
 .msg-apps-btn { opacity: 0.8; }
+/* Messages' Actions menu (ui-messages.js): fixed to its button, clamped inside the window by the
+   page. Styled after InukaAsith/TwinDesk 9d822f25's .hub-menu (GPL-3.0), scoped to Messages so
+   Photos' own right-click menu is unchanged. z-index 40 is over the page and the photo viewer (20)
+   and under a modal: .pair-pop is 50, the updater and Deck sheets 1000. */
+.msg-actions-menu {
+  position: fixed; z-index: 40; min-width: 190px; max-width: min(280px, calc(100vw - 16px));
+  max-height: calc(100vh - 16px); overflow-y: auto;
+  padding: 5px; border-radius: 10px; display: flex; flex-direction: column;
+  background: var(--card, #2b2b2b); border: 1px solid var(--line, #8884);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+}
+.msg-actions-menu .hub-menu-item {
+  text-align: left; padding: 7px 10px; border: 0; border-radius: 6px;
+  background: transparent; color: inherit; font: inherit; cursor: pointer;
+}
+.msg-actions-menu .hub-menu-item:hover:not([disabled]),
+.msg-actions-menu .hub-menu-item:focus-visible {
+  background: var(--accent-soft, rgba(10, 132, 255, 0.2)); outline: none;
+}
+.msg-actions-menu .hub-menu-item[disabled] { opacity: 0.45; cursor: default; }
 
 /* Photos' albums (ui-media.js): a list on the left, each with its cover and count. */
 .hub-media.with-albums { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 16px; align-items: start; }
