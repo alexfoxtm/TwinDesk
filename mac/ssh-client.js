@@ -66,7 +66,7 @@ class SshClient extends EventEmitter {
     // (server.js authenticate). peer.js forwards that authenticated close; it is ignored when
     // it is not the connection that installed the SSH state.
     server.on('closed', (ctx) => this._onClosed(ctx));
-    server.on(`t:${P.T.SSH_INFO}`, (m, ctx) => this._onInfo(m, ctx));
+    server.on(`t:${P.T.SSH_INFO}`, (m, ctx, ws) => this._onInfo(m, ctx, ws));
   }
 
   get enabled() {
@@ -286,8 +286,19 @@ class SshClient extends EventEmitter {
     this.emit('change');
   }
 
-  _onInfo(m, ctx) {
+  // Only the live session's primary socket may change SSH state or write a host. A newer client
+  // replaces the old session (server.authenticate) and a resumed session keeps its old socket as
+  // a fallback (server._resume): neither may install a host. Messages the app injects itself
+  // carry no ws; the session's context still decides those.
+  _liveInfo(ctx, ws) {
+    const current = this.server && this.server.current;
+    if (!current) return !ctx?.released; // a test's stub server tracks no session
+    return !!ctx && ctx.ws === current.ws && (ws == null || ws === current.ws);
+  }
+
+  _onInfo(m, ctx, ws) {
     if (!this.enabled) return;
+    if (!this._liveInfo(ctx, ws)) return;
     if (!m.enabled) {
       // The peer refused the shell. Drop this unit's fork block and pin. The fork default
       // goes only when this unit is the selected one (see _ownsForkBlock).

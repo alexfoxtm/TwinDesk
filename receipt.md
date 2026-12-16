@@ -22411,3 +22411,14 @@ Checks in this worktree:
 Mutants: one guard removed at a time from a copy of `mac/pcapps.js`, the test run, the file restored (`cmp` matched). Each of the six exits 1 with an `AssertionError`: `PAPPS_RESULT`, `PAPP_LAUNCHED`, `PAPP_WINDOWS`, `RTC2_OFFER`, `RTC2_ICE`, `RTC2_STOP`.
 
 `docs/tests.md` has no row whose command is a Mac test of `mac/pcapps.js`, so no row was added. Nothing was pushed; the branch is local.
+
+## Lane 786: ssh.info only from the live primary socket
+
+`mac/ssh-client.js` now ignores an `ssh.info` that does not come from the live session's primary socket. A replaced socket (a newer client took the session) or a fallback socket after a resume can no longer write a host, clear the fork block, or change status. With no live session the existing test behavior is kept: an unreleased context still applies. A message with no ws still applies when its context is live.
+
+Checks in this worktree:
+
+- `node mac/test/ssh-info-replaced-socket.js`: exit 0 (`ssh-info-replaced-socket: ok`).
+- With the `_liveInfo` guard removed: exit 1 (`replaced socket: no host written`). The guard was restored before the committed run.
+
+Not pushed; no PR.
