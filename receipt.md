@@ -18186,6 +18186,7 @@ The menu's `sms.readstate` message goes `UI.hubAsk` → `UI.api.hub({do:'send', 
 - Only these suites ran, not the full hosted gate. No push, stash, force, device, package install, delegation or heavy build. Committed locally only.
 
 
+
 ## Deck picker opener: integrate 21350844 and close two focus gaps
 
 Base: lane 576, starting checkout `94eb6cd1`; `git merge --ff-only b1dbffa9` (fast-forward, exit `0`), and `git merge-base --is-ancestor b3a1e8ff HEAD` exits `0`. `21350844`'s net delta over `e17652b9` was applied by hand against the current `shared/ui-deck.js` (its parents are already in `b1dbffa9`), then two reviewer-confirmed gaps were closed.
@@ -19046,4 +19047,5 @@ A review of round 3 (`d6521404`) found no fault in `mac/identity.js`. Two correc
 Deleting the key before the rename, and skipping the cleanup only for a fresh identity or only for a denied decrypt, passed before these tests. Each now exits `1`.
 
 The full suite found one more test that needed the change: `mac/mesh/test/switch.test.js` starts the real `main.js` with a stand-in `electron` whose `decryptString` returned a stub, so the fresh identity failed its read-back and the one-to-one app never loaded. The stand-in now has a reversible `safeStorage`. Exit `1` before, `0` after; the product code is unchanged.
+
 
