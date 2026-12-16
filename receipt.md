@@ -14980,3 +14980,366 @@ The assertion was written before the production change. On `3ba40f6f`'s code it 
 - English/Russian and German are the only catalogs witnessed; the rest are covered only by `shared/test/i18n.js`.
 - No real permissions, notifications, device or screen input, data, contacts, signing, stash, push, delegation, network or heavy build. `mac/node_modules` is shared from the main checkout, so no per-worktree install.
 - Scratch log `/tmp/td-lane-test.log` was deleted at finish; this receipt is the only kept evidence.
+
+---
+
+# Receipt: Phone Files focus across a same-folder rebuild, integrated (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-8aeb2d44-8cf022e7f71f2629`, branch `t3/pfiles-receipt-abort`.
+- Base: fast-forward `94eb6cd1..bd37254a` on a clean checkout (`git merge --ff-only bd37254a`). No push, no stash.
+- Integrated: only `4f0b2141..04bbc5c1`, the single commit `04bbc5c1` (`Keep Phone Files focus across a same-folder rebuild`), cherry-picked with no conflict. `4f0b2141` is an ancestor of `bd37254a`, so the range is that one commit.
+- Preserved: `679e0db4`'s opt-in 5000-entry benchmark in `shared/test/ui-pfiles.js`, and both `docs/tests.md` rows (the selection row still names `PFILES_BENCH=1`, and the focus row is renamed to cover the rebuild and inline edit).
+- Files: `shared/ui-pfiles.js`, `shared/test/ui-pfiles.js`, `docs/tests.md`, this receipt. No other runtime file.
+
+## Focus review
+
+- Identity: a row's `_fsId` is `{ device, folder, epoch, name, dir }`. `deviceKey` is the hub's `deviceId` and `session`; `listEpoch` is bumped when `open` changes the folder and when the device changes. A focused row checkbox comes back only when the epoch, device and folder still match and a row with the same name and kind exists. The tests pin another row, another kind, another folder and another device.
+- Stale callback: the editor's `setTimeout` captures `take` and returns when the field left the list, when the paint was not allowed to take focus, or when the person moved (the active element is neither the painted focus nor the field). The tests cover moving away before the rebuild and between the rebuild and its pending callback.
+- No regression found: the ordinary suite is green on both runtimes, and the change only restores focus after a rebuild; no row, selection or action path changed.
+
+## Exits (read from the logs; pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0, the `.node-version` pin; host node v26.15.0; logs in `~/orca/tmp/t3-pfiles-receipt-abort-logs/`)
+
+| Check | Command | Exit |
+|---|---|---|
+| Default, integrated (pinned) | `node shared/test/ui-pfiles.js` | `0` (13 tests: 12 pass, 0 fail, 1 skipped) |
+| Benchmark, integrated (pinned) | `PFILES_BENCH=1 node shared/test/ui-pfiles.js` | `0` (13 pass, 0 fail) |
+| Default, integrated (host 26.15.0) | `node shared/test/ui-pfiles.js` | `0` (12 pass, 0 fail, 1 skipped) |
+| Benchmark, integrated (host) | `PFILES_BENCH=1 node shared/test/ui-pfiles.js` | `0` (13 pass) |
+| Scratch red, prior runtime (pinned), `bd37254a`'s `shared/ui-pfiles.js` with this tree's test | `node test/ui-pfiles.js` | `1` (10 pass, 2 fail: the two new focus tests) |
+| Scratch red, prior runtime (host 26.15.0) | same | `1` (10 pass, 2 fail, 1 skipped) |
+| Syntax | `node --check shared/ui-pfiles.js` and `node --check shared/test/ui-pfiles.js` | `0` both |
+| Whitespace | `git diff --cached --check` | `0` |
+
+The source commit tested on the host Node 26.15.0 because the 22.24.0 pin was not installed in its worktree; the pin is installed here, and the scratch mutant is red on both runtimes while the integrated tree is green on both.
+
+## Limits
+
+- The DOM is synthetic: no real browser layout, paint, accessibility tree or screen reader; focus is the stub's `document.activeElement`.
+- Only `shared/test/ui-pfiles.js` ran; not the full hosted gate or any Android/iOS/Mac build.
+- The scratch tree holds only `bd37254a`'s `shared/ui-pfiles.js` with this tree's test and `shared/ui-share-lists.js`, so it is not a full merge.
+- No device or screen input, contacts, real data, signing, push, stash, delegation or heavy build. The Git actions are the fast-forward to `bd37254a` and one local commit.
+
+---
+
+# Receipt: Phone Files browser collection and inline-editor focus (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-8aeb2d44-8cf022e7f71f2629`, branch `t3/pfiles-receipt-abort`.
+- Base: `68c6082e`, clean.
+- Files: `shared/ui-pfiles.js`, `shared/test/ui-pfiles.js`, `docs/tests.md`, this receipt. No other runtime file.
+
+## Change
+
+- `shared/ui-pfiles.js`: the row-checkbox restore no longer calls `list.children.find`. A browser's `children` is an HTMLCollection without Array methods, so it iterates the collection instead, as the in-place selection update already did.
+- The inline editor's deferred `setTimeout` is gone. `paint()` focuses the rebuilt field synchronously after insertion, only when the field is newly opened or already had the keyboard, and only a newly opened field gets the default selection: a rebuild never moves the caret of the field being edited. This keeps focus through a listing that arrives before the first focus and through two successive listings, and still leaves the field alone once the person has moved elsewhere.
+- A focused row checkbox is restored even while another row's editor is open (the `!editing` guard is gone). The checkbox is restored first; a newly opened editor still takes the keyboard.
+- The editor state records the row's kind and closes when the same name comes back as the other kind, so a file that becomes a folder is not edited as one.
+
+## Regression first
+
+`shared/test/ui-pfiles.js`, in the two existing focus cases from `68c6082e`:
+
+- The same-folder row checkbox case wraps the list's `children` as a browser collection without `Array#find` (the fixture's plain Array hid the bug), and pins a focused checkbox restored while another row's editor is open.
+- The inline field case pins a listing before the field's first focus, two successive listings, and a file returning as a same-name folder closing its editor.
+
+## Exits (read from the logs; pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0, the `.node-version` pin; host node v26.15.0; logs in `~/orca/tmp/t3-pfiles-hold-logs/`)
+
+| Check | Command | Exit |
+|---|---|---|
+| Base red, default (pinned), `68c6082e` source with this test | `node shared/test/ui-pfiles.js` | `1` (2 fail: `list.children.find is not a function`, and the field lost focus before its first timer) |
+| Mutant, `!editing` guard restored | `node shared/test/ui-pfiles.js` | `1` (`the checkbox keeps focus while another row is edited`) |
+| Mutant, kind check removed | `node shared/test/ui-pfiles.js` | `1` (`a same-name folder closes the stale editor`) |
+| Default, fixed (pinned) | `node shared/test/ui-pfiles.js` | `0` (13 tests: 12 pass, 0 fail, 1 skipped) |
+| Benchmark, fixed (pinned) | `PFILES_BENCH=1 node shared/test/ui-pfiles.js` | `0` (13 pass, 0 fail) |
+| Default, fixed (host 26.15.0) | `node shared/test/ui-pfiles.js` | `0` (12 pass, 0 fail, 1 skipped) |
+| Benchmark, fixed (host) | `PFILES_BENCH=1 node shared/test/ui-pfiles.js` | `0` (13 pass) |
+| Syntax | `node --check shared/ui-pfiles.js` and `node --check shared/test/ui-pfiles.js` | `0` both |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- The DOM is synthetic: no real browser layout, paint, accessibility tree or screen reader; focus is the stub's `document.activeElement`. The browser collection is modeled by removing `find` from the fixture array, not by using a real HTMLCollection.
+- Only `shared/test/ui-pfiles.js` ran; not the full hosted gate or any Android/iOS/Mac build.
+- The red and mutant trees hold only a copy of `shared/ui-pfiles.js` with this tree's `shared/ui-share-lists.js` and test, so they are not full merges.
+- No device or screen input, contacts, real data, signing, push, stash, delegation or heavy build. The Git action is one local commit.
+
+---
+
+# Receipt: Phone Files inline draft and kind-change selection across a refresh (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-8aeb2d44-8cf022e7f71f2629`, branch `t3/pfiles-receipt-abort`.
+- Base: `8edfb7b7`, clean.
+- Files: `shared/ui-pfiles.js`, `shared/test/ui-pfiles.js`, `docs/tests.md`, this receipt. No other runtime file.
+
+## Change
+
+- `shared/ui-pfiles.js`: an open inline field now keeps what was typed and its exact selection across a rebuild. `paint()` captures `value`, `selectionStart`, `selectionEnd` and `selectionDirection` from the field it is about to replace, and the rebuilt field restores them after insertion, focused or not. Only a field that just opened still gets the default selection.
+- The kept draft carries an identity, `{ device, folder, epoch, name, dir, a }`, where `device` is the existing device-and-session key. A mismatch retires it, so another folder, a name that changed kind, another editor on the same row, or a new hub session of the same phone (even without a device-change event) cannot inherit it.
+- A listing whose chosen name returns as another kind drops that name from the selection, clears its anchor and disarms a pending Delete, instead of leaving a file's choice (and `Delete {file}?`) on a folder.
+
+## Regression first
+
+`shared/test/ui-pfiles.js` (red on the base, three failures):
+
+- `two quick refreshes keep a Rename draft or a Move destination...`: after two listings the Rename field held `a.txt` instead of the typed `b.txt`. The Move half is the reported case: a field temporarily unfocused came back empty, so Enter sent `to: ''` (the storage root).
+- `a kept draft applies only to the same editor, device, session, folder, name and kind`: the same-name folder left `a.txt` chosen, so the next row click deselected it and the Rename field never opened.
+- `a chosen file that returns as a same-name folder...`: `chosenNames()` was still `['a.txt']` and Delete stayed armed.
+
+The fixture's inputs now model a browser's text field: assigning `value` puts the caret at its end, and `setSelectionRange` stores the range and direction, so the tests pin the caret, not only the text.
+
+## Exits (read from the logs; pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0, the `.node-version` pin; logs in `~/orca/tmp/t3-pfiles-draft-logs/` and the mutant logs in `~/orca/tmp/t3-pfiles-draft-mutants/`)
+
+| Check | Command | Exit |
+|---|---|---|
+| Base red (pinned), `8edfb7b7` source | `node shared/test/ui-pfiles.js` | `1` (3 fail: Rename draft, kind-change draft, folder left chosen) |
+| Mutant A: rebuild always uses the default value | `node shared/test/ui-pfiles.js` | `1` (`two refreshes keep the Rename draft`) |
+| Mutant B: identity ignores the device/session | `node shared/test/ui-pfiles.js` | `1` (`a session change retires the draft`) |
+| Mutant C: kind-change pruning removed | `node shared/test/ui-pfiles.js` | `1` (2 fail: draft test and folder-left-chosen test) |
+| Default, fixed (pinned) | `node shared/test/ui-pfiles.js` | `0` (16 tests: 15 pass, 0 fail, 1 skipped) |
+| Benchmark, fixed (pinned) | `PFILES_BENCH=1 node shared/test/ui-pfiles.js` | `0` (16 pass, 0 fail) |
+| Syntax | `node --check shared/ui-pfiles.js` and `node --check shared/test/ui-pfiles.js` | `0` both |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- The DOM is synthetic: no real browser layout, paint, accessibility tree or screen reader. Focus and the text selection are the fixture's fields, not a real `HTMLInputElement`.
+- The Move case is one `fs.do` assertion (`to: 'Downloads/Reports'`); it does not exercise the phone's `FsBrowse` on the other end.
+- Only `shared/test/ui-pfiles.js` ran; not the full hosted gate or any Android/iOS/Mac build.
+- The mutant trees hold only copies of `shared/ui-pfiles.js`, `shared/ui-share-lists.js` and the test, so they are not full merges.
+- No device or screen input, contacts, real data, signing, push, stash, delegation or heavy build. The Git action is one local commit.
+
+---
+
+# Receipt: Phone Files retires a previous owner before Delete, repaint or submit (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-6c75ac02-0e5fe0dbaea5d7cb`, branch `t3/fix-stale-pfiles-selection`.
+- Base: `40854f5e` (`Retire Phone Files state when the phone session changes`), fast-forwarded clean from `94eb6cd1` (`git merge --ff-only`, no stash).
+- Files: `shared/ui-pfiles.js`, `shared/test/ui-pfiles.js`, `docs/tests.md`, this receipt. No other runtime file.
+
+## Finding (reviewer HOLD)
+
+- Session 7: select `alpha`, arm Delete, open Move, type `Reports`. The session changes to 8 before any redraw. Clicking Delete disarmed the old confirmation but repainted the stale Move editor from scratch: its draft identity no longer matched, so the field came back empty. Enter then sent `move` with `to: ''`, the storage root.
+- The same stale selection could be deleted with two Delete clicks: the first armed it for the *new* owner (`confirmOwner = deviceKey()`), the second found the owner matching and sent `delete` for the old phone's paths and folder.
+- In Direct mode a device change can arrive only as a state push, with no `twindesk-device` event. `syncOwner()` retired the rows but kept `cwd`, so the page asked phone B for phone A's folder. A stale row click, a late listing and an old completion could each do the same.
+
+## Change
+
+- `retireOwner()` now also clears `cwd`, `asking` and `paintedEditing`, so a reconnect starts at the new owner's Storage.
+- `syncOwner()` guards the Delete handler (before arming), `paint()` (before any repaint), `paintChosen()`, `open()` (a stale row's folder becomes the new root), the `fs.list` answer (an answer for a folder reset with its owner is dropped) and `fs.done` (an old completion is not replayed as a request).
+- The `twindesk-device` handler now calls `retireOwner()` instead of repeating its steps.
+- Same-owner rebuilds still keep focus and inline drafts: `syncOwner()` returns false when the device-and-session key is unchanged, and the existing focus/draft tests pass unchanged.
+
+## Regression first
+
+Three new cases in `shared/test/ui-pfiles.js`, red on `40854f5e` before the source change:
+
+- session change before the redraw with an armed Delete and an open Move field: the field is retired, and Enter never sends a move;
+- two Delete clicks on a selection from a previous session: no `fs.do`;
+- a device change with no device event: the folder resets and the new phone is asked for its root, with the stale row click, late listing and old completion dropped, while a same-owner push keeps the folder.
+
+## Exits (read from the logs; pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0, the `.node-version` pin; logs in `~/orca/tmp/t3-pfiles-hold-lane/`)
+
+Round 1, red on the base source:
+
+| Check | Command | Exit |
+|---|---|---|
+| Red, `40854f5e` source with the new tests | `node shared/test/ui-pfiles.js` | `1` (17 pass, 3 fail, 1 skipped: tests 16, 17, 18) |
+
+Round 2, fixed source:
+
+| Check | Command | Exit |
+|---|---|---|
+| Default, fixed | `node shared/test/ui-pfiles.js` | `0` (20 pass, 0 fail, 1 skipped) |
+| Benchmark, fixed | `PFILES_BENCH=1 node shared/test/ui-pfiles.js` | `0` (21 pass, 0 fail) |
+| Mutant M1: `retireOwner` keeps `cwd` and `asking` | `node shared/test/ui-pfiles.js` | `1` (18 pass, 2 fail: tests 5, 18) |
+| Mutant M2: no `syncOwner` in Delete, `paint` or `paintChosen` | `node shared/test/ui-pfiles.js` | `1` (18 pass, 2 fail: tests 16, 17) |
+| Mutant M3: `open()` does not reset a stale folder | `node shared/test/ui-pfiles.js` | `1` (19 pass, 1 fail: test 18) |
+| Mutant M4: `fs.done` does not check the owner | `node shared/test/ui-pfiles.js` | `1` (19 pass, 1 fail: test 18) |
+| Syntax | `node --check shared/ui-pfiles.js` and `node --check shared/test/ui-pfiles.js` | `0` both |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- The DOM is synthetic: no real browser layout, paint, accessibility tree or screen reader. Focus is the fixture's `document.activeElement`.
+- The pinned Node 22.24.0 is the `.node-version` pin; the host Node was not used for these numbers.
+- Only `shared/test/ui-pfiles.js` ran; not the full hosted gate or any Android/iOS/Mac build.
+- The red and mutant trees hold only copies of `shared/ui-pfiles.js`, `shared/ui-share-lists.js` and the test, so they are not full merges.
+- The Move/Delete assertions stop at the page's `fs.do`; the phone's `FsBrowse` on the other end is not exercised.
+- No device or screen input, contacts, real data, signing, push, stash, delegation or heavy build. The Git action is one local commit.
+
+# Receipt: Phone Files rows and listings stay with their owner (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-9ba6d87f-864b019179efd3cb`, branch `t3/fix-stale-pfiles-callbacks`.
+- Base: `1956f25f` (`Retire a previous Phone Files owner before Delete, repaint or submit`), fast-forwarded clean from `94eb6cd1` (`git merge --ff-only`, no stash).
+- Files: `shared/ui-pfiles.js`, `shared/test/ui-pfiles.js`, `docs/tests.md`, this receipt. No other runtime file.
+
+## Finding (reviewer HOLD)
+
+- A late `fs.list` from owner A arrived after state B had retired the model. The handler's `syncOwner()` retired `cwd` to Storage and returned, but nothing had repainted: A's rows stayed attached. A click on A's folder row then asked B for `Inner`, a row Save sent A's `Sub/alpha`, and A's `alpha`, chosen before the redraw, was armed and deleted with two Delete clicks in B's root.
+- The same-path case is the hard one: after retirement `cwd` is `''`, so A's root answer and B's have the same path. `fs.list` carries only `{path, items, free, total, error}` (`shared/protocol.js`), with no request token, owner or session.
+
+## Change
+
+- `asking` is now the request record `{ path, owner, epoch, pending }` instead of a path string, and `retireOwner()` drops it.
+- `fs.list` is accepted only when it answers that request: same path, same owner (`deviceKey()`), same folder generation, and still the open folder. Accepting sets `pending = false`, so an answered empty folder reads "This folder is empty", not "Loading…".
+- `retireOwner()` removes the old rows, breadcrumbs and status line at once, so nothing of the previous owner stays attached until a paint.
+- `rowLive(row)` checks attachment (`list.contains`) and the row's `_fsId` device, folder and epoch. Row click, checkbox change, folder open and row Save go through it (`rowAct`), and a click on a dead row retires the owner first instead of acting.
+- `save`, `act` (mkdir, rename, move, delete), `editChosen`, `chooseAll`, Upload and drop sync the owner before sending; a Save keeps only names in the open listing.
+
+## Regression first
+
+Two new cases in `shared/test/ui-pfiles.js`, red on `1956f25f`:
+
+- a row from before a reconnect cannot send its folder or file to the new owner: row Save, row choice, two Delete clicks and a folder open all send nothing once the state is the new phone's;
+- a late listing from a retired owner is not shown, and its detached rows cannot act; after the page is shown again the new owner's root request is asked and drawn, and an answered empty folder is not Loading.
+
+Existing cases 5 (device change) and 18 (device change without an event) were updated: a stale row click now retires and sends nothing, and a listing after a reconnect is delivered after the page asks for it, as the protocol does.
+
+## Exits (read from the logs; pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0, the `.node-version` pin; logs in `~/orca/tmp/t3-pfiles-callbacks-lane/`)
+
+Round 1, red on the base source:
+
+| Check | Command | Exit |
+|---|---|---|
+| Red, `1956f25f` source with the new tests | `node shared/test/ui-pfiles.js` | `1` (19 pass, 3 fail, 1 skipped: tests 18, 19, 20) |
+
+Round 2, fixed source:
+
+| Check | Command | Exit |
+|---|---|---|
+| Default, fixed | `node shared/test/ui-pfiles.js` | `0` (22 pass, 0 fail, 1 skipped) |
+| Benchmark, fixed | `PFILES_BENCH=1 node shared/test/ui-pfiles.js` | `0` (23 pass, 0 fail) |
+| Mutant M1: `rowLive` always true | `node shared/test/ui-pfiles.js` | `1` (19 pass, 3 fail: tests 18, 19, 20) |
+| Mutant M2: `retireOwner` keeps the old rows | `node shared/test/ui-pfiles.js` | `1` (21 pass, 1 fail: test 20) |
+| Mutant M3: `fs.list` guards only its path | `node shared/test/ui-pfiles.js` | `1` (20 pass, 2 fail: tests 10, 20) |
+| Syntax | `node --check shared/ui-pfiles.js` and `node --check shared/test/ui-pfiles.js` | `0` both |
+| Whitespace | `git diff --check` | `0` |
+
+## Same-path identity: what is fixed, and the limit
+
+- Fixed: after a retire, an answer is dropped unless the current owner has an outstanding request for that path and folder generation. A late answer for a folder left since, or for a root nobody has asked for yet, is dropped, and the rows were already removed.
+- Limit: once the new owner has asked for the same path (root after a reconnect), including after that request has been answered, a late old answer and the new one are identical in shape, and the UI cannot tell them apart without a request id, owner or session on the `fs.list` answer. The guard does not check whether the request is still pending, so a second late answer at the same path is accepted too. Adding an identity is a protocol change, which this task excludes. The row, breadcrumb and Delete guards still stop a detached control from acting, but an old listing accepted as the new owner's draws rows that look current. The phone session's connection identity is known in `phonehub.js` / `FsBrowse.kt`; a local tag there could close this without changing the wire, but that is outside this file's HOLD.
+
+## Limits
+
+- The DOM is synthetic: no real browser layout, paint, accessibility tree or screen reader. Focus is the fixture's `document.activeElement`.
+- The pinned Node 22.24.0 is the `.node-version` pin; the host Node was not used for these numbers.
+- Only `shared/test/ui-pfiles.js` ran; not the full hosted gate or any Android/iOS/Mac build.
+- The red and mutant trees hold only copies of `shared/ui-pfiles.js`, `shared/ui-share-lists.js` and the test, so they are not full merges.
+- The Save/Delete assertions stop at the page's message; the phone's `FsBrowse` on the other end is not exercised.
+- No device or screen input, contacts, real data, signing, push, stash, delegation or heavy build. The Git action is one local commit.
+
+# Receipt: Phone Files breadcrumb, Delete prompt and Save all after a reviewer HOLD (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-e4768099-1a4ef8c05b900731`, branch `t3/guard-detached-breadcrumb`.
+- Base: the assigned checkout, clean and fast-forwarded from `94eb6cd1` to `46cc2fd2` (`git merge --ff-only`, no stash). `46cc2fd2` is a descendant of `94eb6cd1`.
+- Files: `shared/ui-pfiles.js`, `shared/test/ui-pfiles.js`, `docs/tests.md`, this receipt. `shared/phonehub.js` is another writer's and was not touched.
+
+## HOLD items and what changed
+
+- **Retain an enabled Sub breadcrumb from A/Sub/Inner, draw B's root answer, invoke the detached Sub: it asked B for Sub.** A breadcrumb had no identity: after a retire, the detached `Sub` button still called `open('Sub')`, which asked the new owner for the old owner's folder. Each breadcrumb now carries `{ device, epoch, path }`; `crumbLive` requires it to be attached to the current crumbs and to match the current owner and folder generation, and `crumbAct` retires the owner instead of opening when it does not.
+- **Clear the stale Delete prompt when retiring the owner, before paint.** `retireOwner` already cleared the selection but left the Delete button reading `Delete X?` in danger style until a paint, which a late listing never does (`fs.list` with a changed owner retires and returns). It now hides the selection bar and runs the shared `paintDelete()` at once.
+- **Avoid the O(n²) Save all membership.** `save` matched every chosen name against `items.some`, a full row scan per name. It builds one `Set` of the open names and filters once.
+- **Keep same-folder refreshes.** `open(path)` still bumps `listEpoch` only when the folder changes, so a Refresh or a listing of the same folder keeps the epoch, the kept row nodes and focus; the new guards do not retire crumbs or rows for it (a same-folder repaint detaches them, as before).
+- **Correct the limitation.** `docs/tests.md` and the earlier receipt section now say the same-path ambiguity also holds after the request was answered, since the guard does not check `pending`, and that no request id exists on the wire.
+
+## Regression first
+
+The two new cases in `shared/test/ui-pfiles.js` are red on the `46cc2fd2` source:
+
+- an armed Delete prompt is cleared when the owner retires before any paint;
+- a breadcrumb from before a reconnect cannot ask the new owner for its folder.
+
+The fixture gains one accessor, `crumb(label)`, over the existing crumbs element. The 5000-entry benchmark now also clicks All then Save, asserting one `fs.save` with every path and a cleared selection; it still asserts no duration.
+
+## Exits (read from the logs; pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0, the `.node-version` pin; logs in `~/orca/tmp/t3-guard-detached-breadcrumb-lane/`)
+
+| Check | Command | Exit |
+|---|---|---|
+| Baseline, `46cc2fd2` | `node shared/test/ui-pfiles.js` | `0` (22 pass, 0 fail, 1 skipped) |
+| Red, new tests on the base source | `node shared/test/ui-pfiles.js` | `1` (22 pass, 2 fail, 1 skipped: tests 21, 22) |
+| Default, fixed | `node shared/test/ui-pfiles.js` | `0` (24 pass, 0 fail, 1 skipped) |
+| Benchmark, fixed | `PFILES_BENCH=1 node shared/test/ui-pfiles.js` | `0` (25 pass, 0 fail) |
+| Mutant M4: breadcrumb guard removed | `node shared/test/ui-pfiles.js` | `1` (23 pass, 1 fail: test 22) |
+| Mutant M5: retire keeps the Delete prompt and bar | `node shared/test/ui-pfiles.js` | `1` (23 pass, 1 fail: test 21) |
+| Mutant M6: Save membership by `items.some` | `node shared/test/ui-pfiles.js` | `0` (24 pass, 1 skipped): an equivalent mutant, the change is only the cost, and the benchmark covers its scale |
+| Syntax | `node --check shared/ui-pfiles.js` and `node --check shared/test/ui-pfiles.js` | `0` both |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- The DOM is synthetic: no real browser layout, paint, accessibility tree or screen reader. Focus is the fixture's `document.activeElement`.
+- The pinned Node 22.24.0 is the `.node-version` pin; the host Node was not used for these numbers.
+- Only `shared/test/ui-pfiles.js` ran; not the full hosted gate or any Android/iOS/Mac build.
+- The mutant trees hold only copies of `shared/ui-pfiles.js`, `shared/ui-share-lists.js` and the test, so they are not full merges.
+- The Save/Delete assertions stop at the page's message; the phone's `FsBrowse` on the other end is not exercised.
+- No device or screen input, contacts, real data, signing, push, stash, delegation or heavy build. The Git action is one local commit.
+
+# Receipt: Phone Files listings and completions stay with the current phone (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-dc5eece1-2c318b0a14a7bfc3`, branch `t3/phonehub-delivery-correctness`.
+- Base: `46cc2fd2` (`Fix Phone Files rows and late listings across a reconnect`), fast-forwarded clean from `94eb6cd1` (`git merge --ff-only`, no stash).
+- Files: `shared/phonehub.js`, `shared/test/phonehub-current.js` (new), `docs/tests.md`, this receipt. No other runtime file.
+
+## Finding
+
+- `onAnswer` delivered `fs.list` and `fs.done` to the window from any phone session, while Photos replies were already fenced to the phone connected now, on the connection it is on now. A listing or completion from a socket the phone had replaced could still reach the page.
+- `shared/ui-pfiles.js` has its own owner and folder generation checks, but the hub is where the live connection is known; it should not hand a retired one's reply on.
+
+## Change
+
+- The Photos check is now `currentPhone(ctx, ws)`, used unchanged for Photos: the current phone, the same device id, and the same connection (`server.outbound(phone)` when the link has it, else the ctx itself).
+- `fs.list` and `fs.done` are delivered only when `currentPhone(ctx, ws)` returns that phone. They are forwarded unchanged: no field is added or removed, so Direct and Mesh replies keep their shape and no wire message changes.
+- A locally emitted `fs.done` (an upload that could not be sent) does not pass through `onAnswer` and is unaffected.
+
+## Regression first
+
+One new test file, `shared/test/phonehub-current.js`, with a fake event emitter and stand-in sockets only:
+
+- main: a current `fs.list` and `fs.done` reach the window unchanged in Direct and with `outbound`; a Mesh-style fresh view of the same socket is current; a current Photos reply keeps its annotation;
+- failure: after the same phone reconnects on a new socket, a late `fs.list` and `fs.done` from the old one reach nothing, another phone's reach nothing, and with no phone nothing is delivered, while the replacement's own listing is; Photos drops the retired socket the same way.
+
+Red on the base source, green with the fix.
+
+## Exits (read from the logs; pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0, the `.node-version` pin)
+
+| Check | Command | Exit |
+|---|---|---|
+| Red, `46cc2fd2` source with the new test | `node shared/test/phonehub-current.js` | `1` (`AssertionError`: a listing and completion from the replaced socket reach nothing; actual `2`, expected `0`) |
+| Fixed, new test | `node shared/test/phonehub-current.js` | `0` |
+| Fixed, Photos and hub neighbours | `node shared/test/ui-media.js` | `0` (29 pass, 0 fail) |
+| Fixed, media alerts | `node shared/test/photo-alerts.js` | `0` |
+| Fixed, asks | `node shared/test/carrier-ask-phone.js` | `0` |
+| Fixed, asked sends | `node shared/test/asked-send.js` | `0` |
+| Syntax | `node --check shared/phonehub.js` and `node --check shared/test/phonehub-current.js` | `0` both |
+| Whitespace | `git diff --check` | `0` |
+
+The red tree held copies of `shared/phonehub.js`, `shared/protocol.js`, `shared/asked-send.js` and the test under a disposable directory, so it is not a full merge.
+
+## Limits
+
+- The server is a fake event emitter and the sockets are plain objects: no real socket, phone, Electron, UI or transfer is exercised.
+- The hub check is about the phone's connection; the page's own owner, folder and generation checks are covered by the Phone file selection row.
+- Only the named Node tests ran; not the full hosted gate or any Mac, Android or iOS build.
+- No device or screen input, contacts, real data, signing, push, stash, delegation or heavy build. The Git action is one local commit.
+
+---
+
+# Receipt: Phone Files net renderer and phone-hub delta applied to b13b68a7 (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-ab4b8f0e-c25a12e1800d91b9`, branch `t3/phone-files-phonehub-delta`.
+- Base: clean checkout fast-forwarded `94eb6cd1..b13b68a7` (`git merge --ff-only`). No push, no stash.
+- Applied once: `bd37254a..cf23bd8d` (Phone Files rows, owner retirement, breadcrumb and Delete guard) and `46cc2fd2..8d7663a9` (phone-hub reply fence). The four JS blobs match the source commits exactly (`20ac7042`, `2c9642b5`, `15bf4086`, `05683452`). `docs/tests.md` keeps its fork rows and gains the source rows; `receipt.md` keeps its prefix and gains the source entries above.
+- Files: `shared/ui-pfiles.js`, `shared/test/ui-pfiles.js`, `shared/phonehub.js`, `shared/test/phonehub-current.js` (new), `docs/tests.md`, this receipt. No other runtime file.
+
+## Exits (read from the logs; pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0, the `.node-version` pin)
+
+| Check | Command | Exit |
+|---|---|---|
+| Default | `node shared/test/ui-pfiles.js` | `0` (25 tests: 24 pass, 0 fail, 1 skipped) |
+| Benchmark | `PFILES_BENCH=1 node shared/test/ui-pfiles.js` | `0` (25 pass, 0 fail) |
+| Phone hub | `node shared/test/phonehub-current.js` | `0` (pass) |
+
+## Limits
+
+- The DOM and sockets are synthetic: no real browser, phone, Electron, UI or screen reader; no Android/iOS/Mac build and not the full hosted gate.
+- No device or screen input, contacts, real data, signing, push, stash, delegation or heavy build. The Git actions are the fast-forward and one local commit.
