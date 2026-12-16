@@ -166,6 +166,7 @@ const layout = () => M.normalize({ orient: 'landscape', spaces: [{ id: 's', kind
 ] }] }] });
 const state = (l) => ({ deck: { layout: l, can: [], caps: {}, platform: 'mac', surface: ['Pixel'] } });
 const barWidth = (n) => { const bar = flat(n).find((x) => hasClass(x, 'deck-tile-bar')); return bar && bar.firstChild && bar.firstChild.style.width; };
+const sizeRadio = (h, w, ht) => flat(h.body).find((n) => hasClass(n, 'deck-size') && flat(n).some((x) => x.textContent === `${w}×${ht}`));
 
 (async () => {
   // Unchanged state: the 3 s tick creates nothing and leaves the focused tile alone.
@@ -367,6 +368,48 @@ const barWidth = (n) => { const bar = flat(n).find((x) => hasClass(x, 'deck-tile
     await h.settle();
     assert.ok(h.stats.created > 0, 'a change the page shows still draws');
     assert.equal(barWidth(h.tile('Mixer')), '70%', 'and the widget shows it');
+  }
+
+  // A changed widget poll redraws the side too: the exact size radio that had the keyboard keeps
+  // it (the checked one, or another enabled one), and giving it back saves nothing.
+  {
+    const h = mount();
+    h.render(state(layout()));
+    await h.settle();
+    h.tile('Mixer').onclick();
+    h.advance(0);
+    const checked = sizeRadio(h, 2, 2);
+    assert.ok(checked, 'the checked size radio is drawn');
+    assert.equal(checked.getAttribute('aria-checked'), 'true');
+    checked.focus();
+    h.dev().mix[0].level = 0.6;
+    const saves = h.saves.length;
+    h.stats.created = 0; h.stats.replaced = 0;
+    h.tick();
+    await h.settle();
+    assert.ok(h.stats.created > 0, 'a changed poll draws');
+    const again = sizeRadio(h, 2, 2);
+    assert.ok(again !== checked, 'the radio was rebuilt');
+    assert.ok(h.document.activeElement === again, 'the exact checked size keeps the focus');
+    assert.equal(h.saves.length, saves, 'restoring the focus saves nothing');
+  }
+
+  // A size that is enabled but not checked is preserved exactly: the redraw does not move the
+  // keyboard to the checked size.
+  {
+    const h = mount();
+    h.render(state(layout()));
+    await h.settle();
+    h.tile('Mixer').onclick();
+    h.advance(0);
+    const small = sizeRadio(h, 1, 1);
+    assert.ok(small && !small.disabled, 'an enabled, unchecked size is drawn');
+    small.focus();
+    h.dev().mix[0].level = 0.7;
+    h.tick();
+    await h.settle();
+    assert.ok(h.document.activeElement === sizeRadio(h, 1, 1), 'the exact enabled size keeps the focus');
+    assert.ok(h.document.activeElement !== sizeRadio(h, 2, 2), 'the checked size does not take it');
   }
 
   console.log('ui-deck-refresh: ok');
