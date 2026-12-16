@@ -79,7 +79,18 @@ class PhoneViews extends EventEmitter {
     this.activeApp = '';
     this.a11y = false;
     this.multipleApps = true;
-    server.on(`t:${T.PHONE_ACTIVE_APP}`, (m) => {
+    // Only the live session's primary socket may change what this Mac shows for the phone. A
+    // replaced socket, or the fallback kept after a resume, is not it: server.outbound names the
+    // one that is. A message the app injects itself carries no ws; the live context still decides.
+    const live = (ctx, ws) => {
+      const c = server.current;
+      if (!c) return !ctx?.released; // a test with no live session
+      if (ctx !== c) return false;
+      if (ws == null) return true;
+      return ws === (server.outbound ? server.outbound(ctx) : ctx.ws);
+    };
+    server.on(`t:${T.PHONE_ACTIVE_APP}`, (m, ctx, ws) => {
+      if (!live(ctx, ws)) return;
       if (!m || typeof m.pkg !== 'string') return;
       if ((this.activeApp !== m.pkg || m.multi !== false) && this.bridge.pan) this.bridge.pan.end();
       this.activeApp = m.pkg.slice(0, 200);
@@ -115,7 +126,8 @@ class PhoneViews extends EventEmitter {
     // missing), or its windows here closed (not the hidden ones playing its sound).
     // The phone's own Camera page: its camera running here (the Camera tab's picture, the virtual
     // camera), back or front, or stopped.
-    server.on(`t:${T.PHONE_CAMERA}`, (m) => {
+    server.on(`t:${T.PHONE_CAMERA}`, (m, ctx, ws) => {
+      if (!live(ctx, ws)) return;
       if (m && m.open === false) {
         for (const v of this.list()) if (v.kind === 'camera') this.close(v.id);
       } else this.openCamera({ facing: m && m.facing });
@@ -161,7 +173,9 @@ class PhoneViews extends EventEmitter {
     // A file dragged out of the mirror: only the one the phone names (phone.drag.file) starts a
     // native drag here. shared/mirror-drag.js keeps it apart from the phone's file offers.
     this.mirrorDrag = new MirrorDrag({ nativeImage, icon: path.join(__dirname, 'assets/sidebar-icon@2x.png') });
-    server.on(`t:${T.PHONE_DRAG_FILE}`, (m) => this.mirrorDrag.note(m));
+    server.on(`t:${T.PHONE_DRAG_FILE}`, (m, ctx, ws) => {
+      if (live(ctx, ws)) this.mirrorDrag.note(m);
+    });
     server.on('closed', () => this.mirrorDrag.clear());
     this._ipcIn = (e, m) => {
       const v = [...this.views.values()].find((x) => x.win && !x.win.isDestroyed() && x.win.webContents === e.sender);
