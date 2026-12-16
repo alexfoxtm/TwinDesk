@@ -44,8 +44,10 @@ class PairSyncMesh {
     if (!this.settings().pairAsk || typeof this.settings().pairAsk !== 'object') this.settings().pairAsk = {};
     this.shownId = this.hub.selectedId || null; // whose pair the settings hold
     this.mirroring = false;
+    this.gone = new Set(); // forgotten ids: nothing of theirs is kept until a new pairing of that id
     this.bus.on(T.PAIR_SYNC, (m, from) => this._heard(m, from));
     this.bus.onPeer('welcome', (id) => this._welcome(id));
+    this.bus.onPeer('forgotten', (id) => this.forget(id));
     this.hub.on('selected', (id) => this._show(id || null));
   }
 
@@ -101,6 +103,7 @@ class PairSyncMesh {
   }
 
   _ask(id, f) {
+    if (this.gone.has(id)) return;
     const a = this._asks;
     if (!a[id] && Object.keys(a).length >= ASK_MAX) return;
     a[id] = { ...(a[id] || {}), [f]: Date.now() };
@@ -174,6 +177,7 @@ class PairSyncMesh {
   }
 
   _keep(id, add) {
+    if (this.gone.has(id)) return; // a forgotten pair is never written back
     const cur = this.all[id] || { values: {} };
     if (!cur.values) cur.values = {};
     for (const [k, v] of Object.entries(add.values || {})) if (v !== undefined) cur.values[k] = v;
@@ -185,6 +189,18 @@ class PairSyncMesh {
     this.all[id] = cur;
     this.save();
     if (this.onPair) this.onPair(id);
+  }
+
+  // The pairing was forgotten: its kept pair and its pending ask go. A late pair.sync, or the
+  // pages' next check, cannot write them back; the next pairing of the same id clears `gone`.
+  forget(id) {
+    if (!id) return;
+    this.gone.add(id);
+    const s = this.settings();
+    let changed = false;
+    if (s.pairSync && Object.hasOwn(s.pairSync, id)) { delete s.pairSync[id]; changed = true; }
+    if (s.pairAsk && Object.hasOwn(s.pairAsk, id)) { delete s.pairAsk[id]; changed = true; }
+    if (changed) this.save();
   }
 
   // Into the settings, each with its side effects, without telling it back (check() sees no change).
@@ -209,6 +225,7 @@ class PairSyncMesh {
   }
 
   _heard(m, id) {
+    if (this.gone.has(id)) return; // a message from a forgotten pairing applies nothing
     const raw = this._fromWire(m, id);
     if (!raw) return;
     const add = this._screen(raw, id);
@@ -218,6 +235,7 @@ class PairSyncMesh {
 
   // A device's session started: the host tells its pair (an older app adopts it as before).
   _welcome(id) {
+    this.gone.delete(id); // a new pairing of that id starts over
     if (id === this.shownId) this.check();
     if (this.peerRole && this.peerRole(id) !== 'guest') return;
     this.bus.send(id, { t: T.PAIR_SYNC, all: this.pairOf(id) });

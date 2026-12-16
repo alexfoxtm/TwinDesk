@@ -1565,6 +1565,7 @@ app.whenReady().then(() => {
     updates,
     applyRelay,
     proximityLock,
+    pairSync,
   });
   tray = new Tray(nativeImage.createFromPath(path.join(__dirname, 'assets', 'trayTemplate.png'))); // "Template": macOS tints it
   hud = new Hud(() => settings);
