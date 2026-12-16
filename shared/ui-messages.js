@@ -298,32 +298,103 @@ UI.tab({
     // its message store, so the phone says whether it does (hub.state messages.readState).
     const readStateOk = (s) => !!(s && s.hub && s.hub.perm && s.hub.perm.messages && s.hub.perm.messages.readState);
     let readMenu = null;
-    const closeReadMenu = () => { if (readMenu) { readMenu.remove(); readMenu = null; } };
+    let readMenuContext = null;
+    let readMenuBlur = 0;
+    const readMenuItems = () => readMenu ? [...readMenu.querySelectorAll('[role="menuitem"]:not([disabled])')] : [];
+    // The menu belongs to one conversation on one phone session, and only while the phone still
+    // lets this page change read state. An item runs only while all of that is still true.
+    const readMenuCurrent = () => {
+      if (!readMenu || !readMenu.isConnected || !readMenuContext || !readStateOk(UI.state)) return false;
+      const hub = UI.state.hub;
+      const ctx = readMenuContext;
+      return (hub.deviceId || '') === ctx.deviceId && hub.session === ctx.session &&
+        openId === ctx.openId && (thread()?.id ?? null) === ctx.threadId &&
+        pill === 'texts' && !layout.hidden;
+    };
+    const closeReadMenu = ({ focus = false } = {}) => {
+      clearTimeout(readMenuBlur);
+      readMenuBlur = 0;
+      if (!readMenu) return;
+      const menu = readMenu;
+      readMenu = null;
+      readMenuContext = null;
+      readBtn.setAttribute('aria-expanded', 'false');
+      menu.remove();
+      if (focus) readBtn.focus();
+    };
+    const moveReadFocus = (step) => {
+      const list = readMenuItems();
+      if (!list.length) return;
+      const at = list.indexOf(document.activeElement);
+      list[at < 0 ? (step < 0 ? list.length - 1 : 0) : (at + step + list.length) % list.length].focus();
+    };
+    // Fixed to the button: under it, or over it when the bottom would not fit, then inside both edges.
+    const placeReadMenu = () => {
+      const r = readBtn.getBoundingClientRect();
+      const m = readMenu.getBoundingClientRect();
+      const margin = 8;
+      const vw = window.innerWidth || 0;
+      const vh = window.innerHeight || 0;
+      let top = r.bottom + 6;
+      if (top + m.height > vh - margin) top = r.top - m.height - 6;
+      top = Math.max(margin, Math.min(top, vh - m.height - margin));
+      const left = Math.max(margin, Math.min(r.left, vw - m.width - margin));
+      readMenu.style.left = Math.round(left) + 'px';
+      readMenu.style.top = Math.round(top) + 'px';
+    };
     const readBtn = UI.button(tr('Actions'), () => {
-      closeReadMenu();
+      if (readMenu) { closeReadMenu({ focus: true }); return; }
       if (!readStateOk(UI.state)) return;
       const t = thread();
-      const newest = items[items.length - 1];
+      if (!t) return;
       const ask = (op, extra = {}) => carrierAsk({ t: 'sms.readstate', op, ...extra });
+      const newest = () => items[items.length - 1];
+      readMenuContext = { deviceId: UI.state.hub.deviceId || '', session: UI.state.hub.session, openId, threadId: t.id };
       const acts = [
-        [tr('Archive'), () => ask('archive', { thread: t && t.id }), !t],
-        [tr('Mark read'), () => ask('read', { id: newest && newest.id }), !newest],
-        [tr('Mark unread'), () => ask('unread', { id: newest && newest.id }), !newest],
+        [tr('Archive'), () => { const now = thread(); return now && ask('archive', { thread: now.id }); }, false],
+        [tr('Mark read'), () => { const m = newest(); return m && ask('read', { id: m.id }); }, !newest()],
+        [tr('Mark unread'), () => { const m = newest(); return m && ask('unread', { id: m.id }); }, !newest()],
         [tr('Mark all read'), () => ask('allRead'), false],
       ];
-      readMenu = el('div', { class: 'hub-menu', attrs: { role: 'menu' } }, acts.map(([label, fn, off]) => {
+      readMenu = el('div', { class: 'hub-menu msg-actions-menu', attrs: { role: 'menu', 'aria-label': tr('Message actions') } }, acts.map(([label, fn, off]) => {
         const b = el('button', { class: 'hub-menu-item', text: label, attrs: { role: 'menuitem' } });
         b.disabled = !!off;
-        b.onclick = () => { closeReadMenu(); fn(); };
+        b.onclick = () => {
+          if (b.disabled || !readMenuCurrent()) { closeReadMenu(); return; }
+          closeReadMenu();
+          fn();
+        };
         return b;
       }));
       document.body.append(readMenu);
-      const r = readBtn.getBoundingClientRect();
-      readMenu.style.left = Math.min(r.left, window.innerWidth - readMenu.getBoundingClientRect().width - 8) + 'px';
-      readMenu.style.top = Math.round(r.bottom + 6) + 'px';
+      readBtn.setAttribute('aria-expanded', 'true');
+      placeReadMenu();
+      readMenu.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') { e.preventDefault(); closeReadMenu({ focus: true }); }
+        else if (e.key === 'Tab') closeReadMenu({ focus: true }); // Tab then moves on from the button
+        else if (e.key === 'ArrowDown') { e.preventDefault(); moveReadFocus(1); }
+        else if (e.key === 'ArrowUp') { e.preventDefault(); moveReadFocus(-1); }
+        else if (e.key === 'Home') { e.preventDefault(); readMenuItems()[0]?.focus(); }
+        else if (e.key === 'End') { e.preventDefault(); readMenuItems().at(-1)?.focus(); }
+      });
+      readMenu.addEventListener('focusout', (e) => {
+        if (e.relatedTarget && (readMenu.contains(e.relatedTarget) || e.relatedTarget === readBtn)) return;
+        // A click on an item can blur first and click after: close only once nothing inside has focus.
+        clearTimeout(readMenuBlur);
+        readMenuBlur = setTimeout(() => {
+          const active = document.activeElement;
+          if (!readMenu) return;
+          if (active && (readMenu.contains(active) || active === readBtn)) return;
+          closeReadMenu();
+        }, 0);
+      });
+      readMenuItems()[0]?.focus();
     }, 'small');
     readBtn.title = tr('Message actions (the phone must be your texting app)');
+    readBtn.setAttribute('aria-haspopup', 'menu');
+    readBtn.setAttribute('aria-expanded', 'false');
     document.addEventListener?.('mousedown', (e) => { if (readMenu && !readMenu.contains(e.target) && e.target !== readBtn) closeReadMenu(); }, true);
+    window.addEventListener?.('blur', () => closeReadMenu());
     const textSideHead = el('div', { class: 'hub-side-head' }, [textSearch, newBtn]);
     const layout = el('div', { class: 'card hub-msgs' }, [el('div', { class: 'hub-side' }, [textSideHead, list, el('div', { class: 'hub-side-foot' }, [backupBtn, backupNote])]), conv, empty]);
     // ---- chat apps in one inbox (the switch here, settings.ui.chats): pills on top ----
@@ -1238,6 +1309,8 @@ UI.tab({
     function renderConv() {
       const t = thread();
       const isNew = openId === '';
+      // A menu left from another conversation, phone session or permission is closed, not reused.
+      if (readMenu && !readMenuCurrent()) closeReadMenu();
       conv.hidden = openId === null;
       empty.hidden = openId !== null;
       to.hidden = !isNew;
