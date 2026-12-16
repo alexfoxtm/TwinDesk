@@ -21547,3 +21547,64 @@ Every test that names a changed script was run again on `td/batch674`, pinned No
 - The write count takes the push's synchronous records (the render is synchronous); a timer a page left running is not counted as the push's write.
 - The pages are `file://`, with the fake bridge and no Electron preload, helper, device or real network; no screen reader, and no real keyboard or pointer input (the special cases set the control's value and dispatch its event).
 - The browser harness is scratch only (`~/orca/tmp`), like `deck-browser-focus.js`'s cases; the committed proof is `shared/test/mac-window-refresh.js`.
+
+---
+
+# Receipt: Mac window accessibility, lane 695
+
+- Branch: `t3/695-mac-a11y`, from `td/rooms694` (`4520abed`)
+- Code head: `56909197` (this receipt is the commit after it)
+- Files: `mac/control.js`, `mac/control.css`, `mac/control.html`, `mac/mesh/control.html`, `mac/ui-display.js`, `mac/mesh/ui-display.js`, `shared/ui-debug.js`, `shared/test/mac-window-refresh.js` (an export guard only), `shared/test/sharemap-default.js` (its stand-in `select` returns `{ el }` like the kit), `shared/test/mac-window-a11y.js` (new), `shared/test/ui-row-name.js` (new), `docs/tests.md`, this receipt. No app launch, no VoiceOver, no device, no signing, no push.
+
+## How the faults were found
+
+The real `mac/control.html` and `mac/mesh/control.html` were loaded in headless Chrome (a fresh profile, `file://` pages, a fake `window.macshare` bridge, the one fixture state `shared/test/mac-window-refresh.js` uses plus one paired web device), each registered room was built as `ui-start.js` builds it and rendered, and then `Accessibility.getFullAXTree` was read per room. 46 Direct rooms and 48 Multi-device rooms. Interactive roles with an empty name were counted and described by their DOM node. The same page then measured text contrast in dark and light (emulated `prefers-color-scheme`) and listed elements with a click handler and no keyboard path.
+
+## Fixes
+
+| Room | Fault | Fix | Test | Exit before | Exit after |
+|---|---|---|---|---|---|
+| share, cursor, keyboard, mirror, ios-mirror, web, airplay, wd-share, wd-receive, wd-remote, wd-clipboard, wd-notifications, wd-files, wd-audio, wd-camera (both windows) | 44 controls per window with no accessible name: row selects, row switches and two sliders (`combobox`, `switch`, `slider` empty in the AX tree) | `UI.row` names its only form control from the row's own visible label with `aria-labelledby` (`mac/control.js`); a renamed or translated label renames it | `shared/test/mac-window-a11y.js` | 1 (88 unnamed: 44 Direct + 44 Multi-device, listed by room) | 0 (0 unnamed) |
+| share (Direct and Multi-device) | the preset select in the Size row is unnamed; that row also holds Apply, so the row does not name it | explicit `aria-label` from the row's key, `I18n.t('Size')` | the same | 1 (in the 88) | 0 |
+| debug (Multi-device) | the verbose log-level select is unnamed; its row holds the time buttons too | explicit `aria-label`, `I18n.t('Verbose log here')` | the same | 1 (in the 88) | 0 |
+| every room (kit) | a clickable row with no controls was a pointer-only action: no role, no tab stop, Enter did nothing | `UI.row` gives it `role="button"`, `tabindex="0"`, Enter/Space, and `mac/control.css` gives it a focus ring; a row that holds controls is left alone | `shared/test/ui-row-name.js` | 1 (base `mac/control.js`: select `aria-labelledby` null, row role null, Enter fired 0 clicks) | 0 (`ui-row-name: ok`) |
+| shell pairing banner (both windows) | the pairing message appeared without being announced; no live region existed in the shell | `role="status"` on `#pair-hint` and `#net-hint`; the pairing code stays outside the region | `shared/test/mac-window-a11y.js` | 1 (base `control.html`: `#pair-hint` had no role) | 0 |
+
+The Mac window row kit is the one change that also reaches the two late-renamed rows (`Allow {name} to view this screen`, `Receive files from {name}`): they get their label element as the name even while its text is still empty, and the render fills it in.
+
+## Contrast (measured, not fixed)
+
+Text below 4.5:1 (or 3:1 for large text), from the rendered rooms. Nothing was changed: each is a palette choice, not a token that is plainly wrong, and changing it would change every screen. Elements drawn over a gradient or picture are not in these numbers (only a solid background can be measured).
+
+Dark: white on `#0a84ff` 3.65:1 (Activity "All", the count, an AirPlay badge); `#77777c` on `#1e1e21` 3.75:1 (a day heading); `#ff453a` on `#29292d` 4.26:1 (Remove, iOS signing); `#a3a3a8` on `#3d3d40` 4.3:1 (a panel role, a clipboard sender); white on `#1179e2` 4.32:1 (a 9 px AirPlay label); white on `#77777c` 4.45:1 (an AirPlay badge).
+
+Light: `#30b94d` on `#daefe0` 2.13:1 (the Allowed pill, General); `#a1a1a6` on `#f9f9fa` 2.43:1 (a day heading); `#30b94d` on `#f9f9fa` 2.43:1 (a "Playing" status); white on `#a1a1a6` 2.57:1 (an AirPlay badge); `#0a84ff` on `#f9f9fa` 3.45:1 (a panel role, the This copy pill); `#6e6e73` on `#dbdbdc` 3.65:1 (a panel role, a clipboard sender); white on `#0a84ff` 3.65:1; `#e5373a` on `#f2f2f5` 3.81:1 (Not recommended); `#e5373a` on `#fcfcfd` 4.15:1 (Remove); white on `#1179e2` 4.32:1.
+
+Control edges below 3:1: every text field, select and secondary button border is an 8% white hairline in dark (1.25–1.28:1 against the surface) and 60% white in light (1.03–1.14:1); the app filter is a 30% grey (1.4–1.5:1); the notification time field 7.5–8% (1.2–1.24:1). This is the app's flat look; the owner decides whether a control boundary needs to be stronger.
+
+## Checks run
+
+Pinned Node `~/orca/tmp/node-22.24.0/bin`, `NODE_PATH` the Mac app's `node_modules`.
+
+| Check | Exit |
+|---|---|
+| `node shared/test/mac-window-a11y.js` (Chrome) | 0 (46 + 48 rooms, 0 unnamed; the pairing region) |
+| the same on td/rooms694 (scratch copy, `~/orca/tmp/a11y695/base`) | 1 (88 unnamed) |
+| `node shared/test/ui-row-name.js` | 0 |
+| `node shared/test/mac-window-refresh.js` | 0 (46 rooms, 2 left) |
+| `node shared/test/sharemap-default.js` | 0 |
+| the i18n list in `docs/i18n.md` that runs without Electron: `i18n`, `lang-pick`, `i18n-callaudio`, `i18n-mac`, `i18n-mac-features`, `i18n-mac-general`, `i18n-mac-shell`, `i18n-player-owners`, `i18n-phone-errors`, `i18n-hud`, `i18n-callpop-owner`, `i18n-update-notifications`, `traymenu`, `packaging`, `android-i18n`, `ios-i18n`, `web-i18n`, and `i18n-mac-window` | 0 each |
+| every other test that names a changed file: `calls-contact-search`, `connection-doctor-session`, `cursor-portals-ui`, `deck-obs-ipc`, `emergency-shortcut-settings`, `hotkey-picker`, `kinds-mac-window`, `label-literal-files`, `look-still`, `modules`, `page-scripts`, `peer-labels.test`, `search-dismiss`, `search`, `timeline`, `ui-away`, `ui-files-transfer-focus`, `ui-general-refresh`, `ui-glass-danger`, `ui-ios-sign`, `ui-mac-screen-permission`, `ui-mac-shell-first-run`, `ui-segmented-keyboard`, `mac/test/page-idle`, `notif-reply.test`, `clipboard-history.test`, `otp-privacy.test`, `phoneview-profile.test`, `preload-file-actions.test`, `mac/mesh/test/notif-actions.test`, `phone-apps-wire.test` | 0 each |
+| `node --check` on the 8 changed JS files | 0 each |
+
+## Limits: what was not checked
+
+- No VoiceOver and no real screen reader; the AX tree is Chrome's, read over the DevTools protocol.
+- Menu, popover and dialog focus paths across every room were not re-walked (the Deck's menus have their own suites). The one keyboard fault fixed is the clickable row; two clickable non-focusable boxes were found and left: `shared/ui-camera.js:109` (the video box starts the camera on click) and `shared/ui-web.js:645` (the files drop zone, which has a Choose… button beside it).
+- Only the one fixture state reaches a room's branches; a room path that state does not reach is not measured.
+- Custom state carried by a class rather than an ARIA state was spot-checked (the sidebar tabs set `aria-selected`, segmented radios `aria-checked`, switches are native check boxes) but not audited for every class toggle.
+- Contrast over gradients and pictures could not be measured; no contrast value was changed.
+- Live-region reading was not observed with a screen reader; only one polite region per banner was added.
+- Light mode was Chrome's emulated `prefers-color-scheme`, not the owner's system setting.
+- The Electron window i18n tests in `docs/i18n.md` could not run here: no `mac/node_modules` Electron is installed in this worktree.
+- The app was not launched, and nothing was signed, pushed or sent to a device.
