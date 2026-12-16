@@ -15419,3 +15419,108 @@ With pinned node and the test in place but before the fix, it failed: exit 1, `A
 - Runs were capped at `timeout 300` s for each suite and `timeout 120` s for the mutant, and all finished within them. The mutant scratch copy was deleted at finish.
 - No playback, real data, devices or input, contacts, signing, push, stash, delegation or heavy build; no build output or DerivedData. The Git actions are the fast-forward and one local commit.
 - Only these checks ran, not the full hosted gate.
+
+---
+
+# Receipt: Audio mixer's Play on checkbox names the device (SubQ implementation sub-agent)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-e3bca744-b002a0829da715d6`, branch `t3/fix-play-on-label`, clean at `94eb6cd1`; fast-forwarded with `git merge --ff-only 744ae44d` to `744ae44d`. No push, no stash.
+- Code head: `7e7a9934`; this receipt commit is on top. Both messages were committed through a heredoc (`git commit -F -`).
+
+## Why
+
+`shared/ui-sound-mix.js` built this computer's "Play on {me} too" checkbox with the raw template as its `aria-label`, so a screen reader read the literal `{me}` instead of the device name, and nothing refilled it when the device was renamed.
+
+## What changed
+
+- `shared/ui-sound-mix.js`: the checkbox's label is `UI.fill(t('Play on {me} too'))` at construction, and `render()` sets the same filled label on every render (after a rename too). The key and its translations are unchanged, and the checkbox's `muteLocal` action is untouched.
+- `shared/test/ui-sound-mix-a11y.js`: the synthetic regression. The real `shared/ui-sound-mix.js` runs in a stub DOM with the real English catalog and a mutable `UI.state`; it asserts `Play on Studio too` at the first render, `Play on Laptop too` after a rename, no `{me}` left, and unticking/ticking still sending `{muteLocal: true}` and `{muteLocal: false}`.
+- `docs/tests.md`: one row for it.
+
+## Regression and exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| Audio mixer a11y before the fix | `node shared/test/ui-sound-mix-a11y.js` | 1 (`AssertionError`: actual `Play on {me} too`, expected `Play on Studio too`) |
+| Audio mixer a11y after the fix | `node shared/test/ui-sound-mix-a11y.js` | 0 (`ui-sound-mix a11y: ok`) |
+| Catalog interpolation | `node shared/test/i18n.js` | 0 (3922 catalog entries) |
+| Mac source-scan translations | `node shared/test/mac-i18n.js` | 0 |
+| Literal labels | `node shared/test/label-literal-files.js` | 0 |
+| Page scripts | `node shared/test/page-scripts.js` | 0 |
+| Syntax | `node --check shared/ui-sound-mix.js` and `node --check shared/test/ui-sound-mix-a11y.js` | 0 each |
+| Whitespace | `git diff --check` | 0 |
+
+## Limits
+
+- Runs were capped at `timeout 60` s for the a11y test and each `node --check`, and `timeout 120` s for each i18n and page-scripts suite; all finished within them.
+- The DOM is a stub: it proves the attribute values, not what VoiceOver speaks. English is the only catalog exercised.
+- No playback, sound device, real data, device or screen input, contacts, signing, stash, push, delegation or heavy build; no `node_modules` install. The Git actions are the fast-forward and two local commits.
+- Only these checks ran, not the full hosted gate.
+
+---
+
+# Receipt: Audio mixer device row names (SubQ implementation sub-agent)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-ca3558d8-955d5bc0a2cc017d`, branch `t3/fix-sound-mixer-accessibility-labels`, clean at `94eb6cd1`; fast-forwarded with `git merge --ff-only e59b5603` to `e59b5603`. No push, no stash.
+- Code head: this commit's parent `e59b5603`; this receipt is in the same commit. Committed through a heredoc (`git commit -F -`).
+
+## Why
+
+In a device row of `shared/ui-sound-mix.js`, the tick's `aria-label` was fixed at construction, so a screen reader kept the old device name after a rename. The System default/Choose devices `role=radiogroup` had no accessible name at all.
+
+## What changed
+
+- `shared/ui-sound-mix.js` (`deviceRow`): on every update, after `name.textContent = d.name`, the tick and the mode group get `aria-label` = that current visible device label. The row is not rebuilt (same nodes, same `rows` map), the route callbacks are untouched, and individual speaker controls are not edited.
+- `shared/test/ui-sound-mix-a11y.js`: the synthetic fixture now also builds a one-to-one device row (peer Pixel, two speakers, `choose`), asserts the tick and group read `Pixel`, renames to Pixel 9 and asserts the same two nodes read `Pixel 9`, and clicks System default to assert it still sends `{id: 'peer', dir: 'out', outs: null}`.
+- `docs/tests.md`: a row for the device-row names beside the self-checkbox row.
+
+## Regression and exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| Audio mixer a11y before the fix | `node shared/test/ui-sound-mix-a11y.js` | 1 (`AssertionError`: actual `undefined`, expected `Pixel` for the speaker-mode group) |
+| Audio mixer a11y after the fix | `node shared/test/ui-sound-mix-a11y.js` | 0 (`ui-sound-mix a11y: ok`) |
+| Syntax | `node --check shared/ui-sound-mix.js` and `node --check shared/test/ui-sound-mix-a11y.js` | 0 each |
+| Whitespace | `git diff --check` | 0 |
+
+## Limits
+
+- Runs were capped at `timeout 60` s each and all finished within them. No `node_modules` install was needed and no per-worktree install was made.
+- The DOM is a stub: it proves the attribute values and node identity, not what VoiceOver speaks. English is the only catalog exercised. No playback, devices or input, real data, contacts, signing, stash, push, delegation or heavy build; no build output or DerivedData. The Git actions are the fast-forward and one local commit.
+- Only these checks ran, not the full hosted gate.
+
+---
+
+# Receipt: integrate the Audio mixer label deltas onto 02067247 (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-585bd7fd-c8d2a87e0b077a89`, branch `t3/integrate-sound-mix-tests`, clean at `94eb6cd1`; fast-forwarded with `git merge --ff-only 02067247` to `02067247`. No push, no stash.
+- Integrated only `744ae44d..63df767b` (`7e7a9934`, `e59b5603`, `63df767b`), each file delta once. No other hunk or file from the range was taken, and every fork row in `docs/tests.md` was kept.
+- `docs/tests.md`: the two Audio mixer rows (self checkbox, device row names) inserted once beside the existing Audio mixer slider values row; all other rows are byte-identical to `02067247` (`git diff 02067247 -- docs/tests.md` is the two rows).
+- `receipt.md`: the `02067247` prefix (15421 lines) is unchanged and the range's 69-line net receipt delta is appended once (line 15298 of `63df767b:receipt.md` onward, prefix hash equal at `744ae44d`).
+- Blob check (`git hash-object` against `63df767b`'s tree): `shared/test/ui-sound-mix-a11y.js` `b2c5154b`, equal.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| Audio mixer a11y (self and device rows) | `shared/test/ui-sound-mix-a11y.js` | 0 (`ui-sound-mix a11y: ok`) |
+| Audio mixer aria | `shared/test/ui-sound-mix-aria.js` | 0 (`ui-sound-mix-aria: ok`) |
+| Audio mixer gear | `shared/test/ui-sound-mix-gear.js` | 0 (`ok: Sync gear disclosure`) |
+| Sound route | `shared/test/sound-route.test.js` | 0 (`sound-route: all passed`) |
+| Mesh audio set | `mac/mesh/test/audioset.test.js` | 0 (`audioset: all passed`) |
+| Mesh call pause | `mac/mesh/test/call-pause.test.js` | 0 |
+| Mesh deck apps | `mac/mesh/test/deck-apps.test.js` | 1 without `ws` (`Cannot find module 'ws'`), 0 with `NODE_PATH` at ws 8.23.2 |
+| Mesh server links | `mac/mesh/test/server-links.test.js` | 1 without `ws`, 0 with `NODE_PATH` |
+| Mesh streams | `mac/mesh/test/streams.test.js` | 1 without `ws`, 0 with `NODE_PATH` |
+| i18n, 16 suites | `shared/test/i18n*.js` and `shared/test/mac-i18n.js` | 0 each (`i18n.js`: 3922 catalog entries) |
+| Syntax | `node --check shared/ui-sound-mix.js`, `shared/test/ui-sound-mix-a11y.js` | not run separately; both suites loaded and ran |
+| Whitespace | `git diff --check` | 0 |
+
+## Limits
+
+- Timeouts: `timeout 120` s for each ui-sound-mix and sound-route suite, `timeout 180` s for each i18n suite, `timeout 300` s for each mesh suite; all finished within them.
+- No TwinDesk `node_modules` exists in this worktree or under the T3 TwinDesk worktrees, so there was no main `node_modules` to share. The three mesh suites that need `ws` ran with `NODE_PATH` at an existing ws 8.23.2 install (satisfies `mac/package.json`'s `^8.23.0`); no per-worktree install was made.
+- Synthetic DOM and stubs: no real speaker, playback, device, screen reader or contact is exercised. English is the only catalog exercised beyond the shared i18n checks.
+- No real data, playback, devices or input, contacts, signing, stash, push, delegation or heavy build; no build output or DerivedData. The Git actions are the fast-forward and one local commit.
+- Scratch logs were in `.lane-scratch` in the lane folder and were deleted at finish; this receipt is the only kept evidence.
+- Only these checks ran, not the full hosted gate.
