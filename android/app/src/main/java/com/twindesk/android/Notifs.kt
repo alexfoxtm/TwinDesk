@@ -105,6 +105,9 @@ class Notifs(core: Core) : Feature(core) {
     private val recentSent = object : LinkedHashMap<String, Long>(32, 0.75f, true) {
         override fun removeEldestEntry(e: MutableMap.MutableEntry<String, Long>?) = size > 64
     }
+    // Who got each sent notification, so its removal reaches every computer still connected in
+    // that pairing (bounded; cleared on welcome and close, so a re-pair or disconnect drops it).
+    private val sentTo = NotifSent()
 
     // The standard build (what people download) has no notification listener: Play Protect blocks
     // sideloaded apps with one. The computer installs the full build over it (adb, not checked).
@@ -127,6 +130,7 @@ class Notifs(core: Core) : Feature(core) {
         peerRich = false
         chatsWanted = false
         messageChatRoute = null
+        sentTo.clear()
         synchronized(messageReplies) { messageReplies.clear() }
         sendPolicy()
     }
@@ -135,6 +139,7 @@ class Notifs(core: Core) : Feature(core) {
         peerAccepts = false
         chatsWanted = false
         messageChatRoute = null
+        sentTo.clear()
         synchronized(messageReplies) { messageReplies.clear() }
         synchronized(iconsSent) { iconsSent.clear() }
         // The session that owned these buttons is gone. Ordinary and privileged alike.
@@ -633,6 +638,8 @@ class Notifs(core: Core) : Feature(core) {
             forgetActions(sbn.key, captured.marker)
             return releaseClaim()
         }
+        // Only a computer that really took it hears its removal later (same pairing, no others).
+        sentTo.note(sbn.key, captured.id, captured.fingerprint)
         if (icon != null) synchronized(iconsSent) { iconsSent.add(pkg) }
         sent++
         core.changed()
@@ -656,13 +663,14 @@ class Notifs(core: Core) : Feature(core) {
     fun removed(sbn: StatusBarNotification) {
         if (MessageChat.isApp(sbn.packageName)) forgetMessageReply(sbn.key)
         runCatching { core.hub.appCallRemoved(sbn.key) }
-        val set = synchronized(actions) { actions.remove(sbn.key) }
+        synchronized(actions) { actions.remove(sbn.key) }
         synchronized(replies) { replies.remove(sbn.key) }
-        if (set == null || !peerAccepts) return
-        val payload = msg("notif.gone", "id" to sbn.key.take(200))
+        // Every computer this id was sent to, and only those still connected in that pairing.
+        val got = sentTo.take(sbn.key)
+        if (got.isEmpty() || !peerAccepts || !core.sync.get("notifs", "out")) return
         val current = captureComputer() ?: return
-        if (!SensitiveNotif.sameSession(set.ticket, current)) return
-        core.link.sendFor(current.marker, payload)
+        if (got.none { it.id == current.id && it.fp == current.fingerprint }) return
+        core.link.sendFor(current.marker, msg("notif.gone", "id" to sbn.key.take(200)))
     }
 
     private fun forgetMessageReply(key: String) {

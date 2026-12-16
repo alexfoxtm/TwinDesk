@@ -21233,3 +21233,79 @@ removed fails the reply case.
   Mac-origin notification is never retracted from the other device.
 - No real notification was shown, no device or helper was launched, and the real
   Notification Center database was never read.
+
+# Receipt: taking notifications back (lane 716, round 2)
+
+- Branch: `t3/716-notifs2` (from `td/small734`, round 1 included)
+- Code head: this commit.
+
+## Why
+
+Round 1 reported two faults: the phone sent `notif.gone` only to the computer
+`captureComputer()` named now, and a notification of this Mac was never taken
+back on the other devices. Both are fixed here.
+
+## What changed
+
+Android (`Notifs.kt`, `NotifSent.kt` new):
+
+- `NotifSent` keeps, per notification id, the computers it was really sent to
+  (id and certificate pin), bounded at 80 ids and 8 computers each, oldest
+  first; `take` returns them once, and `clear` drops all.
+- A successful send records the recipient; `onWelcome` and `onClosed` clear the
+  record, so a Forget, a re-pair and a disconnect leave nothing.
+- `removed()` sends `notif.gone` only while the computer still accepts
+  notifications and send consent is on, and only when the current computer's
+  id and pin are recorded. It matches the pairing, not the socket.
+
+Mac helper (`Notifs.swift`, `NotifLedger.swift` new):
+
+- Every reported `rec_id` is tracked (200, oldest first, reset when the watch
+  stops). On the same one-second poll, one indexed `SELECT rec_id FROM record
+  WHERE rec_id IN (…)` finds those no longer present; each is emitted once as
+  `notifGone`. A busy or broken read reports nothing. No polling was added.
+
+Mac (`mac/notifs.js`, `mac/mesh/notifs.js`):
+
+- `notifGone` sends `notif.gone` only for an id this session sent, and only to
+  the peers that accepted it (Direct: the peer; Multi-device: the peers the
+  pool's publish returned), and only while they still take our notifications.
+  The record is bounded (200 ids) and cleared on welcome, close and Forget.
+
+## What I decided, and why
+
+- **Pairing, not socket.** The Android record matches a computer by its id and
+  certificate pin, so a reconnect in the same pairing is still that computer,
+  while a re-pair under the same id is not. A disconnect still clears the
+  record, as asked.
+- **Absence is reported conservatively.** The helper can only tell a reported
+  record that is gone from one it has not read (that one is newer than the last
+  id). It never guesses: if macOS keeps a cleared row in `record`, nothing is
+  reported, and a record removed before it was read was never sent. I did not
+  read this Mac's real Notification Center to find out which it does, so the
+  docs say exactly this.
+
+## Tests
+
+- Android: `NotifSentTest` (5 cases). Full suite through the shared slot on
+  this branch: 647 tests, 0 failed, exit 0. Against `td/small734` with only the
+  test file added, Gradle fails to compile (`Unresolved reference 'NotifSent'`),
+  exit 1.
+- Swift: `swiftc -o … Sources/macshare-helper/NotifLedger.swift
+  test/notif-ledger.swift` prints `notif-ledger: ok`. Against `td/small734` the
+  ledger does not exist, so it cannot compile.
+- JS: `shared/test/notif-mac-gone.js` exits 1 on `td/small734` (nothing is sent)
+  and 0 here. The helper's whole source set typechecks with `swiftc -typecheck`.
+  The notification JS suites all pass.
+
+## What was not checked
+
+- Whether the `record` table deletes a dismissed or cleared row: the real
+  database was not read, so the report is conservative (see above).
+- A relayed copy in Multi-device: `notif.gone` goes to the direct recipients
+  recorded, not along the relay path, so a device that got the notification
+  through another computer keeps it.
+- The phone's own copy of a computer notification: Android and iOS do not
+  handle `notif.gone` from a computer yet (they are older peers); that is the
+  phones' lane.
+- No device, real notification, app or helper launch, signing or push was used.

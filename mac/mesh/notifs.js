@@ -98,6 +98,7 @@ class Notifs extends EventEmitter {
     this.applyOtpKey();
     this.guard = new NotifGuard(); // the same text from the same app within seconds goes once (a loop between devices)
     this.echoes = []; // {title, body, until}: shown here from another device, never sent back
+    this.sentIds = new Map(); // id -> Set of peer ids that got it: only those may be taken back
 
     const bus = this.bus;
     bus.on(T.NOTIF, (m, from, _conn, ws) => this._show(m, from, ws));
@@ -111,6 +112,7 @@ class Notifs extends EventEmitter {
     });
     bus.onPeer('welcome', (id) => {
       this._expireActions(id);
+      this._dropSent(id);
       this.otp.clearPhone(id);
       const e = this.mesh.get(id);
       if (e) e.notifPool = false; // until its notif.policy says otherwise
@@ -119,6 +121,7 @@ class Notifs extends EventEmitter {
     });
     bus.onPeer('closed', (id) => {
       this._expireActions(id);
+      this._dropSent(id);
       this.otp.clearPhone(id);
       const e = this.mesh.get(id);
       if (e) e.notifPool = false;
@@ -126,11 +129,13 @@ class Notifs extends EventEmitter {
     });
     bus.onPeer('forgotten', (id) => {
       this._expireActions(id);
+      this._dropSent(id);
       this.otp.clearPhone(id);
     });
     this.helper.on('ready', () => this._watch());
     this.helper.on('event', (name, ev) => {
       if (name === 'notif') this._local(ev);
+      else if (name === 'notifGone') this._localGone(ev);
       else if (name === 'notifState') this._setAccess(ev.state === 'ok' ? 'ok' : 'noAccess');
     });
   }
@@ -511,9 +516,48 @@ class Notifs extends EventEmitter {
         body: this.cfg.hideText ? '' : str(ev.body), at: Math.round(Number(ev.at)) || Date.now(), on: this._selfName(),
         _icon: ev.icon, // stripped per device in notifPeers (the icon goes once per app and session)
       });
-      if (r.sent.length) this.sent++;
+      if (r.sent.length) {
+        this.sent++;
+        this._markSent(str(ev.id, 64), r.sent); // only the peers that really took it hear its removal
+      }
     }
     this.emit('change');
+  }
+
+  // Who got this id, bounded: 200 ids, 32 peers each, oldest first.
+  _markSent(id, peers) {
+    if (!id || !peers || !peers.length) return;
+    let set = this.sentIds.get(id);
+    if (!set) {
+      set = new Set();
+      this.sentIds.set(id, set);
+    }
+    for (const p of peers) set.add(p);
+    while (set.size > 32) set.delete(set.values().next().value);
+    if (this.sentIds.size > 200) this.sentIds.delete(this.sentIds.keys().next().value);
+  }
+
+  // That device left (closed, forgotten or re-paired): its entries go, so nothing is sent to it.
+  _dropSent(peerId) {
+    for (const [id, set] of this.sentIds) {
+      set.delete(peerId);
+      if (!set.size) this.sentIds.delete(id);
+    }
+  }
+
+  // The Mac notification left Notification Center: every peer that got it drops its copy.
+  _localGone(ev) {
+    const id = str(ev && ev.id, 64);
+    const peers = id && this.sentIds.get(id);
+    if (!peers) return;
+    this.sentIds.delete(id);
+    const connected = this.bus.connectedIds();
+    for (const pid of peers) {
+      if (!connected.includes(pid) || !this._sendsTo(pid)) continue; // gone, or our switch to it is off
+      const e = this.mesh.get(pid);
+      if (!e || e.notifPool !== true) continue; // its notifications are off now: nothing is sent
+      this.bus.send(pid, { t: 'notif.gone', id });
+    }
   }
 
   // The apps seen from each device (newest last, a few dozen each), kept for this run.

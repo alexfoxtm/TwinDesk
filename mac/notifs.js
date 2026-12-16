@@ -58,11 +58,13 @@ class Notifs extends EventEmitter {
     this.nativePermission.on('change', () => this.emit('change'));
     this.nativeFailure = false;
     void this.nativePermission.refresh();
+    this.sentIds = new Set(); // ids this session sent to the peer: only those may be taken back
     this.otpKey = ''; // the "Type latest code" global shortcut, registered
     this.applyOtpKey();
 
     server.on('client', () => {
       this.otp.clearAll();
+      this.sentIds.clear();
       this.peerAccepts = false;
       this.sendPolicy();
       this._watch();
@@ -70,6 +72,7 @@ class Notifs extends EventEmitter {
     server.on('closed', () => {
       if (server.current) return;
       this.otp.clearAll();
+      this.sentIds.clear();
       this.peerAccepts = false;
       this._watch();
     });
@@ -90,6 +93,7 @@ class Notifs extends EventEmitter {
     helper.on('ready', () => this._watch());
     helper.on('event', (name, ev) => {
       if (name === 'notif') this._local(ev);
+      else if (name === 'notifGone') this._localGone(ev);
       else if (name === 'notifState') this._setAccess(ev.state === 'ok' ? 'ok' : 'noAccess');
     });
   }
@@ -315,8 +319,24 @@ class Notifs extends EventEmitter {
       body: this.cfg.hideText ? '' : str(ev.body), at: Number(ev.at) || Date.now(),
       icon: this.iconsOut.take(this.server.current, app, ev.icon),
     });
+    this._markSent(str(ev.id, 64));
     this.sent++;
     this.emit('change');
+  }
+
+  // Only an id this session sent to the peer may be taken back from it, once.
+  _markSent(id) {
+    if (!id) return;
+    this.sentIds.add(id);
+    if (this.sentIds.size > 200) this.sentIds.delete(this.sentIds.values().next().value);
+  }
+
+  // The Mac notification left Notification Center: the peer that got it drops its copy.
+  _localGone(ev) {
+    const id = str(ev && ev.id, 64);
+    if (!id || !this.sentIds.delete(id)) return; // never sent here: nothing to take back
+    if (!this.cfg.send || !this.peerAccepts || !this.server.current) return; // notifications off now: nothing is sent
+    this.server.sendToClient({ t: 'notif.gone', id });
   }
 
   _show(m, ctx, socket) {

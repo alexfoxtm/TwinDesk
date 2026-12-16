@@ -16,6 +16,9 @@ final class NotifWatch {
   private var last: Int64 = -1
   private var names: [String: String] = [:]
   private var lastState = ""
+  // The records already reported: one that leaves the database (dismissed, cleared) is told
+  // from one not read yet, which is always newer than `last`. Bounded, reset when the watch is.
+  private var ledger = NotifLedger()
   private let own: Set<String> = ["io.github.alexfoxtm.twindesk", "org.macshare.mac", "com.github.Electron"]
 
   private var dbPath: String {
@@ -32,6 +35,7 @@ final class NotifWatch {
       self.timer = nil
       if self.db != nil { sqlite3_close(self.db); self.db = nil }
       self.last = -1
+      self.ledger.clear()
       guard on else { done(self.readable()); return }
       self.watching = true
       self.tick()
@@ -102,10 +106,29 @@ final class NotifWatch {
       let body = (req["body"] as? String) ?? ""
       if title.isEmpty && body.isEmpty { continue }
       let date = (plist["date"] as? Double).map { ($0 + 978307200) * 1000 } ?? Date().timeIntervalSince1970 * 1000
+      self.ledger.track(last)
       emit(["event": "notif", "id": String(last), "app": app, "appName": name(of: app),
             "title": cut(title), "subtitle": cut(subtitle), "body": cut(body), "at": date, "icon": icon(of: app)])
     }
+    reportRemoved()
     state("ok")
+  }
+
+  /// The reported records that are no longer in the database: dismissed, cleared, or taken back
+  /// by their app. One small indexed query on the same one-second poll; a failed read reports
+  /// nothing and keeps the ledger for the next tick.
+  private func reportRemoved() {
+    guard !ledger.ids.isEmpty else { return }
+    let marks = Array(repeating: "?", count: ledger.ids.count).joined(separator: ",")
+    var st: OpaquePointer?
+    guard sqlite3_prepare_v2(db, "SELECT rec_id FROM record WHERE rec_id IN (\(marks))", -1, &st, nil) == SQLITE_OK else { return }
+    defer { sqlite3_finalize(st) }
+    for (i, id) in ledger.ids.enumerated() { sqlite3_bind_int64(st, Int32(i + 1), id) }
+    var alive = Set<Int64>()
+    var step = sqlite3_step(st)
+    while step == SQLITE_ROW { alive.insert(sqlite3_column_int64(st, 0)); step = sqlite3_step(st) }
+    guard step == SQLITE_DONE else { return } // a busy or broken read is not a removal
+    for id in ledger.removed(alive: alive) { emit(["event": "notifGone", "id": String(id)]) }
   }
 
   private func cut(_ s: String) -> String { s.count > 500 ? String(s.prefix(500)) : s }

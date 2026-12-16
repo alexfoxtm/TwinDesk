@@ -240,6 +240,21 @@ Richer notifications and messages (3.2.1). Each is a field an older app ignores:
 | `media.backup` | `{id, batch}`; answer `{batch, ok: false, gone}` when it can't be read | One file as `file.offer` drop `backup` of that batch: accepted only for a batch the computer asked for, into the album's folder, without a window, Recent or notifications | not sent |
 | `media.saveAs` (computer to phone) | `{id, batch}`; answer `{batch, ok: false}` when it can't be read | One original photo as `file.offer` drop `photo-save-as` of that batch, saved where the computer's Save As dialog points. Only for a photo the requesting route listed, only on the route and session it was asked on, and only while Photos stays on and the photo stays in the library. The phone ends it 130 s after the request, just after the Mac's 120 s | not sent: the viewer's Save As… stays hidden |
 
+### Taking a notification back
+
+`notif.gone {id}` says that notification left where it was posted: swiped, opened, answered, or
+taken back by its app. It carries no content. An older app ignores it and keeps the row.
+
+- A phone sends it to every computer that was sent that id and is still connected in the same
+  saved pairing, and to no other. The record is bounded (80 ids, 8 computers each); a Forget, a
+  re-pair and a disconnect clear it, and nothing goes to a computer whose notifications are off.
+- A computer sends it to the devices that accepted that id, once the Mac's helper reports that
+  the record is no longer in Notification Center. The helper reports only a record it already
+  reported and that is now absent: an unread record is always newer than the last id it read, so
+  it is never mistaken for a removed one, and a record removed before it was read was never sent,
+  so there is nothing to take back. If macOS keeps a cleared record in the database, nothing is
+  reported. Its ledger is bounded at 200 ids and reset when the watch stops.
+
 A phone that sends no `caps` is older. For phone to phone, an older Android phone is taken to have
 all of them, and an older iPhone has no `messages`, `fs` or `sound`.
 
