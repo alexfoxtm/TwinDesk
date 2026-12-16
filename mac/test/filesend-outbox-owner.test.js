@@ -150,6 +150,15 @@ test('Forget during a transfer retires the active batch: the closing socket keep
   assert.equal(fs.existsSync(h.outboxFile), false, 'and none of its paths stay in the saved queue');
 });
 
+test('Forget of one device leaves a batch whose device is unknown alone', async (t) => {
+  const h = fixture(t);
+  // No session at all: nothing says whose this batch is.
+  const made = h.sender.sendBatch([h.file], 'send');
+  assert.ok(made && h.sender.batches.has(made.batch), 'a batch is on its way');
+  h.sender.forgetDevice('device-a');
+  assert.equal(h.sender.batches.has(made.batch), true, 'forgetting A does not end an unattributed batch');
+});
+
 test('an entry from before pairing was recorded waits for a proven pairing, not a re-paired id', async (t) => {
   const h = fixture(t);
   const A = context('A', 'device-a', 'pair-a');
