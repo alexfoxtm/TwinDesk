@@ -10,6 +10,10 @@
 'use strict';
 
 (function () {
+  // Write only what changed: a state push repeats most of this page.
+  const setText = (n, v) => { v = String(v == null ? '' : v); if (n.textContent !== v) n.textContent = v; };
+  const setHidden = (n, v) => { v = !!v; if (n.hidden !== v) n.hidden = v; };
+  const setDisabled = (n, v) => { v = !!v; if (n.disabled !== v) n.disabled = v; };
   const D = UI.deviceParts;
   const { t } = D;
   const G = D.GLYPH;
@@ -47,7 +51,7 @@
         const c = ph.connected;
         const on = D.linked(s);
         notConnected.set(on ? '' : t('Nothing is connected. Connect a phone or computer on the Connection page.'));
-        for (const x of [hero.el, shortcuts.el, media.el, lower.el]) x.hidden = !on;
+        for (const x of [hero.el, shortcuts.el, media.el, lower.el]) setHidden(x, !on);
         if (!on) return;
         const p = UI.peer(s);
         const info = ph.info || {};
@@ -56,24 +60,25 @@
 
         // hero
         const devName = c ? c.name : (s.peer && s.peer.name) || (s.client && s.client.name) || p.name;
-        h1.textContent = devName;
-        hero.name.textContent = devName;
+        setText(h1, devName);
+        setText(hero.name, devName);
         D.phonePic(hero.pic, info, D.iosPreview(ph, c?.id));
         const rtt = c && c.rttMs;
         const via = c && c.usb ? 'USB' : D.viaOf(s);
-        desc.textContent = [info.maker && info.model ? `${info.maker} ${info.model}` : info.model, info.release && `${info.platform === 'ipados' ? 'iPadOS' : 'iOS'} ${info.release}`].filter(Boolean).join(', ');
-        hero.sub.textContent = [t('Connected'), via, rtt != null ? t('{value} ms', { value: rtt }) : ''].filter(Boolean).join(', ');
+        setText(desc, [info.maker && info.model ? `${info.maker} ${info.model}` : info.model, info.release && `${info.platform === 'ipados' ? 'iPadOS' : 'iOS'} ${info.release}`].filter(Boolean).join(', '));
+        setText(hero.sub, [t('Connected'), via, rtt != null ? t('{value} ms', { value: rtt }) : ''].filter(Boolean).join(', '));
         // The ping changes every second: this line alone is repainted, not the page.
         UI.rttView?.('device-ios-sub', (st) => {
           const cc = st.phone && st.phone.connected;
           if (!cc) return;
           const v = cc.usb ? 'USB' : D.viaOf(st);
-          hero.sub.textContent = [t('Connected'), v, cc.rttMs != null ? t('{value} ms', { value: cc.rttMs }) : ''].filter(Boolean).join(', ');
+          setText(hero.sub, [t('Connected'), v, cc.rttMs != null ? t('{value} ms', { value: cc.rttMs }) : ''].filter(Boolean).join(', '));
         });
         hero.battery(info.battery, info.charging);
         const ble = !!(UI.onBle && UI.onBle(s));
-        showBtn.disabled = ble; // its Share Screen needs Wi-Fi or the cable
-        showBtn.title = ble ? t('Screens need Wi-Fi: {phone} is connected through Bluetooth', { phone: devName }) : '';
+        if (showBtn.disabled !== ble) showBtn.disabled = ble; // its Share Screen needs Wi-Fi or the cable
+        const showTitle = ble ? t('Screens need Wi-Fi: {phone} is connected through Bluetooth', { phone: devName }) : '';
+        if (showBtn.title !== showTitle) showBtn.title = showTitle;
         ring.update(ctl);
 
         const pi = (ctl && ctl.info) || {};

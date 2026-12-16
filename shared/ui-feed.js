@@ -179,9 +179,12 @@
         // On: the flat switch, or (Multi-device) any device it goes to.
         shareSw.set(!!f.out || devs.some((d) => d.out));
         recvSw.set(!!f.in || devs.some((d) => d.in));
-        shareEdit.hidden = recvEdit.hidden = !m;
-        shareSub.textContent = m ? summary('out') : t('With the other device');
-        recvSub.textContent = m ? summary('in') : t('From the other device');
+        if (shareEdit.hidden !== !m) shareEdit.hidden = !m;
+        if (recvEdit.hidden !== !m) recvEdit.hidden = !m;
+        const outSub = m ? summary('out') : t('With the other device');
+        if (shareSub.textContent !== outSub) shareSub.textContent = outSub;
+        const inSub = m ? summary('in') : t('From the other device');
+        if (recvSub.textContent !== inSub) recvSub.textContent = inSub;
       },
     };
   };
@@ -197,7 +200,8 @@
       el: row,
       render(s) {
         last = s;
-        row.hidden = !mesh();
+        const hide = !mesh();
+        if (row.hidden !== hide) row.hidden = hide;
         const sel = o.get(s);
         row.setHint(sel === 'all' ? t('All devices') : t(sel.length === 1 ? '1 device' : '{count} devices', { count: sel.length }));
       },
@@ -386,8 +390,8 @@
         pk.render(s);
         shareRow.setHint(summary('out'));
         recvRow.setHint(summary('in'));
-        pickCard.hidden = !m;
-        if (gridCard) gridCard.hidden = !m;
+        if (pickCard.hidden !== !m) pickCard.hidden = !m;
+        if (gridCard && gridCard.hidden !== !m) gridCard.hidden = !m;
         if (o.grid) o.grid.render(s);
         paint(s);
       },

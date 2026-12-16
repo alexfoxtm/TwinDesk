@@ -23,6 +23,7 @@ class El {
   get nextSibling() { return this.parent ? this.parent.children[this.parent.children.indexOf(this) + 1] || null : null; }
   get firstChild() { return this.children[0]; }
   setAttribute(k, v) { this.attrs[k] = v; }
+  getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; }
   get classList() { const e = this; return { add: (c) => { e.className += ` ${c}`; }, toggle: (c, on) => { e.className = e.className.split(' ').filter((x) => x !== c).concat(on ? [c] : []).join(' '); } }; }
   querySelector(sel) { return sel === '.card-title span' ? this.titleSpan : null; }
   get text() { return [this.textContent, ...this.children.map((c) => (c instanceof El ? c.text : ''))].join(' '); }

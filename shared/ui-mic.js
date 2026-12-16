@@ -27,9 +27,11 @@
       const phone = kind !== 'computer';
       sendSw.set(!!a.micSend);
       recvSw.set(!!a.micReceive);
-      sendRow.hidden = phone; // a phone takes no microphone from here
-      inRow.hidden = !a.micSend || phone;
-      outRow.hidden = !a.micReceive || !!m.linux;
+      if (sendRow.hidden !== phone) sendRow.hidden = phone; // a phone takes no microphone from here
+      const inHide = !a.micSend || phone;
+      if (inRow.hidden !== inHide) inRow.hidden = inHide;
+      const outHide = !a.micReceive || !!m.linux;
+      if (outRow.hidden !== outHide) outRow.hidden = outHide;
       input.options([{ value: '', label: t('Default microphone') }, ...(m.inputs || []).filter((d) => d.id && d.id !== 'default').map((d) => ({ value: d.id, label: d.label }))]);
       output.options([{ value: '', label: t('Found by itself') }, ...(m.outputs || []).filter((d) => d.id && d.id !== 'default').map((d) => ({ value: d.id, label: d.label }))]);
       input.set(a.micDevice || '');

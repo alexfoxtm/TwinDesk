@@ -45,14 +45,14 @@
         const br = ph.bridge || {};
         const name = (ph.connected && ph.connected.name) || tr('the phone');
         const ble = !!(UI.onBle && UI.onBle(s));
-        showRow.label.textContent = name;
-        showBtn.disabled = ble;
+        if (showRow.label.textContent !== name) showRow.label.textContent = name;
+        if (showBtn.disabled !== ble) showBtn.disabled = ble;
         showRow.setHint(ble ? tr('Screens need Wi-Fi: {phone} is connected through Bluetooth', { phone: name })
           : tr('Asks {phone} to share its screen: Start Broadcast there, or Screen Mirroring to {computer} (its AirPlay receiver is turned on for it).', { phone: name, computer: here }));
         soundRow.setHint(tr('{phone}’s sound plays here over AirPlay: Control Center on {phone}, Screen Mirroring or the AirPlay button, then {computer}.', { phone: name, computer: here }));
         quality.set(String((ph.settings || {}).bitrateMbps || 8));
         const wins = br.windows || [];
-        winCard.hidden = !wins.length;
+        if (winCard.hidden !== !wins.length) winCard.hidden = !wins.length;
         const wk = JSON.stringify(wins);
         if (wk !== winKey) {
           winKey = wk;

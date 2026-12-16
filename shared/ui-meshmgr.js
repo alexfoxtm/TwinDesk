@@ -166,8 +166,8 @@
     const note = UI.note('info', '');
     el.append(head, list, note);
     function render(u) {
-      if (!u) { el.hidden = true; return; }
-      el.hidden = false;
+      if (!u) { if (!el.hidden) el.hidden = true; return; }
+      if (el.hidden) el.hidden = false;
       const how = u.kind === 'hello' ? t('Windows Hello') : t('Touch ID');
       sw.set(!!u.on);
       sw.disable(!u.can && !u.on);
@@ -245,7 +245,7 @@
     function render(s, id) {
       const mg = (s && s.mgr) || null;
       const d = mg && mg.on && id ? (mg.computers || []).find((x) => x.id === id) : null;
-      card.hidden = !d;
+      if (card.hidden !== !d) card.hidden = !d;
       if (!d) { lastKey = ''; return; }
       const u = s.unlocker || null;
       const x = u && u.on ? (u.targets || []).find((c) => c.id === id) || null : null;
@@ -325,8 +325,8 @@
         result.set(me.result ? t(WHY[me.result] || me.result) : '');
         const target = (id) => ((u && u.on && u.targets) || []).find((x) => x.id === id) || null;
         lockedIds = me.computers.filter((d) => { const x = target(d.id); return d.unlock && d.pro && x && x.set && x.on && x.locked; }).map((d) => d.id);
-        all.hidden = !lockedIds.length;
-        all.disabled = !!(u && u.busy);
+        if (all.hidden !== !lockedIds.length) all.hidden = !lockedIds.length;
+        if (all.disabled !== !!(u && u.busy)) all.disabled = !!(u && u.busy);
         const key = JSON.stringify([me, u && u.targets, u && u.busy, u && u.on]);
         if (key === lastKey) return;
         lastKey = key;

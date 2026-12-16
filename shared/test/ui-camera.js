@@ -15,6 +15,7 @@ function mountCamera({ padCard, tabbed, api = {}, i18n, names = { name: 'Pixel 9
   const el = (_tag, _props, children = []) => ({
     style: {}, children, attrs: {},
     setAttribute(name, value) { this.attrs[name] = String(value); },
+    getAttribute(name) { return Object.prototype.hasOwnProperty.call(this.attrs, name) ? this.attrs[name] : null; },
     replaceChildren(...nodes) { this.children = nodes; },
   });
   const control = () => ({ el: el(), set: noop, disable: noop, options: noop });

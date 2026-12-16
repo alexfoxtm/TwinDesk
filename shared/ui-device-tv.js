@@ -6,6 +6,10 @@
 'use strict';
 
 (function () {
+  // Write only what changed: a state push repeats most of this page.
+  const setText = (n, v) => { v = String(v == null ? '' : v); if (n.textContent !== v) n.textContent = v; };
+  const setHidden = (n, v) => { v = !!v; if (n.hidden !== v) n.hidden = v; };
+  const setDisabled = (n, v) => { v = !!v; if (n.disabled !== v) n.disabled = v; };
   const D = UI.deviceParts;
   const { t } = D;
 
@@ -50,18 +54,18 @@
         const info = ph.info || {};
         const p = UI.peer(s);
         const name = c ? c.name : (s.client && s.client.name) || p.name;
-        h1.textContent = name;
-        hero.name.textContent = name;
+        setText(h1, name);
+        setText(hero.name, name);
         hero.pic.className = 'device big tv';
-        desc.textContent = [info.maker && info.model ? `${info.maker} ${info.model}` : info.model, info.release && `Android TV ${info.release}`].filter(Boolean).join(', ');
+        setText(desc, [info.maker && info.model ? `${info.maker} ${info.model}` : info.model, info.release && `Android TV ${info.release}`].filter(Boolean).join(', '));
         const rtt = c && c.rttMs;
         const via = D.viaOf(s);
-        hero.sub.textContent = [t('Connected'), via, rtt != null ? t('{value} ms', { value: rtt }) : ''].filter(Boolean).join(', ');
+        setText(hero.sub, [t('Connected'), via, rtt != null ? t('{value} ms', { value: rtt }) : ''].filter(Boolean).join(', '));
         // The ping changes every second: this line alone is repainted, not the page.
         UI.rttView?.('device-tv-sub', (st) => {
           const cc = st.phone && st.phone.connected;
           if (!cc) return;
-          hero.sub.textContent = [t('Connected'), D.viaOf(st), cc.rttMs != null ? t('{value} ms', { value: cc.rttMs }) : ''].filter(Boolean).join(', ');
+          setText(hero.sub, [t('Connected'), D.viaOf(st), cc.rttMs != null ? t('{value} ms', { value: cc.rttMs }) : ''].filter(Boolean).join(', '));
         });
         hero.battery(null);
         const d = info.display;

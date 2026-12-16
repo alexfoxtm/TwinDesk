@@ -96,7 +96,7 @@ UI.adbCard = () => {
   function update(s) {
     const ph = s.phone || {};
     const c = ph.connected;
-    card.hidden = !c;
+    if (card.hidden !== !c) card.hidden = !c;
     if (!c) return;
     const br = ph.bridge || { state: 'off' };
     const ready = br.state === 'ready';
@@ -164,7 +164,8 @@ UI.tetherCard = () => {
   function update(s) {
     const v = s.hub && s.hub.tether;
     const c = s.phone && s.phone.connected;
-    card.hidden = !c || !v || !v.can;
+    const hide = !c || !v || !v.can;
+    if (card.hidden !== hide) card.hidden = hide;
     if (card.hidden) return;
     sw.set(!!v.on);
     const [cls, label] = STATES[v.state] || STATES.off;
@@ -197,7 +198,8 @@ UI.phoneNetCard = () => {
   function update(s) {
     const v = s.hub && s.hub.phoneNet;
     const c = s.phone && s.phone.connected;
-    card.hidden = !c || !v || !v.can;
+    const hide = !c || !v || !v.can;
+    if (card.hidden !== hide) card.hidden = hide;
     if (card.hidden) return;
     sw.set(!!v.on);
     const [cls, label] = STATES[v.state] || STATES.off;

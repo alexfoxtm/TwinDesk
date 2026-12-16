@@ -78,8 +78,8 @@
 
     function update(s) {
       const v = s.localsend;
-      if (!v) { main.hidden = true; moving.hidden = true; return; }
-      main.hidden = false;
+      if (!v) { if (!main.hidden) main.hidden = true; if (!moving.hidden) moving.hidden = true; return; }
+      if (main.hidden) main.hidden = false;
       const on = !!v.cfg.on;
       sw.set(on);
       onRow.setHint(!on ? t('Off. Turn on to find devices running LocalSend-compatible apps on this network, send them files and be asked about theirs.')
@@ -89,10 +89,10 @@
       warn.set(!on || v.starting ? ''
         : v.error === 'port' ? t('Port {port} is used by another app on this computer (LocalSend itself?): it receives; TwinDesk can find devices and send.', { port: 53317 })
           : v.error ? t('Couldn’t start receiving: {error}', { error: v.error }) : '');
-      refresh.hidden = !on;
-      addRow.hidden = !on;
-      devices.hidden = !on;
-      addBtn.disabled = !!v.adding;
+      if (refresh.hidden !== !on) refresh.hidden = !on;
+      if (addRow.hidden !== !on) addRow.hidden = !on;
+      if (devices.hidden !== !on) devices.hidden = !on;
+      if (addBtn.disabled !== !!v.adding) addBtn.disabled = !!v.adding;
       addRow.setHint(v.adding ? t('Looking…')
         : v.addError === 'address' ? t('Enter an address on this network, like 192.168.1.20')
           : v.addError === 'plain' ? t('That device has encryption off, which TwinDesk doesn’t use')
@@ -137,7 +137,7 @@
         }) : [UI.row(t('No devices found yet'), t('Open the app on the other device, on the same network'), [], { literal: true })]));
       }
 
-      moving.hidden = !v.transfers.length;
+      if (moving.hidden !== !v.transfers.length) moving.hidden = !v.transfers.length;
       const lk = JSON.stringify(v.transfers.map((tr) => [tr.id, tr.state, tr.error, pct(tr), tr.pin]));
       if (lk !== listKey) {
         listKey = lk;
