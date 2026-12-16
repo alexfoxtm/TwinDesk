@@ -115,6 +115,7 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -2517,7 +2518,7 @@ private fun SettingsList(sections: List<SettingsSection>, pick: (String) -> Unit
         sections.forEachIndexed { i, x ->
             Column {
                 if (i > 0) Box(Modifier.padding(start = 60.dp).fillMaxWidth().height(0.5.dp).background(pal.line))
-                Row(Modifier.fillMaxWidth().clickable { pick(x.id) }.padding(horizontal = 16.dp, vertical = 12.dp),
+                Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { pick(x.id) }.padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     Tile(x.icon, x.colors, 30)
                     Column(Modifier.weight(1f)) {

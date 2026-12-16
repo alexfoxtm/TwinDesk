@@ -122,7 +122,7 @@ fun HistoryCard(core: Core, what: String) {
             first = true,
         ) {
             Button(
-                onClick = { History.view.value = what }, shape = RoundedCornerShape(50), elevation = null, modifier = Modifier.height(40.dp),
+                onClick = { History.view.value = what }, shape = RoundedCornerShape(50), elevation = null,
                 colors = ButtonDefaults.buttonColors(containerColor = pal.chip, contentColor = pal.text),
             ) { Text(tr("Open"), fontSize = 14.sp) }
         }

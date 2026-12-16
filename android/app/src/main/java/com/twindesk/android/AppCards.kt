@@ -16,8 +16,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -37,6 +39,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -78,8 +81,12 @@ private fun Choice(items: List<Pair<String, String>>, selected: String, onPick: 
     Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp).clip(RoundedCornerShape(50)).background(pal.chip).padding(4.dp)) {
         for ((id, label) in items) {
             val on = id == selected
-            Box(Modifier.weight(1f).height(36.dp).clip(RoundedCornerShape(50)).background(if (on) pal.accent else Color.Transparent).clickable { onPick(id) }, contentAlignment = Alignment.Center) {
-                Text(label, color = if (on) Color.White else pal.muted, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium, fontSize = 14.sp)
+            Box(
+                Modifier.weight(1f).heightIn(min = 36.dp).clip(RoundedCornerShape(50)).background(if (on) pal.accent else Color.Transparent)
+                    .selectable(selected = on, role = Role.Tab) { onPick(id) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(label, color = if (on) Color.White else pal.muted, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium, fontSize = 14.sp, modifier = Modifier.padding(vertical = 6.dp))
             }
         }
     }

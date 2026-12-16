@@ -418,7 +418,7 @@ fun MacRow(label: String, hint: String = "", first: Boolean = false, onClick: ((
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), content = controls)
             },
             modifier = Modifier.fillMaxWidth()
-                .let { if (onClick != null) it.clickable(onClick = onClick) else it }
+                .let { if (onClick != null) it.clickable(role = Role.Button, onClick = onClick) else it }
                 .then(modifier)
                 .padding(horizontal = if (Modern.on) 20.dp else 16.dp, vertical = if (Modern.on) 14.dp else 12.dp),
         ) { ms, c ->
@@ -507,17 +507,25 @@ fun MacSlider(value: Float, range: ClosedFloatingPointRange<Float>, steps: Int, 
 }
 
 // The layout picker (the Mac's Cursor page): this device in the middle, a slot on each side for
-// the computer; tap a side to move it there.
+// the computer; tap a side to move it there. Each empty slot is named by the arrow of the side it
+// is on, and the chosen one by the computer's name.
 @Composable
 fun LayoutPicker(me: String, other: String, side: String, onPick: (String) -> Unit) {
     @Composable
     fun Slot(s: String, modifier: Modifier) {
         val on = side == s
+        val arrow = when (s) {
+            "left" -> tr("Left arrow")
+            "right" -> tr("Right arrow")
+            "top" -> tr("Up arrow")
+            else -> tr("Down arrow")
+        }
         Box(
             modifier.clip(RoundedCornerShape(8.dp))
                 .background(if (on) pal.accentSoft else Color.Transparent)
                 .border(BorderStroke(if (on) 2.dp else 1.dp, if (on) pal.accent else pal.faint.copy(alpha = 0.6f)), RoundedCornerShape(8.dp))
-                .clickable { onPick(s) },
+                .then(if (on) Modifier else Modifier.semantics { contentDescription = arrow })
+                .clickable(role = Role.Button) { onPick(s) },
             contentAlignment = Alignment.Center,
         ) { if (on) Text(other, color = pal.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, textAlign = TextAlign.Center, modifier = Modifier.padding(4.dp)) }
     }
