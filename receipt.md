@@ -18710,3 +18710,30 @@ What one side sends and the other ignores: the reply's `op`, `thread`, `id` and 
 - The request/reply messages are synthetic fixture values shaped like the real ones (a thread id 7, row `s12`, a page-style `ref`); no real message, contact, device or provider was read, and no device was contacted.
 - The Kotlin test uses Robolectric's ContentProvider shadow, so it asserts the URIs and values written, not Android's real SMS provider enforcement.
 - The Mac page's `ref`-matching handler is asserted by `shared/test/ui-messages.js` (existing coverage), not by this fixture; the fixture pins the message shape both sides exchange.
+
+## Lane 608 A: Deck action picker: a detached opener and the chosen tile
+
+## What changed
+
+- `shared/test/ui-deck-picker.js`: `replaceChildren`, `append`, `prepend` and `remove` now detach as a browser does (a removed child's parent is cleared, and focus inside a removed subtree falls to the body), so `closest()` cannot walk out of a redrawn-away node. Its `parentElement` is exposed, and the fake DOM reflects `hidden`/`inert` as before.
+- `shared/ui-deck.js` (picker): the opener's section is recorded at open while it is still attached, and the live `.deck-side` or `.deck-stage` is looked up by name on close. `reachable()` checks a node's own `hidden`/`inert` apart from a hidden or inert ancestor. Choosing an action from an empty cell focuses the tile that now occupies that cell.
+- `docs/tests.md`: the Deck action picker row.
+
+## Exits (read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| Picker, fixture detaches but the opener section is not recorded | `node shared/test/ui-deck-picker.js` | `1` (not ok 14, 15, 16: `the first reachable control of the section/grid has the focus`) |
+| Picker after the fix | `node shared/test/ui-deck-picker.js` | `0` (23 pass) |
+| Mutant, no `data-focus-key` | `DECK_SRC=<copy without the attribute> node shared/test/ui-deck-picker.js` | `1` (`the redrawn Change action opener is found by its focus key, not by its place in the section`) |
+| Mutant, no body guard | `DECK_SRC=<copy with the body guard removed> node shared/test/ui-deck-picker.js` | `1` (`the picker never hands the keyboard to the page body`) |
+| Mutant, no hidden check | `DECK_SRC=<copy with the hidden check removed> node shared/test/ui-deck-picker.js` | `1` (`a redrawn opener that is now hidden hands the focus to its section, never the body`) |
+| Mutant, no ancestor check | `DECK_SRC=<copy with the parent closest check removed> node shared/test/ui-deck-picker.js` | `1` (`an equivalent opener inside a hidden or inert ancestor is skipped`) |
+| Syntax | `node --check shared/ui-deck.js shared/test/ui-deck-picker.js` | `0` |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- Synthetic DOM and a stand-in UI kit in Node, not a browser: `activeElement` and the modeled parent chain, no paint, no accessibility tree, no device input.
+- With the fixture faithful, only tests 14, 15 and 16 had passed because of the stale parent pointer; the other 16 picker tests stayed green after detachment.
+- The hidden check alone was not observable while `closest('[hidden]')` also matched the node itself, so self and ancestors are now checked apart; this is a no-op in behavior, not a new rule.
