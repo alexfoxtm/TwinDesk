@@ -13525,3 +13525,65 @@ Round 2, fixed source:
 - The red and mutant trees hold only copies of `shared/ui-pfiles.js`, `shared/ui-share-lists.js` and the test, so they are not full merges.
 - The Move/Delete assertions stop at the page's `fs.do`; the phone's `FsBrowse` on the other end is not exercised.
 - No device or screen input, contacts, real data, signing, push, stash, delegation or heavy build. The Git action is one local commit.
+
+# Receipt: Phone Files rows and listings stay with their owner (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-9ba6d87f-864b019179efd3cb`, branch `t3/fix-stale-pfiles-callbacks`.
+- Base: `1956f25f` (`Retire a previous Phone Files owner before Delete, repaint or submit`), fast-forwarded clean from `94eb6cd1` (`git merge --ff-only`, no stash).
+- Files: `shared/ui-pfiles.js`, `shared/test/ui-pfiles.js`, `docs/tests.md`, this receipt. No other runtime file.
+
+## Finding (reviewer HOLD)
+
+- A late `fs.list` from owner A arrived after state B had retired the model. The handler's `syncOwner()` retired `cwd` to Storage and returned, but nothing had repainted: A's rows stayed attached. A click on A's folder row then asked B for `Inner`, a row Save sent A's `Sub/alpha`, and A's `alpha`, chosen before the redraw, was armed and deleted with two Delete clicks in B's root.
+- The same-path case is the hard one: after retirement `cwd` is `''`, so A's root answer and B's have the same path. `fs.list` carries only `{path, items, free, total, error}` (`shared/protocol.js`), with no request token, owner or session.
+
+## Change
+
+- `asking` is now the request record `{ path, owner, epoch, pending }` instead of a path string, and `retireOwner()` drops it.
+- `fs.list` is accepted only when it answers that request: same path, same owner (`deviceKey()`), same folder generation, and still the open folder. Accepting sets `pending = false`, so an answered empty folder reads "This folder is empty", not "Loading…".
+- `retireOwner()` removes the old rows, breadcrumbs and status line at once, so nothing of the previous owner stays attached until a paint.
+- `rowLive(row)` checks attachment (`list.contains`) and the row's `_fsId` device, folder and epoch. Row click, checkbox change, folder open and row Save go through it (`rowAct`), and a click on a dead row retires the owner first instead of acting.
+- `save`, `act` (mkdir, rename, move, delete), `editChosen`, `chooseAll`, Upload and drop sync the owner before sending; a Save keeps only names in the open listing.
+
+## Regression first
+
+Two new cases in `shared/test/ui-pfiles.js`, red on `1956f25f`:
+
+- a row from before a reconnect cannot send its folder or file to the new owner: row Save, row choice, two Delete clicks and a folder open all send nothing once the state is the new phone's;
+- a late listing from a retired owner is not shown, and its detached rows cannot act; after the page is shown again the new owner's root request is asked and drawn, and an answered empty folder is not Loading.
+
+Existing cases 5 (device change) and 18 (device change without an event) were updated: a stale row click now retires and sends nothing, and a listing after a reconnect is delivered after the page asks for it, as the protocol does.
+
+## Exits (read from the logs; pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0, the `.node-version` pin; logs in `~/orca/tmp/t3-pfiles-callbacks-lane/`)
+
+Round 1, red on the base source:
+
+| Check | Command | Exit |
+|---|---|---|
+| Red, `1956f25f` source with the new tests | `node shared/test/ui-pfiles.js` | `1` (19 pass, 3 fail, 1 skipped: tests 18, 19, 20) |
+
+Round 2, fixed source:
+
+| Check | Command | Exit |
+|---|---|---|
+| Default, fixed | `node shared/test/ui-pfiles.js` | `0` (22 pass, 0 fail, 1 skipped) |
+| Benchmark, fixed | `PFILES_BENCH=1 node shared/test/ui-pfiles.js` | `0` (23 pass, 0 fail) |
+| Mutant M1: `rowLive` always true | `node shared/test/ui-pfiles.js` | `1` (19 pass, 3 fail: tests 18, 19, 20) |
+| Mutant M2: `retireOwner` keeps the old rows | `node shared/test/ui-pfiles.js` | `1` (21 pass, 1 fail: test 20) |
+| Mutant M3: `fs.list` guards only its path | `node shared/test/ui-pfiles.js` | `1` (20 pass, 2 fail: tests 10, 20) |
+| Syntax | `node --check shared/ui-pfiles.js` and `node --check shared/test/ui-pfiles.js` | `0` both |
+| Whitespace | `git diff --check` | `0` |
+
+## Same-path identity: what is fixed, and the limit
+
+- Fixed: after a retire, an answer is dropped unless the current owner has an outstanding request for that path and folder generation. A late answer for a folder left since, or for a root nobody has asked for yet, is dropped, and the rows were already removed.
+- Limit: once the new owner has asked for the same path (root after a reconnect), a late old answer and the new one are identical in shape, and the UI cannot tell them apart without a request id, owner or session on the `fs.list` answer. Adding one is a protocol change, which this task excludes. The row guards still stop a detached row from acting, but an old listing accepted as the new owner's draws rows that look current. The phone session's connection identity is known in `phonehub.js` / `FsBrowse.kt`; a local tag there could close this without changing the wire, but that is outside this file's HOLD.
+
+## Limits
+
+- The DOM is synthetic: no real browser layout, paint, accessibility tree or screen reader. Focus is the fixture's `document.activeElement`.
+- The pinned Node 22.24.0 is the `.node-version` pin; the host Node was not used for these numbers.
+- Only `shared/test/ui-pfiles.js` ran; not the full hosted gate or any Android/iOS/Mac build.
+- The red and mutant trees hold only copies of `shared/ui-pfiles.js`, `shared/ui-share-lists.js` and the test, so they are not full merges.
+- The Save/Delete assertions stop at the page's message; the phone's `FsBrowse` on the other end is not exercised.
+- No device or screen input, contacts, real data, signing, push, stash, delegation or heavy build. The Git action is one local commit.

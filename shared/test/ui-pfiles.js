@@ -346,7 +346,7 @@ function mountPfiles({ offline = false } = {}) {
 
   return {
     asked, calls, list, selBar, selText, saveBtn, renameBtn, moveBtn, deleteBtn, allBtn, clearBtn, status, live,
-    state, render: () => render(state), body, document, browser, el,
+    state, render: () => render(state), body, page, document, browser, el,
     rows, rowByName, checkOf, chosenNames, checkedNames, clickNode, deliverList, done, drop, changeDevice, pressKey,
     inputByLabel, buttonInList, key, type, tick, asBrowserCollection,
   };
@@ -617,6 +617,9 @@ test('navigation, refresh and device changes retire stale selection and pending 
   assert.equal(f.rows().length, 0);
   assert.equal(f.selBar.hidden, true);
   assert.equal(f.deleteBtn.textContent, 'Delete');
+  // Shown again, the new owner asks for its own root; only that answer is its listing.
+  f.page.hidden = false;
+  f.render();
   f.deliverList('', [
     { name: 'b.txt', dir: false, size: 2 },
     { name: 'd.txt', dir: false, size: 4 },
@@ -954,6 +957,7 @@ test('a session change retires the list, editor, selection, anchor and an armed 
   const fsDo = () => f.asked.filter((m) => m.t === 'fs.do');
   f.state.hub.deviceId = 'phone-1';
   f.state.hub.session = 7;
+  f.render();
   f.deliverList('', [{ name: 'a.txt', dir: false }, { name: 'b.txt', dir: false }]);
   f.clickNode(f.rowByName('a.txt').label);
   f.clickNode(f.deleteBtn);
@@ -1001,6 +1005,7 @@ test('a session change is rejected at submit even before its redraw', async () =
   const f = mountPfiles();
   f.state.hub.deviceId = 'phone-1';
   f.state.hub.session = 7;
+  f.render();
   f.deliverList('', [{ name: 'a.txt', dir: false }]);
   f.clickNode(f.rowByName('a.txt').label);
   f.clickNode(f.moveBtn);
@@ -1018,6 +1023,7 @@ test('a session change before its redraw retires an armed Delete and an open Mov
   const fsDo = () => f.asked.filter((m) => m.t === 'fs.do');
   f.state.hub.deviceId = 'phone-1';
   f.state.hub.session = 7;
+  f.render();
   f.deliverList('', [{ name: 'alpha', dir: false }, { name: 'beta', dir: false }]);
 
   f.clickNode(f.rowByName('alpha').label);
@@ -1045,6 +1051,7 @@ test('two Delete clicks cannot arm and apply a selection that belongs to a previ
   const fsDo = () => f.asked.filter((m) => m.t === 'fs.do');
   f.state.hub.deviceId = 'phone-1';
   f.state.hub.session = 7;
+  f.render();
   f.deliverList('', [{ name: 'gamma', dir: false }]);
   f.clickNode(f.rowByName('gamma').label);
 
@@ -1058,6 +1065,7 @@ test('a device change with no device event resets the folder to Storage, while a
   const f = mountPfiles();
   f.state.hub.deviceId = 'phone-A';
   f.state.hub.session = 1;
+  f.render();
   f.deliverList('', [{ name: 'Sub', dir: true }]);
   f.clickNode(f.rowByName('Sub').label);
   f.deliverList('Sub', [{ name: 'Inner', dir: true }, { name: 'a.txt', dir: false }]);
@@ -1067,9 +1075,8 @@ test('a device change with no device event resets the folder to Storage, while a
   f.state.hub.deviceId = 'phone-B';
   const asks = f.asked.length;
   f.clickNode(f.rowByName('Inner').label); // A's row, clicked before the push
-  assert.deepEqual(f.asked.at(-1), { t: 'fs.list', path: '', hidden: false }, 'the new phone is asked for its own root');
-  assert.equal(f.asked.length, asks + 1);
-  assert.equal(f.rows().length, 0);
+  assert.equal(f.asked.length, asks, 'a row of the old phone sends no request');
+  assert.equal(f.rows().length, 0, 'and its click retires the old phone’s rows');
   f.render();
   assert.deepEqual(f.asked.at(-1), { t: 'fs.list', path: '', hidden: false }, 'the new phone is asked for its own root');
   assert.equal(f.rows().length, 0);
@@ -1091,6 +1098,7 @@ test('a device change with no device event resets the folder to Storage, while a
   const g = mountPfiles();
   g.state.hub.deviceId = 'phone-A';
   g.state.hub.session = 1;
+  g.render();
   g.deliverList('', [{ name: 'Sub', dir: true }]);
   g.clickNode(g.rowByName('Sub').label);
   g.deliverList('Sub', [{ name: 'a.txt', dir: false }]);
@@ -1099,6 +1107,77 @@ test('a device change with no device event resets the folder to Storage, while a
   g.done({ ok: true, path: 'Sub' });
   assert.equal(g.asked.length, before, 'no request for phone A’s folder on phone B');
   assert.equal(g.rows().length, 0);
+});
+
+test('a row from before a reconnect cannot send its folder or file to the new owner', () => {
+  const f = mountPfiles();
+  f.state.hub.deviceId = 'phone-1';
+  f.state.hub.session = 7;
+  f.render();
+  f.deliverList('', [{ name: 'Sub', dir: true }]);
+  f.clickNode(f.rowByName('Sub').label);
+  f.deliverList('Sub', [{ name: 'Inner', dir: true }, { name: 'alpha', dir: false }]);
+
+  const saveBtnRow = f.buttonInList('Save');
+  const alphaRow = f.rowByName('alpha');
+  const innerRow = f.rowByName('Inner');
+
+  // The phone reconnects: the state is already the new one, but no redraw has run, so the
+  // rows the old owner drew are still attached (and their callbacks still run if clicked).
+  f.state.hub.session = 8;
+  const asks = f.asked.length;
+  f.clickNode(saveBtnRow); // the row Save would send A's Sub/alpha
+  f.clickNode(alphaRow.label); // and its row choose A's alpha
+  f.clickNode(f.deleteBtn);
+  f.clickNode(f.deleteBtn); // a second click would delete it from B's folder
+  f.clickNode(innerRow.label); // and the folder row would open B/Inner
+
+  assert.equal(f.asked.length, asks, 'an old row sends no request and no action to the new owner');
+  assert.deepEqual(f.asked.filter((m) => m.t === 'fs.do' || m.t === 'fs.save'), []);
+});
+
+test('a late listing from a retired owner is not shown, and its rows cannot act for the new one', () => {
+  const f = mountPfiles();
+  f.state.hub.deviceId = 'phone-1';
+  f.state.hub.session = 7;
+  f.render();
+  f.deliverList('', [{ name: 'Sub', dir: true }]);
+  f.clickNode(f.rowByName('Sub').label);
+  f.deliverList('Sub', [{ name: 'Inner', dir: true }, { name: 'alpha', dir: false }]);
+  const innerRow = f.rowByName('Inner');
+  const alphaCheck = f.checkOf(f.rowByName('alpha'));
+
+  // The same phone reconnects while the page is hidden: the state push retires the owner
+  // and asks for nothing, so the old owner's rows must not stay attached.
+  f.state.hub.session = 8;
+  f.page.hidden = true;
+  f.render();
+  assert.equal(f.rows().length, 0, 'the retired owner’s rows are gone before the next paint');
+
+  const asks = f.asked.length;
+  f.clickNode(innerRow.label); // would ask the new owner for B/Inner
+  f.clickNode(alphaCheck); // would choose A's alpha
+  f.clickNode(f.deleteBtn);
+  f.clickNode(f.deleteBtn); // would delete A's alpha from B's root
+  assert.equal(f.asked.length, asks, 'detached rows send nothing');
+  assert.deepEqual(f.asked.filter((m) => m.t === 'fs.do'), []);
+
+  // A late answer for the folder left with the old owner is not drawn on the new one...
+  f.deliverList('Sub', [{ name: 'ghost.txt', dir: false }]);
+  assert.equal(f.rows().length, 0);
+  // ...and neither is a late root answer, which no request of this owner could have asked for.
+  f.deliverList('', [{ name: 'alpha', dir: false }]);
+  assert.equal(f.rows().length, 0, 'a late root listing is not the new owner’s');
+  assert.equal(f.rowByName('alpha'), undefined);
+
+  // Shown again, the new owner asks for its own root and that answer is drawn.
+  f.page.hidden = false;
+  f.render();
+  assert.deepEqual(f.asked.at(-1), { t: 'fs.list', path: '', hidden: false });
+  f.deliverList('', [{ name: 'Docs', dir: true }]);
+  assert.equal(f.rowByName('Docs')?.label.textContent, 'Docs');
+  f.deliverList('', []);
+  assert.equal(f.list.children[0].textContent, 'This folder is empty', 'an answered empty folder is not still loading');
 });
 
 test('a chosen file that returns as a same-name folder leaves the selection, the anchor and an armed Delete', () => {
