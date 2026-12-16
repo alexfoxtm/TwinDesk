@@ -78,22 +78,26 @@ UI.connectionDoctor = (platform, options = {}) => {
     const link = mac ? s.guest?.status : s.link;
     const peer = mac ? s.client : linux ? s.peerSession : s.session;
     const connected = !!peer && (mac || link?.state === 'connected');
-    return { link, peer, connected, id: connected && typeof peer.id === 'string' && peer.id ? peer.id : null };
+    // doctorEpoch is the selected connection's generation (the session's outbound epoch): the same device
+    // reconnecting on another socket keeps its id but moves it. An older state without it stays one session.
+    return { link, peer, connected, id: connected && typeof peer.id === 'string' && peer.id ? peer.id : null,
+      epoch: s.doctorEpoch ?? null };
   }
 
-  // One check at a time, for one session. Selecting another session (or losing this one) drops the results and
-  // any answer still on its way: seq moves on, and a late answer no longer matches it.
-  let check = { id: null, rtt: null, sample: null };
+  // One check at a time, for one session. Selecting another session, losing this one, or the same device
+  // arriving on another socket drops the results and any answer still on its way: seq moves on, and a late
+  // answer no longer matches it.
+  let check = { id: null, epoch: null, rtt: null, sample: null };
   let seq = 0, busy = null, activeAbort = null;
   function follow(s) {
-    const { id } = selected(s);
-    const changed = id !== check.id;
+    const { id, epoch } = selected(s);
+    const changed = id !== check.id || epoch !== check.epoch;
     if (!changed && (busy !== 'sample' || !sampleRefusal(s))) return;
     seq++;
     busy = null;
     activeAbort?.abort();
     activeAbort = null;
-    if (changed) check = { id, rtt: null, sample: null };
+    if (changed) check = { id, epoch, rtt: null, sample: null };
     else check.sample = null;
   }
 

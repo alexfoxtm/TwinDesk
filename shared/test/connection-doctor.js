@@ -269,6 +269,38 @@ async function checksTheSelectedSessionOnDemand() {
   assert.equal(bare.visible('Route'), false);
 }
 
+async function clearsResultsWhenTheSocketChanges() {
+  const session = fakeSession();
+  const win = mount('windows', { probe: session.probe });
+  const pc = { id: 'pc-1', os: 'win' };
+  const state = (doctorEpoch) => ({ link, session: pc, net: { lan: 'Wi-Fi' }, doctorEpoch });
+  win.card.update(state(1));
+  win.toggle();
+  assert.equal(win.press('Check'), true);
+  session.calls[0].resolve({ id: 'pc-1', rttMs: 9, route: 'lan' });
+  await flush();
+  assert.equal(win.hint('Session check'), 'Round-trip time 9 ms');
+  assert.equal(win.press('Measure'), true);
+  session.calls[1].resolve({ id: 'pc-1', bytes: 1024 * 1024, ms: 100 });
+  await flush();
+  assert.equal(win.hint('Speed sample, at most 8 MiB'), '83.9 Mb/s');
+
+  // The same phone, connected again on another socket: the Check and the sample belonged to the old one.
+  win.card.update(state(2));
+  assert.equal(win.hint('Session check'), 'Not checked yet');
+  assert.equal(win.hint('Route'), 'Not checked yet');
+  assert.equal(win.hint('Speed sample, at most 8 MiB'), 'Check the round trip first');
+  assert.equal(win.press('Measure'), false, 'Measure stays disabled until a new Check succeeds');
+
+  // The same socket keeps them.
+  assert.equal(win.press('Check'), true);
+  session.calls[2].resolve({ id: 'pc-1', rttMs: 7, route: 'lan' });
+  await flush();
+  win.card.update(state(2));
+  assert.equal(win.hint('Session check'), 'Round-trip time 7 ms');
+  assert.equal(win.press('Measure'), true);
+}
+
 function explainsPausedReconnect() {
   const win = mount('windows');
   win.toggle();
@@ -301,5 +333,6 @@ if (require.main === module) (async () => {
   refusesUnobservedAndUnselectedFacts();
   explainsPausedReconnect();
   await checksTheSelectedSessionOnDemand();
-  console.log('connection doctor: observed desktop state, selected-peer scoping, paused reconnect and the bounded session check passed');
+  await clearsResultsWhenTheSocketChanges();
+  console.log('connection doctor: observed desktop state, selected-peer scoping, paused reconnect, the bounded session check and a replaced socket passed');
 })().catch((error) => { console.error(error); process.exitCode = 1; });
