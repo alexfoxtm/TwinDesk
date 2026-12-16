@@ -495,7 +495,7 @@
         const sizeBtns = SIZES.map(([w, h]) => {
           const on = tl.w === w && tl.h === h;
           const fits = M.fits(page(), tl.x, tl.y, w, h, tl.id);
-          const b = el('button', { class: `deck-size${on ? ' on' : ''}`, disabled: !fits && !on, attrs: { role: 'radio', 'aria-checked': String(on), title: fits || on ? '' : t('No room for this size here') } });
+          const b = el('button', { class: `deck-size${on ? ' on' : ''}`, disabled: !fits && !on, attrs: { role: 'radio', 'aria-checked': String(on), 'data-size': `${w}x${h}`, title: fits || on ? '' : t('No room for this size here') } });
           const shape = el('span', { class: 'deck-size-shape' });
           shape.style.width = `${w * 7 + (w - 1) * 2}px`;
           shape.style.height = `${h * 7 + (h - 1) * 2}px`;
@@ -1304,15 +1304,23 @@
           const typing = body.contains(document.activeElement) && document.activeElement.matches('input, textarea, select');
           const key = stateDigest(dev);
           if (!L || typing || (key && key === devKey)) return;
-          // The redraw replaces every node: give the tile that had the keyboard its focus back,
-          // and nothing else (a control that was not a tile is not followed).
+          // The redraw replaces every node: give the tile, or the size radio, that had the
+          // keyboard its focus back, and nothing else (another control is not followed).
           const had = document.activeElement;
           const tileId = had && had.getAttribute ? had.getAttribute('data-tile') : null;
+          const sizeKey = had && had.getAttribute ? had.getAttribute('data-size') : null;
           draw();
           devKey = key;
-          if (!tileId) return;
-          const again = [...stage.querySelectorAll('.deck-tile')].find((n) => n.getAttribute('data-tile') === tileId);
-          if (again) again.focus({ preventScroll: true });
+          if (tileId) {
+            const again = [...stage.querySelectorAll('.deck-tile')].find((n) => n.getAttribute('data-tile') === tileId);
+            if (again) again.focus({ preventScroll: true });
+            return;
+          }
+          if (!sizeKey) return;
+          // The exact size, only while it is still offered: a size that no longer fits gets no
+          // focus, and the checked one is not chosen in its place.
+          const radio = [...side.querySelectorAll('.deck-size')].find((n) => n.getAttribute('data-size') === sizeKey && !n.disabled);
+          if (radio) radio.focus({ preventScroll: true });
         });
       }
 
