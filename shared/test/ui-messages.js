@@ -25,6 +25,7 @@ function inbox(state, api = {}, globals = {}) {
     return false;
   };
   const matches = (node, selector) => {
+    if (selector === '[aria-modal="true"]') return !!node.attrs && node.attrs['aria-modal'] === 'true';
     const m = /^\[role="([^"]+)"\](?::not\(\[disabled\]\))?$/.exec(selector);
     if (!m) return false;
     if ((node.attrs && node.attrs.role) !== m[1]) return false;
@@ -109,6 +110,7 @@ function inbox(state, api = {}, globals = {}) {
     createElement: given.createElement || ((tag) => el(tag)),
     createElementNS: given.createElementNS || (() => el('svg')),
     getElementById: given.getElementById || (() => null),
+    querySelectorAll(selector) { return queryAll(this.body, selector); },
   };
   const { document: _givenDocument, updater, ...rest } = globals;
   const updaterSource = updater ? fs.readFileSync(require.resolve('../ui-updater-modal.js'), 'utf8') : '';
@@ -2179,10 +2181,25 @@ test('closing a focused Actions menu on a shown page hands the keyboard to Actio
     openActions(page, state);
     const modal = page.document.createElement('div');
     modal.setAttribute('aria-modal', 'true');
+    modal.getClientRects = () => [{}];
     page.document.body.append(modal);
-    page.findPill('All').onclick();
+    state.hub.deviceId = 'other-phone'; // Actions is still offered: only the modal keeps it back
+    page.paint(state);
     assert.equal(menuIn(page), undefined, 'the menu is gone');
     assert.equal(page.document.activeElement, page.document.body, 'the modal keeps the keyboard');
+  }
+
+  { // a closed dialog is still in the page, as the iPhone signing one is: it keeps nothing back
+    const state = actionsState();
+    const page = inbox(state);
+    const { trigger } = openActions(page, state);
+    const closed = page.document.createElement('dialog');
+    closed.setAttribute('aria-modal', 'true');
+    closed.getClientRects = () => [];
+    page.document.body.append(closed);
+    state.hub.deviceId = 'other-phone';
+    page.paint(state);
+    assert.equal(page.document.activeElement, trigger, 'the keyboard goes to Actions');
   }
 
   { // the keyboard was elsewhere: nothing is moved

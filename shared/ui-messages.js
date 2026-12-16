@@ -331,20 +331,8 @@ UI.tab({
       return typeof node.getClientRects !== 'function' || node.getClientRects().length > 0;
     };
     // A newer modal over this page owns the keyboard: closing what is under it moves nothing.
-    const modalOver = () => {
-      const seen = new Set();
-      const walk = (node) => {
-        for (const child of (node && node.children) || []) {
-          if (!child || typeof child !== 'object' || seen.has(child)) continue;
-          seen.add(child);
-          const modal = (child.getAttribute && child.getAttribute('aria-modal')) || (child.attrs && child.attrs['aria-modal']);
-          if (!child.hidden && modal === 'true') return true;
-          if (walk(child)) return true;
-        }
-        return false;
-      };
-      return walk(document.body);
-    };
+    // Only one on screen counts: a closed dialog stays in the page (shared/ui-ios-sign.js).
+    const modalOver = () => [...(document.querySelectorAll?.('[aria-modal="true"]') || [])].some((m) => m.getClientRects().length);
     const closeReadMenu = ({ focus = false } = {}) => {
       clearTimeout(readMenuBlur);
       readMenuBlur = 0;

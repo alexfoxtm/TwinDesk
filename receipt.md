@@ -18722,3 +18722,18 @@ h7, h13 and h19 are redundant by construction and are left alone: the held role 
 - The ref timeout is not exercised by a clock test; the limit eviction is (17 unanswered requests, the oldest receipt does nothing).
 - The real-prompt test runs both page scripts in one VM with the stub DOM, not Electron.
 - `h7`, `h13` and `h19` were not given tests, by the brief's instruction.
+
+## Messages Actions: only a dialog on screen keeps the keyboard (2026-12-16, coordinator correction)
+
+Lane 607 returns focus when the Actions menu closes, unless a newer modal is open. Its check counted
+every `aria-modal` element that lacked the `hidden` attribute. A closed `<dialog>` (the iPhone signing
+one, `shared/ui-ios-sign.js`) stays in the page without it, so focus would never have come back while
+one was there. The check now uses on-screen boxes, as `ui-search.js` and `ui-media.js` do.
+
+| Check | Exit |
+|---|---|
+| `node shared/test/ui-messages.js` (65 tests, closed-dialog case added) | 0 |
+| Same, every `aria-modal` element counts (the old rule) | 1, `the keyboard goes to Actions` |
+| Same, no modal counts | 1, `the modal keeps the keyboard` |
+
+The DOM is a stub; no real browser or Electron run.
