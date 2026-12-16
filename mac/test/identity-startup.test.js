@@ -24,7 +24,8 @@ function fixture(t, { encryptionAvailable = true } = {}) {
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   store.init(dir);
   const calls = { available: 0, encrypt: 0, decrypt: 0, quit: 0, dialog: 0 };
-  const state = { encryptionAvailable, decryptDenied: false };
+  // failNextDecrypt: a Keychain that sealed the key but will not open it once.
+  const state = { encryptionAvailable, decryptDenied: false, failNextDecrypt: null };
   const safeStorage = {
     isEncryptionAvailable() { calls.available++; return state.encryptionAvailable; },
     // A reversible byte transform stands in for Electron's safeStorage wrap: same shape,
@@ -33,6 +34,11 @@ function fixture(t, { encryptionAvailable = true } = {}) {
     decryptString(data) {
       calls.decrypt++;
       if (state.decryptDenied) throw new Error('Keychain denied access');
+      if (state.failNextDecrypt) {
+        const err = state.failNextDecrypt;
+        state.failNextDecrypt = null;
+        throw err;
+      }
       return Buffer.from(data).reverse().toString('utf8');
     },
   };
@@ -217,6 +223,60 @@ test('a failed publish keeps the legacy key and leaves no sealed identity', (t) 
   assert.equal(fs.existsSync(store.filePath('identity/key.pem')), false);
 });
 
+test('a sealed copy that cannot be read back is never trusted, and the legacy key is kept', (t) => {
+  const { load, generateLegacy, state } = fixture(t);
+  const legacy = generateLegacy();
+  const sealed = store.filePath('identity/tls.json');
+  const legacyKey = store.filePath('identity/key.pem');
+  // The Keychain seals the key, then refuses to open it (or opens it to something else).
+  state.failNextDecrypt = new Error('sealed copy denied');
+
+  const first = load();
+  assert.equal(first.fp, fingerprint(legacy.certPem), 'the legacy identity is still what starts');
+  assert.equal(fs.readFileSync(legacyKey, 'utf8'), legacy.keyPem, 'the legacy key is kept');
+  assert.equal(fs.existsSync(sealed), false, 'the copy that did not verify is not left behind');
+
+  assert.equal(load().fp, first.fp, 'with access back, the next load migrates for good');
+  assert.equal(fs.existsSync(legacyKey), false);
+});
+
+test('a crash between the publish and the key removal finishes on the next load', (t) => {
+  const { load, generateLegacy } = fixture(t);
+  const legacy = generateLegacy();
+  const fp = fingerprint(legacy.certPem);
+  assert.equal(load().fp, fp);
+  // Put the Mac back in the crash window: the sealed copy is on disk, the key is not gone yet.
+  fs.writeFileSync(store.filePath('identity/key.pem'), legacy.keyPem);
+  assert.equal(load().fp, fp, 'the sealed identity is the same one');
+  assert.equal(fs.existsSync(store.filePath('identity/key.pem')), false, 'the key is retired then');
+});
+
+test('a partial temp write publishes nothing and keeps the legacy key', (t) => {
+  const { load, generateLegacy } = fixture(t);
+  const legacy = generateLegacy();
+  const sealed = store.filePath('identity/tls.json');
+  const legacyKey = store.filePath('identity/key.pem');
+  const original = fs.writeFileSync;
+  const mock = t.mock.method(fs, 'writeFileSync', (file, data, ...rest) => {
+    if (typeof file === 'string' && file.endsWith('.tmp')) {
+      original(file, String(data).slice(0, 10)); // half the JSON, then the disk fills
+      const err = new Error('ENOSPC: no space left on device');
+      err.code = 'ENOSPC';
+      throw err;
+    }
+    return original(file, data, ...rest);
+  });
+  try {
+    assert.throws(load, /ENOSPC/);
+  } finally {
+    mock.mock.restore();
+  }
+  assert.equal(fs.readFileSync(legacyKey, 'utf8'), legacy.keyPem, 'the legacy key is kept');
+  assert.equal(fs.existsSync(sealed), false, 'a half-written temp is never renamed into place');
+  assert.equal(load().fp, fingerprint(legacy.certPem), 'a later clean load still migrates');
+  assert.equal(fs.existsSync(legacyKey), false);
+});
+
 // ---------------------------------------------------------------------------
 // The one identity load and the listener gate in both real mains.
 
@@ -285,6 +345,17 @@ test('both mains start no listener before the one identity load succeeds, in ord
       assert.notDeepEqual(gateProblems(meshId, listeners, consumers), [],
         `${main}: the check catches a Mesh selfId that is not the loaded macId`);
     }
+  }
+});
+
+test('both mains take the single-instance lock before the identity load, so one copy migrates', () => {
+  for (const main of ['main.js', path.join('mesh', 'main.js')]) {
+    const source = fs.readFileSync(path.join(__dirname, '..', main), 'utf8');
+    const lock = source.indexOf('app.requestSingleInstanceLock()');
+    const loadAt = source.indexOf('identity.loadForStartup(settings)');
+    assert.ok(lock >= 0, `${main}: no single-instance lock`);
+    assert.ok(loadAt >= 0, `${main}: no identity load`);
+    assert.ok(lock < loadAt, `${main}: the lock is taken before the identity load`);
   }
 });
 
