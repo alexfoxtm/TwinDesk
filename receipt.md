@@ -16352,3 +16352,31 @@ scratch tree is not part of the commit and is deleted at the end of the lane.
 - Runs were capped at `timeout 300` s for the mixer tests and the default Phone Files run and `timeout 600` s for the benchmark; all finished within them.
 - No real data, devices or input, signing, stash, push, delegation or heavy build; no build output or DerivedData. The Git actions are the fast-forward and one local commit.
 - Only these checks ran, not the full hosted gate.
+
+---
+
+# Receipt: keep the mixer section header on a same-ID device rename (SubQ implementation sub-agent)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-8e64a0e0-290a87fc377dfe38`, branch `t3/fix-mixer-rename-headers`, clean at `94eb6cd1`; fast-forwarded with `git merge --ff-only 2583cd9d` to `2583cd9d`. No push, no stash.
+- Code commit `83c44dc0`, one commit on `2583cd9d`: `shared/ui-sound-mix.js` +24/−4, `shared/test/ui-sound-mix-a11y.js` +14/−0, `docs/tests.md` +1/−1.
+- Cause: the mixer's rebuild key in `render()` is device and speaker ids only, so a same-ID rename neither rebuilt the section nor updated the header built from the old `d.name`; only the rows inside followed.
+- Fix: `section()` returns its element with a `setName`; the mixer keeps each device's section (and this computer's) and renames the header on every render. Rows, ticks, segmented groups and speaker controls stay the same nodes, and the rename sends no route.
+- Regression first: the extended `ui-sound-mix-a11y.js` rename case failed before the fix with `the section header follows a rename` (`'Pixel' !== 'Pixel 9'`, exit 1), then passed.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| Audio mixer a11y (rename header regression) | `shared/test/ui-sound-mix-a11y.js` | 0 (`ui-sound-mix a11y: ok`) |
+| Audio mixer slider values | `shared/test/ui-sound-mix-aria.js` | 0 (`ui-sound-mix-aria: ok`) |
+| Sync gear, control names, this device refresh | `shared/test/ui-sound-mix-gear.js` | 0 (`ok: Sync gear disclosure, speaker control names and this device speaker refresh`) |
+| Syntax | `node --check` on `shared/ui-sound-mix.js` and the three mixer tests | 0 each |
+| Whitespace | `git diff --check` | 0 |
+
+## Limits
+
+- Synthetic DOM only: no real speaker, playback, device, screen reader or screen input is exercised.
+- Runs were capped at `timeout 300` s each; all finished within them.
+- No real data, playback, devices or input, signing, stash, push, delegation or heavy build; no build output or DerivedData. The Git actions are the fast-forward and two local commits.
+- No scratch, log or shot files were made; nothing to delete.
+- Only these checks ran, not the full hosted gate.
