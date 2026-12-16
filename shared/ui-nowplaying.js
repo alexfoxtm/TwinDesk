@@ -141,6 +141,7 @@ UI.nowPlaying = () => {
   let seekPtr = false; // the pointer still holds the seek bar: a key does not take the drag over
   let seekPtrGen = null; // the generation the held pointer began on
   let seekUpTimer = null; // a pointerup waiting one task to see whether its change follows
+  let seekDropped = null; // a pointerup check ended the gesture with no change: a later change is its own
   let volGen = null; // the volume gesture in flight, by the generation it began in
   let volPtr = false; // the pointer still holds the volume bar
   let volPtrGen = null; // the generation the held pointer began on
@@ -178,6 +179,7 @@ UI.nowPlaying = () => {
   seek.addEventListener('pointerdown', () => {
     clearTimeout(seekUpTimer);
     seekUpTimer = null;
+    seekDropped = null;
     seekGen = trackGen;
     seekPtrGen = trackGen;
     seekPtr = true;
@@ -195,6 +197,9 @@ UI.nowPlaying = () => {
     seekUpTimer = setTimeout(() => {
       seekUpTimer = null;
       if (seekPtr || seekGen !== gen || seekPtrGen !== genPtr) return; // a change or a fresh gesture came
+      // Remember that this gesture ended without a change: a change that still arrives after
+      // this task is the old gesture's, not a fresh one's, and must not seek the current track.
+      seekDropped = genPtr != null ? genPtr : gen;
       seekGen = null;
       seekPtrGen = null;
       dragging = false;
@@ -223,12 +228,15 @@ UI.nowPlaying = () => {
     }
     seekGen = null;
     seekPtrGen = null;
+    seekDropped = null;
   });
   seek.addEventListener('input', () => {
     if (seekGen == null) {
       // A held pointer from an older track keeps its owner across a key's change: its continued
       // movement must not seek the replacement.
       if (seekPtr && seekPtrGen != null && seekPtrGen !== trackGen) return tick();
+      // A fresh input is a new gesture: the ended one's late change is no longer this one's.
+      seekDropped = null;
       seekGen = trackGen;
     }
     // The phone or track changed under this gesture: the browser has already moved the native
@@ -248,12 +256,17 @@ UI.nowPlaying = () => {
     seekUpTimer = null;
     dragging = false;
     const stale = (seekGen != null && seekGen !== trackGen) || (seekPtrGen != null && seekPtrGen !== trackGen);
-    // A change while the pointer is still held can only come from a key: the drag keeps the bar.
-    if (!seekPtr || !stale) {
+    // A change after the deferred check ended the gesture: it is that gesture's own, so it sends nothing.
+    const late = seekDropped != null;
+    seekDropped = null;
+    // A change while the pointer is still held can only come from a key: the drag keeps the bar,
+    // and the generation it began on, even when this change is not stale yet, so a track replaced
+    // afterwards is still not handed the continued drag, its pointerup or its change.
+    if (!seekPtr) {
       seekGen = null;
       seekPtrGen = null;
     }
-    if (stale || !now || !now.seek || !(now.duration > 0)) return tick();
+    if (late || stale || !now || !now.seek || !(now.duration > 0)) return tick();
     const p = Math.round(now.duration * seek.value / 1000);
     api.phoneMedia({ a: 'seek', pos: p });
     now = { ...now, position: p, at: Date.now() };
@@ -293,8 +306,10 @@ UI.nowPlaying = () => {
     // so put the slider back where this track is.
     const stale = (volGen != null && volGen !== trackGen) || (volPtrGen != null && volPtrGen !== trackGen);
     if (stale) volBack();
-    // A change while the pointer is still held can only come from a key: the drag keeps the bar.
-    if (!volPtr || !stale) {
+    // A change while the pointer is still held can only come from a key: the drag keeps the bar,
+    // and the generation it began on, even when this change is not stale yet, so a phone or track
+    // replaced afterwards is still not handed the continued drag, its pointerup or its change.
+    if (!volPtr) {
       volGen = null;
       volPtrGen = null;
     }

@@ -426,6 +426,63 @@ assert.deepStrictEqual(device, [], 'a newline in a title does not make a differe
 vol.dispatch('pointerup');
 vol.dispatch('change');
 
+// A key's change while the pointer still holds the thumb, on the track it began on (so it is not
+// stale yet), must keep the drag's generation: a track replaced afterwards is not handed the
+// continued pointer input, its pointerup or its change. Either release ordering is driven here.
+card.update(state(A, { volume: 0.8 }, 'phone-a'));
+sent.length = 0;
+seek.dispatch('pointerdown');
+seek.value = '500';
+seek.dispatch('input');
+seek.dispatch('keydown', { key: 'ArrowRight', preventDefault() {} });
+seek.value = '600';
+seek.dispatch('input');
+seek.dispatch('change'); // A is still current, so this change is not stale
+sent.length = 0; // the same-track key change may seek A; nothing after it may reach B
+card.update(state(B, { volume: 0.8 }, 'phone-a'));
+seek.value = '700';
+seek.dispatch('input');
+seek.dispatch('pointerup');
+seek.dispatch('change');
+assert.deepStrictEqual(sent, [], 'a same-track key change does not hand the held seek drag to a later replacement');
+
+// The same on the volume slider.
+card.update(state(A, { volume: 0.5 }, 'phone-a'));
+device.length = 0;
+vol.dispatch('pointerdown');
+vol.value = '80';
+vol.dispatch('input');
+vol.dispatch('keydown', { key: 'ArrowUp', preventDefault() {} });
+vol.value = '85';
+vol.dispatch('input');
+vol.dispatch('change'); // A is still current
+card.update(state(B, { volume: 0.2 }, 'phone-a'));
+const beforeSameTrack = timeouts.length;
+vol.value = '87';
+vol.dispatch('input');
+vol.dispatch('pointerup');
+vol.dispatch('change');
+assert.strictEqual(timeouts.length, beforeSameTrack, 'a same-track key change schedules nothing on a later replacement');
+assert.deepStrictEqual(device, [], 'a same-track key change sends no level to a later replacement');
+
+// The deferred pointerup check ends a drag that sent no change. A change that still arrives after
+// it belongs to that ended gesture: it must not seek the current track, and a fresh key after it
+// still does.
+card.update(state(A, { volume: 0.8 }, 'phone-a'));
+sent.length = 0;
+seek.dispatch('pointerdown');
+seek.value = '250';
+seek.dispatch('input');
+seek.dispatch('pointerup'); // no change yet
+timeouts[timeouts.length - 1](); // the deferred check
+seek.dispatch('change'); // the old gesture's change, late
+assert.deepStrictEqual(sent, [], 'a change after the deferred check does not seek');
+seek.dispatch('keydown', { key: 'ArrowRight' });
+seek.value = '500';
+seek.dispatch('input');
+seek.dispatch('change');
+assert.deepStrictEqual(sent, [{ a: 'seek', pos: 10000 }], 'a fresh key after the deferred check seeks normally');
+
 // No new controls and no automatic announcements: two sliders, and nothing live.
 assert.strictEqual(nodes.filter((n) => n.tag === 'input').length, 2, 'no new input controls');
 assert.ok(!nodes.some((n) => n.attrs['aria-live']), 'no live region announces tracks');

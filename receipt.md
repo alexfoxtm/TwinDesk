@@ -13454,3 +13454,62 @@ One part of the fix reverted in a scratch copy (`~/orca/tmp/np-r4-mut/<mutant>`)
 - Track identity is still the phone id plus the metadata the phone sends (there is no track id),
   so a metadata change within one track also ends a gesture.
 - No phone, media or user data was used, and nothing was installed, signed, pushed or delegated.
+
+# Receipt: Now Playing held drag keeps its generation (SubQ implementation sub-agent, R5 follow-up)
+
+- Base: `df60b413` (fast-forwarded clean checkout) on `t3/prevent-stale-pointer-owner-seeks`
+- Files: `shared/ui-nowplaying.js`, `shared/test/ui-nowplaying-a11y.js`, `docs/tests.md`
+
+## Finding
+
+Reproduced with synthetic events on a held drag over track A: a moving key's input/change while
+A was still current (so `!stale`) cleared the gesture's generation through
+`if (!seekPtr || !stale)` (and the volume twin). Replacing with B afterwards let the continued
+pointer input claim B, and its pointerup/change emitted `seek 126000` and `volume 0.87` for B.
+
+Separately, the deferred zero-delay `pointerup` check ended a drag that sent no change and
+cleared both generations. A change arriving after it then looked fresh and sought the current
+track.
+
+## Fix
+
+- `shared/ui-nowplaying.js`: while the pointer still holds the bar (`seekPtr` / `volPtr`), a
+  change never clears `seekGen`/`seekPtrGen` (`volGen`/`volPtrGen`), stale or not. The deferred
+  check records `seekDropped` when it ends a gesture; a change then sends nothing, and a fresh
+  pointerdown, keydown or input clears it. The check still ticks on a no-change release.
+- `shared/test/ui-nowplaying-a11y.js`: three cases added first (same-track key change then
+  replacement, on seek and volume; late change after the deferred check; fresh key after it).
+
+## Red on baseline, green at the fix (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0)
+
+| Tree | Command | Exit |
+|---|---|---|
+| Baseline `df60b413` source + full extended test (`~/orca/tmp/np-held-gen/shared`) | `node shared/test/ui-nowplaying-a11y.js` | 1 (`a same-track key change does not hand the held seek drag to a later replacement`: seek 126000 sent to B) |
+| Baseline + only the volume case (`.../shared/test/ui-nowplaying-a11y.vol.js`) | the same | 1 (`a same-track key change schedules nothing on a later replacement`) |
+| Baseline + only the late-change case (`.../shared/test/ui-nowplaying-a11y.late.js`) | the same | 1 (`a change after the deferred check does not seek`) |
+| Fixed | `node shared/test/ui-nowplaying-a11y.js` | 0 (`ui-nowplaying-a11y: ok`) |
+
+## Each fix part is load-bearing (one line reverted in a scratch copy)
+
+| Mutant (`~/orca/tmp/np-held-gen/<name>/shared/ui-nowplaying.js`) | Caught by |
+|---|---|
+| `seekgen`: `if (!seekPtr)` back to `if (!seekPtr || !stale)` | `a same-track key change does not hand the held seek drag to a later replacement` |
+| `volgen`: `if (!volPtr)` back to `if (!volPtr || !stale)` | `a same-track key change schedules nothing on a later replacement` |
+| `late`: `const late = false` | `a change after the deferred check does not seek` |
+
+## Other checks
+
+| Check | Command | Exit |
+|---|---|---|
+| Syntax | `node --check shared/ui-nowplaying.js` and `node --check shared/test/ui-nowplaying-a11y.js` | 0 each |
+| Media card | `node shared/test/ui-media.js` | 0 |
+| Play one | `node shared/test/play-one.js` | 0 (`play-one: passed`) |
+| Media position | `node shared/test/mediapos.js` | 0 (`mediapos: ok`) |
+
+## Limits
+
+- The regression drives the synthetic DOM stub in Node: no browser, real range gesture or
+  accessibility tree, and timers are fired by hand. The release orderings are dispatched
+  explicitly, so no claim is made about the browser's native order.
+- No phone, media or user data was used; no device or input was touched, and nothing was
+  installed, signed, stashed, pushed or delegated.
