@@ -49,9 +49,14 @@ function readKeys() {
   }
 }
 
+// A line without its insignificant end: a file edited or synced on Windows has \r before each
+// \n, and an editor may leave trailing spaces. sshd still honours such a key, so marker
+// matching must ignore that end too, or a revoked device keeps its shell.
+const endOf = (line) => String(line).replace(/\s+$/, '');
+
 // Replace (or remove, with line = null) the line carrying this marker. Keeps every other line.
 function writeKey(mark, line) {
-  const lines = readKeys().filter((l) => l && !l.endsWith(` ${mark}`));
+  const lines = readKeys().filter((l) => l && !endOf(l).endsWith(` ${mark}`));
   if (line) lines.push(line);
   fs.mkdirSync(SSH_DIR, { recursive: true, mode: 0o700 });
   fs.chmodSync(SSH_DIR, 0o700);
@@ -155,7 +160,7 @@ class Terminal extends EventEmitter {
 
   // After the "Allow the PC to open a shell" switch changed.
   applySettings() {
-    for (const l of readKeys()) { // a device that may no longer open a shell loses its key; an allowed line stays
+    for (const l of readKeys().map(endOf)) { // a device that may no longer open a shell loses its key; an allowed line stays
       const up = / macshare:([A-Za-z0-9._-]+)$/.exec(l);
       if (up && !this._allowed(up[1])) {
         try { writeKey(`macshare:${up[1]}`, null); }
