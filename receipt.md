@@ -13587,3 +13587,51 @@ Round 2, fixed source:
 - The red and mutant trees hold only copies of `shared/ui-pfiles.js`, `shared/ui-share-lists.js` and the test, so they are not full merges.
 - The Save/Delete assertions stop at the page's message; the phone's `FsBrowse` on the other end is not exercised.
 - No device or screen input, contacts, real data, signing, push, stash, delegation or heavy build. The Git action is one local commit.
+
+# Receipt: Phone Files listings and completions stay with the current phone (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-dc5eece1-2c318b0a14a7bfc3`, branch `t3/phonehub-delivery-correctness`.
+- Base: `46cc2fd2` (`Fix Phone Files rows and late listings across a reconnect`), fast-forwarded clean from `94eb6cd1` (`git merge --ff-only`, no stash).
+- Files: `shared/phonehub.js`, `shared/test/phonehub-current.js` (new), `docs/tests.md`, this receipt. No other runtime file.
+
+## Finding
+
+- `onAnswer` delivered `fs.list` and `fs.done` to the window from any phone session, while Photos replies were already fenced to the phone connected now, on the connection it is on now. A listing or completion from a socket the phone had replaced could still reach the page.
+- `shared/ui-pfiles.js` has its own owner and folder generation checks, but the hub is where the live connection is known; it should not hand a retired one's reply on.
+
+## Change
+
+- The Photos check is now `currentPhone(ctx, ws)`, used unchanged for Photos: the current phone, the same device id, and the same connection (`server.outbound(phone)` when the link has it, else the ctx itself).
+- `fs.list` and `fs.done` are delivered only when `currentPhone(ctx, ws)` returns that phone. They are forwarded unchanged: no field is added or removed, so Direct and Mesh replies keep their shape and no wire message changes.
+- A locally emitted `fs.done` (an upload that could not be sent) does not pass through `onAnswer` and is unaffected.
+
+## Regression first
+
+One new test file, `shared/test/phonehub-current.js`, with a fake event emitter and stand-in sockets only:
+
+- main: a current `fs.list` and `fs.done` reach the window unchanged in Direct and with `outbound`; a Mesh-style fresh view of the same socket is current; a current Photos reply keeps its annotation;
+- failure: after the same phone reconnects on a new socket, a late `fs.list` and `fs.done` from the old one reach nothing, another phone's reach nothing, and with no phone nothing is delivered, while the replacement's own listing is; Photos drops the retired socket the same way.
+
+Red on the base source, green with the fix.
+
+## Exits (read from the logs; pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0, the `.node-version` pin)
+
+| Check | Command | Exit |
+|---|---|---|
+| Red, `46cc2fd2` source with the new test | `node shared/test/phonehub-current.js` | `1` (`AssertionError`: a listing and completion from the replaced socket reach nothing; actual `2`, expected `0`) |
+| Fixed, new test | `node shared/test/phonehub-current.js` | `0` |
+| Fixed, Photos and hub neighbours | `node shared/test/ui-media.js` | `0` (29 pass, 0 fail) |
+| Fixed, media alerts | `node shared/test/photo-alerts.js` | `0` |
+| Fixed, asks | `node shared/test/carrier-ask-phone.js` | `0` |
+| Fixed, asked sends | `node shared/test/asked-send.js` | `0` |
+| Syntax | `node --check shared/phonehub.js` and `node --check shared/test/phonehub-current.js` | `0` both |
+| Whitespace | `git diff --check` | `0` |
+
+The red tree held copies of `shared/phonehub.js`, `shared/protocol.js`, `shared/asked-send.js` and the test under a disposable directory, so it is not a full merge.
+
+## Limits
+
+- The server is a fake event emitter and the sockets are plain objects: no real socket, phone, Electron, UI or transfer is exercised.
+- The hub check is about the phone's connection; the page's own owner, folder and generation checks are covered by the Phone file selection row.
+- Only the named Node tests ran; not the full hosted gate or any Mac, Android or iOS build.
+- No device or screen input, contacts, real data, signing, push, stash, delegation or heavy build. The Git action is one local commit.
