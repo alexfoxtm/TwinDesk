@@ -13976,3 +13976,45 @@ reply and checks timeout on a missing reply.
 Node 22.24.0 on the combined tree ran shared/test/deck.js and node --check
 shared/test/deck.js with exit 0 each. git diff --cached --check exited 0 for
 the fixture. Synthetic server and helper calls only. No live device or action.
+
+## Why
+
+`shared/test/kvm-moves.js`'s "backed up for good" case measured `maxWait` with real timers and `Date.now()`. Under load the 2 ms retries were starved, so it observed 3 samples in 200 ms twice; an isolated run observed 2. Both are below the 4 lower bound: the case read the machine's load, not the code.
+
+## What changed
+
+- `shared/test/kvm-moves.js`, that case only: a virtual clock and virtual `setTimeout` / `clearTimeout` / `setImmediate` / `clearImmediate` / `Date.now`, restored in `finally`. `advance(ms)` fires due timers earliest-first, with scheduling order as the tie-break. The 200 ms loop and the final 30 ms are driven by `advance`, not by real waiting.
+- The `4 <= out.length <= 16` assertion and the exact no-loss sum assertion are unchanged; the comment now explains the range under the virtual clock.
+- `shared/kvm-moves.js` is untouched: no runtime change.
+- The assigned worktree was fast-forwarded from `94eb6cd1` to `9f3522f4`.
+
+## Proof that a wrong maxWait fails
+
+A temporary copy of the same test, with only `maxWait` changed, run on the pinned node:
+
+| maxWait | Messages in 200 ms | Exit |
+|---|---|---|
+| 16 (committed) | 13 | 0 |
+| Infinity | 0 | 1 (`AssertionError ... about one per 16 ms (0)`) |
+| 0 | 200 | 1 (`AssertionError ... about one per 16 ms (200)`) |
+
+So the preserved range catches both a pointer that never moves and one that is never held back.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0)
+
+| Check | Command | Exit |
+|---|---|---|
+| Fast-forward | `git merge --ff-only 9f3522f4` | 0 |
+| Full test, 10 repeats | `node shared/test/kvm-moves.js` | 0 each (10/10) |
+| Observed count | temp copy printing `out.length` / `added` | 0 (13 messages, 200 added) |
+| Wrong maxWait: Infinity | temp copy | 1 (0 messages) |
+| Wrong maxWait: 0 | temp copy | 1 (200 messages) |
+| Syntax | `node --check shared/test/kvm-moves.js` | 0 |
+| Whitespace | `git diff --check` | 0 |
+
+## Limits
+
+- The virtual clock models `Date.now` and the four timer functions KvmMoves calls; it does not model promise or microtask ordering, which this case does not need because KvmMoves' timer callbacks are synchronous.
+- Only that case is deterministic. The other cases in the file, including the Bluetooth case with 25/80 ms waits, still use real timers and can be slow or flaky under load; they were left alone per scope.
+- The count (13) is observed, not pinned; the preserved 4-16 range is the assertion.
+- No devices or screen input, contacts, real data, signing, push, stash, delegation or heavy builds. The Git actions are the fast-forward and one local commit.
