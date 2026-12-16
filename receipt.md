@@ -14161,3 +14161,48 @@ checks, including the runner, harness, README and evidence directory.
 - Other cases in `shared/test/applog.js` still use real waits and were left alone per scope.
 - Scratch: `~/orca/tmp/t3-64f94cda-applog/applog-normal.log` and `applog-mutant.log` are kept (cited above); the repeat logs and the temporary applog backup were deleted.
 - No device or screen input, real data, contacts, signing, push, stash, delegation, CPU stress or heavy build was used; the only Git actions are the fast-forward and one local commit.
+
+# Receipt: assigned checkout fast-forwarded to 6ed2925a (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-9480b78b-fdd38168e65f77a4`, branch `t3/inputlane-tail-resend-test`, clean (0 modified entries) at `94eb6cd1`.
+- Task: fast-forward the clean assigned checkout to `6ed2925a` before integrating anything.
+- Command: `git merge --ff-only 6ed2925a` → **exit 0**. `94eb6cd1..6ed2925a`, 302 files changed, 48328 insertions, 1612 deletions. HEAD is now `6ed2925a` ("Name iOS Files progress indicators by transfer and direction"), worktree clean (0 entries). No push.
+
+## Limits
+
+- Fast-forward only: `6ed2925a` was already a descendant of `94eb6cd1`, so no merge commit was made and no conflict was possible.
+- Nothing was stashed or discarded; the checkout was clean before the update.
+- No push, no remote change.
+
+# Receipt: inputlane tail-resend count integrated and made non-tautological (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-9480b78b-fdd38168e65f77a4`, branch `t3/inputlane-tail-resend-test`, at `6ed2925a` after the fast-forward above.
+- Integrated only `shared/test/inputlane.js` from `7cbdfccd`: `git show 7cbdfccd -- shared/test/inputlane.js | git apply --check` → **exit 0**, then `| git apply` → **exit 0**. No other file from that commit exists, and no runtime file changed (`shared/inputlane.js` is untouched).
+
+## What changed on top of the integrated diff
+
+- `within(p, ms, message)` races a promise against a limit and `clearTimeout`s the limit in `finally`, so a passing check leaves no pending 4000 ms timer behind (the old `Promise.race([both, wait(4000)…])` did).
+- The count after resolving on the second resend is no longer just the promise's own condition. The real loopback block now asserts the three tail packets are the same `mn 50 / cx 50 / cy -50` move, waits 60 ms with the lane inactive, and asserts no third packet arrived; its `MoveApply` check still requires `applied, duplicate, duplicate`.
+- A deterministic isolated timer block now runs before the loopback block: it captures `setTimeout` for a real `_flushMove`, and asserts exactly two tail timers in increasing order, that a newer move refreshes both instead of adding a third, and that running them produces exactly two resends with the same move body. A missing timer (1) and a third timer (3) both fail it.
+- `docs/tests.md`: no row changed. The gate runs every `shared/test/*.js`, and there is no inputlane-specific row to update.
+
+## Exits
+
+| Check | Command | Exit |
+|---|---|---|
+| Integrate the one file | `git show 7cbdfccd -- shared/test/inputlane.js \| git apply --check` / `git apply` | `0` / `0` |
+| Input lane fixture | `~/orca/tmp/node-22.24.0/bin/node shared/test/inputlane.js` | `0` (`inputlane: ok`) |
+| Related lane fixtures | `…node shared/test/inputlane-kvm.js` / `inputlane-protocol.js` / `inputlane-mesh-native.js` | `0` / `0` / `0` (`skipped`, no built native peer) |
+| Syntax | `~/orca/tmp/node-22.24.0/bin/node --check shared/test/inputlane.js` | `0` |
+| Whitespace | `git diff --check` | `0` |
+| Control: unchanged copy | `…node shared/test/inputlane.js` in `~/orca/tmp/t3-inputlane-tail` | `0` |
+| Control: one resend missing (`TAIL_MS = [8]`) | same copy | `1` (`the tail is exactly two timers`) |
+| Control: a third resend (`TAIL_MS = [8, 24, 40]`) | same copy | `1` (`the tail is exactly two timers`) |
+
+## Limits
+
+- The loopback quiet window is 60 ms: the last tail is 24 ms after the send and the lane is inactive (idle ping 1 s), so a third resend scheduled later than that window would not be seen there. The deterministic timer block is the structural check that catches a third timer at any delay.
+- The timer block reaches into `_flushMove`, `_send`, `keys` and `move` (the file already inspects `lane.sock` and `lane.port`). It runs the MOVE tail; the EVENTS tail shares `_tail`.
+- The native lane was not exercised: `inputlane-mesh-native.js` reports `skipped (build native/tdfast's example peer first)`.
+- Only the inputlane shared tests, syntax and whitespace ran, not the full hosted gate.
+- The controls ran on copies under `~/orca/tmp/t3-inputlane-tail` (baseline/missing/third logs), not in the tree. No real data, devices or screen input, contacts, signing, push, stash, delegation, CPU stress or heavy build was used.
