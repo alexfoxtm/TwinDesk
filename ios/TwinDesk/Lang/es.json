@@ -843,6 +843,7 @@
   "The first ones are in the bottom bar, the rest under More.": "Los primeros están en la barra inferior, el resto en Más.",
   "The language TwinDesk uses on this {device}": "El idioma que usa TwinDesk en este {device}",
   "The latest release has no version number": "La última versión no tiene número de versión",
+  "A forgotten computer could not be removed from this device yet. It can come back after a restart.": "Un ordenador olvidado aún no se ha podido eliminar de este dispositivo. Puede volver a aparecer tras un reinicio.",
   "The operation failed": "La operación falló",
   "The paired Mac is unavailable over Tailscale.": "El Mac vinculado no está disponible a través de Tailscale.",
   "The password is used once, to sign in, and is not kept.": "La contraseña se usa una vez, para iniciar sesión, y no se guarda.",

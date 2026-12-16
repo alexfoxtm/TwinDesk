@@ -894,6 +894,7 @@
   "The first ones are in the bottom bar, the rest under More.": "הראשונים מופיעים בסרגל התחתון, והשאר תחת עוד.",
   "The language TwinDesk uses on this {device}": "השפה של TwinDesk ב-{device} זה",
   "The latest release has no version number": "לגרסה האחרונה אין מספר גרסה",
+  "A forgotten computer could not be removed from this device yet. It can come back after a restart.": "עדיין לא ניתן היה להסיר מחשב שנשכח מהמכשיר הזה. הוא עלול לחזור אחרי הפעלה מחדש.",
   "The operation failed": "הפעולה נכשלה",
   "The paired Mac is unavailable over Tailscale.": "ה-Mac המקושר אינו זמין דרך Tailscale.",
   "The password is used once, to sign in, and is not kept.": "הסיסמה משמשת פעם אחת להתחברות, ואינה נשמרת.",

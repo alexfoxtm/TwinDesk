@@ -433,6 +433,11 @@ struct ConnectionView: View {
             if core.connected || core.peerMode || core.state == "connecting" || core.pair != nil || !core.message.isEmpty {
                 Hero()
             }
+            if core.forgetUnsaved {
+                Label(tr("A forgotten computer could not be removed from this device yet. It can come back after a restart."), systemImage: "exclamationmark.triangle")
+                    .font(.subheadline).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Columns {
                 if !core.hosts.isEmpty { pairedCard }
                 nearbyCard

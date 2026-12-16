@@ -59,6 +59,7 @@ final class Core: ObservableObject, LinkEvents {
     // Published copies for the UI (main thread).
     @Published private(set) var state = "idle"
     @Published private(set) var message = ""
+    @Published private(set) var forgetUnsaved = false // a Forget the Keychain has not saved yet (Store.forgetUnsaved)
     @Published private(set) var pair: PairState?
     @Published private(set) var host: Computer?
     @Published private(set) var rttMs: Int?
@@ -209,8 +210,11 @@ final class Core: ObservableObject, LinkEvents {
             self.lastDoctorEvent = l.lastDoctorEvent
             self.nearby = self.discovery.list()
             self.hosts = self.store.hosts().sorted { $0.lastSeen > $1.lastSeen }
-            // After that read, which retries a Forget the Keychain would not save: said until it is.
-            self.message = l.message.isEmpty && self.store.forgetUnsaved() ? tr("The operation failed") : l.message
+            self.message = l.message
+            // After that read, which retries a Forget the Keychain would not save. Its own flag: a
+            // session or another message must not hide it (ConnectionView).
+            let unsaved = self.store.forgetUnsaved()
+            if self.forgetUnsaved != unsaved { self.forgetUnsaved = unsaved }
             self.discovery.setSlow(!self.inFront)
         }
         if Thread.isMainThread { apply() } else { DispatchQueue.main.async(execute: apply) }

@@ -76,7 +76,7 @@ assert.match(declaration(PEER, '    func linkClosed(_ host: Computer, _ code: St
 // Phones switched off: the window of a phone that never got a session is not peerId's, so the
 // switch closes it itself, and the delayed dial asks the switch again.
 assert.match(declaration(PEER, '    func set(_ k: String, _ v: Bool) {'),
-  /if k == "peer\.on" && !v \{ resume\.close\(\); disconnect\(\);/, 'switching Phones off ends every resume');
+  /if k == "peer\.on" && !v \{ resume\.close\(\); waitingFor = ""; disconnect\(\);/, 'switching Phones off ends every resume');
 assert.match(declaration(PEER, '    func linkClosed(_ host: Computer, _ code: String?) {'),
   /guard self\.on, self\.resume\.isOpen/, 'and a delayed dial does nothing while it is off');
 {
@@ -199,8 +199,12 @@ const coreForget = declaration(CORE, '    func forget(_ id: String) {');
     'a removal that could not be saved is said');
   // Link.forget always ends in refresh(), so a message set in forget would be wiped at once.
   const refresh = declaration(CORE, '    private func refresh() {');
-  assert.match(refresh, /self\.store\.hosts\(\)[\s\S]*self\.message = l\.message\.isEmpty && self\.store\.forgetUnsaved\(\) \? tr\("The operation failed"\) : l\.message/,
-    'an unsaved Forget is said on every refresh, after the read that retries it');
+  assert.match(refresh, /self\.store\.hosts\(\)[\s\S]*self\.message = l\.message\n[\s\S]*let unsaved = self\.store\.forgetUnsaved\(\)[\s\S]*self\.forgetUnsaved = unsaved/,
+    'an unsaved Forget is looked up on every refresh, after the read that retries it, apart from the link\'s message');
+  // Drawn outside Hero, which says nothing while connected, connecting or pairing.
+  const home = fs.readFileSync(path.join(ROOT, 'ios/TwinDesk/UI/HomeView.swift'), 'utf8');
+  const page = declaration(home, 'struct ConnectionView: View {');
+  assert.match(page, /\n            if core\.forgetUnsaved \{\n                Label\(/, 'and said on the Connection page whatever the session is');
 }
 
 const coreRefused = declaration(CORE, '    func linkRefused(_ host: Computer) {');

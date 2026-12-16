@@ -1002,6 +1002,7 @@
   "Skipped: it has to be signed again, and its IPA isn’t stored on {name}.": "Пропущено: его нужно подписать заново, а его IPA не сохранён на {name}.",
   "Skipped: no app ID left this week.": "Пропущено: на этой неделе не осталось идентификаторов приложений.",
   "Skipped: no app ID left this week. Apple frees one on {date}.": "Пропущено: на этой неделе не осталось идентификаторов приложений. Apple освободит один {date}.",
+  "A forgotten computer could not be removed from this device yet. It can come back after a restart.": "Забытый компьютер пока не удалось удалить с этого устройства. После перезапуска он может появиться снова.",
   "The operation failed": "Операция не удалась",
   "Waiting": "Ожидание",
   "Your sideloaded apps": "Ваши установленные вручную приложения",

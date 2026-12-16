@@ -1002,6 +1002,7 @@
   "Skipped: it has to be signed again, and its IPA isn’t stored on {name}.": "Ignorado: precisa ser assinado de novo e o IPA não está guardado em {name}.",
   "Skipped: no app ID left this week.": "Ignorado: não há App ID livre nesta semana.",
   "Skipped: no app ID left this week. Apple frees one on {date}.": "Ignorado: não há App ID livre nesta semana. A Apple libera um em {date}.",
+  "A forgotten computer could not be removed from this device yet. It can come back after a restart.": "Um computador esquecido ainda não pôde ser removido deste dispositivo. Ele pode voltar após uma reinicialização.",
   "The operation failed": "A operação falhou",
   "Waiting": "Aguardando",
   "Your sideloaded apps": "Seus apps instalados por sideload",

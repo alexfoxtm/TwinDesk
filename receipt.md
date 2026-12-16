@@ -19769,8 +19769,6 @@ The earlier receipt said ending a pairing ends only that phone's resume. That wa
 | `ios/test/pair-run.swift` | 0 |
 | `ios/test/pair-commit.swift` | 0 |
 | `ios/test/unlock-forget.swift` | 0 |
-| `ios/test/share-owner.swift` | 0 |
-| `ios/test/waiting-shares.swift` | 0 |
 | `shared/test/ios-pair-lifecycle.js` | 0 |
 | whole-app `swiftc -typecheck` (docs/tests.md command) | 0, no errors |
 
@@ -19866,8 +19864,6 @@ The earlier receipt said ending a pairing ends only that phone's resume. That wa
 | `ios/test/pair-commit.swift` | 0 |
 | `ios/test/unlock-forget.swift` | 0 |
 | `ios/test/store-welcome.swift` | 0 |
-| `ios/test/share-owner.swift` | 0 |
-| `ios/test/waiting-shares.swift` | 0 |
 | `shared/test/ios-pair-lifecycle.js` | 0 |
 | whole-app `swiftc -typecheck` (docs/tests.md command) | 0, no errors |
 
@@ -19894,11 +19890,17 @@ The review of the whole iPhone stack (`d5c78de0`) was HOLD. Its waiting-files fi
 
 Removed one at a time in a scratch copy, `store-welcome` fails each time: the filter in `readHostsOrNil`, ending an unreadable record when it shows up, the check in `putHost`, the list in the retry key, the repeated removal.
 
-Limits: no Xcode build, simulator, device or real Keychain. The ended set lives for the process: if the removal never succeeds before the app is closed, the record is back at the next start (the person was told it could not be removed).
+Limits: no Xcode build, simulator, device or real Keychain. The ended set lives for the process: if the removal never succeeds before the app is closed, the record is back at the next start (the Connection page says that it can come back).
 
 ## After review Opus 681 (HOLD on `a811599b`)
 
 - Switching Phones off left the 30 s resume of a phone that never got a session, so it was dialed anyway. The switch closes every resume, and the delayed dial asks the switch again (`Peer.set`, `Peer.linkClosed`).
-- "The operation failed" after a Forget the Keychain would not save was wiped by the next `refresh()`. `Store.forgetUnsaved` is true for as long as the removal is not saved, and `Core.refresh` says it until then. A failed removal that succeeds later now also drops what was kept for the id (`sync.<id>` and the others).
+- "The operation failed" after a Forget the Keychain would not save was wiped by the next `refresh()`. `Store.forgetUnsaved` is true for as long as the removal is not saved; how it is shown changed once more, see the next section. A failed removal that succeeds later now also drops what was kept for the id (`sync.<id>` and the others).
 - `network/test-mobile-connect.py` did not compile against the new welcome code. Its Swift half builds and runs again; its Kotlin half needs `kotlinc`, which this Mac does not have (the same on main).
 - The sections about the waiting-files work are removed from this receipt and from `docs/permissions.md`: it is not in this branch.
+
+## After review Opus 702 (HOLD on `a5223514`)
+
+- A Forget the Keychain had not saved was said only with no session and no other message: `Hero` draws `message` in no other state. `Core.forgetUnsaved` is its own flag, looked up on every refresh, and the Connection page draws it on a line of its own whatever the session is. The text is new and translated in all eight languages. `ios-pair-lifecycle.js` fails if the line goes back inside `Hero`'s conditions or the flag back into `message`.
+- Also on main: a phone that was asked just before Phones was switched off could answer within 30 s and be dialed. The switch ends that wait too.
+- The two rows for tests that are not in this branch are gone from the tables above.

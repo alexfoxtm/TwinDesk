@@ -81,7 +81,7 @@ final class Peer: NSObject, LinkEvents, PeerServerHandler {
     var photosOn: Bool { core.store.flag("peer.photos", true) }
     func set(_ k: String, _ v: Bool) {
         core.store.setFlag(k, v)
-        if k == "peer.on" && !v { resume.close(); disconnect(); asked = nil } // no phone is dialed again while off
+        if k == "peer.on" && !v { resume.close(); waitingFor = ""; disconnect(); asked = nil } // no phone is dialed again while off, nor one that answers late
         if k == "peer.photos" && connected { send(msg("peer.info", info())) } // what it can do here changed
         hosting()
         changed()

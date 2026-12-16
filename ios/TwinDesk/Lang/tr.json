@@ -1002,6 +1002,7 @@
   "Skipped: it has to be signed again, and its IPA isn’t stored on {name}.": "Atlandı: yeniden imzalanması gerekiyor ve IPA dosyası {name} üzerinde saklı değil.",
   "Skipped: no app ID left this week.": "Atlandı: bu hafta boş uygulama kimliği kalmadı.",
   "Skipped: no app ID left this week. Apple frees one on {date}.": "Atlandı: bu hafta boş uygulama kimliği kalmadı. Apple {date} tarihinde bir tane boşaltır.",
+  "A forgotten computer could not be removed from this device yet. It can come back after a restart.": "Unutulan bir bilgisayar bu aygıttan henüz kaldırılamadı. Yeniden başlatmadan sonra geri gelebilir.",
   "The operation failed": "İşlem başarısız oldu",
   "Waiting": "Bekliyor",
   "Your sideloaded apps": "Yandan yüklenmiş uygulamalarınız",

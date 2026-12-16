@@ -1002,6 +1002,7 @@
   "Skipped: it has to be signed again, and its IPA isn’t stored on {name}.": "已跳过：需要重新签名，但 {name} 上未存储其 IPA。",
   "Skipped: no app ID left this week.": "已跳过：本周没有可用的 App ID。",
   "Skipped: no app ID left this week. Apple frees one on {date}.": "已跳过：本周没有可用的 App ID。Apple 将于 {date} 释放一个。",
+  "A forgotten computer could not be removed from this device yet. It can come back after a restart.": "已忘记的电脑尚未能从此设备移除，重新启动后可能会再次出现。",
   "The operation failed": "操作失败",
   "Waiting": "等待中",
   "Your sideloaded apps": "你侧载的 App",
