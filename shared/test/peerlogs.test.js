@@ -115,6 +115,27 @@ const logOf = (x) => path.join(x.dirs.A, 'TwinDesk.log');
   x.stop();
 }
 
+// Ours turned off while a piece is on its way: that piece is not written, and no next one is asked.
+{
+  const x = pair();
+  fs.writeFileSync(logOf(x), 'y'.repeat(CHUNK * 3));
+  let on = true;
+  x.b.collect = () => on;
+  const send = x.b.bus.send;
+  let asks = 0;
+  x.b.bus.send = (to, m) => { if (m.t === 'log.get' && ++asks === 2) on = false; return send(to, m); };
+  x.b.tick();
+  const got = (x.copy() || '').replace(/^\n---- .*----\n/, '');
+  assert.strictEqual(got.split('y').length - 1, CHUNK, 'only the piece asked for while it was on is written');
+  assert.strictEqual(asks, 2, 'nothing more is asked after the switch went off');
+  on = true;
+  x.clock(40000);
+  x.b.tick();
+  const again = (x.copy() || '').replace(/^\n---- .*----\n/, '');
+  assert.strictEqual(again.split('y').length - 1, CHUNK * 3, 'the dropped piece is copied again from the same offset');
+  x.stop();
+}
+
 // An older app: asked once, then again only after RETRY (2 min), not every tick.
 {
   const x = pair({ aAnswers: false });

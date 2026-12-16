@@ -21061,3 +21061,13 @@ Checked: `PairSyncTest`, `FilesWaitingOwnerTest`, `UnlockUpgradeTest`, `UnlockFo
 - Load guard: after the restart no new helpers, builds or suites until the 1-minute load was below 60. Lifted at 1:49 PM ET (load about 31): helpers back to a pool of 8 (floor 6) in small steps, one Opus 5.5 reviewer, gated merges and fast-forward fork pushes resumed. The suite the restart cut off was run again on this branch.
 - Writers stay SubQ Savant (opencode); reviews stay Opus 5.5 high (`claudeAgent`).
 - The iPhone waiting-files branch (`td/ioswait726`) is left out of this push: Opus 739 held it (a waiting copy could be deleted before it arrived, and files shared with no computer paired no longer sent themselves).
+
+# Receipt: peer logs stop when the collector switch goes off (lane 756, `t3/756-one-gap`)
+
+`shared/peerlogs.js` copied the rest of a peer's log after the person turned "Copy the other devices' logs here" off: `tick()` checked the switch only at its start, and `_got()` wrote each arriving piece and immediately asked for the next while `more`. A piece already on its way was written too. docs/tests.md's Peer logs row says "nothing with the switches off".
+
+`_got()` now drops a reply that arrives while `collect()` is off, before it writes or asks again. The offset is unchanged, so turning the switch back on copies that piece again.
+
+`shared/test/peerlogs.test.js` gains the mid-copy case: with a three-piece log and the switch turned off as the second request goes out, only the first piece is in the copy and two requests were sent; on the old file it holds all three and sends three. It exits 1 on the old `shared/peerlogs.js` and 0 now, and the rest of the same file passes.
+
+Not checked: the real Multi-device switch and window (the test drives `collect()` directly), and a real peer on a network.
