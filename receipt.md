@@ -18978,3 +18978,15 @@ Corrections to the sections above: a failed cleanup no longer leads to a refused
 Each of these makes the startup tests fail (exit `1`): no cleanup, publishing under the real name first, no disk read, no comparison, a fresh identity that goes on, the key never removed. The tests now leave the damaged bytes on disk instead of changing only what one read returns. Removing only the key comparison survives: the same certificate must still match the key.
 
 Limits: synthetic `safeStorage` only, no signed app or real Keychain, and nothing is fsynced. A `tls.json` written by an older version is still loaded without this proof.
+
+### Lane 630, round 4 (2026-12-16, coordinator)
+
+A review of round 3 (`d6521404`) found no fault in `mac/identity.js`. Two corrections to the sections above and two more tests:
+
+- `8a98f6a9` is the grandparent of `72f444d0`, not its parent; `4f427dfb` is between them.
+- Comparing the certificate text and comparing its fingerprint are not equivalent: the same certificate with other line endings has the same fingerprint and different text. The fixtures do not produce that case, so removing only the text comparison still passes.
+- New tests: a failed final rename keeps `key.pem` and the next load finishes the move; a seal that cannot be opened leaves no pending file, for a legacy and for a fresh identity.
+
+Deleting the key before the rename, and skipping the cleanup only for a fresh identity or only for a denied decrypt, passed before these tests. Each now exits `1`.
+
+The full suite found one more test that needed the change: `mac/mesh/test/switch.test.js` starts the real `main.js` with a stand-in `electron` whose `decryptString` returned a stub, so the fresh identity failed its read-back and the one-to-one app never loaded. The stand-in now has a reversible `safeStorage`. Exit `1` before, `0` after; the product code is unchanged.

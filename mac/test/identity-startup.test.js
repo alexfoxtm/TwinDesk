@@ -347,6 +347,40 @@ test('a crash between the publish and the key removal finishes on the next load'
   assert.equal(fs.existsSync(store.filePath('identity/key.pem')), false, 'the key is retired then');
 });
 
+test('a failed final rename keeps the legacy key, and the next load finishes the move', (t) => {
+  const { load, generateLegacy } = fixture(t);
+  const legacy = generateLegacy();
+  const fp = fingerprint(legacy.certPem);
+  const sealed = store.filePath('identity/tls.json');
+  const legacyKey = store.filePath('identity/key.pem');
+  const rename = fs.renameSync;
+  const mock = t.mock.method(fs, 'renameSync', (from, to) => {
+    if (to === sealed) throw Object.assign(new Error('EIO: i/o error'), { code: 'EIO' });
+    return rename(from, to);
+  });
+  try {
+    assert.throws(load, /EIO/);
+  } finally {
+    mock.mock.restore();
+  }
+  assert.equal(fs.readFileSync(legacyKey, 'utf8'), legacy.keyPem, 'the key goes only after the rename');
+  assert.equal(fs.existsSync(sealed), false);
+  assert.equal(load().fp, fp, 'the fingerprint is the same');
+  assert.deepEqual(fs.readdirSync(store.filePath('identity')).sort(), ['cert.pem', 'tls.json']);
+});
+
+test('a seal that cannot be opened leaves no pending copy behind', (t) => {
+  for (const legacy of [true, false]) {
+    const { load, generateLegacy, state } = fixture(t);
+    if (legacy) generateLegacy();
+    state.failNextDecrypt = new Error('sealed copy denied');
+    if (legacy) load();
+    else assert.throws(load, /sealed copy denied/);
+    const left = fs.readdirSync(store.filePath('identity')).sort();
+    assert.deepEqual(left, legacy ? ['cert.pem', 'key.pem'] : [], legacy ? 'legacy' : 'fresh');
+  }
+});
+
 test('a partial temp write publishes nothing and keeps the legacy key', (t) => {
   const { load, generateLegacy } = fixture(t);
   const legacy = generateLegacy();

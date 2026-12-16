@@ -22,7 +22,9 @@ const MAC = path.resolve(__dirname, '..', '..');
 function start(dir, { ready = true } = {}) {
   const script = `
     const Module = require('module');
-    const values = { getPath: () => ${JSON.stringify(dir)}, getVersion: () => '0.0.0-test', isPackaged: false, hasSwitch: () => false };
+    const values = { getPath: () => ${JSON.stringify(dir)}, getVersion: () => '0.0.0-test', isPackaged: false, hasSwitch: () => false,
+      // The identity load opens what it sealed before it trusts it (mac/identity.js), so this must be reversible.
+      safeStorage: { isEncryptionAvailable: () => true, encryptString: (v) => Buffer.from(v).reverse(), decryptString: (d) => Buffer.from(d).reverse().toString('utf8') } };
     let whenReadyCb = null;
     const target = function stub() {};
     const stub = new Proxy(target, {
