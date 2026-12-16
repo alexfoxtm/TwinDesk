@@ -791,3 +791,32 @@ plist DTD). Nothing to fix there.
 
 `ios/tools/altstore-entry.sh` still downloads the IPA from `InukaAsith/TwinDesk`
 (upstream). That is a distribution tool, not About UI, so it is left for its own lane.
+
+---
+
+# SubQ writer triage, round 1/3: Grok review residue
+
+- worktree: `~/orca/tmp/t3-residue`
+- branch: `t3-residue`, base `af6eaabd`
+- audit only: one markdown (`residue-triage.md`) plus this receipt. No code, test or doc changed, no push, no install, no device.
+
+## Checks run (exit read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| about-fork-link | `node mac/test/about-fork-link.js` | 0 (`about-fork-link: ok`) |
+| updater-precedence | `node shared/test/updater-precedence.js` | 0 (3 tests, 3 pass, 0 fail) |
+
+## Disposition
+
+| # | Review leftover | Verdict | Reason |
+|---|---|---|---|
+| 1 | W-review: rule cell looser than `releaseMismatch` | DOC tweak | `docs/tests.md` says the tag build must be "no higher than the staged bundle"; `releaseMismatch` requires exact, canonical equality (`shared/selfupdate.js:476`). Same wording in the `updater-precedence.js` header. |
+| 2 | F-review: `:400` string only when `!comparable && manual` | ACCEPT | No tracked doc repeats the string or promises it on an automatic check; `docs/tests.md` rows match the manual path. |
+| 3 | handset review: no separate licence mutant | FIX lane (small) | The handset licence exception is only allowlisted, never asserted; the section passes if that row disappears. iOS asserts its licence positively. |
+| 4 | TV review: mutants don't re-run `urls()` | ACCEPT | TV About is inert; the block has no URLs, and the upstream and browser-route assertions (each with a mutant) already cover what a URL scan would. |
+| 5 | B-review: checklist MobileDevice path wrong | ACCEPT | No tracked doc names the path; the signer searches both Xcode UserData and the legacy MobileDevice directory, so a one-path checklist is incomplete, not false. |
+
+## Unresolved
+
+None. Each item is dispositioned; items 1 and 3 are left for their owning lanes.
