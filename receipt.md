@@ -22123,3 +22123,66 @@ nothing).
 - 749 `b78f9459408a234e1921d717d45175adca2135cf` stays off this tip while td-rev-749d-fable is still running. 753 `4bce9a6fa63731090d7f01733ae2a553be3e99f9` stays off until its Fable review.
 - The shared suite was not re-run on this combined tip.
 - Push is a strict fast-forward of origin `HEAD:main`. No force, no upstream, no tag move.
+
+---
+
+# Receipt: a mesh Stream ignores a replaced socket
+
+- Branch: `t3/809-mesh-stream` (from `5f2aad93`).
+- Code head: `95b67fb2`; this receipt commit is on top.
+- Code diff vs `5f2aad93`: `mac/mesh/stream.js` (+5) and `mac/mesh/test/stream-viewer-conn.test.js` (new).
+
+## Why
+
+A `Stream`'s `screen.policy` listener changed viewer state for any message, and its
+`rtc.answer`/`rtc.ice` listeners relayed RTP for any message, unless the device was iOS.
+A message from a socket the session had already replaced could withdraw or move a viewer,
+or inject RTP into the capture window, on Android. `_currentViewerMessage(ctx)` already
+means `ctx.conn === server.current.conn` and is false when `ctx.conn` is missing, but it was
+consulted only for iOS or `displayPicker`, and for iOS RTC.
+
+## What changed
+
+`mac/mesh/stream.js`:
+
+- `screen.policy`: `if (ctx?.conn != null && ctx.conn !== c?.conn) return;` first, before any
+  viewer state changes.
+- `rtc.answer`/`rtc.ice`: the same check against `server.current?.conn`, before
+  `_toWindow('remote', msg)`.
+- Every existing return stays. A message with no `ctx.conn` is not rejected, so the old rule
+  applies. `ctx` is never compared with `server.current` (mesh views are new objects); only
+  `ctx.conn` is compared.
+
+## Tests
+
+`node mac/mesh/test/stream-viewer-conn.test.js` (NODE_PATH as in CI): 4/4 pass, exit 0.
+Electron, `audiohub` and `pointer-feed` are stubbed, and the real `Stream` runs on a fake
+server and displays.
+
+- Current socket: an Android policy is handled (viewer accepted, socket recorded); an iOS
+  policy is handled.
+- Replaced socket: an `accept: false` from another socket leaves viewer, viewerSocket and the
+  stop log unchanged.
+- No socket: an Android policy is handled as before; iOS is still ignored, as is a policy
+  from another socket.
+- `rtc.answer` and `rtc.ice`: relayed for the current socket (Android, and iOS with the
+  matching session), ignored for another socket on both OSes, relayed with no socket on
+  Android, ignored with no socket on iOS, and the iOS session check still drops a wrong
+  session.
+
+Negative controls, run on a temporary copy with `STREAM_MODULE=../stream.mutant.tmp.js` and
+deleted afterwards:
+
+- Both conn rejects removed: exit 1 (3 failures: the replaced-socket policy and both RTC relays).
+- Presence guard removed (`ctx.conn !== ...`): exit 1 (3 failures: the no-socket cases), so
+  the no-conn rule is covered too.
+
+`mac/test/stream-capture.js` (11/11) and `mac/test/stream-retry.js` (4/4) still pass.
+`mac/mesh/test/streams.test.js` exits 1 on `native and Web Extend and Mirror keep a second
+Default capture on the same display` (line 435, `injected.at(-1).virtualDisplay` undefined)
+both with this change and on `5f2aad93` without it, so it is pre-existing, not caused here.
+
+## Limits
+
+The test drives the listener callbacks directly with stand-in sockets; no real socket,
+Electron, capture window, phone or RTP is involved.
