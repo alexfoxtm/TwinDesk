@@ -622,6 +622,7 @@ final class Core: ObservableObject, LinkEvents {
         taskAlerts.forget(id)
         laptopPower.forget(id)
         unlock.forget(id)
+        files.forget(id)
     }
 
     func dismissInvite() {
