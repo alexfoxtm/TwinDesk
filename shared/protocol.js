@@ -708,6 +708,14 @@
     P.pairIdOfHash = (tokenHash) => P.sha256Hex('notif pair:' + tokenHash);
     P.pairIdOfToken = (token) => (typeof token === 'string' && token ? P.pairIdOfHash(P.sha256Hex(token)) : '');
 
+    // The optional hello proof that a new credential belongs to an old pairing lifetime
+    // (docs/protocol.md): HMAC-SHA256 keyed by sha256(the last credential let in), over a fixed
+    // label, the host id, the guest id and sha256(the new credential). Both sides can compute it;
+    // the token itself is never the key nor in the message.
+    P.PAIR_PROOF_LABEL = 'twindesk-pair-lifetime-v1';
+    P.pairProof = (lastHash, hostId, guestId, newToken) => nodeCrypto.createHmac('sha256', P.sha256Hex(lastHash))
+      .update(`${P.PAIR_PROOF_LABEL}\n${hostId}\n${guestId}\n${P.sha256Hex(newToken)}`).digest('hex');
+
     // Clipboard text that may be sent (UTF-8 size limit).
     P.clipAllowed = (text) =>
       typeof text === 'string' && Buffer.byteLength(text, 'utf8') <= P.CLIP_MAX_BYTES;

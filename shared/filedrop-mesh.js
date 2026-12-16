@@ -26,12 +26,15 @@ class MeshOutbox {
   // FileDrop, the Mac's FileSend), or null: sendList(list, kind, batch, {cont, name}), sendBatch(paths, kind).
   // pairOf(id): the device's saved pairing lifetime id (kept through a grant), or '' when it has
   // none or two saved directions disagree. Default: the live session's pairId.
-  constructor({ hub, file = null, hours, senderOf, pairOf = null }) {
+  constructor({ hub, file = null, hours, senderOf, pairOf = null, pairKnown = null }) {
     Object.assign(this, { hub, senderOf, pairOf });
     this.for = null; // the device the outbox acts for right now (with()), else the selected one
     // A destination saved without a pairing (an upgraded `last`) is proven by pairOf or not queued at
     // all: an entry that could never be delivered is not promised one. No store: the old rule.
-    this.outbox = new Outbox({ file, hours, peer: () => this.peer(this.for || hub.selectedId), send: (e) => this._send(e), pairOf: pairOf ? (id) => this._pair(id) : null });
+    this.outbox = new Outbox({
+      file, hours, peer: () => this.peer(this.for || hub.selectedId), send: (e) => this._send(e),
+      pairOf: pairOf ? (id) => this._pair(id) : null, pairKnown,
+    });
   }
 
   _pair(id) {
@@ -95,7 +98,8 @@ class MeshOutbox {
     const box = this;
     const o = this.outbox;
     return {
-      add: (paths) => box.with(id, () => o.add(paths)),
+      // A device chosen explicitly is the one queued for, also while it is away: never `last`.
+      add: (paths) => (box.peer(id) ? box.with(id, () => o.add(paths)) : o.add(paths, box.named(id))),
       keep: (list, k) => o.keep(list, { ...k, peer: (k && k.peer) || box.named(id) }),
       connected: () => box.connected(id),
       resume: (x) => box.resume(x),

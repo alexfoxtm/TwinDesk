@@ -5,6 +5,7 @@
 //         'request' — a new code is ready to show (bring the window to the front).
 'use strict';
 
+const crypto = require('crypto');
 const { EventEmitter } = require('events');
 const { PhonePreviews } = require('../phone-preview.js');
 const P = require('../../shared/protocol.js');
@@ -14,6 +15,32 @@ const store = require('./store');
 
 const HEX = (n) => new RegExp(`^[0-9a-f]{${n}}$`);
 const RETURNS = 'phone-return-mesh.json';
+const PROOF_MAX_LIFETIMES = 8; // lastIn is kept for lifetimes no credential names any more; this bounds it
+
+// One paired record read from disk, made whole: every credential (tokenHash, and each oldHashes
+// string) has its own lifetime beside it. oldHashes stays an array of plain strings so the released
+// version still reads it. A record from an older version takes the old pairing value as its id once.
+function normalize(e) {
+  if (!e || typeof e !== 'object' || Array.isArray(e)) return false;
+  let changed = false;
+  if (typeof e.tokenHash !== 'string') e.tokenHash = '';
+  if (typeof e.lifetime !== 'string' || !e.lifetime) { e.lifetime = e.tokenHash ? P.pairIdOfHash(e.tokenHash) : P.randomHex(16); changed = true; }
+  const hashes = Array.isArray(e.oldHashes) ? e.oldHashes.filter((h) => typeof h === 'string' && h) : [];
+  if (!Array.isArray(e.oldHashes) || hashes.length !== e.oldHashes.length) { e.oldHashes = hashes; changed = true; }
+  const lifes = Array.isArray(e.oldLifetimes) ? e.oldLifetimes : [];
+  if (lifes.length !== hashes.length) {
+    // A record from round 2 had one lifetime for every credential: each kept hash takes it.
+    e.oldLifetimes = hashes.map((h, i) => (typeof lifes[i] === 'string' && lifes[i] ? lifes[i] : e.lifetime));
+    changed = true;
+  }
+  if (!e.lastIn || typeof e.lastIn !== 'object' || Array.isArray(e.lastIn)) { e.lastIn = {}; changed = true; }
+  if (e.tokenHash && !e.lastIn[e.lifetime]) { e.lastIn[e.lifetime] = e.tokenHash; changed = true; }
+  for (let i = 0; i < hashes.length; i++) if (!e.lastIn[e.oldLifetimes[i]]) { e.lastIn[e.oldLifetimes[i]] = hashes[i]; changed = true; }
+  const keys = Object.keys(e.lastIn);
+  if (keys.length > PROOF_MAX_LIFETIMES) { for (const k of keys.slice(0, keys.length - PROOF_MAX_LIFETIMES)) delete e.lastIn[k]; changed = true; }
+  if (e.oldHashes && !e.oldHashes.length) { delete e.oldHashes; delete e.oldLifetimes; changed = true; }
+  return changed;
+}
 
 class Pairing extends EventEmitter {
   // identity: {macId, macName, fp}. storage: {read, write} (default: store.js). No client is refused
@@ -23,15 +50,14 @@ class Pairing extends EventEmitter {
     this.store = storage || store;
     this.server = server;
     this.id = identity;
-    this.paired = this.store.read('paired.json', []);
-    // A record saved before the lifetime id existed gets one once, from the pairing value the
-    // waiting entries of that version already carry, and it is saved before it is used.
+    const raw = this.store.read('paired.json', []);
+    // {} or another non-list is treated as an empty list, as broken JSON is, and is not written back
+    // until something is really saved.
+    this.paired = Array.isArray(raw) ? raw : [];
+    // Records saved before the lifetime id existed get one once, and every credential gets its own;
+    // saved before it is used.
     let upgraded = false;
-    for (const e of this.paired) {
-      if (!e || typeof e !== 'object' || (typeof e.lifetime === 'string' && e.lifetime)) continue;
-      e.lifetime = typeof e.tokenHash === 'string' && e.tokenHash ? P.pairIdOfHash(e.tokenHash) : P.randomHex(16);
-      upgraded = true;
-    }
+    for (const e of this.paired) if (normalize(e)) upgraded = true;
     if (upgraded) this._save();
     const saved = this.store.read(RETURNS, []);
     this.returnPairs = new Set(this.paired.filter((e) =>
@@ -57,10 +83,41 @@ class Pairing extends EventEmitter {
   }
 
   // The saved pairing lifetime id of a device (the same value ctx.pairId carries), or '' when it is
-  // not paired any more. It survives a token grant and goes with Forget or a new pairing.
+  // not paired any more or several credentials of it have different lifetimes: then it is not clear
+  // which one a wait belongs to, and nothing is promised (finding 5).
   pairIdOf(id) {
     const e = this.paired.find((x) => x.id === id);
-    return e && typeof e.lifetime === 'string' ? e.lifetime : '';
+    if (!e) return '';
+    const lives = new Set([e.lifetime, ...(e.oldLifetimes || [])].filter((x) => typeof x === 'string' && x));
+    return lives.size === 1 ? [...lives][0] : '';
+  }
+
+  // Is this lifetime still in the saved record (a credential, or a lifetime lastIn keeps for a
+  // wait that a proof can still join)? A tagged `last` is checked against it for a new send.
+  hasLifetime(id, pair) {
+    const e = this.paired.find((x) => x.id === id);
+    if (!e || typeof pair !== 'string' || !pair) return false;
+    return e.lifetime === pair || (e.oldLifetimes || []).includes(pair) || !!(e.lastIn && e.lastIn[pair]);
+  }
+
+  // The credential a presented token is: its hash and the lifetime it carries.
+  _credential(e, token) {
+    if (P.tokenMatches(token, e.tokenHash)) return { hash: e.tokenHash, lifetime: e.lifetime, current: true };
+    for (let i = 0; i < (e.oldHashes || []).length; i++) {
+      if (P.tokenMatches(token, e.oldHashes[i])) return { hash: e.oldHashes[i], lifetime: e.oldLifetimes[i] || '' };
+    }
+    return null;
+  }
+
+  // The optional hello proof (docs/protocol.md), checked in constant time: it moves the new
+  // credential to the lifetime it was let in under, once, only for the host and guest it names.
+  _proofOk(e, pl, token) {
+    if (!pl || typeof pl !== 'object' || pl.v !== 1 || !HEX(32).test(pl.of || '') || !HEX(64).test(pl.h || '')) return false;
+    const last = e.lastIn && e.lastIn[pl.of];
+    if (typeof last !== 'string' || !last) return false;
+    const want = Buffer.from(P.pairProof(last, this.id.macId, e.id, token), 'hex');
+    const got = Buffer.from(pl.h, 'hex');
+    return got.length === want.length && crypto.timingSafeEqual(got, want);
   }
 
   // What the control window shows about an in-progress request.
@@ -87,14 +144,6 @@ class Pairing extends EventEmitter {
     this.emit('change');
   }
 
-  // The saved lifetime is kept only for the same installation: an authenticated session under that
-  // old credential proves it. The saved records hold no peer certificate fingerprint to prove it
-  // otherwise.
-  _provenNow(e) {
-    const c = this.server && this.server.clients && this.server.clients.get(e.id);
-    return !!(c && c.authed === true && c.released !== true && c.pairId && c.pairId === e.lifetime);
-  }
-
   // A pairing without the 6-digit flow, for a device the mesh introduces (shared/intro.js): the same
   // entry as a finished pairing. Returns the credential for the guest, or null (bad id, list full).
   grantFor({ id, name, os } = {}) {
@@ -107,12 +156,18 @@ class Pairing extends EventEmitter {
     // next connect and forgot this computer for good. The last two stay valid with the new one.
     this._setReturn(id, false);
     const prev = this.paired.find((x) => x.id === id);
+    // Every credential keeps its own lifetime; the new one always gets a new lifetime. The receiver
+    // proves continuity itself in its next hello (docs/protocol.md), which may move it back.
     const oldHashes = prev ? [prev.tokenHash].concat(prev.oldHashes || []).filter((h) => typeof h === 'string').slice(0, 2) : [];
-    // A grant keeps the saved lifetime only when this Mac can prove it is the same installation: a
-    // live authenticated session under the old credential. A reused id with no such session gets a
-    // new lifetime, so the old files do not go to it.
-    const lifetime = prev && typeof prev.lifetime === 'string' && this._provenNow(prev) ? prev.lifetime : P.randomHex(16);
-    const entry = { id, name: String(name || 'Device').slice(0, 64), os: Object.values(P.OS).includes(os) ? os : P.OS.WIN, tokenHash: P.sha256Hex(token), lifetime, pairedAt: now, lastSeen: now, ...(oldHashes.length ? { oldHashes } : {}) };
+    const oldLifetimes = prev ? [prev.lifetime].concat(prev.oldLifetimes || []).slice(0, oldHashes.length) : [];
+    const lastIn = prev && prev.lastIn ? { ...prev.lastIn } : {};
+    const lifetime = P.randomHex(16);
+    const entry = {
+      id, name: String(name || 'Device').slice(0, 64), os: Object.values(P.OS).includes(os) ? os : P.OS.WIN,
+      tokenHash: P.sha256Hex(token), lifetime, pairedAt: now, lastSeen: now,
+      ...(oldHashes.length ? { oldHashes, oldLifetimes } : {}),
+      lastIn: { ...lastIn, [lifetime]: P.sha256Hex(token) },
+    };
     this.paired = this.paired.filter((x) => x.id !== id);
     this.paired.push(entry);
     this._save();
@@ -238,9 +293,11 @@ class Pairing extends EventEmitter {
     const now = Date.now();
     this._setReturn(p.id, false);
     this.paired = this.paired.filter((x) => x.id !== p.id);
+    const lifetime = P.randomHex(16); // a person paired these two devices: a new lifetime
+    const tokenHash = P.sha256Hex(token);
     this.paired.push({
-      id: p.id, name: p.name, os: p.os, diagnosticOs: p.diagnosticOs, tokenHash: P.sha256Hex(token), pairedAt: now, lastSeen: now,
-      lifetime: P.randomHex(16), // a person paired these two devices: a new lifetime
+      id: p.id, name: p.name, os: p.os, diagnosticOs: p.diagnosticOs, tokenHash, pairedAt: now, lastSeen: now,
+      lifetime, lastIn: { [lifetime]: tokenHash }, // the credential that will first be let in
       ...(p.embeddedNonce ? { tailNode: p.ctx.embeddedPeer } : {}),
     });
     this._save();
@@ -257,18 +314,25 @@ class Pairing extends EventEmitter {
       return this.server.fail(ctx, P.E.VERSION_MISMATCH, `Mac speaks protocol v${P.PROTOCOL_VERSION}`);
     }
     const e = this.paired.find((x) => x.id === msg.id);
-    const currentToken = !!e && P.tokenMatches(msg.token, e.tokenHash);
-    const tokenOk = currentToken || (e?.oldHashes || []).some((h) => P.tokenMatches(msg.token, h));
+    const cred = e ? this._credential(e, msg.token) : null;
+    const currentToken = !!cred && cred.current === true;
     // A retained mesh token cannot establish a new transport identity.
     const newTailBinding = currentToken && ctx.embeddedPeer && e.tailNode == null &&
       P.isPhoneOs(e.os) && msg.os === e.os;
     const tailOk = !ctx.embeddedPeer || !!(e && (ctx.embeddedPeer === e.tailNode || newTailBinding));
-    if (!tokenOk || !tailOk) {
+    if (!cred || !tailOk) {
       return this.server.fail(ctx, P.E.BAD_TOKEN, 'Not paired with this Mac');
     }
-    // The pairing lifetime a notification click is bound to (shared/notif-origin.js users):
-    // the saved id, stable across a reconnect and a token grant, different after Forget and a fresh pairing.
-    ctx.pairId = typeof e.lifetime === 'string' ? e.lifetime : '';
+    // The receiving side proves continuity itself: a right hello proof moves this new credential
+    // back to the lifetime it was let in under, saved before it is used.
+    let moved = false;
+    if (currentToken && msg.pl && this._proofOk(e, msg.pl, msg.token)) { e.lifetime = msg.pl.of; moved = true; }
+    // The pairing lifetime a notification click is bound to (shared/notif-origin.js users): the
+    // credential that authenticated, never the record as it is now.
+    ctx.pairId = moved ? e.lifetime : cred.lifetime;
+    // Remember the credential that last got in, for the lifetime it opened (it may outlive oldHashes).
+    e.lastIn = { ...(e.lastIn || {}), [ctx.pairId]: cred.hash };
+    if (moved) this._save();
     // A route update can arrive long after hello. Retained grants and replaced pairs cannot authorize one.
     const { tokenHash, os } = e;
     ctx.canShareMacRoute = currentToken && P.isPhoneOs(os) && msg.os === os

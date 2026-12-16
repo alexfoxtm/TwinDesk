@@ -540,6 +540,41 @@ a session with no pairing identity to tell it apart, never on a guess. An entry 
 unreleased token-hash version keeps its value; an upgraded record takes that same value as its id
 once, so those entries still match, and any other entry stays waiting. Android's `Files.Waiting`
 records the computer and its pairing lifetime the same way.
+random value saved with the credential that made it (`paired.json` on the side that accepts, beside
+`tokenHash` and each retained hash; `hosts.json` on the side that dials). Every accepted credential
+has its own lifetime. A new pairing that takes the same device id is offered, sent, resumed and
+settled nothing of another lifetime's files, Pause then Resume goes back to the exact lifetime that
+kept the batch, and Forget drops that direction's entries (another direction under the same id keeps
+its own). A manual or QR pairing makes a new lifetime, and Forget removes it. On the host a grant
+always makes a new one for the new credential; on the guest a grant from the same pinned certificate
+keeps its own, and a grant with another certificate is refused whole.
+
+The receiver proves continuity itself in its first hello with the new credential: optional
+`pl {v: 1, of, h}`. `of` is the lifetime it was let in under; `h` is HMAC-SHA256 keyed by sha256(the
+last credential let in), over the label `twindesk-pair-lifetime-v1`, the host id, the guest id and
+sha256(the new credential). The host remembers the last credential let in for a lifetime, also when
+it is older than the retained hashes. A right proof moves the new credential back to `of`, once,
+saved before the welcome; a wrong, missing or replayed one (another host, another credential) leaves
+the new lifetime, and the old lifetime's files stay listed for Remove. An older host ignores `pl`
+and an older guest sends none, so `PROTOCOL_VERSION` does not change.
+
+A session's lifetime is a snapshot taken when it authenticated, never read live from a record that a
+grant or Forget can change. The two directions of one pair are two credentials with two lifetimes;
+they share one only when something proves the same installation, and nothing saved does (the host
+record keeps no peer certificate fingerprint), so a file queued in one direction stays visibly
+waiting when the other is connected and Resume reports no success. Forget also retires the batches
+the device had on their way (so the closing socket writes no remainder back) and clears the
+last-connected record they would otherwise wait on. A new send while nothing is connected carries a
+tagged lifetime only while the saved record can still open it; an old last-connected record it
+cannot prove is not promised a delivery. An entry saved before the pairing was recorded has no
+lifetime: it stays listed for a Remove and goes only to a session with no pairing identity to tell
+it apart, never on a guess. An entry saved by the unreleased token-hash version keeps its value; an
+upgraded record takes that same value as its id once, so those entries still match, and any other
+entry stays waiting. Android's `Files.Waiting` records the computer and its pairing lifetime the
+same way.
+An Android record from an older version gets a random id at its first
+read, saved before it is used, and a waiting entry bound to the token-derived value is moved to it
+once, only when the saved record still proves that value.
 
 - **`file.cancel {id, pause: true}`:** the sender paused its batch. The receiver drops that file as
   for a cancel, ends the batch without `files.done` and remembers its folders.

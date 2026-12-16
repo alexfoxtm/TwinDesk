@@ -23,7 +23,10 @@ class Pairing extends EventEmitter {
     this.yieldTo = yieldTo;
     this.server = server;
     this.id = identity;
-    this.paired = store.read('paired.json', []);
+    const raw = store.read('paired.json', []);
+    // {} or another non-list is treated as an empty list, as broken JSON is, and is not written back
+    // until something is really saved.
+    this.paired = Array.isArray(raw) ? raw : [];
     // A record saved before the lifetime id existed gets one once, from the pairing value the
     // waiting entries of that version already carry, and it is saved before it is used.
     let upgraded = false;
@@ -58,6 +61,12 @@ class Pairing extends EventEmitter {
   pairIdOf(id) {
     const e = this.paired.find((x) => x.id === id);
     return e && typeof e.lifetime === 'string' ? e.lifetime : '';
+  }
+
+  hasLifetime(id, pair) {
+    const e = this.paired.find((x) => x.id === id);
+    if (!e || typeof pair !== 'string' || !pair) return false;
+    return e.lifetime === pair || !!(e.lastIn && e.lastIn[pair]);
   }
 
   // What the control window shows about an in-progress request.

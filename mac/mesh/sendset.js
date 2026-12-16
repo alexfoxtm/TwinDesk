@@ -28,7 +28,10 @@ class SendSet extends EventEmitter {
     Object.assign(this, { hub, server, FileSend, getSettings, partner });
     this.byId = new Map(); // device id -> FileSend
     this.recent = []; // Recent (sent): every device's, newest first (each FileSend adds to this one list)
-    this.box = new MeshOutbox({ hub, file: outboxFile, hours: () => (getSettings().files || {}).outboxHours, senderOf: (id) => this.byId.get(id) || null, pairOf: (id) => this._pairOf(id) });
+    this.box = new MeshOutbox({
+      hub, file: outboxFile, hours: () => (getSettings().files || {}).outboxHours, senderOf: (id) => this.byId.get(id) || null,
+      pairOf: (id) => this._pairOf(id), pairKnown: (id, pair) => this._pairKnown(id, pair),
+    });
     this.outbox = this.box.outbox;
     this.outbox.on('change', () => this.emit('change'));
     hub.bus.onPeer('welcome', (id) => this._ensure(id));
@@ -54,12 +57,21 @@ class SendSet extends EventEmitter {
     return seen.size === 1 ? [...seen][0] : '';
   }
 
+  // A lifetime still in a saved record (or on the live session): a tagged `last` send may wait for it.
+  _pairKnown(id, pair) {
+    const s = this.hub.sessions.get(id);
+    if (s && s.connected && s.pairId === pair) return true;
+    if (this.hub.pairing && this.hub.pairing.hasLifetime(id, pair)) return true;
+    const link = this.hub.links && this.hub.links.get(id);
+    return !!(link && link.pairing && link.pairing.lifetime === pair);
+  }
+
   // The device was forgotten: retire its sender first (its batches on their way would otherwise write
   // a remainder back into the cleared list), then drop what waited for it from the saved list.
-  forgetDevice(id) {
+  forgetDevice(id, pair = '') {
     const f = this.byId.get(id);
-    if (f) f.retireDevice(id);
-    this.box.forgetDevice(id);
+    if (f) f.retireDevice(id, pair);
+    this.box.forgetDevice(id, pair);
   }
 
   // Kept when the device goes: its peer is bound to its id and hears it again when it's back. Binding
@@ -122,6 +134,12 @@ class SendSet extends EventEmitter {
   send(paths) {
     const f = this.selected;
     return f ? f.send(paths) : this.outbox.add(paths); // nothing selected: kept for the device last connected
+  }
+
+  // An explicit choice (Multi-device File Sharing): queued for that device, also while it is away,
+  // and never moved to the last connected one. null: nothing could be queued for it.
+  queueFor(id, paths) {
+    return this.box.viewFor(id).add(paths);
   }
 
   sendBatch(...args) { const f = this.selected; return f ? f.sendBatch(...args) : null; }

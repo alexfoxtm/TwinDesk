@@ -185,8 +185,8 @@ async function pairPhone(host, { id = crypto.randomUUID(), name = 'Phone', os = 
   return { client: c, token: ok.token, id };
 }
 
-async function helloPhone(c, { id, name = 'Phone', token }) {
-  c.send({ t: P.T.HELLO, v: P.PROTOCOL_VERSION, id, name, os: P.OS.ANDROID, token, mesh: 1 });
+async function helloPhone(c, { id, name = 'Phone', token, ...extra }) {
+  c.send({ t: P.T.HELLO, v: P.PROTOCOL_VERSION, id, name, os: P.OS.ANDROID, token, mesh: 1, ...extra });
   return c.until((m) => m.t === P.T.WELCOME || m.t === P.T.ERROR);
 }
 
