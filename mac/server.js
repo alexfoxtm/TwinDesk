@@ -334,6 +334,14 @@ class Server extends EventEmitter {
       return void wait.then(go, go);
     }
     if (ctx.released) return this.fail(ctx, P.E.RELEASED, 'The Mac disconnected');
+    // The token was checked before the fast-files wait, and the store can change during it: Forget,
+    // or a re-pair under the same id with a new token. pairing.js asks again here, at the commit,
+    // before anyone is evicted or welcomed. A no is the same refusal an unknown token gets.
+    if (typeof ctx.credentialCheck === 'function') {
+      const ok = ctx.credentialCheck();
+      ctx.credentialCheck = null;
+      if (!ok) return this.fail(ctx, P.E.BAD_TOKEN, 'Not paired with this Mac');
+    }
     if (typeof ctx.reclaimGate === 'function') {
       const decision = ctx.reclaimGate();
       ctx.reclaimGate = null;
@@ -449,10 +457,16 @@ class Server extends EventEmitter {
     return guest?.deviceId || '';
   }
 
-  // Close every socket that belongs to a device id (used by Forget).
+  // Close every socket that belongs to a device id (used by Forget). A hello still waiting for its
+  // welcome has no deviceId yet, only pendingId: mark it released so its deferred commit cannot run.
   closeDevice(deviceId, code, message) {
     this.emit('forget', deviceId);
-    for (const ctx of this.sockets) if (ctx.deviceId === deviceId) { this.laptopPower?.dropCtx(ctx); this.fail(ctx, code, message); }
+    for (const ctx of [...this.sockets]) {
+      if (ctx.deviceId !== deviceId && ctx.pendingId !== deviceId) continue;
+      this.laptopPower?.dropCtx(ctx);
+      if (!ctx.authed) ctx.released = true;
+      this.fail(ctx, code, message);
+    }
   }
 
   close() {

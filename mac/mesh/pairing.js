@@ -244,6 +244,18 @@ class Pairing extends EventEmitter {
     if (!tokenOk || !tailOk) {
       return this.server.fail(ctx, P.E.BAD_TOKEN, 'Not paired with this Mac');
     }
+    // The welcome can wait (fast files) and this pair can be forgotten or replaced meanwhile.
+    // server.authenticate asks again at the commit, with the same rule as above: a current or a
+    // retained token, and for an embedded peer the same witnessed node.
+    ctx.credentialCheck = () => {
+      const cur = this.paired.find((x) => x.id === e.id);
+      if (!cur) return false;
+      const current = P.tokenMatches(msg.token, cur.tokenHash);
+      if (!current && !(cur.oldHashes || []).some((h) => P.tokenMatches(msg.token, h))) return false;
+      if (!ctx.embeddedPeer) return true;
+      return ctx.embeddedPeer === cur.tailNode ||
+        (current && cur.tailNode == null && P.isPhoneOs(cur.os) && msg.os === cur.os);
+    };
     // The pairing lifetime a notification click is bound to (shared/notif-origin.js users):
     // stable across a reconnect, different after Forget and a fresh pairing.
     ctx.pairId = P.sha256Hex('notif pair:' + e.tokenHash);
