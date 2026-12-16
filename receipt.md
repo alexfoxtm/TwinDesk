@@ -14710,3 +14710,31 @@ track.
 - The test stubs the DOM and the `UI` kit; it checks the attribute the card sets, not a rendered Mac window or the browser's accessible-name computation.
 - App names come from the existing synthetic state; no real notifications, apps or device data were used, and no device, screen input, signing, push, stash, delegation or heavy build was run.
 - Only these checks ran; not the full hosted gate.
+
+# Receipt: the Pop-ups and Look segmented groups named by their row labels (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-1e6a90e7-d94cd5e106601f5a`, clean at `94eb6cd1`, fast-forwarded with `git merge --ff-only 067cb178` to `067cb178`. Local branch `t3/popup-appearance-segments`. No push.
+- Task: in Notifications › Showing here, name only the two top-level pop-up appearance segmented groups (Pop-ups, Look) with the translated label each row shows. The per-app Show / No pop-ups / Hide groups keep their literal app names, and routing, callbacks and the shared kit are unchanged.
+
+## What changed
+
+- `shared/ui-notifrules.js`: `style.el.setAttribute('aria-label', t('Pop-ups'))` and `look.el.setAttribute('aria-label', t('Look'))`, the same pattern `shared/ui-look.js` uses for its Style and Theme groups. The `UI.segmented` / `UI.row` kit, the `set({ style })` / `set({ look })` callbacks, `lookRow.hidden`, and the per-app `seg.el.setAttribute('aria-label', name)` (untranslated) are untouched.
+- `shared/test/notif-pause.js`: with the stubbed node recording attributes and `I18n.t` echoing its source, it asserts the Pop-ups and Look rows' groups carry exactly their row labels, beside the existing app-row naming checks. It fails before the source change (`actual undefined, expected 'Pop-ups'`).
+- `docs/tests.md`: the Notification pop-up pause row notes the top-level group naming.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| Baseline before the test change | `node shared/test/notif-pause.js` | `0` (`notif-pause ok`) |
+| Regression first (test added, source unchanged) | same | `1` (`AssertionError`: the Pop-ups group is named by its row, `undefined` vs `'Pop-ups'`) |
+| After the fix | same | `0` (`notif-pause ok`) |
+| Related notification suites | `for f in shared/test/notif*.js; do node "$f"; done` | `0` each (13 files) |
+| Syntax | `node --check shared/ui-notifrules.js`, `--check shared/test/notif-pause.js` | `0` each |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- The test stubs the DOM and the `UI` kit: it checks the attribute the card sets, not a rendered Mac window, an accessibility tree, or the browser's accessible-name computation.
+- Only synthetic state was used: no real notifications, apps, contacts or user data, and no device, screen input, signing, push, stash, delegation or heavy build was run.
+- Only these checks ran, not the full hosted gate, and no Android, iOS or Mac build.

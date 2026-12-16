@@ -105,6 +105,12 @@ for (const name of ['Quiet', 'Other']) {
   const appRow = rows.find((r) => r.label === name);
   assert.equal(appRow.controls[0].attrs['aria-label'], name, `the group of ${name} is named by the app`);
 }
+// The two top-level appearance groups are named by the translated label their row shows: here
+// I18n.t echoes the English source, so each name is exactly the row's own label.
+for (const label of ['Pop-ups', 'Look']) {
+  const groupRow = rows.find((r) => r.label === label);
+  assert.equal(groupRow.controls[0].attrs['aria-label'], label, `the ${label} group is named by its row`);
+}
 
 pauseBtn.onclick();
 assert.deepEqual(calls, [['setNotifPause', true]], 'the button asks for a pause, never a settings write');
