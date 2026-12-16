@@ -21113,3 +21113,31 @@ The unpaired-peer case now waits for `batches.size === 0`, the same settle the o
 | `node --test mac/test/localapi-send-peer.test.js` | 0 |
 
 No re-review. Not pushed.
+---
+
+# Receipt: iPhone received file names and a cancelled share's leftovers (SubQ writer)
+
+- Worktree: the T3 lane worktree for this task
+- Branch: `t3/751-ios-localsend`, base `61bcb525` (published main)
+- Files: `ios/TwinDesk/Core/Files.swift`, `ios/TwinDesk/Core/ShareIn.swift`, `ios/test/files-received.swift`, `ios/test/run-files-received.py`, `ios/test/share-in-files.swift`, `ios/test/run-share-in-files.py`, `docs/tests.md`, this receipt. No push, no device, no build.
+
+## Findings
+
+1. Received files: `Files.offer` deduped a name only when `rel.count == 1` or the computer chose a folder. A folder send repeats a relative path across batches, and `FileManager.createFile` truncates an existing file and returns true, so the second `Photos/a.txt` silently replaced the first. The comment right above it already says "Keep both".
+2. Incoming share: `ShareIn`'s failure path removed only the file in progress. Files completed earlier in the same share stayed in `Caches/Outbox` forever when the share ended without `end` (Cancel, or a dropped connection): nothing queues or sends them.
+
+## Fixes
+
+- `Files.offer`: the free-name loop runs for every relative path, not only flat ones or uploads.
+- `ShareIn.fail()`: removes the session's completed staged files too, after closing and removing the partial one.
+
+## Tests (exit read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| Files received, fixed | `python3 ios/test/run-files-received.py` | 0 (`files received: a repeated relative path keeps both files`) |
+| Files received, mutant (`61bcb525` Files.swift) | `python3 ios/test/run-files-received.py` | 1 (`Precondition failed: a repeated relative path keeps the second file under a free name`) |
+| Incoming share, fixed | `python3 ios/test/run-share-in-files.py` | 0 (`share in: a cancelled share leaves no staged file behind`) |
+| Incoming share, mutant (`61bcb525` ShareIn.swift) | `python3 ios/test/run-share-in-files.py` | 1 (`Fatal error: timed out: the staged files are cleaned up`) |
+
+No device, simulator, Gradle or full suite ran. `WaitingShares.swift` and `ShareRecords.swift` are not on this commit and were not touched; neither were the Mac or Android LocalSend paths.

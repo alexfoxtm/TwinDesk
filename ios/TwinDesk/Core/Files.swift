@@ -378,13 +378,13 @@ final class Files: Feature {
             uploadDestinations[batchId, default: []].insert(url)
         }
         var target = url.appendingPathComponent(name)
-        if rel.count == 1 || target0 != nil {
-            let base = (name as NSString).deletingPathExtension, ext = (name as NSString).pathExtension
-            var i = 2
-            while FileManager.default.fileExists(atPath: target.path) {
-                target = url.appendingPathComponent(ext.isEmpty ? "\(base) \(i)" : "\(base) \(i).\(ext)")
-                i += 1
-            }
+        // Keep both, whatever the path: a folder send repeats a relative path across batches, and
+        // createFile would silently truncate the file already there.
+        let base = (name as NSString).deletingPathExtension, ext = (name as NSString).pathExtension
+        var i = 2
+        while FileManager.default.fileExists(atPath: target.path) {
+            target = url.appendingPathComponent(ext.isEmpty ? "\(base) \(i)" : "\(base) \(i).\(ext)")
+            i += 1
         }
         let created = fm.createFile(atPath: target.path, contents: nil)
         if created, target0 != nil { uploadDestinations[batchId, default: []].insert(url) }
