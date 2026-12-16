@@ -257,13 +257,18 @@
             const under = covered.has(`${x},${y}`);
             const cell = el('button', { class: 'deck-cell', attrs: under ? { tabindex: '-1', 'aria-hidden': 'true' } : { 'aria-label': t('Add a tile here'), 'data-cell': `${p.id}:${x},${y}` } });
             cell.style.gridArea = `${y + 1} / ${x + 1}`;
-            cell.onclick = () => picker(null, (a, entry) => change(() => {
-              const id = M.newId();
-              const w = entry && entry.wide && M.fits(page(), x, y, 2, 1) ? 2 : 1;
-              page().tiles.push({ id, x, y, w, h: 1, label: entry ? t(C.text(entry.name, platform)) : '', icon: '', color: M.COLORS[0], action: a });
-              selId = id;
-              tryNote = '';
-            }));
+            cell.onclick = () => picker(null, (a, entry) => {
+              change(() => {
+                const id = M.newId();
+                const w = entry && entry.wide && M.fits(page(), x, y, 2, 1) ? 2 : 1;
+                page().tiles.push({ id, x, y, w, h: 1, label: entry ? t(C.text(entry.name, platform)) : '', icon: '', color: M.COLORS[0], action: a });
+                selId = id;
+                tryNote = '';
+              });
+              // The redraw replaced the cell the sheet was opened from: the tile now in it
+              // takes the keyboard, so choosing an action never leaves the focus on the body.
+              focusSel();
+            });
             dropTarget(cell, (id) => change(() => { L = M.move(L, id, p.id, x, y); }));
             grid.append(cell);
           }
@@ -1062,12 +1067,16 @@
           cell: prev.getAttribute('data-cell'),
           key: prev.getAttribute('data-focus-key'),
         } : {};
-        // What a person can still reach: drawn, not hidden, not inside something hidden or
-        // inert, and not disabled. A found opener that fails this is not focused.
-        const reachable = (n) => !!n && n.isConnected !== false && !n.disabled && !n.hidden
-          && !(n.closest && n.closest('[hidden], [inert]'))
+        // What a person can still reach: drawn, not hidden or inert itself, not inside
+        // something hidden or inert, and not disabled. A found opener that fails this is not
+        // focused. Self and ancestors are checked apart so each rule is its own.
+        const reachable = (n) => !!n && n.isConnected !== false && !n.disabled && !n.hidden && !n.inert
+          && !(n.parentElement && n.parentElement.closest && n.parentElement.closest('[hidden], [inert]'))
           && (!n.getClientRects || n.getClientRects().length > 0);
-        const section = (n) => (n && n.closest ? n.closest('.deck-side') || n.closest('.deck-stage') : null);
+        // The opener's section is recorded while it is still attached. A browser clears a
+        // removed node's parent, so on close closest() on a redrawn-away opener finds nothing
+        // and the focus would fall to the page body; the live section is looked up by name.
+        const sectionAt = prev && prev.closest ? (prev.closest('.deck-side') ? 'side' : prev.closest('.deck-stage') ? 'stage' : null) : null;
         const opener = () => {
           const p = page();
           if (!p || p.id !== pageAt) return null;
@@ -1079,7 +1088,7 @@
           // The opener was redrawn away, disabled or hidden while the sheet was open: the first
           // control a person can reach in the same part of the Deck takes the keyboard, never
           // the page body. The page guard above stays first: another page's look-alike is not it.
-          const area = section(prev);
+          const area = sectionAt === 'side' ? side : sectionAt === 'stage' ? stage : null;
           if (area) {
             const fallback = [...area.querySelectorAll('button, input, select, textarea, a[href], [tabindex]')]
               .find((n) => n.getAttribute('tabindex') !== '-1' && reachable(n));

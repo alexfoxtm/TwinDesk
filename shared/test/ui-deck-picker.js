@@ -24,8 +24,8 @@ const source = fs.readFileSync(filename, 'utf8');
 
 const hasClass = (n, c) => String(n.className).split(/\s+/).includes(c);
 
-// A node is in the page only when every step up is a real child link: a replaced child keeps its
-// old parent pointer in this fixture, so the parent alone would call a detached node connected.
+// A node is in the page only when every step up is a real child link. A browser clears a removed
+// child's parent pointer, so a replaced child is detached and nothing above it can be found.
 function inDocument(n, d) {
   for (let x = n; x;) {
     if (x === d.body) return true;
@@ -68,18 +68,28 @@ const matches = (n, sel) => String(sel).split(',').some((p) => matchesPart(n, p)
 // keys the way the page receives them.
 function makeNode(tag, props = {}, children = [], doc = () => null) {
   const style = { setProperty() {}, removeProperty() {} };
+  // A node has one parent: inserting it elsewhere takes it out of its old parent's children,
+  // as the real DOM does.
+  const take = (parent, x) => {
+    if (!x || typeof x !== 'object' || !x.parent || x.parent === parent) return;
+    const old = x.parent;
+    if (Array.isArray(old.children)) old.children = old.children.filter((c) => c !== x);
+  };
   const n = {
     tag, className: '', textContent: '', value: '', hidden: false, disabled: false, inert: false,
     attrs: {}, children: [], dataset: {}, style, parent: null,
     append(...items) {
-      for (const x of items.filter((v) => v != null && v !== false)) { this.children.push(x); if (x && typeof x === 'object') x.parent = this; }
+      for (const x of items.filter((v) => v != null && v !== false)) { if (x && typeof x === 'object') take(this, x); this.children.push(x); if (x && typeof x === 'object') x.parent = this; }
     },
-    prepend(...items) { items.reverse(); for (const x of items.filter((v) => v != null && v !== false)) { this.children.unshift(x); if (x && typeof x === 'object') x.parent = this; } },
+    prepend(...items) { items.reverse(); for (const x of items.filter((v) => v != null && v !== false)) { if (x && typeof x === 'object') take(this, x); this.children.unshift(x); if (x && typeof x === 'object') x.parent = this; } },
     replaceChildren(...items) {
       const d = doc();
       if (d && d.activeElement && this.children.some((c) => c && c.contains && c.contains(d.activeElement))) d.activeElement = d.body;
-      this.children = items.filter((v) => v != null && v !== false);
-      for (const x of this.children) if (x && typeof x === 'object') x.parent = this;
+      const keep = items.filter((v) => v != null && v !== false);
+      // A replaced child is detached: its parent is cleared, so closest() cannot walk out of it.
+      for (const x of this.children) if (x && typeof x === 'object' && !keep.includes(x)) x.parent = null;
+      this.children = keep;
+      for (const x of this.children) { if (x && typeof x === 'object') take(this, x); if (x && typeof x === 'object') x.parent = this; }
     },
     setAttribute(k, v) { this.attrs[k] = String(v); },
     getAttribute(k) { return Object.hasOwn(this.attrs, k) ? this.attrs[k] : null; },
@@ -92,6 +102,7 @@ function makeNode(tag, props = {}, children = [], doc = () => null) {
       const d = doc();
       if (d && d.activeElement && n.contains && n.contains(d.activeElement)) d.activeElement = d.body;
       if (n.parent) n.parent.children = n.parent.children.filter((x) => x !== n);
+      n.parent = null;
     },
     contains(x) {
       if (x == null) return false;
@@ -114,6 +125,7 @@ function makeNode(tag, props = {}, children = [], doc = () => null) {
     getBoundingClientRect() { return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }; },
     scrollIntoView() {},
     get firstChild() { return this.children[0]; },
+    get parentElement() { return n.parent; },
     classList: {
       add(c) { if (!hasClass(n, c)) n.className = `${n.className} ${c}`.trim(); },
       remove(c) { n.className = n.className.split(/\s+/).filter((x) => x && x !== c).join(' '); },
@@ -314,6 +326,23 @@ test('a chosen action still closes the sheet and lands on the tile', () => {
   h.advance(300);
   assert.equal(h.saves.length, 1, 'the new tile is saved');
   assert.equal(h.saves[0].spaces[0].pages[0].tiles.length, 2, 'the tile was added');
+});
+
+test('a chosen action leaves the keyboard on the tile that took the cell, never the body', { timeout: 5000 }, () => {
+  const h = mount();
+  h.render(state(layout()));
+  open(h);
+  const pick = h.sheet().querySelectorAll('.deck-sheet-item').find((n) => !n.disabled);
+  assert.ok(pick, 'an action can be chosen');
+  pick.onclick();
+  assert.equal(h.shade(), null, 'choosing closes the sheet');
+  h.advance(0); // focusSel waits a moment for the redraw
+  const tile = h.stage().querySelector('.deck-tile.selected');
+  assert.ok(tile, 'the new tile is drawn selected');
+  // Nodes are compared by identity as booleans: a failed assert.equal on two node graphs
+  // spends its time formatting them instead of reporting the failure.
+  assert.equal(h.document.activeElement === tile, true, 'the tile in the chosen cell has the keyboard');
+  assert.equal(h.document.activeElement === h.document.body, false, 'not the page body');
 });
 
 test('a newer updater modal above the picker keeps its focus, Escape and Tab, then the picker takes them back', () => {
@@ -534,7 +563,7 @@ test('Escape does not follow a tile id onto another page', async () => {
 
 // What a person can still reach in a section: the same rule the picker's fallback reads.
 const reachableStops = (root) => [...root.querySelectorAll('button, input, select, textarea, a[href], [tabindex]')]
-  .filter((n) => !n.disabled && !n.hidden && n.getAttribute('tabindex') !== '-1' && n.getClientRects().length);
+  .filter((n) => !n.disabled && !n.hidden && !n.closest('[hidden], [inert]') && n.getAttribute('tabindex') !== '-1' && n.getClientRects().length);
 
 test('a redrawn opener that is now disabled hands the focus to its section, never the body', async () => {
   const pending = [];
@@ -602,6 +631,67 @@ test('a redrawn-away grid cell falls back inside the grid, never the body', () =
   assert.ok(want, 'the grid has a reachable control');
   assert.ok(h.document.activeElement === want, 'the first reachable control of the grid has the focus');
   assert.ok(h.document.activeElement !== h.document.body, 'never the page body');
+});
+
+test('the redrawn Change action opener is found by its focus key, not by its place in the section', { timeout: 5000 }, async () => {
+  const pending = [];
+  const h = mount({ deckState: () => new Promise((res) => pending.push(res)) });
+  h.render(state(layout()));
+  selectTile(h, 'one');
+  const row = h.side().querySelector('.deck-action-row');
+  row.focus();
+  row.onclick();
+  assert.ok(h.shade(), 'the picker opened');
+  pending.shift()({ dark: true }); // the side is redrawn while the sheet is open
+  await h.settle();
+  const again = h.side().querySelector('.deck-action-row');
+  assert.ok(again && again !== row, 'the redraw replaced the opener');
+  // A control earlier in the section: a positional fallback would take it instead.
+  h.side().prepend(h.el('button', { text: 'Earlier' }));
+  assert.equal(h.press('Escape'), true);
+  assert.ok(h.document.activeElement === again, 'the same action row has the focus, not the earlier control');
+});
+
+test('the picker never hands the keyboard to the page body', { timeout: 5000 }, () => {
+  const h = mount();
+  h.render(state(layout()));
+  const cell = flat(h.body).find((n) => hasClass(n, 'deck-cell') && n.getAttribute('aria-label') === 'Add a tile here');
+  assert.ok(cell, 'an empty cell is drawn');
+  let bodyFocus = 0;
+  const real = h.document.body.focus;
+  h.document.body.focus = () => { bodyFocus++; };
+  h.document.activeElement = h.document.body; // the sheet opens with nothing focused
+  cell.onclick();
+  assert.ok(h.shade(), 'the picker opened');
+  assert.equal(h.press('Escape'), true);
+  assert.equal(bodyFocus, 0, 'the body was never given the keyboard');
+  h.document.body.focus = real;
+});
+
+test('an equivalent opener inside a hidden or inert ancestor is skipped', { timeout: 5000 }, async () => {
+  for (const mark of ['hidden', 'inert']) {
+    const pending = [];
+    const h = mount({ deckState: () => new Promise((res) => pending.push(res)) });
+    h.render(state(layout()));
+    selectTile(h, 'one');
+    const row = h.side().querySelector('.deck-action-row');
+    row.focus();
+    row.onclick();
+    pending.shift()({ dark: true });
+    await h.settle();
+    const again = h.side().querySelector('.deck-action-row');
+    assert.ok(again && again !== row, `${mark}: the redraw replaced the opener`);
+    const box = h.el('div');
+    h.side().prepend(box);
+    box.append(again); // moves it out of the panel into the wrapper
+    box[mark] = true;
+    assert.equal(h.press('Escape'), true);
+    assert.ok(h.document.activeElement !== again, `${mark}: the unreachable opener is not focused`);
+    assert.ok(h.document.activeElement !== h.document.body, `${mark}: never the page body`);
+    const want = reachableStops(h.side())[0];
+    assert.ok(want && !box.contains(want), `${mark}: another control of the section is reachable`);
+    assert.ok(h.document.activeElement === want, `${mark}: the first reachable control has the focus`);
+  }
 });
 
 test('a picker that closes under an open updater leaves the focus with the updater', () => {
