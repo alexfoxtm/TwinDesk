@@ -657,7 +657,7 @@
         if (!tl) {
           side.replaceChildren(
             panel(t('Page'), [
-              field(t('Name'), input(p.name, (v) => change(() => { const q = (space().pages || []).find((x) => x.id === p.id); if (q) q.name = v; }, { side: false }), { maxlength: 30 })),
+              field(t('Name'), input(p.name, (v) => change(() => { page().name = v; }, { side: false }), { maxlength: 30 })),
               // One side is chosen, the other follows the screen (16:9), so tiles stay about square.
               L.orient === 'portrait'
                 ? field(t('Columns'), pick(SIDES.map((n) => ({ value: n, label: String(n) })), p.cols, (v) => change(() => { Object.assign(page(), M.fit(Number(v), 'portrait')); })))
@@ -800,7 +800,7 @@
       }
       function spacePanel(s) {
         return panel(t('Space'), [
-          field(t('Name'), input(s.name, (v) => change(() => { const q = L.spaces.find((x) => x.id === s.id); if (q) q.name = v; }, { side: false }), { maxlength: 30 })),
+          field(t('Name'), input(s.name, (v) => change(() => { space().name = v; }, { side: false }), { maxlength: 30 })),
           L.spaces.length > 1 ? el('div', { class: 'deck-actions' }, [
             UI.button(t('Delete space'), () => change(() => { L.spaces = L.spaces.filter((x) => x.id !== s.id); spaceId = L.spaces[0].id; }), 'small destructive'),
           ]) : null,
@@ -1316,7 +1316,7 @@
         if (!withSide) return;
         side.replaceChildren(
           panel(t('Layout'), [
-            field(t('Name'), input(lay.name, (v) => change(() => { const q = (space().layouts || []).find((x) => x.id === lay.id); if (q) q.name = v; }, { side: false }), { maxlength: 30 })),
+            field(t('Name'), input(lay.name, (v) => change(() => { layoutOf(space()).name = v; }, { side: false }), { maxlength: 30 })),
             field(t('Start from'), el('div', { class: 'deck-presets' }, M.starterLayouts().map((pz) => {
               const b = el('button', { class: 'deck-preset', title: t(pz.name) }, [miniZones(pz.zones), el('span', { text: t(pz.name) })]);
               b.onclick = () => change(() => { layoutOf(space()).zones = JSON.parse(JSON.stringify(pz.zones)); });
@@ -1600,14 +1600,11 @@
         where.textContent = d.surface && d.surface.length ? t('On {names}. Changes show there at once.', { names: d.surface.join(', ') }) : '';
         const incoming = JSON.stringify(d.layout);
         const editing = body.contains(document.activeElement) && document.activeElement.matches('input, textarea, select');
-        if (!L || (incoming !== sent && incoming !== JSON.stringify(L) && !saveTimer)) {
+        if (!L || (incoming !== sent && incoming !== JSON.stringify(L) && !editing && !saveTimer)) {
           const first = !L;
           L = M.normalize(d.layout);
           sent = incoming;
-          // A field being typed in is never replaced under the keyboard: the pushed layout is
-          // kept and the page drawn once the field is left (paint() refuses while it has it).
-          if (editing) stale = true;
-          else draw();
+          draw();
           if (first) refresh();
         }
       };

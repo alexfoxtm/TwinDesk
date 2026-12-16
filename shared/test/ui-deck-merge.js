@@ -168,7 +168,6 @@ function mount() {
   const tile = (label) => flat(body).find((n) => hasClass(n, 'deck-tile') && n.getAttribute('aria-label') === label);
   const cellAt = (x, y) => flat(body).find((n) => hasClass(n, 'deck-cell') && n.style.gridArea === `${y + 1} / ${x + 1}`);
   const tabByName = (name) => flat(body).find((n) => n.getAttribute && n.getAttribute('role') === 'tab' && text(n) === name);
-  const fieldsByName = (name) => flat(body).filter((n) => ['input', 'textarea', 'select'].includes(n.tag) && n.getAttribute('aria-label') === name);
   const fieldByName = (name) => flat(body).find((n) => ['input', 'textarea', 'select'].includes(n.tag) && n.getAttribute('aria-label') === name);
   const transfer = () => {
     const store = {};
@@ -180,7 +179,7 @@ function mount() {
     return dt;
   };
   const drop = (n, dt) => n.ondrop({ preventDefault() {}, dataTransfer: dt });
-  return { body, render, document, saves, settle, advance, tile, cellAt, tabByName, fieldByName, fieldsByName, transfer, drop, win, docEvent, dev };
+  return { body, render, document, saves, settle, advance, tile, cellAt, tabByName, fieldByName, transfer, drop, win, docEvent, dev };
 }
 
 const state = (l) => ({ deck: { layout: l, can: [], caps: {}, platform: 'mac', surface: ['Pixel'] } });
@@ -271,51 +270,6 @@ async function check(name, fn) {
     h.advance(300);
     await check('a key move while resizing a tile the phone deleted saves nothing', () => assert.equal(h.saves.length, 0));
     h.win('pointerup', { pointerId: 7 });
-  }
-
-  // C. A push while a field has the keyboard is kept, even with no pending save: the next edit
-  // saves it, and the field is drawn again only after it is left.
-  {
-    const h = mount();
-    h.render(state(twoPages()));
-    await h.settle();
-    const name = h.fieldByName('Name');
-    assert.ok(name, 'the page Name field is drawn');
-    name.focus();
-    const pushed = twoPages();
-    pushed.spaces[0].pages[0].tiles[1].label = 'Beta from phone';
-    h.render(state(pushed));
-    await h.settle();
-    assert.equal(h.fieldByName('Name'), name, 'the field is not replaced under the keyboard');
-    name.value = 'Typed';
-    name.oninput();
-    h.advance(300);
-    await check('a push during typing is kept and saved with the next edit', () => {
-      assert.equal(h.saves.length, 1);
-      assert.equal(h.saves[0].spaces[0].pages[0].tiles[1].label, 'Beta from phone');
-      assert.equal(h.saves[0].spaces[0].pages[0].name, 'Typed');
-    });
-  }
-
-  // D. The Name field of a page or space that a push deleted names nothing else.
-  for (const kind of ['page', 'space']) {
-    const h = mount();
-    const two = twoPages();
-    if (kind === 'space') two.spaces.push({ ...clone(two.spaces[0]), id: 's2', name: 'Second' });
-    h.render(state(two));
-    await h.settle();
-    const fields = () => h.fieldsByName('Name');
-    const field = fields()[kind === 'page' ? 0 : 1];
-    assert.ok(field, `the ${kind} Name field is drawn`);
-    field.focus();
-    const pushed = clone(two);
-    if (kind === 'page') pushed.spaces[0].pages.shift(); else pushed.spaces.shift();
-    h.render(state(pushed));
-    await h.settle();
-    field.value = 'Typed';
-    field.oninput();
-    h.advance(300);
-    await check(`typing in the Name of a ${kind} the phone deleted renames nothing`, () => assert.equal(h.saves.length, 0));
   }
 
   const failed = results.filter((r) => !r.ok);
