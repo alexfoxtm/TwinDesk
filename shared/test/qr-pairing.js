@@ -25,6 +25,7 @@ const fakeServer = (sent) => {
   s.send = (ctx, m) => sent.push(m);
   s.fail = (ctx, code, why) => { throw new Error(`server.fail ${code}: ${why}`); };
   s.closeDevice = () => {};
+  s.revokeDevice = () => {};
   s.current = null;
   s.phoneGrace = null;
   s.phoneHolds = () => false;
