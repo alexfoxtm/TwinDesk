@@ -21856,11 +21856,18 @@ OpenCode helpers started failing at 3:57 PM ET with `Account authentication is u
 
 - Branch: `t3/770-input-live`, from `1f27c1ef` (`main` at the coordinator commit). No push, fetch, merge, rebase or force.
 - Files: `mac/input.js`, `mac/test/input-replaced-socket.js` (new), this receipt. `docs/tests.md` unchanged: no existing row covers Direct input socket liveness (`Mac pen input` is pen-only, with its own `input-pen.js`).
+
+# Receipt: shared-folder messages only from the live socket, lane 781
+
+- Branch: `t3/781-smb-live`, from `1f27c1ef` (`main` at the coordinator commit). No push, fetch, merge, rebase or force.
+- Files: `mac/smb.js`, `mac/test/smb-replaced-socket.js` (new), this receipt. `docs/tests.md` unchanged: no existing row covers Mac SMB socket liveness.
 - No device, app launch, signing or build was used.
 
 ## The fault
 
 In Direct mode (`mac/input.js`, after `if (!listen) return`) the input listeners are on the server for every `IN_*` type and for `CLIP_REQUEST`, and the server delivers those for any authenticated context. After a newer client replaced the old session (`server.authenticate` marks the old context `released`), or after a resume left the old socket as the fallback (`server._resume`), the old socket could still inject input or release what the new session held.
+
+In Direct mode (`mac/smb.js`) the `smb.offer`, `smb.revoke` and `smb.state` listeners ran for any authenticated context: an offer stored its `ctx.address`, a revoke cleared the offer and unmounted, a state changed `share.peer`. After a newer client replaced the old session (`server.authenticate` marks the old context `released`), or after a resume left the old socket as the fallback (`server._resume`), the old socket could still do all of that.
 
 ## The guard
 
@@ -21868,6 +21875,8 @@ In Direct mode (`mac/input.js`, after `if (!listen) return`) the input listeners
 const live = (ctx, ws) => {
   const c = server.current;
   if (!c) return !ctx?.released; // the input tests' stub server tracks no session
+
+  if (!c) return !ctx?.released; // the SMB tests' stub server tracks no session
   return !!ctx && ctx.ws === c.ws && (ws == null || ws === c.ws);
 };
 ```
@@ -21888,6 +21897,24 @@ Mutation table (scratch copy of `mac/input.js` and the test, one guard removed a
 |---|---|---|
 | `if (live(ctx, ws)) this._onInput(msg, ctx, ws)` -> `this._onInput(msg, ctx, ws)` | 1 | `a replaced socket injects nothing` |
 | `if (live(ctx, ws)) this.releaseAll()` -> `this.releaseAll()` | 1 | `a replaced socket releases nothing` |
+
+Applied to all three listeners. It is the same rule as `mac/input.js` (lane 770): only the session's primary socket, never a fallback, replaced or released one. Messages the app sends itself carry no `ws`, so the live context still decides those. `SMB_OFFER` keeps using the live context's address; the Mesh path (`mac/mesh/smbset.js`) is untouched.
+
+## Test
+
+`mac/test/smb-replaced-socket.js`, run as:
+
+`NODE_PATH=/Users/AleksandrSlobodanyuk/Projects/mj/bobo-audio/twindesk/mac/node_modules /Users/AleksandrSlobodanyuk/orca/tmp/node-22.24.0/bin/node mac/test/smb-replaced-socket.js`
+
+Exit 0, `mac replaced-socket smb ok`. It covers: a replaced socket sets no offer, the live primary sets its own with its address, the fallback sets none, a no-socket message for the live context applies, and a context replaced later sets none while the new one applies; a replaced or fallback revoke clears no offer, unmounts nothing and asks for no unmount while the live primary does all three; a replaced or fallback state changes no peer while the live primary sets it; and with no tracked session a released context is still refused.
+
+Mutation table (scratch copy of `mac/smb.js`, one guard removed at a time, then the copy restored):
+
+| Mutant | Exit | Failing assertion |
+|---|---|---|
+| offer guard removed | 1 | `a replaced socket sets no offer` |
+| revoke guard removed | 1 | `a replaced socket clears no offer` |
+| state guard removed | 1 | `a replaced socket changes no peer` |
 
 ## Checks run (exit read from the log)
 
@@ -22302,3 +22329,10 @@ Every apps message was registered as `on(t, fn)` with no socket check: a newer c
 | New test | `NODE_PATH=…/mac/node_modules node mac/test/appsend-replaced-socket.js` | 0 (`appsend replaced socket: ok`) |
 | Existing appsend test | `node mac/test/appsend-input-mods.js` | 0 (`appsend input mods: ok`) |
 | Mutants, one at a time, each restored | bypass the wrapper for one of the 7 papp registrations; bypass it for `in.wh`; accept the fallback ws; accept a replaced context; accept a released context; refuse no ws | 12/12 fail (exit 1) |
+
+| `node mac/test/smb-secret.test.js` | 0 |
+
+## Limits
+
+- Offline stub server and helper: no real WebSocket, Electron, helper, mount, port or device.
+- The guard is about socket tenure; it adds no authorization for a live but unpermitted peer (the existing settings checks stay).
