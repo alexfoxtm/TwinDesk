@@ -333,6 +333,16 @@ class Pairing extends EventEmitter {
     // Remember the credential that last got in, for the lifetime it opened (it may outlive oldHashes).
     e.lastIn = { ...(e.lastIn || {}), [ctx.pairId]: cred.hash };
     if (moved) this._save();
+    // The same question at the commit: that exact credential is still saved, and its lifetime is
+    // still the one this session opened. One rule, one function (_credential).
+    const opened = ctx.pairId;
+    const openedHash = cred.hash;
+    ctx.credentialCheck = () => {
+      const cur = this.paired.find((x) => x.id === e.id);
+      if (!cur) return false;
+      const again = this._credential(cur, msg.token);
+      return !!again && again.hash === openedHash && again.lifetime === opened;
+    };
     // A route update can arrive long after hello. Retained grants and replaced pairs cannot authorize one.
     const { tokenHash, os } = e;
     ctx.canShareMacRoute = currentToken && P.isPhoneOs(os) && msg.os === os
