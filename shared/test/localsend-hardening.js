@@ -619,7 +619,51 @@ async function group7() {
   console.log('group 7 (privacy): ok');
 }
 
-const groups = [group1, group2, group3, group4, group5, group6, group7];
+// ---- 1b. The question at the app: the prompt goes away when the sender gives up, when the person
+// answers on the page, and when the switch goes off. ----
+async function group1wire() {
+  const { startLocalSend } = require('../localsend/wire.js');
+  const cfg = { localsend: { on: true } };
+  const asks = [];
+  const service = startLocalSend({
+    dir: path.join(tmp, 'wire-data'), settings: () => cfg, save() {}, pushState() {}, name: () => 'Wire fixture',
+    receivedDir: () => path.join(tmp, 'wire-received'),
+    ask: (offer, signal) => new Promise((resolve) => asks.push({ offer, signal, resolve })),
+    core: { host: '127.0.0.1', port: 0, multicast: false, cooldownMs: 100, log: () => {} },
+  });
+  closers.push(() => service.shutdown());
+  await until(() => service.view().running, 'the wire starts');
+  const one = { id: 'w1', fileName: 'wire.txt', data: Buffer.from('wire') };
+
+  // The sender gives up: the question is aborted, not left on the screen.
+  let destroy;
+  const gone = raw(service.node.port, 'POST', `${API}/prepare-upload`, offerOf([one]), {}, { destroy: new Promise((r) => { destroy = r; }) });
+  await until(() => asks.length === 1, 'the wire asks');
+  assert.strictEqual(asks[0].signal.aborted, false);
+  destroy();
+  await gone;
+  await until(() => asks[0].signal.aborted, 'the question goes away when the sender does');
+
+  // Answered on the page: the same.
+  const page = raw(service.node.port, 'POST', `${API}/prepare-upload`, offerOf([one]));
+  await until(() => asks.length === 2, 'a second question');
+  service.actions.lsAnswer({ id: asks[1].offer.id, accept: false });
+  await page;
+  await until(() => asks[1].signal.aborted, 'the question goes away when the page answers');
+  await sleep(150); // past the pause after a no
+
+  // The switch goes off while the question waits.
+  const off = raw(service.node.port, 'POST', `${API}/prepare-upload`, offerOf([one]));
+  await until(() => asks.length === 3, 'a third question');
+  cfg.localsend.on = false;
+  service.apply();
+  await off;
+  await until(() => asks[2].signal.aborted, 'the question goes away when the switch does');
+  assert.strictEqual(service.node, null);
+  console.log('group 1b (the question at the app): ok');
+}
+
+const groups = [group1, group2, group3, group4, group5, group6, group7, group1wire];
 
 (async () => {
   for (const group of groups) await group();
