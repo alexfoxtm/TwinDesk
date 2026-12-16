@@ -70,3 +70,62 @@ Node is the pinned `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0) for every run.
   install.
 - The Chrome profiles, DOM dumps and test logs live under `~/orca/tmp` and are deleted;
   this receipt is the only evidence kept.
+
+---
+
+# Delta receipt: menu keyboard walk and owner fence (Astra HOLD)
+
+- Branch: `t3/media-menu-keyboard-fix`, fast-forwarded to `ae60c2cb`
+- Code head: `902a0a35` (this receipt commit is on top; the delta vs `ae60c2cb` is four files)
+- The earlier receipt above is unchanged.
+
+## Why
+
+The Astra review held `a29a213c`: with the context menu open, ArrowDown, ArrowUp, Home and
+End reached nothing, so Save was not reachable from the keyboard. The menu also outlived
+the picture it was built for: removing A switched the viewer to B and the menu's Save
+then saved B through the bar's one reused button. A detached item could still act.
+
+## What changed (code commit `902a0a35`)
+
+`shared/ui-media.js` (+36/−6):
+
+- `view(it)` closes the menu first when the shown picture changes (`closeMenu(!!it)`): a
+  replacement gives the keyboard back to the viewer, a close leaves it to the close order.
+- The item callback is fenced to its menu element and its owner picture: once the menu is
+  detached or the picture replaced, the item returns without acting.
+- ArrowDown and ArrowUp walk the enabled menu items in order and wrap; Home and End jump to
+  the first and last. Enter and Space are not handled, so the focused button activates
+  natively. Tab keeps its old path (dismiss the menu, trap in the viewer).
+
+`shared/test/ui-media.js` (+79): two regressions that fail on `ae60c2cb`.
+`shared/test/photos-viewer-focus.html`: a real-DOM check that removing the menu's picture
+closes the menu, keeps the keyboard in the viewer, and leaves the detached Save inert.
+`docs/tests.md`: the Photos grid keyboard row states the new rules.
+
+## Exits
+
+Node is the pinned `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0) for every run.
+
+| Check | Command | Exit |
+|---|---|---|
+| Fast-forward | `git merge --ff-only ae60c2cb` | `0` |
+| Regression before the fix | `~/orca/tmp/node-22.24.0/bin/node shared/test/ui-media.js` | `1` (`33` pass, `2` fail) |
+| ui-media after the fix | `~/orca/tmp/node-22.24.0/bin/node shared/test/ui-media.js` | `0` (`35` pass, `0` fail) |
+| photo-move | `~/orca/tmp/node-22.24.0/bin/node shared/test/photo-move.js` | `0` |
+| Viewer tests | `~/orca/tmp/node-22.24.0/bin/node shared/test/{viewer-key-mods-parity,viewer-hold-drag,viewer-viewport}.js` | `0` each |
+| Mac photo tests | `~/orca/tmp/node-22.24.0/bin/node --test mac/test/photo-move.test.js mac/test/photo-save-as.test.js` | `0` (`26` pass, `0` fail) |
+| Photos viewer browser fixture | headless Chrome `--dump-dom` of `shared/test/photos-viewer-focus.html` | Chrome `0`; `#summary` `PASS` (`4` passed, `0` failed) |
+| Syntax, page | `~/orca/tmp/node-22.24.0/bin/node --check shared/ui-media.js` | `0` |
+| Syntax, test | `~/orca/tmp/node-22.24.0/bin/node --check shared/test/ui-media.js` | `0` |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- The node fixture is a synthetic DOM; native Enter/Space activation is asserted by its
+  not being swallowed and by clicking the focused item, as a browser button does. The
+  optional Chrome fixture covers the real-DOM focus of owner replacement.
+- No real data, contacts, device, screen or input, signing, stash, push, delegation,
+  network or heavy build was used. `mac/node_modules` is shared from the main checkout.
+- Scratch, Chrome profile and DOM dumps live under `~/orca/tmp` and are deleted; this
+  receipt is the only evidence kept.
