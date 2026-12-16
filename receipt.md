@@ -13302,3 +13302,65 @@ The baseline run used the unmodified worktree source with the new test; nothing 
 - The synthetic DOM is a Node stub: no browser, accessibility tree, screen reader or real range-drag gesture is exercised. Events are dispatched by hand and timeouts are fired by hand.
 - Track identity uses the metadata the phone sends (there is no track id), so a metadata change within one track also ends a drag; that is the safe direction.
 - No phone, media or user data was used, and nothing was installed, signed, pushed or delegated.
+
+---
+
+# Receipt: Now Playing gesture ownership (SubQ implementation sub-agent, R3)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-f0c7a831-3c805cb437674283`
+- Base: `2000ecf6` (R2 HOLD: a replaced phone or track kept the old slider interaction)
+- Branch: `t3/accessible-media-values`
+- Code head: `ead3dc6d`; this receipt is committed on top.
+- Files: `shared/ui-nowplaying.js`, `shared/test/ui-nowplaying-a11y.js`, `docs/tests.md` and this receipt.
+- Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (Node v22.24.0).
+- No real data, phone, device input, contacts, signing, stash, push, delegation or heavy build.
+
+## Finding (R3 HOLD)
+
+`seek` re-stamped its drag generation on every `input`, so a pointer drag begun on phone A
+adopted phone B after a replacement and its release sought B. `vol` keyed its debounce to the
+current track at input time, so continued input after a replacement scheduled a level on B,
+and a volume input after the phone went away had no owner but still scheduled and dispatched.
+
+## Fix
+
+Each slider records the generation its gesture began in (`seekGen`, `volGen`): at
+`pointerdown`, or at the first `input` when no pointer gesture is open. It keeps that owner
+until `change`, `pointercancel` or a fresh `keydown`. Input and release from an older
+generation are ignored; a same-track change, a fresh keyboard gesture and a new pointer
+gesture on the replacement route normally. A track change repaints the sliders at once,
+drops the pending volume timer and leaves the in-flight gesture bound to its old owner. The
+seek readout is `elapsed / total`, a neutral pair: the catalog check found no existing
+localized elapsed/total template (the closest is the count template `{shown} of {total}`,
+which carries measure words in Chinese and reverses in Turkish, so it is not reused).
+
+## Red on baseline, green at head
+
+| Tree | Command | Exit |
+|---|---|---|
+| Baseline `2000ecf6` source, new test | `node shared/test/ui-nowplaying-a11y.js` | 1 (`seek reads the time gone and the total`: actual `0:05`, expected `0:05 / 0:20`) |
+| Baseline source with only the pair readout (scratch copy), new test | the same | 1 (`continued pointer input does not adopt the replacement`: actual `2:24 / 3:00`, expected `0:30 / 3:00`) |
+| Fixed | the same | 0 (`ui-nowplaying-a11y: ok`) |
+
+The baseline runs used scratch copies; nothing in the worktree was checked out, stashed or reverted.
+
+## Other checks
+
+| Check | Command | Exit |
+|---|---|---|
+| Syntax | `node --check shared/ui-nowplaying.js` and `node --check shared/test/ui-nowplaying-a11y.js` | 0 each |
+| Play one | `node shared/test/play-one.js` | 0 (`play-one: passed`) |
+| Mac features render | `node shared/test/i18n-mac-features.js` | 0 (`audio, notifications, mount, phone and clipboard rendering with literal data passed`) |
+| Shared i18n | `node shared/test/i18n.js` | 0 (`… 3915 catalog entries passed`) |
+| Web i18n | `node shared/test/web-i18n.js` | 0 (`630 texts in 8 languages, placeholders and <b> checked`) |
+| Headless Chrome fixture | `node ~/orca/tmp/np-fixture/run.js "$PWD/shared/ui-nowplaying.js"` | 0 (`32/32 passed`) |
+
+## Limits
+
+- The regression drives a synthetic DOM stub in Node: no browser, accessibility tree, screen
+  reader or real range gesture is exercised, and timeouts are fired by hand.
+- Track identity is the phone id plus the metadata the phone sends (there is no track id), so a
+  metadata change within one track also ends a gesture; that is the safe direction.
+- The Chrome fixture confirms the DOM attribute only; its positive-control probe shows Chrome's
+  AX tree does not surface `aria-valuetext` for a native range either.
+- No phone, media or user data was used, and nothing was installed, signed, pushed or delegated.
