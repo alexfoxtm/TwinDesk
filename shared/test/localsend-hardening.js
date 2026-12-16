@@ -230,7 +230,56 @@ async function group2() {
   console.log('group 2 (where files go): ok');
 }
 
-const groups = [group1, group2];
+// ---- 3. Off means off: nothing listens, announces or answers after the switch, also in the middle
+// of a transfer, and a restart starts from nothing. ----
+async function group3() {
+  const n = node('Off');
+  await n.start();
+  const firstPort = n.port;
+  // A file on its way, held half-sent, when the switch goes off.
+  const data = Buffer.alloc(64 * 1024, 7);
+  const file = { id: 'o1', fileName: 'half.txt', data };
+  const prep = await raw(n.port, 'POST', `${API}/prepare-upload`, offerOf([file]));
+  assert.strictEqual(prep.status, 200);
+  let release;
+  const hold = new Promise((r) => { release = r; });
+  const upload = raw(n.port, 'POST', `${API}/upload?sessionId=${prep.json.sessionId}&fileId=o1&token=${prep.json.files.o1}`, data, {}, { hold });
+  await sleep(100);
+  n.stop();
+  release();
+  const cut = await upload;
+  assert.notStrictEqual(cut.status, 200, 'the upload does not finish after off');
+  assert.strictEqual(n.running, false);
+  assert.strictEqual(n.receiving, false);
+  assert.strictEqual(n._sessions.size, 0, 'the session is over');
+  assert.strictEqual(n._timers.length, 0, 'no timer runs while it is off');
+  assert.deepStrictEqual(fs.readdirSync(n.save), [], 'nothing of it is kept');
+  await sleep(50);
+  assert.ok(!fs.existsSync(path.join(n.o.dir, 'localsend-incoming')) || fs.readdirSync(path.join(n.o.dir, 'localsend-incoming')).length === 0, 'no part is left');
+  // Nothing answers on the port it had.
+  assert.strictEqual((await raw(firstPort, 'GET', `${API}/info`)).status, 0);
+  // Nothing is announced: announce() with something that would throw if it were used.
+  n._udp = { send() { throw new Error('announced while off'); }, setMulticastInterface() {}, addMembership() {} };
+  n.announce();
+  n._udp = null;
+  // A datagram is not heard either.
+  n._onDatagram(Buffer.from(JSON.stringify({ ...n.info(true), fingerprint: 'ee'.repeat(32), alias: 'Echo' })), { address: '127.0.0.1' });
+  assert.strictEqual(n.peers().length, 0);
+
+  // On again: it listens, answers, sweeps what the last run left, and the old token is worth nothing.
+  const staging = path.join(n.o.dir, 'localsend-incoming', 'left');
+  fs.mkdirSync(staging, { recursive: true });
+  fs.writeFileSync(path.join(staging, 'x.part'), 'left');
+  await n.start();
+  assert.ok(n.receiving && n.port > 0);
+  assert.strictEqual((await raw(n.port, 'GET', `${API}/info`)).status, 200);
+  assert.strictEqual((await up(n.port, prep.json.sessionId, 'o1', prep.json.files.o1, data)).status, 403);
+  assert.ok(!fs.existsSync(path.join(n.o.dir, 'localsend-incoming', 'left')), 'a part from before is swept');
+  n.stop();
+  console.log('group 3 (off means off): ok');
+}
+
+const groups = [group1, group2, group3];
 
 (async () => {
   for (const group of groups) await group();
