@@ -300,6 +300,10 @@ UI.tab({
     let readMenu = null;
     let readMenuContext = null;
     let readMenuBlur = 0;
+    let readSeq = 0;
+    // The read-state requests this page sent, by ref, with the phone and session each was sent
+    // for. The receipt names no phone, so a ref is the only thing that ties it to one.
+    const readAsks = new Map();
     const readMenuItems = () => readMenu ? [...readMenu.querySelectorAll('[role="menuitem"]:not([disabled])')] : [];
     // The menu belongs to one conversation on one phone session, and only while the phone still
     // lets this page change read state. An item runs only while all of that is still true.
@@ -358,11 +362,21 @@ UI.tab({
       if (!readStateOk(UI.state)) return;
       const t = thread();
       if (!t) return;
-      const ask = (op, extra = {}) => carrierAsk({ t: 'sms.readstate', op, ...extra });
       const newest = () => items[items.length - 1];
+      // The menu is a snapshot of one conversation on one phone session: every action carries
+      // this pair, captured now, never the pair live at click. If they moved, the menu retires
+      // and nothing is sent, and the host would refuse the captured pair anyway.
       const ctx = { deviceId: UI.state.hub.deviceId || '', session: UI.state.hub.session, openId, threadId: t.id };
+      const ask = (op, extra = {}) => {
+        const live = phoneOf();
+        if (!live || live.deviceId !== ctx.deviceId || live.session !== ctx.session) { closeReadMenu(); return false; }
+        const ref = `read-${++readSeq}-${Date.now()}`;
+        const ok = carrierAsk({ t: 'sms.readstate', op, ref, ...extra }, { deviceId: ctx.deviceId, session: ctx.session });
+        if (ok) readAsks.set(ref, { deviceId: ctx.deviceId, session: ctx.session });
+        return ok;
+      };
       const acts = [
-        [tr('Archive'), () => { const now = thread(); return now && ask('archive', { thread: now.id }); }, false],
+        [tr('Archive'), () => ask('archive', { thread: ctx.threadId }), false],
         [tr('Mark read'), () => { const m = newest(); return m && ask('read', { id: m.id }); }, !newest()],
         [tr('Mark unread'), () => { const m = newest(); return m && ask('unread', { id: m.id }); }, !newest()],
         [tr('Mark all read'), () => ask('allRead'), false],
@@ -1557,8 +1571,16 @@ UI.tab({
       if (p.contact && p.contact === chatOpen) paintChats(UI.state, true);
     });
     UI.hubOn('sms.readstate.done', (m) => {
-      if (!m.ok) return;
-      carrierAsk({ t: 'sms.threads', n: 80 });
+      const ref = m && typeof m.ref === 'string' ? m.ref : '';
+      const sentFor = ref ? readAsks.get(ref) : null;
+      if (ref) readAsks.delete(ref);
+      if (!m || !m.ok) return;
+      // The receipt carries no phone (shared/phonehub.js passes it on as it is). Only a ref this
+      // page sent ties it to one: refresh that phone's lists only while that phone and session
+      // are still shown, and never apply its op, row or result to whoever is current now.
+      const hub = UI.state?.hub;
+      if (!sentFor || !hub || (hub.deviceId || '') !== sentFor.deviceId || hub.session !== sentFor.session) return;
+      carrierAsk({ t: 'sms.threads', n: 80 }, sentFor);
       if (openId) loadThread(openId, false);
     });
     let threadsTimer = 0;
@@ -1655,6 +1677,7 @@ UI.tab({
       loaded = false;
       loadedAt = 0;
       clearTimeout(threadsTimer);
+      readAsks.clear();
     }
     function resetCarrier() {
       dropPhoneData();
