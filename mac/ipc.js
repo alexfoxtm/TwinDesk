@@ -283,6 +283,8 @@ function setupIpc(ctx) {
       ctx.link.cancelPair();
     },
     forgetHost(hostId) {
+      if (ctx.fileSend) ctx.fileSend.forgetDevice(String(hostId));
+      ctx.pairSync?.forget?.(String(hostId)); // the pair kept for it goes with the host
       ctx.link.forget(String(hostId));
     },
     refreshDiscovery() {
@@ -913,14 +915,17 @@ function setupIpc(ctx) {
       ctx.pairing.respond(!!allow);
     },
     forget(deviceId) {
-      if (ctx.batteryAlerts && deviceId != null && deviceId !== '') ctx.batteryAlerts.forget(String(deviceId));
-      // Waiting files were for that device and that pairing: they go with it, whichever store it is in.
-      if (ctx.fileSend && deviceId != null && deviceId !== '') ctx.fileSend.forgetDevice(String(deviceId));
-      // The device can be a saved host or a paired client.
-      ctx.proximityLock?.forget(String(deviceId));
-      if (ctx.link.hosts.some((h) => h.id === String(deviceId))) return ctx.link.forget(String(deviceId));
-      ctx.pairing.forget(String(deviceId));
-      ctx.terminal.forget(String(deviceId));
+      const id = String(deviceId);
+      if (ctx.fileSend) ctx.fileSend.forgetDevice(id); // waiting files were for that pairing: they go with it
+      ctx.pairSync?.forget?.(id); // the two-way switches kept for that pairing
+      if (ctx.batteryAlerts && deviceId != null && deviceId !== '') ctx.batteryAlerts.forget(id);
+      // The device can be a saved host, a paired client, or both (each side saved the other):
+      // Forget revokes every direction it has, not just the first one found.
+      ctx.proximityLock?.forget(id);
+      const host = ctx.link.hosts.some((h) => h.id === id);
+      if (host) ctx.link.forget(id);
+      if (!host || ctx.pairing.list().some((p) => p.id === id)) ctx.pairing.forget(id);
+      ctx.terminal.forget(id);
     },
     openSettings(kind) {
       if (SETTINGS_URLS[kind]) shell.openExternal(SETTINGS_URLS[kind]);

@@ -53,9 +53,11 @@ class PairSync {
     this.features = Object.fromEntries(Object.entries(FEATURES).filter(([f]) => !only || only.includes(f)));
     this.last = null; // values as both sides agree on them now
     this.peerId = null;
+    this.gone = new Set(); // forgotten ids: nothing of theirs is kept until a new pairing of that id
 
     server.on('client', (ctx) => {
       this.peerId = ctx.deviceId;
+      this.gone.delete(ctx.deviceId); // a new pairing of that id starts over
       const saved = this._byPeer()[ctx.deviceId];
       if (saved) this._adopt(this._restorable(saved));
       this.last = this.values();
@@ -136,6 +138,7 @@ class PairSync {
   }
 
   _applySync(m) {
+    if (this.gone.has(this.peerId)) return; // a message from a forgotten pairing applies nothing
     const vals = this._values();
     if (vals[m.key] && vals[m.key].allowed.includes(m.value)) return this._adopt({ values: { [m.key]: m.value } });
     if (m.all && typeof m.all === 'object') {
@@ -227,8 +230,22 @@ class PairSync {
   }
 
   _remember(vals) {
-    if (!this.peerId) return;
+    if (!this.peerId || this.gone.has(this.peerId)) return; // a forgotten pair is never written back
     this._byPeer()[this.peerId] = vals;
+    this.saveSettings();
+  }
+
+  // The pairing was forgotten: what was kept for it goes. Its closing session may save its
+  // values a moment later; `gone` keeps that from bringing them back. The next pairing of the
+  // same id is a new client, which clears it.
+  forget(id) {
+    const peer = String(id || '');
+    if (!peer) return;
+    this.gone.add(peer);
+    if (this.peerId === peer) this.last = null;
+    const all = this.getSettings().pairSync;
+    if (!all || !Object.hasOwn(all, peer)) return;
+    delete all[peer];
     this.saveSettings();
   }
 

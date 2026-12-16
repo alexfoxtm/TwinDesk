@@ -145,6 +145,30 @@ function pcs(a, b, savedA, savedB, only) {
   assert.strictEqual(s.sharing.pace, 'smooth', 'another listed pace follows');
 }
 
+// Forget: the pair kept for that id goes, a late close cannot write it back, and the next pairing
+// of the same id is not given the old grants. A reconnect without Forget still restores them.
+{
+  const server = new EventEmitter();
+  server.current = { deviceId: 'peer', os: P.OS.MAC, role: 'guest' };
+  server.send = () => {};
+  server.sendToClient = () => {};
+  const s = base({ on: true });
+  s.terminal = { allowPc: false, connectPc: false };
+  s.pairSync.peer = { terminal: { out: true, in: true }, values: {} };
+  const sync = new MacSync({ server, getSettings: () => s, saveSettings() {}, apply: () => {} });
+  server.emit('client', server.current);
+  assert.strictEqual(s.terminal.allowPc, true, 'a reconnect restores its pair, as before');
+  sync.forget('peer');
+  s.terminal.allowPc = false;
+  s.terminal.connectPc = false;
+  server.emit(`t:${P.T.PAIR_SYNC}`, { feature: 'terminal', dir: 'out', on: true }); // in flight at Forget
+  server.emit('closed');
+  assert.strictEqual(s.pairSync.peer, undefined, 'Forget removes it, and the close does not write it back');
+  assert.deepStrictEqual([s.terminal.allowPc, s.terminal.connectPc], [false, false], 'a late pair.sync applies nothing');
+  server.emit('client', { ...server.current });
+  assert.deepStrictEqual([s.terminal.allowPc, s.terminal.connectPc], [false, false], 'a new pairing of that id starts without the old grants');
+}
+
 // The Galaxy's Screen page offers that same pace, and its local Screen Smooth switch stays separate.
 // A source guard: MainActivity.kt is Android UI, so its behavior is read from the source, not run here.
 {
