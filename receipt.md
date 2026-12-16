@@ -4341,3 +4341,113 @@ Close press moves 1 px, still inside the button, before lifting.
 
 No doc line changed: `docs/screen-mesh.md` and the Mirror fills row in `docs/tests.md` already say
 the bar is a surface and its buttons still act, which is now true also when the tap moves.
+
+---
+
+# Receipt: Home tiles keyboard editor (SubQ writer, round 2/3)
+
+- Worktree: `~/.t3/worktrees/twindesk/t3-2f971f8a-8cb837f55975d9f0`
+- Branch: `t3/mac-home-keyboard-accessibility`, round-1 head `334d25ce`
+- Direction: verify the round-1 change, correct its docs row, and record this
+  receipt (round 1 shipped without one). No runtime change, no device input.
+
+## Baseline
+
+The round-1 change is `shared/ui-device-parts.js` (+ the new fixture
+`shared/test/device-tiles-keyboard.js`). To show the fixture actually measures
+the change, the same test was run in an isolated copy
+(`~/orca/tmp/t3-kbd-round2/base`) against the pre-change runtime
+(`git show 40e22365:shared/ui-device-parts.js`):
+
+| Check | Command (isolated copy) | Exit |
+|---|---|---|
+| Baseline, pre-change runtime | `node shared/test/device-tiles-keyboard.js` | 1 (`AssertionError: drawn in the standard order`; tiles carry no `dataset.tile`) |
+
+## What changed in round 2
+
+No production code (`shared/ui-device-parts.js` is untouched).
+
+- `shared/test/device-tiles-keyboard.js`: the negative cases now assert the
+  focus as well as the order. Outside Customize the focused tile keeps its
+  focus after an arrow and Delete, and a modified arrow (Alt, Meta, Ctrl) keeps
+  it too. The docs row already claimed this; the fixture did not check it.
+- `docs/tests.md`: the "Mac Home tiles keyboard" row was appended after the
+  Proposed tests table, though its test is in this tree. It moved to the end
+  of the Existing coverage table, wording and status `new` unchanged, so the
+  coverage map matches the doc's own rule ("A row is existing only when a test
+  in this tree asserts that rule").
+
+## Tests (exit read from the log)
+
+Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0, the
+`.node-version` pin).
+
+| Check | Command | Exit |
+|---|---|---|
+| Keyboard fixture, green | `node shared/test/device-tiles-keyboard.js` | 0 (`keyboard reorder, removal and focus retention passed`) |
+| Syntax, fixture | `node --check shared/test/device-tiles-keyboard.js` | 0 |
+| Syntax, runtime | `node --check shared/ui-device-parts.js` | 0 |
+| Related suites that load `ui-device-parts.js` | `profile-apps-visibility`, `device-overview-top`, `phone-apps-ui.test`, `i18n-mac-features` | 0 each |
+
+## Limitations
+
+- The fixture is a synthetic DOM in a `vm`: it models focus, removal-blur and
+  key bubbling, but it is not real browser focus. No real rendered browser
+  check ran, and there was no pointer drag or device input.
+- No Android, iOS, Mac or Electron build ran; the change is shared JS only.
+- Nothing was pushed, stashed or signed.
+
+# Receipt: Home tiles keyboard, drawn neighbors and modifiers (SubQ writer, round 3/3)
+
+- Worktree: `~/.t3/worktrees/twindesk/t3-2f971f8a-8cb837f55975d9f0`
+- Branch: `t3/mac-home-keyboard-accessibility`, round-2 head `365e5624`
+- Direction: fix the two round-2 review findings in `shared/ui-device-parts.js`,
+  with synthetic regression tests written first. No device input, no build, no
+  push.
+
+## Findings and fix
+
+1. A saved layout `[A, B, C]` whose B is no longer offered draws `[A, C]`, but
+   the arrow keys moved by the saved index: A's → swapped it with the undrawn B
+   and the picture did not change. Movement now works on the drawn tiles and
+   swaps their saved entries, so B keeps its saved slot and → then ← restores
+   the original order. The editor's ← → buttons use the same path, and their
+   disabled state follows the drawn neighbors.
+2. Delete focused the next saved item, which could be undrawn, so the focus was
+   lost. It now goes to the next drawn tile, else the previous drawn one, else
+   the Rows picker.
+3. Shift was not among the ignored modifiers, so Shift+→ reordered and
+   Shift+Delete removed a tile (Shift+Arrow extends a selection; Shift+Delete is
+   Cut on Windows). Shift now joins Alt, Ctrl and Meta.
+
+`docs/tests.md`: the "Mac Home tiles keyboard" row (negative column) now states
+the Shift rule, the drawn-neighbor movement and the deletion focus order.
+
+## Baseline (before the fix, isolated copy in `~/orca/tmp/t3-kbd-round3`)
+
+| Check | Command | Exit |
+|---|---|---|
+| Modifier regression | `node shared/test/device-tiles-keyboard.js` | 1 (`AssertionError: a shifted delete removes nothing`, actual `['c']`) |
+| Drawn-neighbor regression (modifier block skipped in the copy) | `node shared/test/device-tiles-keyboard.js` | 1 (`AssertionError: the arrow steps over the tile that is not drawn`, actual `['a','c']`, expected `['c','a']`) |
+
+## Tests (exit read from the log)
+
+Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0, the
+`.node-version` pin).
+
+| Check | Command | Exit |
+|---|---|---|
+| Keyboard fixture, green | `node shared/test/device-tiles-keyboard.js` | 0 (`keyboard reorder, removal and focus retention passed`) |
+| Syntax, fixture | `node --check shared/test/device-tiles-keyboard.js` | 0 |
+| Syntax, runtime | `node --check shared/ui-device-parts.js` | 0 |
+| Related suites that load `ui-device-parts.js` | `profile-apps-visibility`, `device-overview-top`, `phone-apps-ui.test`, `i18n-mac-features`, `mac/test/ios-native-screen.test.js` | 0 each |
+
+## Limitations
+
+- The fixture is a synthetic DOM in a `vm`: it models focus, removal-blur and
+  key bubbling, but it is not real browser focus. No real rendered browser check
+  ran, and there was no pointer drag or device input.
+- No Android, iOS, Mac or Electron build ran; the change is shared JS only.
+- Pointer drag onto a tile still moves by the saved indices; only the keyboard
+  and the editor's ← → buttons use the drawn neighbors.
+- Nothing was pushed, stashed or signed.
