@@ -19904,3 +19904,112 @@ Limits: no Xcode build, simulator, device or real Keychain. The ended set lives 
 - A Forget the Keychain had not saved was said only with no session and no other message: `Hero` draws `message` in no other state. `Core.forgetUnsaved` is its own flag, looked up on every refresh, and the Connection page draws it on a line of its own whatever the session is. The text is new and translated in all eight languages. `ios-pair-lifecycle.js` fails if the line goes back inside `Hero`'s conditions or the flag back into `message`.
 - Also on main: a phone that was asked just before Phones was switched off could answer within 30 s and be dialed. The switch ends that wait too.
 - The two rows for tests that are not in this branch are gone from the tables above.
+# Lane 675: idle work in the Mac app with no device connected
+
+- Worktree `.t3/worktrees/twindesk/t3-89520741-d3f1bc8ac4480bfe`, branch `t3/675-idle-work` from `d354e70b` (fork main). No push, no stash.
+- The state asked for: the Mac app open all day, no device connected, the window closed, every feature off. Direct mode is what runs then (Multi-device is off by default); the Multi-device timers are judged with the same state, since a person can leave Mesh on all day too.
+- Measured, not guessed: `mac/dev/idle-work.js` loads the real modules with made-up storage and a fake clock and counts timer fires, processes started, files read and sockets opened in 60 simulated seconds. It counts work, not battery or CPU time.
+
+## What changed (3)
+
+1. `mac/mesh/kvm.js` (the 250 ms silence check). It ran from construction, forever, and at home each run was an early return. It now starts when the mode leaves `home` and stops at `home`, as `mac/kvm.js` already did. Test `mac/mesh/test/kvm-idle-tick.test.js`: 4 checks, exit `0`; against `d354e70b` 3 of 4 fail, exit `1`.
+2. `mac/mesh/main.js` (the 5 s address check). Every 5 s it spawned `/sbin/route -n get default` and rebuilt and pushed the whole state, even on an unchanged network. It now compares the interface list first (one in-process `getifaddrs`) and reads the route and pushes only on a change, as Direct's address timer does. Test `mac/mesh/test/addr-timer.test.js`: 3 checks, exit `0`; against `d354e70b` 3 of 3 fail, exit `1` (12 ticks in a minute: 12 route processes and 12 pushes before, 0 after).
+3. `mac/mesh/ui-start.js` (the 15 s repaint of relative times). Closing the window hides it, it is not destroyed, so the page was fully rebuilt four times a minute, hidden, for the rest of the day. It now paints nothing while hidden (as Direct's shell already did) and paints once at once when the window is shown again. Test `mac/mesh/test/ui-start-repaint.test.js`: 4 checks, exit `0`; against `d354e70b` 2 of 4 fail, exit `1`.
+
+## Idle counts, 60 simulated seconds
+
+`node mac/dev/idle-work.js` (before: `IDLE_ROOT` pointed at a copy of `d354e70b` under `~/orca/tmp`).
+
+| Scenario | Before: runs / processes / files / sockets | After |
+|---|---|---|
+| mesh-kvm at home | 240 / 0 / 0 / 0 | **0** / 0 / 0 / 0 |
+| terminal, no device, feature off | 4 / 0 / 0 / 5 | 4 / 0 / 0 / 5 (left) |
+| mesh clip queue, no device | 30 / 0 / 0 / 0 | 30 / 0 / 0 / 0 (left) |
+| wired (USB) poll, no phone | 30 / 1 / 0 / 0 | 30 / 1 / 0 / 0 (left) |
+
+The other two changes run in Electron code the harness cannot load (`mac/mesh/main.js`, `mac/mesh/ui-start.js`); their counts are the ones their tests measure, above.
+
+## The table
+
+"Runs" is fires in 60 s with no device, the window closed and every feature off. "Does" is what one run does there.
+
+| Timer | Starts | Stops | Runs | Does | Verdict |
+|---|---|---|---|---|---|
+| `mac/mesh/kvm.js:171` 250 ms | construction | never | 240 | early return at home | **not needed; changed** (now 0 at home) |
+| `mac/kvm.js:449` 250 ms | mode leaves home | home | 0 | silence check, keepalive while driving | needed; already gated |
+| `mac/main.js:1684` 500 ms | a transfer moving | transfer done and title cleared | 0 | sums bytes, tray title | needed; already gated |
+| `mac/main.js:1714` 5 s | settings window watched | hidden | 0 | getifaddrs; route only on change | needed; already gated |
+| `mac/main.js:1734` 3 s | Setup visible, something missing | hidden or granted | 0 | refresh permissions | needed; already gated |
+| `mac/main.js:1833` 3 s / 20 s | app start | quit | 3 (20 s) | BLE quiet check, look, invite an iPhone | needed (discovery) |
+| `shared/netlink.js:563` 1 s | a need or a waiter | both empty | 0 | compares needs and waiters | needed; stops itself |
+| `shared/clipqueue.js:93` 2 s | `MeshClipQueue` made | destroy | 30 | epoch++, empty away set, return | cheap; left |
+| `shared/sleepwake.js:41` 2 s | after a resume with guests that were connected | 60 s or all back | 0 | discovery lookup, invite | needed; sleep/wake is out of scope |
+| `shared/blepipe.js:275` 5 s | `BleGuest` made | stop | 12 | walks an empty found map | cheap; left |
+| `shared/blepipe.js:450` 5 s | `BleLook` made | never (unref) | 12 | walks an empty seen map | cheap; left |
+| `shared/blepipe.js:507` 5 s | `BlePhones` made | never (unref) | 12 | walks an empty found map | cheap; left |
+| `mac/wired.js:64` 2 s | construction | stop | 30 | `usbadb.present()` (memory with the helper), adb only if a phone is here | needed for the cable; left (1 ioreg per 30 s) |
+| `mac/mesh/wired.js:66` 2 s | construction | stop | 30 | the same | the same |
+| `mac/phone-bridge.js:221` 3 s | an Android phone is the peer | none connected | 0 | adb lookup | needed; already gated |
+| `mac/mesh/phone-bridge.js:186` 3 s | the same | none connected | 0 | the same | needed; already gated |
+| `mac/apps.js:275` 100 ms | an app launched on a virtual display | all quit | 0 | ask the helper for app windows | needed; already gated |
+| `mac/silence-mac.js:220` pollMs | the Focus watch is on | watch off | 0 | probe Focus | needed; already gated |
+| `shared/web/webhub.js:348` 3 s | TwinDesk Web running | stop | 0 (feature off) | addresses; maybe rotate the certificate | needed while on |
+| `shared/web/webhub.js:353` clip poll | TwinDesk Web running | stop | 0 | poll the clipboard | needed while on |
+| `shared/web/mdnshost.js:241` browse | start | stop | 0 | one mDNS browse | needed while on |
+| `shared/web/mdnshost.js:243` 5 s | start | stop | 0 | compare addresses | needed while on |
+| `mac/terminal.js:87` 15 s | construction | never | 4 | TCP connect to 127.0.0.1:22 | left: needed to notice Remote Login and answer a connected PC; a refusal is cheap |
+| `shared/drive.js:199` 60 s | `drive.start()` | stop | 0 (feature off) | scan the folder | needed while on |
+| `shared/foldershare.js:84` 5 s | construction | never | 12 | two guards, then return | cheap; left |
+| `shared/foldershare.js:534` 100 ms | one HTTP request | request closes | 0 | checks the capture | needed; request-scoped |
+| `shared/mesh-shadow.js:26` 1 s | Multi-device start | stop | 60 | graph resolve, log lines, input peer | left: feeds the microphone's input peer, in-memory only |
+| `shared/watchdog.js:110` 1 s beat | Electron start | quit | 60 | `Atomics.add` | needed (catching a hang is out of scope) |
+| `shared/watchdog.js:120` 15 s | app ready | quit | 4 | `getAppMetrics` for a stall report | needed (same) |
+| `shared/watchdog.js:181` 500 ms judge | the worker | quit | 120 | read the beat, judge it | needed (same) |
+| `shared/applog.js:249` 1 s | `TWINDESK_LINK_STATS=1` | stop() | 0 (off by default) | sample, then a line every 30 s | needed only as a developer measurement; off |
+| `mac/server.js:218` 1 s | a socket opens | the last one closes | 0 | ping or close each socket | needed; already gated |
+| `mac/discovery.js:61` 2 s | `start()` | `stop()` | 30 | UDP beacon, prune, probe every 10 s | needed (discovery) |
+| `mac/ui-start.js:526` 15 s | page load | window destroyed | 4 fires, 0 paints | a visibility comparison | needed; already skips while hidden |
+| `mac/mesh/ui-start.js:748` 15 s | page load | window destroyed | 4 fires, 4 full paints | rebuild the page | **not needed; changed** (now 0 paints hidden) |
+| `mac/mesh/main.js:1597` 5 s | app start | quit | 12 | spawn `/sbin/route`, rebuild and push state | **not needed; changed** (now 0 processes, 0 pushes unchanged) |
+| `mac/mesh/main.js:1602` 3 s | app start | quit | 20 | check permissions; refresh only if missing and visible | needed; cheap otherwise |
+| `mac/mesh/main.js:1654` 3 s | app start | quit | 20 | BLE quiet check, look, invite | needed (discovery) |
+
+## Tests, with exits
+
+Pinned Node 22.24.0; `NODE_PATH=$HOME/Projects/mj/bobo-audio/twindesk/mac/node_modules`.
+
+| Item | Before | After |
+|---|---|---|
+| `node mac/mesh/test/kvm-idle-tick.test.js` | `1` (3 of 4 failed) | `0` (4 passed) |
+| `node mac/mesh/test/addr-timer.test.js` | `1` (3 of 3 failed) | `0` (3 passed) |
+| `node mac/mesh/test/ui-start-repaint.test.js` | `1` (2 of 4 failed) | `0` (4 passed) |
+| `node mac/mesh/test/kvm-chain.test.js` | — | `0` |
+| `node mac/mesh/test/kvm-edges.test.js` | — | `0` |
+| `node mac/mesh/test/kvm-lock.test.js` | — | `0` |
+| `node mac/mesh/test/kvm-portal-return.test.js` | — | `0` |
+| `node mac/mesh/test/kvm-portals.test.js` | — | `0` |
+| `node mac/mesh/test/kvm-selection.test.js` | — | `0` |
+| `node mac/mesh/test/load-all.js` | — | `0` |
+| `node shared/test/ui-mac-shell-first-run.js` (loads `mac/mesh/ui-start.js`) | — | `0` |
+| `node --check` on every changed file | — | `0` |
+| `git diff --check` | — | `0` |
+
+No timer changed here reads sleep or wake, so there is no sleep/wake case; none of them is a setting-driven poll either, so "a setting changed while stopped" is the mode change in the first test.
+
+## Left, and why
+
+- `mac/terminal.js` 15 s: it is the only way the Terminal page learns Remote Login was switched on, and how a connected PC is answered when it is. With no device it is one refused localhost connect every 15 s. Gating it on a connected device or the feature would need the window's visibility to keep the page honest, for almost no saving.
+- `mac/wired.js` / `mac/mesh/wired.js` 2 s: with the helper watching USB this is a memory answer; without it, one `ioreg` per 2 s (the harness counts 30 in a minute) but the real Mac has the helper, so one per 30 s. The cable must be noticed.
+- `shared/clipqueue.js`, `shared/blepipe.js` prunes, `shared/foldershare.js`: in-memory walks of small maps every few seconds.
+- `shared/mesh-shadow.js` and `mac/mesh/main.js:1602` (permission check): in-memory work that other behaviour already depends on (the microphone's input peer, the permission grant), so not cut for a few comparisons.
+- Discovery (`mac/discovery.js`, the BLE 3 s/20 s timer), the watchdog, and sleep/wake are out of scope by the brief.
+
+## Not checked
+
+- No real app was launched, no device or window opened: the Electron main and renderer code is measured only through its source-slice tests, and the harness runs Node modules.
+- No battery, CPU or wakeup count was measured; the counts are timer fires, processes, file reads and sockets.
+- The 5 s address change keeps Direct's limit: a changed default route with the same interface addresses is not noticed.
+
+## Other lanes
+
+Nothing needed outside these files.
