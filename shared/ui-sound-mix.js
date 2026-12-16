@@ -207,7 +207,9 @@
       modeRow.hidden = !own || !api.soundOwn;
       modeSeg.set(custom ? 'custom' : 'system');
       if (own && api.soundOwn && def && def.id !== saidDef) { saidDef = def.id; api.soundOwn({ def: def.id }); } // never a copy on the default one
-      const k = extra.map((o) => o.id + o.name).join('|') + '|' + !!own;
+      // The key is the speakers' ids, never their names: a rename refreshes the kept row in place,
+      // while a speaker added or removed (or the own-sound support appearing) still rebuilds it.
+      const k = extra.map((o) => o.id).join('|') + '|' + !!own;
       if (k !== ownKey) {
         ownKey = k;
         ownRows.clear();
@@ -223,13 +225,19 @@
           const vol = volume(null, (v) => set({ vol: v }), spoken(t('Volume'), o.name));
           const sync = syncer((ms) => set({ delay: ms }), o.name);
           const volEl = UI.el('span', { class: 'smx-vol' }, [...vol.els, sync.gear]);
-          const r = UI.el('div', { class: 'smx-out' }, [UI.el('label', { class: 'smx-line' }, [c, UI.el('span', { class: 'smx-oname', text: o.name })]), volEl]);
+          const oname = UI.el('span', { class: 'smx-oname', text: o.name });
+          const r = UI.el('div', { class: 'smx-out' }, [UI.el('label', { class: 'smx-line' }, [c, oname]), volEl]);
           ownBox.append(r, sync.row);
-          ownRows.set(o.id, { c, vol, sync, volEl, r });
+          ownRows.set(o.id, { c, vol, sync, volEl, r, oname });
         }
       }
       for (const o of extra) {
         const x = ownRows.get(o.id);
+        // The row is kept while the speaker's id stays, so every name follows a rename here.
+        x.c.setAttribute('aria-label', playOn(o.name));
+        x.oname.textContent = o.name;
+        x.vol.setName(o.name);
+        x.sync.setName(o.name);
         const on = route.find((y) => y.id === o.id);
         x.c.checked = !!on;
         x.c.disabled = !own || !api.soundOwn;
