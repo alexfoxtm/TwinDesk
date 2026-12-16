@@ -73,6 +73,12 @@ assert.equal(count(disconnect, /resume\.close\(\)/g), 1, 'no other line clears a
 assert.match(declaration(PEER, '    func linkClosed(_ host: Computer, _ code: String?) {'),
   /self\.resume\.isOpen\(host\.id, at: Date\(\)\)/,
   'the delayed resume checks the window\'s owner, not only its deadline');
+// Phones switched off: the window of a phone that never got a session is not peerId's, so the
+// switch closes it itself, and the delayed dial asks the switch again.
+assert.match(declaration(PEER, '    func set(_ k: String, _ v: Bool) {'),
+  /if k == "peer\.on" && !v \{ resume\.close\(\); disconnect\(\);/, 'switching Phones off ends every resume');
+assert.match(declaration(PEER, '    func linkClosed(_ host: Computer, _ code: String?) {'),
+  /guard self\.on, self\.resume\.isOpen/, 'and a delayed dial does nothing while it is off');
 {
   const clearWs = disconnect.indexOf('hostWs = nil');
   const closeWs = disconnect.indexOf('w.close()');
@@ -159,7 +165,8 @@ const forgetHost = declaration(STORE, '    func forgetHost(_ id: String, _ list:
 assert.match(forgetHost, /guard let hosts = keychainHosts\(list\) else \{/,
   'a failed read never drops the other computers');
 assert.match(forgetHost, /ended\.formUnion\(/, 'the records are ended in memory before the write');
-assert.match(forgetHost, /if ok \{ ending\.remove\(endKey\(id, list\)\) \}/, 'a saved removal ends the retry');
+assert.match(forgetHost, /if ok \{ ending\.remove\(endKey\(id, list\)\) \} else \{ ending\.insert\(endKey\(id, list\)\) \}/,
+  'a removal that is not saved is retried and said, until it is');
 
 const forgetExact = declaration(STORE, '    func forgetHost(_ record: PairRecord, _ list: String = "hosts") -> Bool {');
 assert.match(forgetExact, /PairRecord\(id: \$0\.id, fp: \$0\.fp, token: \$0\.token\)[^\n]*== record/,
@@ -188,8 +195,12 @@ const coreForget = declaration(CORE, '    func forget(_ id: String) {');
   const close = coreForget.indexOf('link.forget(id)');
   assert.ok(local !== -1 && retire !== -1 && close !== -1 && local < retire && retire < close,
     'the record is gone before Forget returns, after the state it names');
-  assert.match(coreForget, /if !store\.forgetHost\(id\) \{ message = tr\("The operation failed"\) \}/,
+  assert.match(coreForget, /store\.forgetHost\(id\)/,
     'a removal that could not be saved is said');
+  // Link.forget always ends in refresh(), so a message set in forget would be wiped at once.
+  const refresh = declaration(CORE, '    private func refresh() {');
+  assert.match(refresh, /self\.store\.hosts\(\)[\s\S]*self\.message = l\.message\.isEmpty && self\.store\.forgetUnsaved\(\) \? tr\("The operation failed"\) : l\.message/,
+    'an unsaved Forget is said on every refresh, after the read that retries it');
 }
 
 const coreRefused = declaration(CORE, '    func linkRefused(_ host: Computer) {');

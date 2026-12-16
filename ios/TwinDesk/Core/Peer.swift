@@ -81,7 +81,7 @@ final class Peer: NSObject, LinkEvents, PeerServerHandler {
     var photosOn: Bool { core.store.flag("peer.photos", true) }
     func set(_ k: String, _ v: Bool) {
         core.store.setFlag(k, v)
-        if k == "peer.on" && !v { disconnect(); asked = nil }
+        if k == "peer.on" && !v { resume.close(); disconnect(); asked = nil } // no phone is dialed again while off
         if k == "peer.photos" && connected { send(msg("peer.info", info())) } // what it can do here changed
         hosting()
         changed()
@@ -280,7 +280,7 @@ final class Peer: NSObject, LinkEvents, PeerServerHandler {
             if self.link.state == "failed" { return }
             self.resume.open(host.id, Date().addingTimeInterval(Proto.phoneGrace))
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
-                guard self.resume.isOpen(host.id, at: Date()), !self.connected, self.link.state != "connecting", self.link.pair == nil,
+                guard self.on, self.resume.isOpen(host.id, at: Date()), !self.connected, self.link.state != "connecting", self.link.pair == nil,
                       var h = self.paired().first(where: { $0.id == host.id }) else { return }
                 if let f = self.core.discovery.phone(h.id), f.port > 0 { h.address = f.address; h.port = f.port }
                 self.link.connect(h)

@@ -31,8 +31,8 @@ final class Store {
     private let lock = NSLock()
     // Under `lock`: pairings a Forget or a refusal ended. readHostsOrNil leaves them out, so they are
     // gone for every read and every commit even while the Keychain still holds them (a failed read
-    // or write). `ending` is a list and id whose record could not even be read at Forget: the one
-    // that shows up there is ended then, unless a new pairing was saved first.
+    // or write). `ending` is a list and id whose Forget is not saved yet: the record that shows up
+    // there is ended, unless a new pairing was saved first. Empty again once a removal is saved.
     private var ended: Set<PairRecord> = []
     private var ending: Set<String> = []
 
@@ -110,10 +110,19 @@ final class Store {
             ended.insert(PairRecord(id: h.id, fp: h.fp, token: h.token))
         }
         let kept = hosts.filter { !isEnded($0) }
-        if kept.count != hosts.count, writeHosts(kept, list) {
-            for h in hosts where isEnded(h) { ending.remove(endKey(h.id, list)) }
+        if kept.count == hosts.count || writeHosts(kept, list) {
+            // Nothing ended is left in this list, so what was kept for it goes too.
+            for h in hosts where isEnded(h) { forgetDefaults(h.id, list) }
+            ending = ending.filter { !$0.hasPrefix(endKey("", list)) }
         }
         return kept
+    }
+
+    // A person's Forget whose removal is not saved: the pairing is gone here, but it is back after a
+    // restart if the Keychain never takes the removal. True only for as long as that is so.
+    func forgetUnsaved(_ list: String = "hosts") -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return ending.contains { $0.hasPrefix(endKey("", list)) }
     }
 
     private func isEnded(_ h: Computer) -> Bool {
@@ -248,7 +257,7 @@ final class Store {
         }
         ended.formUnion(hosts.filter { $0.id == id }.map { PairRecord(id: $0.id, fp: $0.fp, token: $0.token) })
         let ok = writeHosts(hosts.filter { $0.id != id }, list)
-        if ok { ending.remove(endKey(id, list)) }
+        if ok { ending.remove(endKey(id, list)) } else { ending.insert(endKey(id, list)) }
         forgetDefaults(id, list)
         return ok
     }

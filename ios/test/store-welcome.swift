@@ -100,9 +100,13 @@ struct StoreWelcomeTest {
         precondition(!store.commitWelcome(w, from: PairRecord(w)!), "an ended pairing never commits again")
         precondition(keychainIds().contains("mac-w"), "the Keychain still holds it")
         precondition(store.host("mac-w") == nil, "but no read gives it back")
+        precondition(store.forgetUnsaved(), "and the person is still told")
+        UserDefaults.standard.set("on", forKey: "sync.mac-w")
         keychainWriteFails = false
         precondition(!store.commitWelcome(w, from: PairRecord(w)!), "still refused")
         precondition(!keychainIds().contains("mac-w"), "and the removal is retried")
+        precondition(!store.forgetUnsaved(), "nothing to tell once it is saved")
+        precondition(UserDefaults.standard.string(forKey: "sync.mac-w") == nil, "what was kept for it goes with it")
 
         // An exact refusal whose write failed is retired in memory too.
         reset()
@@ -119,6 +123,8 @@ struct StoreWelcomeTest {
         _ = store.putHost(r)
         keychainReadFails = true
         precondition(!store.forgetHost("mac-r"), "the unreadable removal is reported")
+        _ = store.hosts()
+        precondition(store.forgetUnsaved() && !store.forgetUnsaved("peerHosts"), "told for as long as it cannot be read, for that list")
         keychainReadFails = false
         precondition(!store.commitWelcome(r, from: PairRecord(r)!), "the queued welcome is refused after the retry")
         precondition(!keychainIds().contains("mac-r"), "the record is removed on the retry")

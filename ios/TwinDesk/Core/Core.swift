@@ -202,7 +202,6 @@ final class Core: ObservableObject, LinkEvents {
         let l = link
         let apply = {
             self.state = l.state
-            self.message = l.message
             self.pair = l.pair
             self.host = l.host
             self.rttMs = l.rttMs
@@ -210,6 +209,8 @@ final class Core: ObservableObject, LinkEvents {
             self.lastDoctorEvent = l.lastDoctorEvent
             self.nearby = self.discovery.list()
             self.hosts = self.store.hosts().sorted { $0.lastSeen > $1.lastSeen }
+            // After that read, which retries a Forget the Keychain would not save: said until it is.
+            self.message = l.message.isEmpty && self.store.forgetUnsaved() ? tr("The operation failed") : l.message
             self.discovery.setSlow(!self.inFront)
         }
         if Thread.isMainThread { apply() } else { DispatchQueue.main.async(execute: apply) }
@@ -610,8 +611,8 @@ final class Core: ObservableObject, LinkEvents {
     func forget(_ id: String) {
         forgetLocal(id)
         // The record goes before this returns: a welcome already in flight has nothing to commit.
-        // A failed removal is retired in memory by Store, retried, and said here.
-        if !store.forgetHost(id) { message = tr("The operation failed") }
+        // A failed removal is retired in memory by Store and retried; refresh() says so until it is saved.
+        _ = store.forgetHost(id)
         link.forget(id)
     }
 
@@ -716,7 +717,8 @@ final class Core: ObservableObject, LinkEvents {
         }
     }
 
-    func linkClosed(_ host: Computer, _ code: String?) {        DispatchQueue.main.async {
+    func linkClosed(_ host: Computer, _ code: String?) {
+        DispatchQueue.main.async {
             for f in self.features { f.onClosed() }
             if code == "tailnet-dropped" || code == "tailnet-ended" {
                 self.refresh()

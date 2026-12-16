@@ -36,7 +36,9 @@ class NWPathMonitor {
 }
 struct NetemRoute { var peer: String; static var configured: NetemRoute? }
 struct Background { static let shared = Background(); let enabled = true }
-''' + section(ios/'Store.swift', 'struct Computer:', 'final class Store') + '''
+''' + section(ios/'PairRun.swift', 'struct PairRecord:', '// What ending one phone id may drop') + section(
+    ios/'Store.swift', 'struct Computer:', 'final class Store') + section(
+    ios/'Store.swift', 'extension PairRecord {', '\n}\n', through_line=False) + '\n}\n' + '''
 let mac = Computer(id:"mac", name:"Mac", os:"mac", address:"192.0.2.1", port:47800,
                    fp:"pin", token:"saved", lastSeen:0, tailnetNode:"bound")
 class Store {
@@ -46,6 +48,7 @@ class Store {
     func writeHosts(_ hosts: [Computer]) -> Bool { saved = hosts.first; return true }
 ''' + section(ios/'Store.swift', '    func welcomeTailnet', '    func forgetHost') + '''
     func putHost(_ h:Computer, _ list:String) { fatalError("saved dial bypassed checked write") }
+    func commitWelcome(_ h:Computer, _ list:String, from:PairRecord?) -> Bool { fatalError("saved dial bypassed checked write") }
     var auto = true, lastTail = false
     func flag(_ key: String, _ value: Bool) -> Bool { key == "autoConnect" ? auto : lastTail }
     func host(_ id: String) -> Computer? { saved?.id == id ? saved : nil }
@@ -91,7 +94,7 @@ class Link {
     func onText(_ text:String, arrivedAt: UInt64) {}
     func findable(_ h:Computer) -> Computer { h }
     func welcome(_ id:String) { onWelcome(["os":"mac", "macId":id]) }
-    var savedDial: TailnetDial?
+    var savedDial: TailnetDial?, startedPair: PairRecord?
     var connected: Bool { state == "connected" }
     var embeddedDial: UUID?, lastCode: String?, ws: FixtureSocket?
     var viaTailnet: Bool { embeddedTarget != nil }
@@ -121,6 +124,8 @@ class Link {
 ''' + section(ios/'Link.swift', '    private var macWelcomed', '    private func onWelcome') + section(
     ios/'Link.swift', '    private func openEmbedded(', '    private func receive(') + section(
     ios/'Link.swift', '    private func onWelcome(', '        if list == "hosts" {') + '''
+    }
+''' + section(ios/'Link.swift', '    private func refuseWelcome(', '\n    }\n') + '''
     }
     func failedBeforeHello() { onClose("identity") }
 ''' + section(ios/'Link.swift', '    private func onClose(', '        let failure = discoveryMiss') + '''
