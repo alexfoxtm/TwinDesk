@@ -16352,3 +16352,51 @@ scratch tree is not part of the commit and is deleted at the end of the lane.
 - Runs were capped at `timeout 300` s for the mixer tests and the default Phone Files run and `timeout 600` s for the benchmark; all finished within them.
 - No real data, devices or input, signing, stash, push, delegation or heavy build; no build output or DerivedData. The Git actions are the fast-forward and one local commit.
 - Only these checks ran, not the full hosted gate.
+
+---
+
+# Receipt: integrate a3080aac..f9894eac onto 2583cd9d (SubQ implementation sub-agent)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-9226dd70-ede346f978f58c51`, branch `t3/integrate-commit-range`, clean at `94eb6cd1`; fast-forwarded with `git merge --ff-only 2583cd9d` to `2583cd9d`. No push, no stash.
+- Integrated only `a3080aac..f9894eac` (3 commits: `a8e98cfb`, `287d3084`, `f9894eac`; net diff 7 files) onto `2583cd9d`. No other commit or hunk was taken. The range's own receipt text was not copied: it records the `a8e98cfb` prefix of another tree; this section is the kept evidence here.
+- Kept from `2583cd9d`: the Audio mixer and Phone Files Save source, tests and docs rows, every pre-existing `docs/tests.md` row, and the whole `receipt.md` prefix (16354 lines, md5 `b00180ddbe4edee55c3fdccd96a02da8`, byte-identical before this section was appended).
+- `docs/tests.md`: exactly two `+` rows (Clipboard page repaint; Recent action focus across a repaint), no row removed or changed (`git diff 2583cd9d -- docs/tests.md` has no `-` line).
+- `git diff --check`: `0`.
+
+## Exact source blobs
+
+Integrated files are `f9894eac`'s exact blobs; kept files are `2583cd9d`'s.
+
+| File | Blob | From |
+|---|---|---|
+| `shared/ui-feed.js` | `e23b1291f44bd7b5b09d0b762a0db1a4747f1f10` | `f9894eac` |
+| `mac/ui-clipboard.js` | `123158e21c9293cb294a6774c3a4072f43d12c3d` | `f9894eac` |
+| `shared/test/i18n-mac-features.js` | `327c3bc8d95809a6e2feb5d1157ac8c02fa0d571` | `f9894eac` |
+| `mac/test/clipboard-page-feed.js` (new) | `ecddc71cd8c777cbe91d1aef37591db21150cb33` | `f9894eac` |
+| `shared/test/ui-feed-focus.js` (new) | `98ecc6c62b4d12651b1d4886f2987eb4fd5919ef` | `f9894eac` |
+| `shared/ui-sound-mix.js` | `6f1f1de8f24158aa69db7908a0737ac6ebc43deb` | `2583cd9d` |
+| `shared/test/ui-sound-mix-a11y.js` | `b2c5154bfd67ab9b2a98caaf5b608633ac3e5130` | `2583cd9d` |
+| `shared/test/ui-sound-mix-aria.js` | `0040d4de81025cb449f26b6199f1f170c0987004` | `2583cd9d` |
+| `shared/test/ui-sound-mix-gear.js` | `c28254ef4550f0b97a4db496e50970fc8a1ed2bb` | `2583cd9d` |
+| `shared/test/ui-pfiles.js` | `a11b672038b2319fac6175aa190f3286cfde308e` | `2583cd9d` |
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| Mixer a11y | `node shared/test/ui-sound-mix-a11y.js` | `0` (`ui-sound-mix a11y: ok`) |
+| Mixer ARIA | `node shared/test/ui-sound-mix-aria.js` | `0` (`ui-sound-mix-aria: ok`) |
+| Mixer gear and names | `node shared/test/ui-sound-mix-gear.js` | `0` (`ok: Sync gear disclosure, speaker control names and this device speaker refresh`) |
+| Clipboard page feed | `node mac/test/clipboard-page-feed.js` | `0` (`the feed repaints on data, and no detached Recent list rebuilds on the 15 s tick`) |
+| Feed focus | `node shared/test/ui-feed-focus.js` | `0` (8 tests: 8 pass, 0 fail) |
+| Feed rows | `node shared/test/ui-feed.js` | `0` (3 tests: 3 pass, 0 fail) |
+| Feed double-click | `node shared/test/ui-feed-dblclick.js` | `0` (4 tests: 4 pass, 0 fail) |
+| Mac features i18n | `node shared/test/i18n-mac-features.js` | `0` (`audio, notifications, mount, phone and clipboard rendering with literal data passed`) |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- The DOM is a synthetic stub in Node (vm): the suites read the nodes, attributes, labels and focus calls the pages make, not a rendered Mac window, a real focus ring, an accessibility tree, a screen reader or a real clipboard.
+- No per-worktree install: no `node_modules` was needed and the shared main checkout's was not used. The pinned Node binary was reused from `~/orca/tmp/node-22.24.0`. Each run was capped at `timeout 120` s and finished well within it.
+- No real data, clipboard, devices or screen input, contacts, signing, stash, push, delegation or heavy build was run, and no build output or DerivedData was produced. The Git actions are the fast-forward and this local commit only.
+- Only these Node checks ran, not the full hosted gate. No scratch log is kept; this receipt is the only kept evidence.
