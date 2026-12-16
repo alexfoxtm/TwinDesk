@@ -227,5 +227,47 @@ assert.strictEqual(o.view.length, 0);
     'the other direction stays; an entry with no lifetime cannot be told apart and goes');
 }
 
+// A tagged `last` whose lifetime no saved record can open any more is not promised a delivery.
+{
+  const legacy = path.join(dir, 'legacy-unknown.json');
+  fs.writeFileSync(legacy, JSON.stringify({ entries: [], last: { id: 'pc1', name: 'Studio', pair: 'pair-gone' } }));
+  const o9 = new Outbox({ file: legacy, hours: () => 24, peer: () => null, pairOf: () => 'pair-gone', pairKnown: (id, pair) => id === 'pc1' && pair === 'pair-now', now: () => now, send: () => true });
+  assert.strictEqual(o9.add([a]), null, 'the store does not know that lifetime: not promised');
+  assert.strictEqual(o9.last, null, 'and the stale last is no longer where files wait');
+}
+{
+  const legacy = path.join(dir, 'legacy-known.json');
+  fs.writeFileSync(legacy, JSON.stringify({ entries: [], last: { id: 'pc1', name: 'Studio', pair: 'pair-now' } }));
+  const o9 = new Outbox({ file: legacy, hours: () => 24, peer: () => null, pairOf: () => 'pair-now', pairKnown: (id, pair) => id === 'pc1' && pair === 'pair-now', now: () => now, send: () => true });
+  assert.strictEqual(o9.add([a]), 'queued', 'a lifetime the store knows is promised');
+}
+
+// Files saved by 168 carry no lifetime: exactly one saved record stamps them once, and they go to
+// it; with no record they are not stamped and stay waiting, as before.
+{
+  const legacy = path.join(dir, 'legacy-stamp.json');
+  fs.writeFileSync(legacy, JSON.stringify({ entries: [
+    { id: 'e1', state: 'waiting', paths: [a], peer: 'pc1', peerName: 'Studio', at: now },
+    { id: 'e2', state: 'waiting', paths: [a], peer: 'pc1', pair: 'pair-kept', at: now },
+  ], last: null }));
+  let current = null;
+  const got = [];
+  const o10 = new Outbox({ file: legacy, hours: () => 24, peer: () => current, now: () => now, send: (e) => { got.push(e); return true; } });
+  o10.stampSaved((id) => (id === 'pc1' ? 'pair-current' : ''));
+  assert.deepStrictEqual(o10.entries.map((e) => e.pair), ['pair-current', 'pair-kept'], 'stamped once; an entry that has one keeps it');
+  current = { id: 'pc1', name: 'Studio', pair: 'pair-current' };
+  o10.connected();
+  assert.deepStrictEqual(got.map((e) => e.id), ['e1'], 'the stamped entry goes to that pairing; the other waits for its own');
+}
+{
+  const legacy = path.join(dir, 'legacy-nostamp.json');
+  fs.writeFileSync(legacy, JSON.stringify({ entries: [{ id: 'e3', state: 'waiting', paths: [a], peer: 'pc1', at: now }], last: null }));
+  const o11 = new Outbox({ file: legacy, hours: () => 24, peer: () => ({ id: 'pc1', name: 'S', pair: 'pair-current' }), now: () => now, send: () => true });
+  o11.stampSaved(() => '');
+  assert.strictEqual(o11.entries[0].pair, undefined, 'no record: nothing is guessed');
+  o11.connected();
+  assert.strictEqual(o11.entries.length, 1, 'and it stays waiting');
+}
+
 fs.rmSync(dir, { recursive: true, force: true });
 console.log('outbox: ok');

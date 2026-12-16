@@ -79,9 +79,10 @@ class MeshOutbox {
   }
 
   // The device was forgotten: nothing it queued may go to it, or to a later device that takes its
-  // id, and its paths leave the saved list (shared/outbox.js forgetDevice).
-  forgetDevice(id) {
-    this.outbox.forgetDevice(id);
+  // id, and its paths leave the saved list (shared/outbox.js forgetDevice). pair: the direction
+  // forgotten; another direction's entries under the same id keep theirs.
+  forgetDevice(id, pair = '') {
+    this.outbox.forgetDevice(id, pair);
   }
 
   // Paused files go on: to their own device, if it's connected (not to the selected one).

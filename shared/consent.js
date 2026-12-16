@@ -44,7 +44,11 @@ class Consent extends EventEmitter {
 
   saved(id, feature) {
     const all = this.settings().pairSync;
-    const f = id && all && all[id] && all[id][feature];
+    const e = id && all && all[id];
+    // A pairing made now with no proof: nothing that lets it in here is on yet (a proved renewal
+    // keeps the pair it renewed).
+    if (!e || (e.fresh && !e.provedFrom)) return null;
+    const f = e[feature];
     return f && typeof f === 'object' ? f : null;
   }
 

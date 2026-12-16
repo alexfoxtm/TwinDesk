@@ -38,8 +38,9 @@ function harness(t) {
   fs.writeFileSync(file, 'synthetic bytes');
   const outboxFile = path.join(profile, 'outbox.json');
   const sender = new FileSend(peer, () => settings, { outboxFile });
-  // What the app wires: the link's Forget reaches the sender before its socket closes.
-  guest.on('forget', (id) => sender.forgetDevice(id));
+  // What the app wires: the link's Forget reaches the sender before its socket closes, with the
+  // lifetime of the direction forgotten.
+  guest.on('forget', (id, lifetime) => sender.forgetDevice(id, lifetime || ''));
   guest.on('closed', (ctx) => { peer.current = null; peer.emit('closed', ctx); });
 
   const connect = (name, token, lifetime = pairOf(token)) => {
@@ -84,6 +85,27 @@ test('Forget on the guest retires the active batch, so a new pairing on the same
   assert.deepStrictEqual(offersTo(h.sent, B), [], 'B is offered nothing of A’s');
   assert.strictEqual(h.sender.batches.size, 0, 'its active batch is retired before the close');
   assert.strictEqual(h.sender.outbox.view.length, 0, 'the closing socket keeps none of it');
+});
+
+test('Forget of one direction keeps the other direction’s waiting files', (t) => {
+  const h = harness(t);
+  h.connect('A', TOKEN_A, 'life-a');
+  h.sender.outbox.entries.push(
+    { id: 'w-host', state: 'waiting', paths: [h.file], peer: HOST_ID, pair: 'life-a', at: Date.now() },
+    { id: 'w-other', state: 'waiting', paths: [h.file], peer: HOST_ID, pair: 'life-other', at: Date.now() },
+  );
+  h.guest.forget(HOST_ID);
+  assert.deepStrictEqual(h.sender.outbox.entries.map((e) => e.id), ['w-other'],
+    'only the forgotten direction’s waiting file goes');
+});
+
+test('a Forget of one lifetime retires only that lifetime’s batch', (t) => {
+  const h = harness(t);
+  h.connect('A', TOKEN_A, 'life-a');
+  h.sender.batches.set('b-a', { kind: 'send', device: HOST_ID, pair: 'life-a', files: 1, arrived: new Set(), list: [] });
+  h.sender.batches.set('b-b', { kind: 'send', device: HOST_ID, pair: 'life-b', files: 1, arrived: new Set(), list: [] });
+  h.sender.retireDevice(HOST_ID, 'life-a');
+  assert.deepStrictEqual([...h.sender.batches.keys()], ['b-b'], 'the other direction’s batch stays');
 });
 
 test('the IPC Forget action retires the active batch too', async (t) => {

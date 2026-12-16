@@ -330,7 +330,9 @@ class Link extends EventEmitter {
       port: ps.port,
       fp: this.seenFp,
       token: msg.token,
-      lifetime: P.randomHex(16), // a person paired these two devices: a new lifetime
+      // Derived from the token the host also holds, so both sides compute the same lifetime; a
+      // hello proof may move it back to the lifetime it was already let in under.
+      lifetime: P.pairIdOfToken(msg.token) || P.randomHex(16),
       diagnosticOs: diagnosticRole(msg.os),
       os: osOf(msg.os),
     };

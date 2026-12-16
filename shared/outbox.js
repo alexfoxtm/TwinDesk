@@ -205,6 +205,23 @@ class Outbox extends EventEmitter {
     if (n !== this.entries.length) this._changed();
   }
 
+  // Entries saved before they carried a pairing lifetime (168): stamp each with the lifetime the
+  // store proves for its device now, once, and only when exactly one record exists for it
+  // (lifetimeOf returns '' when there is none, or two directions disagree). No record: it stays
+  // unsent, as it was: nothing is promised to a device that cannot be told apart.
+  stampSaved(lifetimeOf) {
+    if (typeof lifetimeOf !== 'function') return;
+    let changed = false;
+    for (const e of this.entries) {
+      if (e.pair || typeof e.peer !== 'string' || !e.peer) continue;
+      const pair = lifetimeOf(e.peer);
+      if (typeof pair !== 'string' || !pair) continue;
+      e.pair = pair;
+      changed = true;
+    }
+    if (changed) this._changed();
+  }
+
   // The device was forgotten: nothing it queued may go to it, or to a later device that takes its
   // id, and it is no longer where files sent while away wait. Its entries' paths leave the file.
   // pair: the lifetime of the direction forgotten; another direction's entries under the same id

@@ -20973,3 +20973,53 @@ Each rule was removed alone and the test run:
 # Receipt: a cut-off kept copy at Forget (coordinator, on lane 673)
 
 Forget took an entry out of `<file>.kept` only when the copy parsed, and the usual reason for a copy is that it does not. A copy that cannot be parsed and names the forgotten device now goes whole; one that does not name it stays. `mac/test/store-read.js` exits 1 with the old `mac/store.js` (`Forget A with a cut-off copy`) and 0 with this one.
+
+# Receipt: the Mac Forget and waiting-files review (lane 720, HOLD fixes)
+
+Branch `t3/720-forget6`, from `td/store719` (the combined branch). Node 22.24.0
+(`~/orca/tmp/node-22.24.0/bin`), `NODE_PATH` the Mac `node_modules`. The review is
+`macwait706-opus.md`; each finding was reproduced as a claim first, and the line numbers there are
+from before the rebase. No push. Android and iOS are untouched; nothing on the wire changed for them
+(`pl` is Mac-to-Mac, and the lifetime is saved locally).
+
+## Findings, fixes and tests
+
+| Finding | Fix | Test | Exit before | Exit after |
+|---|---|---|---|---|
+| H1: the proof never joins between two real apps | The lifetime of a new pairing or grant is `P.pairIdOfToken(token)` on both sides (one shared, domain-separated function); `_proofOk` accepts `of` of 32 or 64 hex and checks `h` against every kept lifetime | `mac/mesh/test/pair-lifetime.test.js` (new: a real host and guest over loopback, pair, queue on the host, grant, reconnect) | `1` | `0` |
+| H1b: proof data does not survive and grows | The guest saves `lastIn` (`mac/mesh/links.js`); the host trims in `grantFor` and in every hello, never the live lifetime or the one last used | `pair-lifetime` (guest restart between grant and hello) · `mac/mesh/test/lifetime-proof.test.js` (40 grants stay at 8) | `1` · `1` | `0` · `0` |
+| H2: a renewal is told its switches are off | `fresh`/`provedFrom` are resolved at the top of `_welcome` for every device, shown or not; the first `provedFrom` is kept until a welcome uses it, and it is compared with the session's lifetime | `shared/test/pairsync-mesh.test.js` | `1` | `0` |
+| H3: one direction's Forget takes the other's files | The lifetime travels with `forget`/`remove`/`forgotten` (pairing → server → link/send set → outbox), BAD_TOKEN included; `retireDevice` and `forgetDevice` take only that lifetime | `mac/mesh/test/forget-directions.test.js` · `mac/test/filesend-guest-forget.test.js` | `1` · `1` | `0` · `0` |
+| H4: a new manual pairing keeps the old Terminal switch | `_paired` clears the guarded switches in the saved pair when there is no proof; `_show` and `shared/consent.js` read a fresh unproved pair as off | `shared/test/pairsync-mesh.test.js` · `shared/test/consent.test.js` | `1` · `1` | `0` · `0` |
+| M1: a used grant strands away files | `pairIdOf` returns the live credential's lifetime when several are kept (else the last one let in), not `''` | `mac/mesh/test/sendset.test.js` | `1` | `0` |
+| M2: 168's queued files never go | `Outbox.stampSaved` stamps entries with no lifetime once, with the device's record lifetime, only when exactly one record exists; called by the Direct sender and by `SendSet` | `shared/test/outbox.js` · `pair-lifetime` (168's 64-hex value) | `1` · `1` | `0` · `0` |
+| M3: `pairKnown` is not connected in Direct | `startServices` takes it (and `legacyPairOf`) and gives it to `FileSend` | `mac/test/startup-order.js` (source wiring) · `shared/test/outbox.js` | `1` · `1` | `0` · `0` |
+| M4: false statements | The last `regrant` block now asserts the live lifetime, with a true comment; `docs/tests.md`, `docs/protocol.md`, `docs/multi-device.md`, `docs/permissions.md` updated to the code. This receipt corrects the earlier credit: the late BAD_TOKEN fix is in `mac/mesh/link.js`, and its test is `sendset.test.js`, not a Direct test that asserts a Forget | `mac/mesh/test/regrant.test.js` | `1` | `0` |
+| `{}` in paired.json | `mac/mesh/store.js` merges only an array; the real store already keeps a wrong-typed file and returns the default, so this guard is the second layer | `mac/mesh/test/storage.test.js` | `0` (already kept by the safe store) | `0` |
+
+## Mutations (scratch copy `~/orca/tmp/td-mut-720`, one at a time, no symlink)
+
+| Rule removed | Test that fails | Exit |
+|---|---|---|
+| The `lastIn` bound | `mac/mesh/test/lifetime-proof.test.js` | `1` |
+| The guest's `pl` | `mac/mesh/test/pair-lifetime.test.js` | `1` |
+| The changed-certificate refusal in `addGrant` | `mac/mesh/test/autojoin.test.js` | `1` |
+| The late-BAD_TOKEN check | `mac/mesh/test/sendset.test.js` | `1` |
+| `provedFrom` read at the welcome | `shared/test/pairsync-mesh.test.js` | `1` |
+| `provedFrom` compared with the session lifetime | `shared/test/pairsync-mesh.test.js` | `1` |
+| `pairKnown` given to the Direct sender | `mac/test/startup-order.js` | `1` |
+| `pairKnown` asked in `Outbox.add` | `shared/test/outbox.js` | `1` |
+| The batch's lifetime check in `retireDevice` | `mac/test/filesend-guest-forget.test.js` | `1` |
+
+## What I did not check
+
+- No real device, app build or signing, Electron window, clipboard, AppleScript or app launch.
+  Loopback sockets and a recording sender stand in for a transfer.
+- The lost-welcome-then-second-grant limit: the host remembers only the newest credential per
+  lifetime, so trying every kept lifetime does not recover a proof made with the overwritten one. It
+  is written down in `docs/protocol.md`, not solved.
+- A 168 record whose lifetime is the raw token hash is not restamped; `of` accepts 64 hex instead,
+  and only entries with no lifetime at all are stamped.
+- Every test file that names a changed file was run (`shared/test`, `mac/test`, `mac/mesh/test`):
+  69 files, each exit `0`. `mac/mesh/test/deck-apps.test.js` is not a test file (it does not exist;
+  `rg` matched a source name) and `mac/mesh/test/lib/mesh.js` is a helper.

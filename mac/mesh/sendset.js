@@ -33,13 +33,16 @@ class SendSet extends EventEmitter {
       pairOf: (id) => this._pairOf(id), pairKnown: (id, pair) => this._pairKnown(id, pair),
     });
     this.outbox = this.box.outbox;
+    // Files saved by 168 carry no lifetime: one saved record for the device stamps them once.
+    this.outbox.stampSaved((id) => this._pairOf(id));
     this.outbox.on('change', () => this.emit('change'));
     hub.bus.onPeer('welcome', (id) => this._ensure(id));
     // A Forget takes the device's waiting files with it, from the saved list too (shared/outbox.js).
-    hub.bus.onPeer('forgotten', (id) => this.forgetDevice(id));
+    // One direction forgotten while the other stays paired (dropPair false) takes only its lifetime's.
+    hub.bus.onPeer('forgotten', (id, info) => this.forgetDevice(id, info && info.dropPair === false && typeof info.pair === 'string' ? info.pair : ''));
     // … and so does a link that ended because the host forgot us (BAD_TOKEN) or was forgotten here:
-    // its sender is retired before the teardown, and nothing stays queued for that id.
-    if (hub.links) hub.links.on('remove', (id) => this.forgetDevice(id));
+    // its sender is retired before the teardown, and nothing stays queued for that same lifetime.
+    if (hub.links) hub.links.on('remove', (id, pair) => this.forgetDevice(id, pair));
     for (const s of hub.sessions.list()) if (s.connected) this._ensure(s.id);
   }
 

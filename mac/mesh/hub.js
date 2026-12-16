@@ -209,7 +209,9 @@ class Hub extends EventEmitter {
   forgetGuest(id) {
     this.heard.forget(id);
     // Only the inbound pairing goes: keep the pair while this Mac still dials it as a guest.
-    this._peerEvent('forgotten', id, { dropPair: !this.links.get(id) });
+    const saved = this.pairing && this.pairing.paired.find((x) => x.id === id);
+    const pair = saved && typeof saved.lifetime === 'string' ? saved.lifetime : '';
+    this._peerEvent('forgotten', id, { dropPair: !this.links.get(id), pair });
     this._forgetPending(id);
     if (this.pairing) this.pairing.forget(id);
   }

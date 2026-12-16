@@ -38,7 +38,8 @@ function merged(name, fallback) {
   let list = Array.isArray(mine) ? mine : [];
   const seen = imported(name);
   const took = [];
-  for (const e of store.read(name, [])) {
+  const saved = store.read(name, []);
+  for (const e of Array.isArray(saved) ? saved : []) { // {} or another non-list: nothing to join, never a throw
     const k = e && KEY[name](e);
     if (typeof k !== 'string' || !k || seen.includes(k)) continue;
     if (!list.some((x) => x && ID(x) === ID(e))) list = [...list, e];

@@ -134,7 +134,10 @@ test('each direction reads its own saved lifetime, and a grant keeps it', async 
     const lifeA = A.links.get(B.id).pairing.lifetime; // the guest's saved record
     const lifeB = B.pairing.paired.find((x) => x.id === A.id).lifetime; // the host's saved record
     assert.ok(lifeA && lifeB, 'each saved record has a lifetime id');
-    assert.notStrictEqual(lifeA, lifeB, 'the two directions are two records, and no saved fingerprint proves they are one installation');
+    // One credential seen from both sides (the host made the token, the guest saved it): both
+    // records derive the same lifetime from it, so a grant's proof has a value to join.
+    assert.strictEqual(lifeA, lifeB, 'the same credential, so the same lifetime on both sides');
+    assert.strictEqual(lifeA, P.pairIdOfToken(A.links.get(B.id).pairing.token), 'derived from the token, never random');
     assert.strictEqual(A.hub.sessions.get(B.id).pairId, lifeA, 'the guest session reads the saved link lifetime');
     assert.strictEqual(B.hub.sessions.get(A.id).pairId, lifeB, 'the host session reads the saved paired lifetime');
     assert.strictEqual(setA._pairOf(B.id), lifeA);
@@ -145,7 +148,7 @@ test('each direction reads its own saved lifetime, and a grant keeps it', async 
     const rec = B.pairing.paired.find((x) => x.id === A.id);
     assert.notStrictEqual(rec.lifetime, lifeB, 'the new credential has its own lifetime');
     assert.ok(rec.oldLifetimes.includes(lifeB), 'the old credential keeps the old one');
-    assert.strictEqual(B.pairing.pairIdOf(A.id), '', 'two lifetimes: not clear which one a wait belongs to');
+    assert.strictEqual(B.pairing.pairIdOf(A.id), rec.lifetime, 'several lifetimes: the live credential decides which one a wait belongs to');
     assert.strictEqual(B.hub.sessions.get(A.id).pairId, lifeB, 'the live session keeps its snapshot, not the record');
     assert.strictEqual(setB._pairOf(A.id), lifeB, 'the live session decides while it is up');
   } finally {
@@ -305,6 +308,24 @@ test('a refused token clears the last device, so no more files are queued for it
     await waitFor(() => !A.links.get(B.id), 'the host is forgotten');
     assert.strictEqual(setA.outbox.last, null, 'nothing waits for it any more');
     assert.strictEqual(setA.send([__filename]), null, 'and no more files are queued for it');
+  } finally {
+    close(A, B);
+  }
+});
+
+test('a late BAD_TOKEN for an older credential does not forget the newer one', async () => {
+  const A = await node('A');
+  const B = await node('B');
+  try {
+    await pair(A, B); // A dials B
+    const link = A.links.get(B.id);
+    const old = link.pairing.token;
+    const grant = B.pairing.grantFor({ id: A.id, name: 'A', os: P.OS.MAC });
+    A.links.addGrant({ ...grant, macId: B.id, macName: 'B', address: '127.0.0.1', port: B.port, fp: B.fp });
+    assert.notStrictEqual(A.links.get(B.id).pairing.token, old, 'the newer credential is saved');
+    link.helloToken = old; // the refusal answers the hello that carried the older one
+    link._onError({ code: P.E.BAD_TOKEN });
+    assert.ok(A.links.get(B.id), 'the saved, newer credential stays');
   } finally {
     close(A, B);
   }

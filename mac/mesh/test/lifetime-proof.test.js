@@ -85,4 +85,17 @@ const proof = (lastHash, token, hostId = 'host-1', guestId = 'guest-1') => ({ v:
   assert.strictEqual(hello(server, last, pl).pairId, l1, 'the proof still joins the old lifetime');
 }
 
+// The list is bounded where it grows, not only when it loads: many grants keep the limit, and
+// never drop the live lifetime or the one a hello last let a credential in under.
+{
+  const { server, pairing } = host();
+  const first = pairing.grantFor({ id: 'guest-1', name: 'Guest', os: P.OS.LINUX }).token;
+  hello(server, first);
+  for (let i = 0; i < 40; i++) pairing.grantFor({ id: 'guest-1', name: 'Guest', os: P.OS.LINUX });
+  const rec = record(pairing);
+  assert.ok(Object.keys(rec.lastIn).length <= 8, 'bounded while it grows, not only at load');
+  assert.ok(rec.lastIn[rec.lifetime], 'the live lifetime stays');
+  assert.strictEqual(rec.lastIn[rec.lastUsed], P.sha256Hex(first), 'the credential last let in stays');
+}
+
 console.log('lifetime-proof: all passed');

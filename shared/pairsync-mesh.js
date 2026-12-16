@@ -244,7 +244,8 @@ class PairSyncMesh {
 
   // A device's session started: the host tells its pair (an older app adopts it as before).
   // A pairing was made: its id and lifetime, so the first welcome starts fresh even after a
-  // restart. A saved pair of the same lifetime is left alone.
+  // restart. A saved pair of the same lifetime is left alone; a new one with no proof starts
+  // with the guarded switches off, in the saved pair too.
   _paired(info) {
     const id = info && typeof info.id === 'string' ? info.id : '';
     if (!id) return;
@@ -253,29 +254,40 @@ class PairSyncMesh {
     const s = this.settings();
     if (!s.pairSync || typeof s.pairSync !== 'object') s.pairSync = {};
     const cur = s.pairSync[id];
-    s.pairSync[id] = { ...(cur || {}), ...(lifetime ? { lifetime } : {}), ...(provedFrom ? { provedFrom } : {}), fresh: true };
+    // The first proof is kept until a welcome uses it: after a second grant, provedFrom names the
+    // lifetime of that grant, not the one the receiver was first let in under.
+    const keep = cur && cur.fresh && typeof cur.provedFrom === 'string' && cur.provedFrom ? cur.provedFrom : '';
+    const next = { ...(cur || {}), ...(lifetime ? { lifetime } : {}), ...(keep || provedFrom ? { provedFrom: keep || provedFrom } : {}), fresh: true };
+    // A new pairing with no proof: nothing that lets it in here survives the pair it replaced.
+    if (!keep && !provedFrom) this._closed(next);
+    s.pairSync[id] = next;
     this.save();
   }
 
+  // A device's session started: one place decides whether its pair is fresh, for every device,
+  // shown or not. A proved renewal keeps the pair's switches; a new pairing starts with the
+  // guarded ones off.
   _welcome(id) {
     const wasGone = this.gone.delete(id); // a new pairing of that id starts over
     const saved = this.all[id];
     const fresh = wasGone || !!(saved && saved.fresh); // a pairing made now, also across a restart
+    const provedFrom = saved && typeof saved.provedFrom === 'string' ? saved.provedFrom : '';
     const pairId = this.hub.sessions && this.hub.sessions.get(id) ? this.hub.sessions.get(id).pairId : '';
-    if (id === this.shownId) {
-      // No saved pair for a new pairing: start from the settings with the guarded switches off,
-      // as a device met for the first time does. check() alone would keep the old pairing's.
-      if (fresh && saved && saved.provedFrom && saved.provedFrom === pairId) {
+    if (fresh) {
+      if (provedFrom && provedFrom === pairId) {
         delete saved.fresh; // a renewal the receiver proved: the pair's switches stay
         delete saved.provedFrom;
         this.save();
-        this.check();
-      } else if (fresh) {
-        const first = this._closed(this._snapshot(id));
-        this._keep(id, first);
-        this._mirror(first, id);
-      } else this.check();
+      } else {
+        // No saved pair for a new pairing: start from the settings with the guarded switches off,
+        // as a device met for the first time does. check() alone would keep the old pairing's.
+        const base = saved ? { ...saved } : this._snapshot(id);
+        const first = this._closed(base);
+        this._keep(id, first); // clears fresh and provedFrom, saved
+        if (id === this.shownId) this._mirror(first, id);
+      }
     }
+    if (id === this.shownId) this.check();
     if (this.peerRole && this.peerRole(id) !== 'guest') return;
     this.bus.send(id, { t: T.PAIR_SYNC, all: this.pairOf(id) });
   }
@@ -289,6 +301,9 @@ class PairSyncMesh {
     const saved = this.all[id];
     if (saved) { // a guarded switch its pair never had: off, not the device shown before
       const p = { ...saved };
+      // A pairing made now with no proof: the guarded switches are off, whatever the old pair
+      // of this id had (a new installation taking the id is not the one that was allowed in).
+      if (saved.fresh && !saved.provedFrom) this._closed(p);
       for (const [f, dirs] of Object.entries(FRESH_OFF)) {
         for (const dir of dirs) if (this.features[f] && this.features[f][dir] && !(p[f] && typeof p[f][dir] === 'boolean')) p[f] = { ...(p[f] || {}), [dir]: false };
       }

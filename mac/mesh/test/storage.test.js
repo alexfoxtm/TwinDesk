@@ -26,7 +26,16 @@ const guest = (id, tokenHash) => ({ id, name: id, os: 'win', tokenHash, pairedAt
 const tests = [];
 const test = (name, fn) => tests.push([name, fn]);
 
+test('a {} where a list belongs is an empty list, never a throw', () => {
+  reset({ 'paired.json': {}, 'hosts.json': {} });
+  assert.deepStrictEqual(store.read('paired.json', []), [], 'paired.json');
+  assert.deepStrictEqual(store.read('hosts.json', []), [], 'hosts.json');
+  assert.strictEqual(raw('paired.json.kept'), '{}', 'the bad file is kept beside it, not replaced blind');
+  assert.strictEqual(raw('hosts.json.kept'), '{}', 'the same for hosts.json');
+});
+
 test('the one-to-one hosts join hosts-mesh.json once; hosts.json is never written', () => {
+
   reset({ 'hosts.json': [host('PC', 't1')] });
   const before = raw('hosts.json');
   assert.deepStrictEqual(store.read('hosts.json', []).map((e) => e.id), ['PC']);

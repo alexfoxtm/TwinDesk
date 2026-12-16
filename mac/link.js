@@ -118,8 +118,10 @@ class Link extends EventEmitter {
 
   forget(hostId) {
     // Before the close: what this device had on its way is retired, so the close's keep-the-rest
-    // handler cannot put it back into the outbox after it was cleared.
-    this.emit('forget', hostId);
+    // handler cannot put it back into the outbox after it was cleared. The lifetime says which
+    // direction goes: another direction saved for the same id keeps its waiting files.
+    const host = this.hosts.find((h) => h.id === hostId);
+    this.emit('forget', hostId, host && typeof host.lifetime === 'string' ? host.lifetime : '');
     if (this.host && this.host.id === hostId) this._closeSocket();
     this.hosts = this.hosts.filter((h) => h.id !== hostId);
     this._save();

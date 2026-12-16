@@ -58,4 +58,11 @@ assert.strictEqual(sent.length, 0);
 c.changed('B');
 assert.deepStrictEqual(changes, ['C', 'B']);
 
+// A pairing made now with no proof: nothing that lets it in is on, whatever the old pair had.
+// A proved renewal keeps the pair it renewed.
+settings.pairSync.F = { fresh: true, terminal: { out: true, in: true } };
+assert.strictEqual(c.get('F', 'terminal', 'out'), false, 'a fresh pair: the guarded switch is off');
+settings.pairSync.F.provedFrom = 'life';
+assert.strictEqual(c.get('F', 'terminal', 'out'), true, 'a proved renewal keeps it');
+
 console.log('consent: ok');

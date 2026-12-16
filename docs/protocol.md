@@ -520,37 +520,50 @@ dropped connection cut off. Only the paths are kept, never copies. Nothing polls
 looked at when a device connects.
 
 An entry names one device **and** one pairing lifetime id (`peer`, `pair` in the saved entry): a
-random value saved with the credential that made it (`paired.json` on the side that accepts, beside
-`tokenHash` and each retained hash; `hosts.json` on the side that dials). Every accepted credential
-has its own lifetime. A new pairing that takes the same device id is offered, sent, resumed and
-settled nothing of another lifetime's files, Pause then Resume goes back to the exact lifetime that
-kept the batch, and Forget drops that direction's entries (another direction under the same id keeps
-its own). A manual or QR pairing makes a new lifetime, and Forget removes it. On the host a grant
-always makes a new one for the new credential; on the guest a grant from the same pinned certificate
-keeps its own, and a grant with another certificate is refused whole.
+value derived from the credential's token (`P.pairIdOfToken`, domain-separated so the token cannot be
+read back from it), saved with the credential that made it (`paired.json` on the side that accepts,
+beside `tokenHash` and each retained hash; `hosts.json` on the side that dials). Both sides of one
+credential compute the same value, so one direction's records agree; the two directions of one pair
+are two credentials with two tokens, and their lifetimes differ unless a proof joins them. A new
+pairing that takes the same device id is offered, sent, resumed and settled nothing of another
+lifetime's files, Pause then Resume goes back to the exact lifetime that kept the batch, and Forget
+drops that direction's entries (another direction under the same id keeps its own). A manual or QR
+pairing makes a new lifetime from its token, and Forget removes it. On the host a grant always makes
+a new one for the new credential; on the guest a grant from the same pinned certificate keeps its
+own, and a grant with another certificate is refused whole.
 
 The receiver proves continuity itself in its first hello with the new credential: optional
-`pl {v: 1, of, h}`. `of` is the lifetime it was let in under; `h` is HMAC-SHA256 keyed by sha256(the
-last credential let in), over the label `twindesk-pair-lifetime-v1`, the host id, the guest id and
-sha256(the new credential). The host remembers the last credential let in for a lifetime, also when
-it is older than the retained hashes. A right proof moves the new credential back to `of`, once,
-saved before the welcome; a wrong, missing or replayed one (another host, another credential) leaves
-the new lifetime, and the old lifetime's files stay listed for Remove. An older host ignores `pl`
-and an older guest sends none, so `PROTOCOL_VERSION` does not change.
+`pl {v: 1, of, h}`. `of` is the lifetime it was let in under (32 or 64 hex: an older record's value
+was its token hash); `h` is HMAC-SHA256 keyed by sha256(the last credential let in), over the label
+`twindesk-pair-lifetime-v1`, the host id, the guest id and sha256(the new credential). The host
+remembers the last credential let in for a lifetime, also when it is older than the retained hashes,
+and checks `h` against every lifetime it remembers, so a welcome lost on its way does not lose the
+proof; the list is bounded (8), and the live lifetime and the one last used are never dropped. A
+right proof moves the new credential back to the lifetime it matched, once, saved before the
+welcome; a wrong, missing or replayed one (another host, another credential) leaves the new
+lifetime, and the old lifetime's files stay listed for Remove. An older host ignores `pl` and an
+older guest sends none, so `PROTOCOL_VERSION` does not change. The guest saves the credential its
+last welcome let in (`lastIn` in `hosts.json`), so a restart between a grant and the next hello keeps
+the proof. A limit: if the welcome that recorded a credential was lost, and a later grant comes
+before any welcome, the guest proves with the older credential while the host remembers only the
+newer one for that lifetime; no kept lifetime then matches, and the new lifetime stands.
 
 A session's lifetime is a snapshot taken when it authenticated, never read live from a record that a
 grant or Forget can change. The two directions of one pair are two credentials with two lifetimes;
 they share one only when something proves the same installation, and nothing saved does (the host
 record keeps no peer certificate fingerprint), so a file queued in one direction stays visibly
-waiting when the other is connected and Resume reports no success. Forget also retires the batches
+waiting when the other is connected and Resume reports no success. With several kept credentials
+the record's live one is the id a wait belongs to, not neither. Forget also retires the batches
 the device had on their way (so the closing socket writes no remainder back) and clears the
 last-connected record they would otherwise wait on. A new send while nothing is connected carries a
 tagged lifetime only while the saved record can still open it; an old last-connected record it
 cannot prove is not promised a delivery. An entry saved before the pairing was recorded has no
 lifetime: it stays listed for a Remove and goes only to a session with no pairing identity to tell
 it apart, never on a guess. An entry saved by the unreleased token-hash version keeps its value; an
-upgraded record takes that same value as its id once, so those entries still match, and any other
-entry stays waiting.
+upgraded record takes that same value as its id once, so those entries still match. Entries saved by
+168, with no lifetime at all, are stamped once at the upgrade with the lifetime of their device's
+record, only when exactly one record exists for it; with none (or two that disagree) they stay
+waiting, as before.
 
 - **`file.cancel {id, pause: true}`:** the sender paused its batch. The receiver drops that file as
   for a cancel, ends the batch without `files.done` and remembers its folders.

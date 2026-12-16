@@ -105,4 +105,57 @@ assert.strictEqual(settings.pairSync.E.clipboard.in, true, 'its live session sti
 sent.length = 0;
 for (const fn of welcomes) fn('E'); // the next welcome
 assert.deepStrictEqual(sent.pop()[1].all.clipboard, { out: true, in: true }, 'and the next one starts from it');
+// A pairing made now starts with the guarded switches off; a proved renewal keeps them, also for a
+// device that is not the one shown (its welcome comes before any selection).
+{
+  const features2 = { terminal: FEATURES.terminal, audio: FEATURES.audio, clipboard: FEATURES.clipboard };
+  const settings2 = {
+    clipboard: { send: true, receive: true }, audio: { send: true, receive: true },
+    terminal: { allowPc: true, connectPc: true }, kvm: {}, pairSync: {},
+  };
+  const hub2 = new EventEmitter();
+  hub2.selectedId = 'A';
+  hub2.sessions = new Map();
+  const welcomes2 = [];
+  const sent2 = [];
+  const bus2 = { on() {}, onPeer: (ev, fn) => { if (ev === 'welcome') welcomes2.push(fn); }, send: (id, m) => { sent2.push([id, m]); return true; } };
+  const ps2 = pairSyncMesh({
+    bus: bus2, hub: hub2, features: features2, values: {}, settings: () => settings2, save() {},
+    setFeature: (f, dir, v) => { const [sec, key] = features2[f][dir]; settings2[sec][key] = v; },
+    setValue() {}, peerRole: () => 'guest', peerOs: () => 'win',
+  });
+
+  // A new manual pairing under an id that was allowed in before: nothing that lets it in survives,
+  // in the saved pair and, when it is shown, in the settings too.
+  settings2.pairSync.B = { terminal: { out: true, in: true }, audio: { out: true, in: true } };
+  ps2._paired({ id: 'B', lifetime: 'life-B' });
+  assert.deepStrictEqual(settings2.pairSync.B.terminal, { out: false, in: false }, 'saved: the guarded switches are off');
+  hub2.emit('selected', 'B');
+  assert.strictEqual(settings2.terminal.allowPc, false, 'shown: the settings are off too');
+  hub2.emit('selected', 'A');
+
+  // A proved renewal of a device that is not shown keeps its pair, after two grants too.
+  settings2.pairSync.C = { terminal: { out: true, in: false }, values: {}, lifetime: 'life-C' };
+  hub2.sessions.set('C', { pairId: 'life-C' });
+  ps2._paired({ id: 'C', lifetime: 'life-C2', provedFrom: 'life-C' });
+  ps2._paired({ id: 'C', lifetime: 'life-C3', provedFrom: 'life-C2' });
+  assert.strictEqual(settings2.pairSync.C.provedFrom, 'life-C', 'the first proof is kept until a welcome uses it');
+  sent2.length = 0;
+  for (const fn of welcomes2) fn('C');
+  assert.deepStrictEqual(settings2.pairSync.C.terminal, { out: true, in: false }, 'not shown: the proved renewal keeps its switches');
+  const all = sent2.find(([id, m]) => id === 'C' && m.all);
+  assert.ok(all, 'its pair is sent');
+  assert.strictEqual(all[1].all.terminal.out, true, 'and the guest is not told they are off');
+
+  // An unproved renewal: the proof names an old lifetime, the session a new one. It is fresh.
+  settings2.pairSync.G = { terminal: { out: true }, values: {}, lifetime: 'life-G' };
+  hub2.sessions.set('G', { pairId: 'life-G-new' });
+  ps2._paired({ id: 'G', lifetime: 'life-G-new', provedFrom: 'life-G' });
+  sent2.length = 0;
+  for (const fn of welcomes2) fn('G');
+  const allG = sent2.find(([id, m]) => id === 'G' && m.all);
+  assert.ok(allG, 'G’s pair is sent');
+  assert.strictEqual(allG[1].all.terminal.out, false, 'a proof for another lifetime does not keep it');
+}
+
 console.log('pairsync-mesh: ok');

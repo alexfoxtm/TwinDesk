@@ -937,6 +937,15 @@ app.whenReady().then(() => {
       const h = link.hosts.find((x) => x.id === id);
       return !!(h && h.lifetime === pair) || pairing.hasLifetime(id, pair);
     },
+    // A file saved by 168 has no lifetime: stamp it once with the device's, only when one record exists.
+    legacyPairOf: (id) => {
+      const seen = new Set();
+      const h = link.hosts.find((x) => x.id === id);
+      if (h && typeof h.lifetime === 'string' && h.lifetime) seen.add(h.lifetime);
+      const p = pairing.pairIdOf(id);
+      if (p) seen.add(p);
+      return seen.size === 1 ? [...seen][0] : '';
+    },
     clipboardPair: (ctx) => !ctx ? null : ctx.role === 'host'
       ? !link.stopped && link.hosts.find((it) => it.id === ctx.deviceId)
       : pairing.paired.find((it) => it.id === ctx.deviceId),

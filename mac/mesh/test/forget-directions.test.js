@@ -162,4 +162,27 @@ function world({ paired = [], hosts = [] } = {}) {
   assert.deepEqual(w.links.list(), []);
 }
 
+// The lifetime travels with the event: a one-direction Forget of the host pairing names it, so the
+// waiting files of the direction that stays are not taken too.
+{
+  const w = world({ paired: ['peer'], hosts: ['peer'] });
+  const rec = w.pairing.paired.find((x) => x.id === 'peer');
+  rec.lifetime = 'pair-host';
+  w.pairing._save();
+  const heard = [];
+  w.hub.bus.onPeer('forgotten', (id, info) => heard.push([id, info]));
+  w.hub.forgetGuest('peer');
+  assert.deepStrictEqual(heard, [['peer', { dropPair: false, pair: 'pair-host' }]], 'the forgotten direction’s lifetime is named');
+}
+
+// A link removed (the host forgot us: BAD_TOKEN, or forgotten here) names its lifetime too.
+{
+  const w = world({ hosts: ['peer'] });
+  const seen = [];
+  w.links.on('remove', (id, pair) => seen.push([id, pair]));
+  const life = w.links.get('peer').pairing.lifetime;
+  w.links.forget('peer');
+  assert.deepStrictEqual(seen, [['peer', life]], 'the removed link’s lifetime');
+}
+
 console.log('mesh-forget-directions: ok');

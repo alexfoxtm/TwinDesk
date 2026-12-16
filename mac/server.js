@@ -504,9 +504,10 @@ class Server extends EventEmitter {
     }
   }
 
-  // Close every socket that belongs to a device id (used by Forget).
-  closeDevice(deviceId, code, message) {
-    this.emit('forget', deviceId);
+  // Close every socket that belongs to a device id (used by Forget). pair: the lifetime of the
+  // direction forgotten, so the waiting files of that direction go and another direction's stay.
+  closeDevice(deviceId, code, message, pair = '') {
+    this.emit('forget', deviceId, pair);
     this.revokeDevice(deviceId, code, message);
   }
 

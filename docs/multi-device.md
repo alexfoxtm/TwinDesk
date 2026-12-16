@@ -57,13 +57,15 @@ It is off by default, and while it is off TwinDesk runs exactly the code it runs
 - A file in `mesh/` named like one a folder up is its mesh version: when a fix there applies to both,
   make it in both.
 - Send files waiting is one outbox for every device (`shared/filedrop-mesh.js` `MeshOutbox`), each
-  entry bound to its device and the lifetime of the credential that queued it: every credential has
-  its own. A grant makes a new one on the host, and the receiver's first hello with the new
-  credential may prove continuity and move it back (docs/protocol.md). Forget drops that
-  direction's entries (`mac/mesh/sendset.js`, `mac/mesh/ipc.js`). The Direct and Multi-device modes
-  share `outbox.json`, so an entry for the other mode's pairing waits for that mode instead of going
-  to a look-alike id. A proved renewal keeps that pair's two-way switches and the selection; an unproved
-  grant and a new manual or QR pairing start with the guarded switches off.
+  entry bound to its device and the lifetime of the credential that queued it; both sides of one
+  credential derive the same value from its token. A grant makes a new one on the host, and the
+  receiver's first hello with the new credential may prove continuity and move it back
+  (docs/protocol.md). Forget drops that direction's entries, named by its lifetime in the
+  `forgotten`/`remove` event (`mac/mesh/sendset.js`, `mac/mesh/ipc.js`). The Direct and Multi-device
+  modes share `outbox.json`, so an entry for the other mode's pairing waits for that mode instead of
+  going to a look-alike id. A proved renewal keeps that pair's two-way switches and the selection;
+  an unproved grant and a new manual or QR pairing start with the guarded switches off, for every
+  device, shown or not.
 - The design: [mesh.md](mesh.md) and [screen-mesh.md](screen-mesh.md).
 
 See [the test commands](tests.md) for shared and Mac Mesh tests. `switch.test.js` checks mode handover and

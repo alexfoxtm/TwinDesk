@@ -25,7 +25,9 @@ const FILE = 'hosts.json';
 const valid = (p) => !!p && typeof p.macId === 'string' && !!p.macId && typeof p.token === 'string'
   && typeof p.fp === 'string' && !!p.fp && typeof p.address === 'string' && !!p.address && Number.isInteger(p.port);
 
-// An entry as stored: {macId, macName, os, address, port, fp, token, lifetime, lastSeen}.
+// An entry as stored: {macId, macName, os, address, port, fp, token, lifetime, lastIn, lastSeen}.
+// lastIn is the hash of the last credential a welcome let in, which the next grant's proof is
+// made from (docs/protocol.md): dropped, a restart between a grant and the hello lost the proof.
 function fromStored(e) {
   if (!e || typeof e !== 'object') return null;
   const macId = e.macId || e.id;
@@ -39,6 +41,7 @@ function fromStored(e) {
     fp: e.fp,
     token: e.token,
     lifetime: e.lifetime,
+    lastIn: typeof e.lastIn === 'string' && /^[0-9a-f]{64}$/.test(e.lastIn) ? e.lastIn : undefined,
     lastSeen: e.lastSeen || 0,
   };
 }
@@ -161,7 +164,7 @@ class LinkManager extends EventEmitter {
       return false;
     }
     if (this.links.size >= P.MAX_DEVICES) return false;
-    if (typeof entry.lifetime !== 'string' || !entry.lifetime) entry.lifetime = P.randomHex(16); // a new pair
+    if (typeof entry.lifetime !== 'string' || !entry.lifetime) entry.lifetime = P.pairIdOfToken(entry.token) || P.randomHex(16); // a new pair
     this.entries = this.entries.filter((e) => e.macId !== entry.macId);
     this.entries.push(entry);
     this._write();
@@ -298,7 +301,10 @@ class LinkManager extends EventEmitter {
   _save(link, p) {
     const entry = {
       macId: p.macId, macName: p.macName, os: p.os, diagnosticOs: p.diagnosticOs, address: p.address, port: p.port, fp: p.fp, token: p.token,
-      lifetime: typeof p.lifetime === 'string' && p.lifetime ? p.lifetime : P.randomHex(16), lastSeen: Date.now(),
+      lifetime: typeof p.lifetime === 'string' && p.lifetime ? p.lifetime : P.randomHex(16),
+      // The proof of the next grant: which credential a welcome last let in (link.js _onWelcome).
+      lastIn: typeof p.lastIn === 'string' && p.lastIn ? p.lastIn : undefined,
+      lastSeen: Date.now(),
     };
     this.entries = this.entries.filter((e) => e.macId !== p.macId);
     this.entries.push(entry);
@@ -307,9 +313,10 @@ class LinkManager extends EventEmitter {
       this.pairLink = null;
       const old = this.links.get(p.macId);
       if (old && old !== link) {
+        const oldPair = old.pairing && typeof old.pairing.lifetime === 'string' ? old.pairing.lifetime : '';
         this.links.delete(p.macId);
         old.destroy();
-        this.emit('remove', p.macId);
+        this.emit('remove', p.macId, oldPair); // its direction's waiting files go, another's stay
       }
       this.links.set(p.macId, link);
       this.emit('add', link);
@@ -320,11 +327,12 @@ class LinkManager extends EventEmitter {
     let id = null;
     for (const [k, v] of this.links) if (v === link) id = k;
     if (id === null) return;
+    const pair = link.pairing && typeof link.pairing.lifetime === 'string' ? link.pairing.lifetime : '';
     this.links.delete(id);
     this.entries = this.entries.filter((e) => e.macId !== id);
     this._write();
     link.destroy(); // A peer can forget us without going through the manager's Forget action.
-    this.emit('remove', id);
+    this.emit('remove', id, pair);
   }
 
   _write() {

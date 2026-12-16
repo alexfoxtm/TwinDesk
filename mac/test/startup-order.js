@@ -78,4 +78,26 @@ for (const [what, mutant] of Object.entries(mutants)) {
   assert.notEqual(mutant, source, `${what}: the mutant changed nothing`);
   assert.notDeepEqual(check(mutant), [], `${what}: not caught`);
 }
+
+// The Direct sender gets the pairing identity Multi-device's has: a saved `last` is proven by the
+// store (or not promised), and files saved by 168 are stamped once.
+const servicesSource = fs.readFileSync(path.join(__dirname, '..', 'services.js'), 'utf8');
+function wiring(src, svc) {
+  const out = [];
+  if (!/pairKnown:\s*\(id, pair\)/.test(src)) out.push('mac/main.js does not give pairKnown');
+  if (!/legacyPairOf:\s*\(id\)/.test(src)) out.push('mac/main.js does not give legacyPairOf');
+  if (!/pairKnown\s*=\s*null/.test(svc)) out.push('startServices does not take pairKnown');
+  if (!/legacyPairOf\s*=\s*null/.test(svc)) out.push('startServices does not take legacyPairOf');
+  if (!/new FileSend\([^;]*pairKnown/.test(svc)) out.push('the Direct sender is not given pairKnown');
+  if (!/stampSaved\(legacyPairOf\)/.test(svc)) out.push('168 entries are not stamped');
+  return out;
+}
+assert.deepEqual(wiring(source, servicesSource), [], 'the Direct sender keeps its pairing identity');
+for (const [what, [src, svc]] of Object.entries({
+  'pairKnown dropped by the sender': [source, servicesSource.replace('pairOf, pairKnown });', 'pairOf });')],
+  'the 168 stamp removed': [source, servicesSource.replace('if (legacyPairOf) fileSend.outbox.stampSaved(legacyPairOf);', '')],
+  'legacyPairOf no longer passed': [source.replace(/legacyPairOf: \(id\)/, 'legacyPair: (id)'), servicesSource],
+})) {
+  assert.notDeepEqual(wiring(src, svc), [], `${what}: not caught`);
+}
 console.log('startup-order: ok');

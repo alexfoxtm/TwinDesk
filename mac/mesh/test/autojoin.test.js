@@ -213,4 +213,19 @@ test('addGrant keeps the saved lifetime, and a save that does not happen leaves 
   }
 });
 
+test('a grant for a saved host with another certificate is refused whole', async () => {
+  const g = { macId: 'id-2', macName: 'N2', os: 'win', address: '10.0.0.1', port: 8443, fp: 'AB:'.repeat(31) + 'AB', token: 'ab'.repeat(16) };
+  const storage = memoryStorage();
+  storage.write('hosts.json', [{ ...g, fp: P.normFingerprint(g.fp), lastSeen: 1 }]);
+  const M = await node('M', { storage });
+  try {
+    const before = storage.read('hosts.json', [])[0];
+    assert.strictEqual(M.links.addGrant({ ...g, fp: 'CD:'.repeat(31) + 'CD', token: 'ef'.repeat(16) }), false);
+    assert.strictEqual(M.links.get('id-2').pairing.token, before.token, 'the saved token stays');
+    assert.strictEqual(storage.read('hosts.json', [])[0].token, before.token, 'and nothing is written');
+  } finally {
+    close(M);
+  }
+});
+
 runTests(tests);

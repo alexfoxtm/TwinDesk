@@ -44,8 +44,8 @@ assert.strictEqual(server.failed.length, 2, 'forgotten: none of them');
   assert.strictEqual(st.read('paired.json')[0].lifetime, P.pairIdOfHash('a'.repeat(64)), 'and it is saved before use');
 }
 
-// A grant keeps it only for the same installation: a live authenticated session under the old
-// credential. A reused id with no such session gets a new one, and the old files do not go to it.
+// Several credentials of one device: pairIdOf is the live one, so a wait for a device that is
+// away is not dropped just because an older credential is kept too.
 {
   const server2 = new EventEmitter();
   server2.clients = new Map();
@@ -55,10 +55,9 @@ assert.strictEqual(server.failed.length, 2, 'forgotten: none of them');
   pr.grantFor({ id: 'guest-3', name: 'G', os: P.OS.LINUX });
   const first = pr.pairIdOf('guest-3');
   pr.grantFor({ id: 'guest-3', name: 'G', os: P.OS.LINUX });
-  assert.notStrictEqual(pr.pairIdOf('guest-3'), first, 'no session proves continuity: a new lifetime');
-  const kept = pr.pairIdOf('guest-3');
-  server2.clients.set('guest-3', { id: 'guest-3', deviceId: 'guest-3', authed: true, pairId: kept });
-  pr.grantFor({ id: 'guest-3', name: 'G', os: P.OS.LINUX });
-  assert.strictEqual(pr.pairIdOf('guest-3'), kept, 'a live session under the old credential keeps it');
+  const second = pr.pairIdOf('guest-3');
+  assert.notStrictEqual(second, first, 'a grant makes a new lifetime');
+  assert.strictEqual(second, pr.paired.find((x) => x.id === 'guest-3').lifetime, 'the live credential’s, not an older one');
+  assert.ok(pr.hasLifetime('guest-3', first), 'the older lifetime is still known, for its own waiting files');
 }
 console.log('regrant: all passed');
