@@ -11,8 +11,12 @@
 // so a slider being dragged isn't rebuilt under the pointer. When a speaker is added or removed, or
 // the device behind a row changes, they are rebuilt, and the focused control is found again by its
 // device, speaker and action, so the keyboard stays where it was while that control still exists
-// (never moved to another one). A slider's delayed commit is bound to the row that made it: if that
-// row is rebuilt, or its device or direction changes, the edit is dropped, never written elsewhere.
+// (never moved to another one). A moment with no client (a link drop) keeps the last known device,
+// so the same peer's rows and focus survive the flap; a different peer still rebuilds. A slider's
+// delayed commit is bound to the row that made it: if that row is rebuilt, or its device or
+// direction changes, the edit is dropped, never written elsewhere. Across a link drop the row is
+// kept, so the edit is still attempted for that same device, and the receiver's owner check
+// (shared/sound-route.js) drops it if another device is behind the route by then.
 'use strict';
 
 (function () {
@@ -203,7 +207,15 @@
     // changes, so the focused control is found again by what it is (device, speaker, action), never by
     // its old node. A control whose speaker went away matches nothing, and nothing takes its place;
     // focus outside the mixer is left alone. Focusing sends no route.
-    const ownerOf = (d) => d.focusId || d.id; // a real device id; 'peer' only when Direct has no client yet
+    // Direct lists its one computer as 'peer', but the row's identity is the real client id behind it.
+    // A link drop empties the client for a moment: the last known owner is kept, so the same peer's
+    // row (and a focused control, or a slider mid-drag) survives the flap, while a different peer
+    // still changes the key and rebuilds. 'peer' only before any client was ever seen.
+    let peerOwner = '';
+    const ownerOf = (d) => {
+      if (d.focusId) { if (d.id === 'peer') peerOwner = d.focusId; return d.focusId; }
+      return d.id === 'peer' && peerOwner ? peerOwner : d.id;
+    };
     const focusable = (el, id) => { el.__smxFocus = id; return el; };
     const activeFocus = () => (typeof document !== 'undefined' && document.activeElement && document.activeElement.__smxFocus) || '';
     // A control is focusable only while it and its ancestors are shown, as a browser refuses hidden ones.
