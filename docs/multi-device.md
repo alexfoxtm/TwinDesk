@@ -56,6 +56,10 @@ It is off by default, and while it is off TwinDesk runs exactly the code it runs
 - `mac/mesh/` contains the Mac mesh app, its IPC and links, pairing, clipboard, displays and renderers.
 - A file in `mesh/` named like one a folder up is its mesh version: when a fix there applies to both,
   make it in both.
+- Send files waiting is one outbox for every device (`shared/filedrop-mesh.js` `MeshOutbox`), each
+  entry bound to its device and pairing; Forget drops that device's entries (`mac/mesh/sendset.js`,
+  `mac/mesh/ipc.js`). The Direct and Multi-device modes share `outbox.json`, so an entry for the other
+  mode's pairing waits for that mode instead of going to a look-alike id.
 - The design: [mesh.md](mesh.md) and [screen-mesh.md](screen-mesh.md).
 
 See [the test commands](tests.md) for shared and Mac Mesh tests. `switch.test.js` checks mode handover and
