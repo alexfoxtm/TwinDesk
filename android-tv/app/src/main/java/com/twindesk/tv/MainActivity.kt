@@ -45,6 +45,8 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // The picker's owner survives the Activity being recreated under it.
+        pickerFor = savedInstanceState?.getString("pickerFor")
         tv = Tv.get(this)
         val d = dp
         val root = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setBackgroundColor(0xFF111114.toInt()) }
@@ -130,6 +132,11 @@ class MainActivity : Activity() {
         tv.unwatch(redraw)
         tv.shown(false)
         super.onStop()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString("pickerFor", pickerFor)
     }
 
     @Deprecated("Deprecated in Java")
