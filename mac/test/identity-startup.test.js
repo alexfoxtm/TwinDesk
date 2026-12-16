@@ -387,8 +387,10 @@ test('a partial temp write publishes nothing and keeps the legacy key', (t) => {
   const sealed = store.filePath('identity/tls.json');
   const legacyKey = store.filePath('identity/key.pem');
   const original = fs.writeFileSync;
+  // The store writes its temp file through an open descriptor now (fsync before the rename), so
+  // both a path ending in .tmp and a descriptor are the partial write.
   const mock = t.mock.method(fs, 'writeFileSync', (file, data, ...rest) => {
-    if (typeof file === 'string' && file.endsWith('.tmp')) {
+    if ((typeof file === 'string' && file.endsWith('.tmp')) || typeof file === 'number') {
       original(file, String(data).slice(0, 10)); // half the JSON, then the disk fills
       const err = new Error('ENOSPC: no space left on device');
       err.code = 'ENOSPC';

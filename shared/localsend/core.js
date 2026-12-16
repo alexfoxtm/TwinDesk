@@ -30,6 +30,7 @@ const { EventEmitter } = require('events');
 const { Transform } = require('stream');
 const { pipeline } = require('stream/promises');
 const { withServerCurves } = require('../tls-curves.js');
+const Safe = require('../safefile.js');
 
 const PORT = 53317;
 const GROUP = '224.0.0.167';
@@ -105,22 +106,26 @@ function makeIdentity(now = Date.now()) {
 }
 
 // The saved identity (dir/localsend-identity.json, 0600), a new one when it's missing, broken or
-// within a month of running out. A new one is a new device to the others.
+// within a month of running out. A new one is a new device to the others. A file that cannot be
+// read is left alone: this run uses a new identity in memory and the next start tries again.
 function loadIdentity(dir) {
   const file = path.join(dir, 'localsend-identity.json');
-  try {
-    const s = JSON.parse(fs.readFileSync(file, 'utf8'));
-    const x = new crypto.X509Certificate(s.certPem);
-    if (x.checkPrivateKey(crypto.createPrivateKey(s.keyPem)) && Date.parse(x.validTo) - Date.now() > 30 * 24 * 3600 * 1000) {
-      return { keyPem: s.keyPem, certPem: s.certPem, fingerprint: fingerprintOf(x.raw) };
-    }
-  } catch { /* none yet, or unreadable: a new one */ }
+  const certOf = (s) => {
+    if (!s || typeof s.keyPem !== 'string' || typeof s.certPem !== 'string') return null;
+    try {
+      const x = new crypto.X509Certificate(s.certPem);
+      return x.checkPrivateKey(crypto.createPrivateKey(s.keyPem)) ? x : null;
+    } catch { return null; }
+  };
+  const { value: s, state } = Safe.readJson(file, null, { valid: (s) => !!certOf(s) });
+  const x = certOf(s);
+  if (x && Date.parse(x.validTo) - Date.now() > 30 * 24 * 3600 * 1000) {
+    return { keyPem: s.keyPem, certPem: s.certPem, fingerprint: fingerprintOf(x.raw) };
+  }
   const id = makeIdentity();
+  if (state === 'unreadable') return id; // never replaced blind
   try {
-    fs.mkdirSync(dir, { recursive: true });
-    const tmp = `${file}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify({ keyPem: id.keyPem, certPem: id.certPem }), { mode: 0o600 });
-    fs.renameSync(tmp, file);
+    Safe.writeJson(file, { keyPem: id.keyPem, certPem: id.certPem }, { mode: 0o600 });
   } catch { /* runs anyway; the next start makes another */ }
   return id;
 }
@@ -130,22 +135,16 @@ function loadIdentity(dir) {
 // merely answered on the network is not.
 function loadKnown(dir) {
   const out = new Map();
-  try {
-    const s = JSON.parse(fs.readFileSync(path.join(dir, 'localsend-known.json'), 'utf8'));
-    for (const [fp, v] of Object.entries(s)) {
-      if (out.size < MAX_KNOWN && /^[0-9a-f]{64}$/.test(fp) && v && typeof v === 'object') out.set(fp, { alias: typeof v.alias === 'string' ? v.alias.slice(0, 64) : '', at: Number(v.at) || 0 });
-    }
-  } catch { /* none yet */ }
+  const { value: s } = Safe.readJson(path.join(dir, 'localsend-known.json'), {}, { valid: (v) => !!v && typeof v === 'object' && !Array.isArray(v) });
+  for (const [fp, v] of Object.entries(s)) {
+    if (out.size < MAX_KNOWN && /^[0-9a-f]{64}$/.test(fp) && v && typeof v === 'object') out.set(fp, { alias: typeof v.alias === 'string' ? v.alias.slice(0, 64) : '', at: Number(v.at) || 0 });
+  }
   return out;
 }
 
 function saveKnown(dir, known) {
   try {
-    fs.mkdirSync(dir, { recursive: true });
-    const file = path.join(dir, 'localsend-known.json');
-    const tmp = `${file}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(Object.fromEntries(known)), { mode: 0o600 });
-    fs.renameSync(tmp, file);
+    Safe.writeJson(path.join(dir, 'localsend-known.json'), Object.fromEntries(known), { mode: 0o600 });
   } catch { /* remembered until the app closes */ }
 }
 

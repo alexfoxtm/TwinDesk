@@ -59,6 +59,7 @@ const https = require('https');
 const crypto = require('crypto');
 const net = require('net');
 const { EventEmitter } = require('events');
+const Safe = require('../safefile.js');
 const webca = require('./webca.js');
 const { MdnsHost, ipv4s } = require('./mdnshost.js');
 const { WebPush } = require('./webpush.js');
@@ -129,13 +130,14 @@ function linkOf(local) {
   return kindOf(name);
 }
 
+// A file that cannot be used is kept as .kept before anything replaces it; one that cannot be
+// read is not replaced blind (shared/safefile.js). Here: the devices allowed in, and each chat.
 function readJson(file, dflt) {
-  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (_) { return dflt; }
+  const valid = Array.isArray(dflt) ? Array.isArray : (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+  return Safe.readJson(file, dflt, { valid }).value;
 }
 function writeJson(file, value) {
-  const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(value));
-  fs.renameSync(tmp, file);
+  Safe.writeJson(file, value);
 }
 
 // A name not taken in that folder: "photo.jpg", "photo 2.jpg", … A link is taken even when its

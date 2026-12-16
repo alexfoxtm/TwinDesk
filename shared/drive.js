@@ -34,6 +34,7 @@ const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
 const crypto = require('crypto');
+const Safe = require('./safefile.js');
 const { EventEmitter } = require('events');
 
 const TMP_DIR = '.twindesk';
@@ -235,9 +236,10 @@ class Drive extends EventEmitter {
   // ---- the index on disk ----
   _load() {
     this.index.clear();
-    let data = null;
-    try { data = JSON.parse(fs.readFileSync(this.indexFile, 'utf8')); } catch { /* none yet */ }
-    if (!data || data.v !== 1 || data.folder !== this.folder || !Array.isArray(data.entries)) return; // another folder: start over
+    // A file that cannot be used is kept as index.json.kept (shared/safefile.js), so the version
+    // vectors and deletions in it are not lost to the next save; another folder keeps its own index.
+    const { value: data } = Safe.readJson(this.indexFile, null, { valid: (v) => !!v && typeof v === 'object' && !Array.isArray(v) });
+    if (!data || data.v !== 1 || data.folder !== this.folder || !Array.isArray(data.entries)) return;
     for (const raw of data.entries) {
       const e = cleanEntry(raw);
       if (e) this.index.set(e.p, e);
@@ -255,11 +257,8 @@ class Drive extends EventEmitter {
     this.saveTimer = null;
     if (!this.indexFile) return;
     const data = { v: 1, folder: this.folder, entries: [...this.index.values()] };
-    const tmp = this.indexFile + '.tmp';
     try {
-      fs.mkdirSync(path.dirname(this.indexFile), { recursive: true });
-      fs.writeFileSync(tmp, JSON.stringify(data));
-      fs.renameSync(tmp, this.indexFile);
+      Safe.writeJson(this.indexFile, data);
     } catch (e) {
       this.lastError = e.message;
     }

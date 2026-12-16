@@ -52,6 +52,29 @@ assert.strictEqual(fs.readFileSync(h3.file, 'utf8').trim().split('\n').length, 1
 h2.setOn(false, 7);
 assert.ok(!fs.existsSync(h2.file) && !fs.existsSync(h2.keyFile));
 
+// A torn line (a power cut mid-append) is not dropped by the unlock's rewrite: it is the only
+// record of that item, and the kept history can only be opened by the key file beside it.
+const h4 = new HistKeep({ dir, name: 'torn', wrap });
+h4.setOn(true, 7);
+h4.add([{ at: now, id: 'k1', text: 'kept' }]);
+fs.appendFileSync(h4.file, '{"t":' + now + ',"k":"TORN');
+const h5 = new HistKeep({ dir, name: 'torn', wrap });
+h5.setOn(true, 7);
+assert.deepStrictEqual(h5.unlock().map((x) => x.text), ['kept']);
+assert.ok(fs.readFileSync(h5.file, 'utf8').includes('TORN'), 'the torn line stays');
+
+// A key file that cannot be read is not a missing one: no new pair is made over it.
+if (typeof process.getuid === 'function' && process.getuid() !== 0) {
+  const h6 = new HistKeep({ dir, name: 'blocked', wrap });
+  h6.setOn(true, 7);
+  const keyBefore = fs.readFileSync(h6.keyFile, 'utf8');
+  fs.chmodSync(h6.keyFile, 0o000);
+  const h7 = new HistKeep({ dir, name: 'blocked', wrap });
+  h7.setOn(true, 7);
+  fs.chmodSync(h6.keyFile, 0o600);
+  assert.strictEqual(fs.readFileSync(h6.keyFile, 'utf8'), keyBefore, 'the key file is as it was');
+}
+
 assert.deepStrictEqual(merge([{ id: 'x', at: 2 }], [{ id: 'x', at: 2 }, { id: 'y', at: 1 }], 10).map((x) => x.id), ['x', 'y']);
 fs.rmSync(dir, { recursive: true, force: true });
 console.log('histkeep: ok');

@@ -1,12 +1,17 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
-// JSON files in Electron's userData, written atomically (temp file + rename).
+// JSON files in Electron's userData, written atomically (temp file, fsync, rename) and read so a
+// bad file is kept, never silently replaced (shared/safefile.js).
 'use strict';
 
 const fs = require('fs');
 const path = require('path');
+const Safe = require('../shared/safefile.js');
 
 let baseDir = null;
 let profileName = 'MacShare';
+// name -> the list last read or written: it tells a Forget (a list that only lost entries) from a
+// list rebuilt after a bad read, for the kept copy's credentials (scrubKept).
+const arrays = new Map();
 
 function profilePath(appData) {
   return process.env.MACSHARE_PROFILE || path.join(appData, profileName);
@@ -24,21 +29,57 @@ function filePath(name) {
   return path.join(baseDir, name);
 }
 
+// The fallback's shape, so "{} where a list belongs" counts as a bad file, not as data.
+function sameShape(v, fallback) {
+  if (Array.isArray(fallback)) return Array.isArray(v);
+  if (fallback && typeof fallback === 'object') return !!v && typeof v === 'object' && !Array.isArray(v);
+  return true;
+}
+
+// Missing: the fallback. Unparseable or the wrong type: kept as <name>.kept, then the fallback.
+// Unreadable: the fallback now, and a later write keeps the file aside instead of replacing it
+// (shared/safefile.js).
 function read(name, fallback) {
-  try {
-    return JSON.parse(fs.readFileSync(filePath(name), 'utf8'));
-  } catch (e) {
-    if (e.code !== 'ENOENT') console.error(`[store] ${name} unreadable, using defaults:`, e.message);
-    return fallback;
-  }
+  const { value } = Safe.readJson(filePath(name), fallback, { label: name, valid: (v) => sameShape(v, fallback) });
+  if (Array.isArray(value)) arrays.set(name, value);
+  return value;
 }
 
 function write(name, data) {
   const target = filePath(name);
-  const tmp = `${target}.${process.pid}.tmp`;
-  fs.mkdirSync(path.dirname(target), { recursive: true });
-  fs.writeFileSync(tmp, JSON.stringify(data, null, 2));
-  fs.renameSync(tmp, target);
+  Safe.writeText(target, JSON.stringify(data, null, 2), { label: name });
+  const before = arrays.get(name);
+  if (Array.isArray(data)) {
+    scrubKept(target, before, data);
+    arrays.set(name, data);
+  }
+}
+
+// A list that only lost entries is a Forget (pairing.js filters the device out, then saves): the
+// kept copy of the same file loses those entries too, so a forgotten device's credential does not
+// live on in it. A list rebuilt after a bad read is longer, or holds new ids, and the kept copy
+// stays whole for recovery.
+function scrubKept(file, before, after) {
+  if (!Array.isArray(before) || after.length >= before.length) return;
+  const idOf = (e) => (e && typeof e.id === 'string' ? e.id : '');
+  if (!before.every((e) => idOf(e)) || !after.every((e) => idOf(e))) return; // not a list of devices
+  const old = new Set(before.map(idOf));
+  const left = new Set(after.map(idOf));
+  if (!after.every((e) => old.has(idOf(e)))) return; // not a removal
+  const gone = new Set([...old].filter((id) => !left.has(id)));
+  const kept = Safe.keptName(file);
+  let list, mode;
+  try {
+    mode = fs.statSync(kept).mode & 0o777;
+    list = JSON.parse(fs.readFileSync(kept, 'utf8'));
+  } catch (_) { return; }
+  if (!Array.isArray(list)) return;
+  const remain = list.filter((e) => !idOf(e) || !gone.has(idOf(e)));
+  if (remain.length === list.length) return;
+  try {
+    if (!remain.length) fs.rmSync(kept, { force: true });
+    else Safe.writeText(kept, JSON.stringify(remain), { mode });
+  } catch (_) { /* the kept copy stays as it was */ }
 }
 
 // Settings with defaults; missing keys are filled in. Every feature is off until it's turned on:
