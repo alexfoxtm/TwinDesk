@@ -57,6 +57,9 @@ class Unlock(core: Core) : Feature(core) {
     class Pending(val host: String, val id: String, val enroll: Boolean, val user: String, val nonce: String, val wrapped: String, val wrap: String, val why: String)
 
     private val prefs = core.ctx.getSharedPreferences("unlock", Context.MODE_PRIVATE)
+    // The pairing lifetime of the connected computer. A prompt or a key reply carries its
+    // generation and commits only while that is still the one this phone is paired under.
+    private val run = PairRun()
     private val states = java.util.concurrent.ConcurrentHashMap<String, State>() // computer id → what it said
     private val said = java.util.Collections.synchronizedSet(HashSet<String>()) // the mesh's computers told our key this session
     @Volatile var pending: Pending? = null; private set
@@ -64,6 +67,7 @@ class Unlock(core: Core) : Feature(core) {
     private var hostId = ""
     private var hostName = ""
     private val staged = java.util.concurrent.ConcurrentHashMap<String, String>() // computer id → key made for Add, until saved
+    private val stagedGen = java.util.concurrent.ConcurrentHashMap<String, Int>() // … and the pairing it was made under
     private val refusals = HashMap<String, ArrayList<Long>>()
     private val quietUntil = HashMap<String, Long>()
     private var cancel: CancellationSignal? = null
@@ -88,11 +92,33 @@ class Unlock(core: Core) : Feature(core) {
     private fun keyFor(host: String) = prefs.getString("host.$host", "") ?: ""
 
     override fun onWelcome(host: Host) {
+        run.begin(host.id)
         hostId = host.id
         hostName = host.name
         states.clear()
         said.clear()
         hi(hostId)
+    }
+
+    // Forget ends this pairing: the saved key and the Keystore keys it names go, and any prompt or
+    // key write that began under it can no longer commit.
+    fun forget(id: String) {
+        if (id.isEmpty()) return
+        run.forget(id)
+        val key = keyFor(id)
+        if (key.isNotEmpty()) {
+            delete(key)
+            prefs.edit().remove("host.$id").apply()
+        }
+        staged.remove(id)?.let { delete(it) }
+        stagedGen.remove(id)
+        states.remove(id)
+        said.remove(id)
+        refusals.remove(id)
+        quietUntil.remove(id)
+        if (pending?.host == id) { pending = null; cancel?.cancel(); dismiss() }
+        if (hostId == id) { hostId = ""; hostName = "" }
+        core.changed()
     }
 
     override fun onClosed() {
@@ -151,12 +177,17 @@ class Unlock(core: Core) : Feature(core) {
             SAVED -> {
                 val key = m.optString("key")
                 if (key.isNotEmpty() && key == staged[host]) {
-                    if (m.optBoolean("ok")) {
+                    // The reply belongs to the pairing that asked for the key; a new one under
+                    // this id must not inherit it.
+                    if (stagedGen[host] != run.generation) {
+                        delete(key)
+                    } else if (m.optBoolean("ok")) {
                         keyFor(host).let { if (it.isNotEmpty() && it != key) delete(it) }
                         prefs.edit().putString("host.$host", key).apply()
                         note = tr("{name} can now be unlocked from this phone. Key {fp}", "name" to shown(host), "fp" to m.optString("fp"))
                     } else delete(key)
                     staged.remove(host)
+                    stagedGen.remove(host)
                 }
                 core.changed()
             }
@@ -215,6 +246,7 @@ class Unlock(core: Core) : Feature(core) {
 
     fun prompt(act: Activity) {
         val p = pending ?: return
+        val gen = run.generation
         dismiss()
         val sig: Signature
         val keyId: String
@@ -225,6 +257,7 @@ class Unlock(core: Core) : Feature(core) {
                 pub = makeKey(keyId)
                 if (p.wrap.isNotEmpty()) makeWrapKey(keyId)
                 staged[p.host] = keyId
+                stagedGen[p.host] = gen
             } else {
                 keyId = keyFor(p.host)
                 pub = ""
@@ -248,7 +281,7 @@ class Unlock(core: Core) : Feature(core) {
             b.build().authenticate(BiometricPrompt.CryptoObject(sig), c, act.mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
                     val s = result.cryptoObject?.signature ?: return decline()
-                    core.bg.execute { finish(p, keyId, pub, s) }
+                    core.bg.execute { finish(p, keyId, pub, s, gen) }
                 }
                 override fun onAuthenticationError(code: Int, msg: CharSequence) {
                     if (pending === p) decline()
@@ -257,7 +290,13 @@ class Unlock(core: Core) : Feature(core) {
         }.onFailure { decline() }
     }
 
-    private fun finish(p: Pending, keyId: String, pub: String, s: Signature) {
+    private fun finish(p: Pending, keyId: String, pub: String, s: Signature, gen: Int) {
+        // The prompt may be answered after Forget or after a new pairing took this id.
+        if (!run.owns(p.host, gen)) {
+            if (pending === p) pending = null
+            core.changed()
+            return
+        }
         try {
             s.update("$PREFIX\n${p.user}\n${p.nonce}".toByteArray(Charsets.UTF_8))
             val sig = b64(s.sign())
@@ -377,4 +416,26 @@ class Unlock(core: Core) : Feature(core) {
     }
 
     fun clearNote() { note = ""; core.changed() }
+}
+
+// One pairing lifetime as a generation. The computer's id alone is not a pairing: after Forget and
+// a new pairing the id is the same but the key and certificate are not. Work captures the
+// generation it began in and commits only while that is still current; a welcome moves it, and
+// Forget moves it for that id alone.
+internal class PairRun {
+    private var host = ""
+    var generation = 0
+        private set
+
+    fun begin(id: String): Int {
+        host = id
+        generation++
+        return generation
+    }
+
+    fun forget(id: String) {
+        if (host == id) generation++
+    }
+
+    fun owns(id: String, gen: Int) = host == id && gen == generation
 }

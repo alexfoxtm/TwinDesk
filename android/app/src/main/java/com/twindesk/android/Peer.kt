@@ -56,6 +56,13 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
     val link = Link(store, this, HOSTS, ctx)
     private val work = Executors.newFixedThreadPool(2) { r -> Thread(r, "td-peer").apply { isDaemon = true } }
     private val xfer = Executors.newCachedThreadPool { r -> Thread(r, "td-peer-x").apply { isDaemon = true } }
+    // A hello that passed its token check but has not committed yet, by socket: Forget must reach it
+    // before it has a peerId. Keyed by device id, so another device's handshake is never touched.
+    private val hellos = PendingHellos()
+    // The guest record's check and write are one step under the store lock Forget takes.
+    private val guestAdmission by lazy {
+        GuestAdmission(store, { guests() }, { store.setPrefsString(GUESTS, it.toString()) })
+    }
 
     // ---- settings ----
     // Connect with Android itself (off until turned on): off, other phones don't see this one (Discovery's
@@ -299,9 +306,15 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
     }
 
     fun forget(id: String) {
+        // A session that can be resumed, or a hello still waiting for its commit, belongs to this
+        // device too. The record goes first, under the store lock hello commits in: a hello that
+        // already committed is then a live session, and one that has not cannot commit any more.
+        resumeUntil = 0
+        waitingFor = ""
+        guestAdmission.forget(id)
+        for (socket in hellos.closeFor(id)) runCatching { (socket as? PeerServer.Ws)?.close() }
         if (peerId == id && connected) { send(msg("peer.forget")); disconnect() }
         store.forgetHost(id, HOSTS)
-        val g = guests(); g.remove(id); store.setPrefsString(GUESTS, g.toString())
         core.changed()
     }
 
@@ -443,21 +456,36 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
     private fun hello(ws: PeerServer.Ws, m: JSONObject) {
         if (m.optInt("v") != Proto.VERSION) return fail(ws, Proto.E.VERSION_MISMATCH, "Different TwinDesk version")
         val id = m.optString("id")
-        val e = guests().optJSONObject(id)
         val token = m.optString("token")
-        if (e == null || token.isEmpty() || !java.security.MessageDigest.isEqual(Proto.sha256(token.toByteArray()).hex().toByteArray(), e.optString("tokenHash").toByteArray())) {
-            return fail(ws, Proto.E.BAD_TOKEN, "Not paired with this phone")
-        }
+        if (id.isEmpty() || token.isEmpty()) return fail(ws, Proto.E.BAD_TOKEN, "Not paired with this phone")
         if (role == "guest") return fail(ws, Proto.E.BUSY, "Connected to another phone")
-        hostWs?.let { old -> if (old !== ws) { old.send(msg(Proto.T.ERROR, "code" to Proto.E.REPLACED, "message" to "Connected again").toString()); old.close() } }
-        if (role == "host") ended()
-        hostWs = ws
-        role = "host"
-        peerId = id
-        peerName = m.optString("name").take(64).ifEmpty { e.optString("name") }
-        peerOs = m.optString("os").take(20)
-        peerCaps = null
-        e.put("name", peerName); val g = guests(); g.put(id, e); store.setPrefsString(GUESTS, g.toString())
+        val tokenHash = Proto.sha256(token.toByteArray()).hex()
+        val name = m.optString("name").take(64)
+        val os = m.optString("os").take(20)
+        hellos.add(ws, id)
+        try {
+            // The token check, the guest record's write and the session identity are one step
+            // under the store lock: Forget or a new pairing under this id cannot land between them.
+            val accepted = guestAdmission.admit(
+                id, tokenHash,
+                change = { e -> e.put("name", name.ifEmpty { e.optString("name") }) },
+                commit = {
+                    hostWs?.let { old ->
+                        if (old !== ws) { old.send(msg(Proto.T.ERROR, "code" to Proto.E.REPLACED, "message" to "Connected again").toString()); old.close() }
+                    }
+                    if (role == "host") ended()
+                    hostWs = ws
+                    role = "host"
+                    peerId = id
+                    peerName = name.ifEmpty { guests().optJSONObject(id)?.optString("name").orEmpty() }
+                    peerOs = os
+                    peerCaps = null
+                },
+            )
+            if (!accepted) return fail(ws, Proto.E.BAD_TOKEN, "Not paired with this phone")
+        } finally {
+            hellos.remove(ws)
+        }
         key = Proto.randomHex(16)
         ws.send(msg(Proto.T.WELCOME, "v" to Proto.VERSION, "macId" to store.deviceId, "macName" to store.deviceName, "os" to Proto.OS).toString())
         ws.send(msg("peer.key", "key" to key).toString())
@@ -821,6 +849,8 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
 
     // As the guest: the host's file, fetched.
     private fun get(f: InFile) {
+        // Queued for a pairing that may be gone: the link now may be another one under this id.
+        if (inFiles[f.id] !== f) return
         val ok = runCatching {
             val (address, port) = link.endpoint() ?: error("not connected")
             val client = link.https() ?: error("not connected")
@@ -1064,5 +1094,59 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
         const val HOSTS = "peerHosts"
         private const val GUESTS = "peerGuests"
         const val HDR = "x-twindesk-peer"
+    }
+}
+
+// One device's guest record, checked and written as one step under the lock Forget takes. The
+// record is read again at the commit, so a Forget (or a new pairing under the same id) that landed
+// after the token check is refused instead of being overwritten by an older snapshot.
+internal class GuestAdmission(
+    private val lock: Any,
+    private val read: () -> JSONObject,
+    private val write: (JSONObject) -> Unit,
+) {
+    fun admit(id: String, tokenHash: String, change: (JSONObject) -> Unit, commit: () -> Unit): Boolean = synchronized(lock) {
+        if (id.isEmpty() || tokenHash.isEmpty()) return@synchronized false
+        val entries = read()
+        val entry = entries.optJSONObject(id) ?: return@synchronized false
+        if (!sameHash(entry.optString("tokenHash"), tokenHash)) return@synchronized false
+        val next = JSONObject(entry.toString())
+        change(next)
+        // The store can change while this hello is between its check and its write.
+        val now = read()
+        val current = now.optJSONObject(id) ?: return@synchronized false
+        if (!sameHash(current.optString("tokenHash"), tokenHash)) return@synchronized false
+        now.put(id, next)
+        write(now)
+        commit()
+        true
+    }
+
+    fun forget(id: String): Boolean = synchronized(lock) {
+        val entries = read()
+        if (entries.remove(id) == null) return@synchronized false
+        write(entries)
+        true
+    }
+
+    private fun sameHash(saved: String, presented: String): Boolean =
+        saved.isNotEmpty() && presented.isNotEmpty() &&
+            java.security.MessageDigest.isEqual(saved.toByteArray(), presented.toByteArray())
+}
+
+// Sockets whose hello has passed its token check but has not committed yet, by device id. Forget
+// closes only that device's, so another device's handshake is left alone.
+internal class PendingHellos {
+    private val lock = Any()
+    private val sockets = LinkedHashMap<Any, String>()
+
+    fun add(socket: Any, id: String) = synchronized(lock) { sockets[socket] = id }
+
+    fun remove(socket: Any) = synchronized(lock) { sockets.remove(socket) }
+
+    fun closeFor(id: String): List<Any> = synchronized(lock) {
+        val found = sockets.filterValues { it == id }.keys.toList()
+        for (socket in found) sockets.remove(socket)
+        found
     }
 }
