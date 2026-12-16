@@ -81,8 +81,61 @@ class StorePairingTest {
         val s = store()
         s.putHost(host("old"))
         s.chooseEverything()
-        s.beginPairing()
-        s.putHost(host("new"))
+        s.putHost(host("new"), newPairing = true)
+        s.assertDefaults()
+    }
+
+    @Test
+    fun anAbandonedPairingDoesNotClearAOnReconnect() {
+        val s = store()
+        s.putHost(host("tok-a"))
+        s.chooseEverything()
+        // A pairing with another computer was started and abandoned: it never reaches putHost, so
+        // there is no flag left behind to read on A's reconnect.
+        s.putHost(host("tok-a"))
+        assertEquals("1440", s.value("res", "1080"))
+        assertEquals("smooth", s.value("pace", "fast"))
+    }
+
+    @Test
+    fun forgettingAnotherComputerKeepsTheActiveOnesSettings() {
+        val s = store()
+        s.putHost(host("tok-a"))
+        s.chooseEverything()
+        s.putHost(host("tok-b", id = "pc-2"))
+        s.putHost(host("tok-a"))
+        s.forgetHost("pc-2")
+        assertEquals("1440", s.value("res", "1080"))
+        assertFalse(s.sound)
+    }
+
+    @Test
+    fun anUpdateKeepsTheReleasedChoicesForEveryPairedComputerOnce() {
+        val ctx = RuntimeEnvironment.getApplication()
+        val prefs = ctx.getSharedPreferences("twindesk-tv", 0)
+        // The released app's layout: one set of choices for the TV, and two saved computers.
+        val saved = listOf(host("tok-a"), host("tok-b", id = "pc-2"))
+        prefs.edit()
+            .putString("hosts", org.json.JSONArray(saved.map { it.json() }).toString())
+            .putBoolean("sound", false)
+            .putInt("volume", 40)
+            .putString("mode", "extend")
+            .putString("value.res", "1440")
+            .putString("value.pace", "smooth")
+            .apply()
+        val s = Store(ctx)
+        for (h in saved) {
+            s.putHost(h)
+            assertEquals(h.id, "1440", s.value("res", "1080"))
+            assertEquals(h.id, "smooth", s.value("pace", "fast"))
+            assertEquals(h.id, "extend", s.mode)
+            assertEquals(h.id, 40, s.volume)
+            assertFalse(h.id, s.sound)
+        }
+        // Moved once: the released keys are gone.
+        for (k in listOf("sound", "volume", "mode", "value.res", "value.pace")) assertFalse(k, prefs.contains(k))
+        // A later pairing starts with defaults.
+        s.putHost(host("tok-c", id = "pc-3"), newPairing = true)
         s.assertDefaults()
     }
 
