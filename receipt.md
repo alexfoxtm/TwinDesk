@@ -19681,3 +19681,94 @@ Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node`, `NODE_PATH` the existing 
 - The fake DOM blurs a focused element when it is removed, as a browser does; edge cases of focus inside shadow trees or contenteditable are not modelled.
 - Scroll restoration is checked on the keepFocus helper itself, not on a long real thread.
 - Not touched: `dropCreds` and `stopListen` in `web/app.js` and `shared/web/webhub.js` (lane 641), the Mac rooms in `shared/ui-*.js` (lane 644), the Deck, pairing and Forget. The pairing page was measured and left.
+
+## Lane 651 round 2: the Web page in a real browser
+
+Review 668 ran the page in real headless Chrome and found it broken. The round-1 section above is corrected here, not edited. These of its claims were wrong or proved less than they said:
+
+- **"keepFocus ... keeps the person's place across a real redraw"** is wrong in a browser. It walked `n.parent`, a property only the stand-in DOM had; a browser has `parentNode`. Any list redraw with the keyboard on a control inside a keyed row threw `Cannot read properties of undefined (reading 'children')`, so the row was not removed, the notice stayed, and Files and Clipboard stopped updating.
+- **"The Send preview `<video>` stays in the document and only a new stream is put into it"** is wrong after Stop: main takes the preview out when presenting stops, and the round-1 page kept it. Its stage also carried hidden idle nodes main does not have, and its button row and Showing row were always present where main adds them only when they apply.
+- **"Drop's message box ... does not rewrite its height"** is true but incomplete: after the text was cleared the box no longer shrank (heights 41, 120, 120 where main gives 41, 120, 41).
+- The round-1 table of zeros and its "Each fix removed on its own" table were measured in the stand-in DOM only. They were right for that stand-in, and they do not prove the page works; the real-browser run below is what does.
+
+### The browser check
+
+`shared/test/web-browser-refresh.js` runs the real `web/app.js` and `web/app.css` in headless Chrome over the DevTools protocol, reusing `shared/test/deck-browser/cdp.js` with its own fresh profile folder, a server on 127.0.0.1 only, and made-up state. It fails on any page exception and on a zero count (the unchanged push must count nothing, each changed field must count something, and the run must have checks).
+
+Each of the 16 pages is drawn, the same state pushed again, then each drawn field changed one at a time. Writes are counted with a MutationObserver (nodes, attributes, text) plus wrapped `checked`/`value` setters, since those IDL properties are not attributes. With `WEB_MAIN_APP` the same scenario runs on main's file (`5f3c7aba`) and every first draw and changed field is compared. The keyboard is checked on a button in a keyed list, in a text field with a selection and on a removed row; another computer, offline and reconnected, Forget, the growing and shrinking message box, and the Send and Camera previews through start, new stream, stop and start again are checked too.
+
+| Page | Main: writes on an unchanged push | This change | Changed fields compared |
+|---|---|---|---|
+| Overview | 18 | 0 | 6 |
+| Connection | 16 | 0 | 4 |
+| Receive screen | 24 | 0 | 4 |
+| Send screen | 6 | 0 | 2 |
+| Remote | 5 | 0 | 2 |
+| Clipboard | 9 | 0 | 2 |
+| Notifications | 7 | 0 | 3 |
+| Files | 6 | 0 | 3 |
+| Drop | 7 | 0 | 3 |
+| Mount | 5 | 0 | 2 |
+| Sound | 12 | 0 | 3 |
+| Camera | 9 | 0 | 2 |
+| Background | 21 | 0 | 3 |
+| Shortcuts | 4 | 0 | 3 |
+| General | 6 | 0 | 1 |
+| About | 13 | 0 | 2 |
+
+Every changed field and every first draw is identical to main's rendered DOM. Focus is the only allowed difference: main loses it and this keeps it.
+
+### Fixes in this round
+
+- `keepFocus` walks `parentNode`, and the element is found again by its `data-k` key and its position inside it, so the focused control itself (not just its row) gets the keyboard back.
+- The message box lets its fixed height go before measuring, but only when its text changed, so a push still writes nothing.
+- Ring acts on the current `S.devs` object, not the one captured when its button was made. After a push replaced the state, the button had read Ring and did nothing.
+- The Notifications list key includes whether notifications are on, so the empty list relabels when the switch is turned off.
+- The Send panel attaches exactly the idle or live nodes main has: the preview is kept while presenting and taken out on Stop; the buttons and Showing row are attached only when main would have them; the live text is a text node as main's is.
+- `shareFile` checks the pairing again after each await: a Save still running when the device was forgotten returns quietly instead of throwing on the missing `S.creds` (main throws `Cannot read properties of null (reading 'token')`).
+- The stand-in DOM in `shared/test/web-refresh.js` lost `parent` (it is `parentNode`) and its listener store (a WeakMap), so it no longer has a property a browser lacks.
+
+### Round-1 code against main
+
+Running the browser check on `75ba9115`'s `web/app.js` with main as the baseline: 145/160, exit 1. The 15 failures were: the page raised no exception; a removed row leaves the keyboard on the page; the message box grows and shrinks; a Save still running at Forget leaves quietly; Ring turns into Stop ringing; the Notifications switch updates the empty list; send: stop takes the preview out, as main does; send: the first draw, connecting and stop are main's; the Notifications switch, Ring, the message box heights, the removed row and the send preview stopped are main's.
+
+### Each fix removed on its own
+
+A scratch copy of the fixed file, one fix undone, the browser check run (no baseline):
+
+| Fix undone | Exit | The check that fails |
+|---|---|---|
+| `keepFocus` uses `parentNode` | `1` | the page raised no exception: `Cannot read properties of undefined (reading 'children')`; a removed row leaves the keyboard on the page |
+| Message box remeasures when its text changed | `1` | the message box grows and shrinks: 41, 120, 120 |
+| Ring acts on the current state | `1` | Ring turns into Stop ringing: reads Ring, state false |
+| Notification list key includes Notifications on | `1` | the Notifications switch updates the empty list |
+| Send preview taken out on Stop | `1` | send: stop takes the preview out, as main does |
+| A Save after Forget checks the pairing again | `1` | a Save still running at Forget leaves quietly: `Cannot read properties of null (reading 'token')` |
+
+### Exits (read from the commands)
+
+Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node`, `NODE_PATH` the existing `~/Projects/mj/bobo-audio/twindesk/mac/node_modules`.
+
+| Check | Exit |
+|---|---|
+| `node --check web/app.js` | `0` |
+| `node --check shared/test/web-refresh.js` | `0` |
+| `node --check shared/test/web-browser-refresh.js` | `0` |
+| `shared/test/web-browser-refresh.js` (with main as the baseline) | `0` (160/160) |
+| `shared/test/web-refresh.js` | `0` |
+| `shared/test/web-send.js` | `0` |
+| `shared/test/web-socket-liveness.js` | `0` |
+| `shared/test/web-viewer-reconnect.js` | `0` |
+| `shared/test/web-upload.js` | `0` |
+| `shared/test/web-usbc.js` | `0` |
+| `shared/test/web-windows.js` | `0` |
+| `shared/test/web-fork-links.js` | `0` |
+| `shared/test/web-i18n.js` | `0` |
+
+### Limits
+
+- Headless Chrome on this Mac: a real engine, layout and focus, but no real screen, speaker or phone browser. The previews are checked by element identity, `srcObject`, `paused` and `readyState`, not by watching or hearing them.
+- The changed fields are a chosen set per page, not every field the page can draw (the table's last column counts them).
+- The side-by-side comparison needs `WEB_MAIN_APP`; without it the check asserts the same values but does not compare to a live main.
+- The stand-in DOM test (`web-refresh.js`) is kept for fast per-view runs; it is not the proof of the page.
+- Not touched: `dropCreds` and `stopListen` in `web/app.js` and `shared/web/webhub.js` (lane 641), the Mac rooms in `shared/ui-*.js` (lane 644), the Deck, pairing and Forget. The pairing page is still measured and left.
