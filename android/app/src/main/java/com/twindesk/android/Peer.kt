@@ -250,6 +250,19 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
 
     fun paired(): List<Host> = store.hosts(HOSTS)
     fun isPaired(id: String) = paired().any { it.id == id } || guests().has(id)
+
+    // The pairing a live session proved, as a value that survives a reconnect of the same pair and
+    // changes after Forget and a new pairing under the same id. A consent Android asked for while
+    // this phone was paired must not start capture for another pairing that took the id meanwhile.
+    internal fun pairingProof(): String {
+        if (!connected || peerId.isEmpty()) return ""
+        return when (role) {
+            "host" -> guests().optJSONObject(peerId)?.optString("tokenHash").orEmpty()
+            "guest" -> link.host?.takeIf { it.id == peerId }
+                ?.let { Proto.sha256(("peer proof:" + it.fp + ":" + it.token).toByteArray()).hex() }.orEmpty()
+            else -> ""
+        }
+    }
     fun nearby(): List<Found> = core.discovery.phones.values.sortedBy { it.name }
 
     // Connect on a phone near: straight to it while it hosts; else ask it to.
