@@ -15524,3 +15524,45 @@ In a device row of `shared/ui-sound-mix.js`, the tick's `aria-label` was fixed a
 - No real data, playback, devices or input, contacts, signing, stash, push, delegation or heavy build; no build output or DerivedData. The Git actions are the fast-forward and one local commit.
 - Scratch logs were in `.lane-scratch` in the lane folder and were deleted at finish; this receipt is the only kept evidence.
 - Only these checks ran, not the full hosted gate.
+
+---
+
+# Receipt: the sound mixer's per-speaker controls have distinct names (SubQ implementation sub-agent)
+
+- Worktree: `/Users/AleksandrSlobodanyuk/.t3/worktrees/twindesk/t3-78db8668-4617d940b1304e64`, branch `t3/speaker-control-names`, clean at `94eb6cd1`; fast-forwarded with `git merge --ff-only 52822b89` to `52822b89` (`Receipt: Sync gear disclosure`). No push, no stash.
+- Production code changed: `shared/ui-sound-mix.js` only. Tests and docs: `shared/test/ui-sound-mix-gear.js` (extended) and one `docs/tests.md` row.
+- Code head: `c3092790`; this receipt commit is on top.
+
+## Why
+
+One speaker's tick, volume slider and delay slider were all named with the bare speaker name, and every Sync gear was named `Sync`. A screen reader heard three identical names per speaker and one name per gear, so it could not tell which control did what or which speaker it belonged to. The rows are deliberately kept while a speaker's id stays (so a dragged slider is not rebuilt), which also meant a renamed speaker kept its old visible and accessible names.
+
+## What changed
+
+`shared/ui-sound-mix.js`:
+
+- `spoken(action, name)` joins a translated action and the speaker (`Volume: Desk speakers`), and `playOn(name)` fills the existing `Play on {me}` translation.
+- The per-speaker tick is `Play on <speaker>`, the volume `Volume: <speaker>`, the delay `Delay: <speaker>`, and the gear `Sync: <speaker>`; `volume()` and `syncer()` gained `setName(name)` for the two sliders and the gear.
+- `outRow.update()` applies the current speaker name to the visible label and all four names. The row is keyed by id, so a rename changes no node and sends no route. The "This device" extra-speaker rows use the same names at creation.
+- No routing change, no change to slider values or to the self checkbox.
+
+`shared/test/ui-sound-mix-gear.js` (extended): it checks that each speaker's four controls are named from their action and speaker, that the four names differ, and that renaming the second speaker keeps the same tick, volume, delay and gear nodes, updates the visible and accessible names, and sends no route.
+
+## Exits (pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0; read from the logs)
+
+| Check | Command | Exit |
+|---|---|---|
+| Regression before the fix | `shared/test/ui-sound-mix-gear.js` with the extended fixture at `52822b89` | 1 (`tick 0 names its action and speaker`: `'Desk speakers' !== 'Play on Desk speakers'`) |
+| Speaker control names and Sync gear disclosure | `shared/test/ui-sound-mix-gear.js` | 0 |
+| Catalog selection and interpolation | `shared/test/i18n.js` | 0 (3922 catalog entries) |
+| Syntax | `node --check shared/ui-sound-mix.js` | 0 |
+| Syntax | `node --check shared/test/ui-sound-mix-gear.js` | 0 |
+| Whitespace | `git diff --check` | 0 |
+
+## Limits
+
+- The fixture's DOM is a stub: it proves the attribute values, not what VoiceOver speaks.
+- The fixture covers the per-device speaker rows, where rows are kept across a rename. The "This device" extra-speaker rows (the `soundOwn` path) are rebuilt when a speaker's name changes, so they get the new names by construction; no separate fixture drives them.
+- `shared/test/i18n.js` ran under `timeout 120` s and finished well within it; the gear test and the `--check` runs finish in about a second. No `node_modules` install was needed and no per-worktree install was made.
+- No playback, real data, devices or input, contacts, signing, push, stash, delegation or heavy build; no build output or DerivedData. The Git actions are the fast-forward and two local commits.
+- Only these checks ran, not the full hosted gate.
