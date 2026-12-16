@@ -357,7 +357,28 @@ function harness(api, src = 'shared/ui-timeline.js', platform = 'MacIntel', opts
       if (node === this) return true;
       return this.children.some((c) => c && typeof c === 'object' && typeof c.contains === 'function' && c.contains(node));
     }
-    focus(focusOpts) { this.focusedWith = focusOpts || null; doc.activeElement = this; }
+    get tabIndex() {
+      const v = this.attrs.tabindex;
+      return v != null ? Number(v) : (this.tag === 'button' ? 0 : -1);
+    }
+    set tabIndex(v) { this.attrs.tabindex = String(v); }
+    focus(focusOpts) {
+      const from = doc.activeElement;
+      if (from && from !== this && typeof from.onblur === 'function') from.onblur({ type: 'blur', target: from, relatedTarget: this });
+      this.focusedWith = focusOpts || null;
+      doc.activeElement = this;
+      if (typeof this.onfocus === 'function') this.onfocus({ type: 'focus', target: this, relatedTarget: from });
+    }
+    dispatch(type, extra = {}) {
+      const ev = {
+        type, target: this, currentTarget: this, defaultPrevented: false,
+        altKey: false, ctrlKey: false, metaKey: false, shiftKey: false,
+        preventDefault() { ev.defaultPrevented = true; }, ...extra,
+      };
+      const handler = this['on' + type];
+      if (typeof handler === 'function') handler.call(this, ev);
+      return ev;
+    }
     append(...items) { for (const c of items) if (c != null && c !== false) this.children.push(c); }
     replaceChildren(...items) {
       const removed = this.children;
@@ -385,7 +406,9 @@ function harness(api, src = 'shared/ui-timeline.js', platform = 'MacIntel', opts
   };
   const I18n = { t: (s, v) => (v && v.count != null ? String(s).replace('{count}', v.count) : s) };
   const window = {};
-  const sandbox = { UI, I18n, window, navigator: { platform } };
+  // Direction comes from the element the page asks about; the chips group carries dir in the test.
+  const getComputedStyle = (n) => ({ direction: (n && n.attrs && n.attrs.dir) || 'ltr' });
+  const sandbox = { UI, I18n, window, navigator: { platform }, getComputedStyle };
   if (opts.Date) sandbox.Date = opts.Date;
   vm.runInNewContext(read('shared/timeline.js') + '\n' + read(src), sandbox, { filename: src });
   const page = { isConnected: false, hidden: true, offsetParent: null };
@@ -395,10 +418,11 @@ function harness(api, src = 'shared/ui-timeline.js', platform = 'MacIntel', opts
   const render = tab.build(body, page);
   const card = body.children[0];
   const search = card.children[0].children[0];
-  const chips = card.children[0].children[1].children;
+  const chipRow = card.children[0].children[1];
+  const chips = chipRow.children;
   const list = card.children[1];
   const empty = card.children[2];
-  return { tab, render, page, search, chips, list, empty, UI, doc, body };
+  return { tab, render, page, search, chipRow, chips, list, empty, UI, doc, body };
 }
 
 {
@@ -1106,4 +1130,92 @@ for (const [platform, label] of [['Win32', 'Show in Explorer'], ['Linux x86_64',
   calls.length = 0;
   copyOf(h.list.children[1]).onclick();
   assert.deepStrictEqual(calls, [text('tail B')], 'the second row copies its own current suffix');
+}
+
+// The Activity filter chips: one roving tab stop, RTL-aware arrows and Home/End that move focus
+// only, and Enter/Space left to the button's native activation (the Mac segmented control's rule).
+{
+  const h = harness(null);
+  const chip = (label) => h.chips.find((b) => b.textContent.startsWith(label));
+  const names = (list) => list.map((b) => b.textContent.split(' ')[0]);
+  const stops = () => names(h.chips.filter((b) => b.tabIndex === 0));
+  const checked = () => names(h.chips.filter((b) => b.getAttribute('aria-checked') === 'true'));
+  const oneStop = () => assert.strictEqual(h.chips.filter((b) => b.tabIndex === 0).length, 1, 'exactly one chip is a tab stop');
+
+  h.render({
+    clipboard: { history: [{ at: 1, text: 'clip' }] },
+    notifs: { history: [{ id: 'n', at: 2, title: 'note' }] },
+  });
+  const rowCount = () => h.list.children.length;
+
+  oneStop();
+  assert.deepStrictEqual(stops(), ['All'], 'before a choice the checked chip is the stop');
+
+  h.search.value = 'keep me';
+  h.search.focus();
+  chip('Notifications').onclick();
+  assert.deepStrictEqual(checked(), ['Notifications'], 'a click filters');
+  assert.deepStrictEqual(stops(), ['Notifications'], 'the stop follows the checked chip while focus is outside');
+  assert.strictEqual(h.doc.activeElement, h.search, 'repainting a choice keeps the search focus');
+  assert.strictEqual(h.search.value, 'keep me', 'repainting a choice keeps the search text');
+  const filtered = rowCount();
+  assert.ok(filtered < 2, 'the choice filters the list');
+
+  chip('All').focus();
+  assert.deepStrictEqual(stops(), ['All'], 'a direct focus makes its chip the stop');
+  const arrow = chip('All').dispatch('keydown', { key: 'ArrowRight' });
+  assert.strictEqual(arrow.defaultPrevented, true, 'ArrowRight is handled');
+  assert.strictEqual(h.doc.activeElement, chip('Clipboard'), 'ArrowRight focuses the next chip');
+  assert.deepStrictEqual(stops(), ['Clipboard'], 'the stop follows the focused chip');
+  assert.deepStrictEqual(checked(), ['Notifications'], 'an arrow never changes the filter');
+  assert.strictEqual(rowCount(), filtered, 'an arrow never repaints the list');
+
+  chip('All').focus();
+  chip('All').dispatch('keydown', { key: 'ArrowLeft' });
+  assert.strictEqual(h.doc.activeElement, chip('Calls'), 'ArrowLeft wraps to the last chip');
+  chip('Calls').dispatch('keydown', { key: 'Home' });
+  assert.strictEqual(h.doc.activeElement, chip('All'), 'Home goes to the first chip');
+  chip('All').dispatch('keydown', { key: 'End' });
+  assert.strictEqual(h.doc.activeElement, chip('Calls'), 'End goes to the last chip');
+
+  h.chipRow.attrs.dir = 'rtl';
+  chip('Files').focus();
+  chip('Files').dispatch('keydown', { key: 'ArrowRight' });
+  assert.strictEqual(h.doc.activeElement, chip('Notifications'), 'RTL: ArrowRight is previous');
+  chip('Notifications').dispatch('keydown', { key: 'ArrowLeft' });
+  assert.strictEqual(h.doc.activeElement, chip('Files'), 'RTL: ArrowLeft is next');
+  chip('Files').dispatch('keydown', { key: 'ArrowDown' });
+  assert.strictEqual(h.doc.activeElement, chip('Calls'), 'RTL: ArrowDown stays next');
+  h.chipRow.attrs.dir = 'ltr';
+
+  chip('All').focus();
+  const modified = chip('All').dispatch('keydown', { key: 'ArrowRight', metaKey: true });
+  assert.strictEqual(modified.defaultPrevented, false, 'a modified arrow is left alone');
+  assert.strictEqual(h.doc.activeElement, chip('All'), 'a modified arrow moves nothing');
+
+  chip('Clipboard').focus();
+  const enter = chip('Clipboard').dispatch('keydown', { key: 'Enter' });
+  assert.strictEqual(enter.defaultPrevented, false, 'Enter keeps its native activation');
+  if (!enter.defaultPrevented) chip('Clipboard').onclick();
+  assert.deepStrictEqual(checked(), ['Clipboard'], 'Enter activates the focused chip once');
+  assert.strictEqual(rowCount(), 1, 'the Clipboard filter shows its one row');
+  chip('Files').focus();
+  const space = chip('Files').dispatch('keydown', { key: ' ' });
+  assert.strictEqual(space.defaultPrevented, false, 'Space keeps its native activation');
+  if (!space.defaultPrevented) chip('Files').onclick();
+  assert.deepStrictEqual(checked(), ['Files'], 'Space activates the focused chip once');
+  assert.strictEqual(rowCount(), 0, 'the Files filter shows no row');
+  assert.strictEqual(h.empty.hidden, false, 'and the empty note is shown');
+
+  chip('Notifications').disabled = true;
+  chip('Clipboard').focus();
+  chip('Clipboard').dispatch('keydown', { key: 'ArrowRight' });
+  assert.strictEqual(h.doc.activeElement, chip('Files'), 'a disabled chip is skipped');
+  chip('Notifications').disabled = false;
+
+  chip('All').focus();
+  chip('All').onblur({ relatedTarget: chip('Calls') });
+  assert.deepStrictEqual(stops(), ['Calls'], 'moving inside follows the receiving chip');
+  chip('Calls').onblur({ relatedTarget: null });
+  assert.deepStrictEqual(stops(), ['Files'], 'leaving the group returns the stop to the checked chip');
 }
