@@ -14,6 +14,7 @@
 'use strict';
 
 const P = require('../shared/protocol.js');
+const { FRESH_OFF } = require('../shared/pairsync-mesh.js');
 
 // feature -> settings paths for this Mac's out / in direction.
 const FEATURES = {
@@ -57,9 +58,10 @@ class PairSync {
 
     server.on('client', (ctx) => {
       this.peerId = ctx.deviceId;
-      this.gone.delete(ctx.deviceId); // a new pairing of that id starts over
+      const wasGone = this.gone.delete(ctx.deviceId); // a new pairing of that id starts over
       const saved = this._byPeer()[ctx.deviceId];
       if (saved) this._adopt(this._restorable(saved));
+      else if (wasGone) this._freshPair(); // not the old pairing's switches left in the settings
       this.last = this.values();
       if (ctx.role !== 'host') server.send(ctx, { t: P.T.PAIR_SYNC, all: this.last }); // we are the host
     });
@@ -235,14 +237,30 @@ class PairSync {
     this.saveSettings();
   }
 
-  // The pairing was forgotten: what was kept for it goes. Its closing session may save its
-  // values a moment later; `gone` keeps that from bringing them back. The next pairing of the
-  // same id is a new client, which clears it.
-  forget(id) {
+  // A pairing with no saved pair, after a Forget, starts like a device met the first time: the
+  // switches that let it in (or take its sound) are off, whatever the old pairing left in the settings.
+  _freshPair() {
+    for (const [f, dirs] of Object.entries(FRESH_OFF)) {
+      const d = this.features[f];
+      for (const dir of dirs) {
+        const p = d && d[dir];
+        const sec = p && this.getSettings()[p[0]];
+        if (!sec || typeof sec !== 'object' || sec[p[1]] !== true) continue;
+        sec[p[1]] = false;
+        this.apply(f, dir, false);
+      }
+    }
+  }
+
+  // The pairing was forgotten: its closing session may save its values a moment later, so `gone`
+  // stops that until the next pairing of the id. drop: the kept pair goes too, which is every
+  // direction's Forget; a one-direction Forget keeps it while the other direction is still paired.
+  forget(id, { drop = true } = {}) {
     const peer = String(id || '');
     if (!peer) return;
     this.gone.add(peer);
     if (this.peerId === peer) this.last = null;
+    if (!drop) return;
     const all = this.getSettings().pairSync;
     if (!all || !Object.hasOwn(all, peer)) return;
     delete all[peer];

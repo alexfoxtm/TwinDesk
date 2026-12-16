@@ -933,6 +933,44 @@ test('a superseded Mac paste leaves the newer source and app target intact', { t
   assert.equal(clip.pasting, null);
 });
 
+test('a kept incoming batch resumes only for the pairing that sent it', { timeout: 5000 }, async (t) => {
+  const s = setup(t, true);
+  s.settings.files.acceptDrops = true;
+  s.ctx.pairId = 'pair-old';
+  // A kept batch as an interruption leaves it: one range received, its hashes, its destination.
+  const size = 12 * 1024 * 1024; // several fx2 ranges: one range can be complete
+  const off = 3 * 1024 * 1024;
+  const tmp = path.join(s.dir, '.child.part');
+  fs.writeFileSync(tmp, Buffer.alloc(off));
+  const oldFinal = path.join(s.dir, 'child.txt');
+  const kept = () => ({
+    from: 'phone', pair: 'pair-old', dir: s.dir, tops: new Map(), placed: new Map(), failed: new Map(), at: Date.now(),
+    files: new Map([['child.txt', {
+      rel: 'child.txt', from: 'phone', size, k: 1, hashes: ['a'.repeat(64)], off,
+      tmp, final: oldFinal, top: oldFinal, topKey: oldFinal, folder: '', key: 'kept-key',
+      hash: crypto.createHash('sha256'), at: Date.now(),
+    }]]),
+  });
+  const again = (pair, id) => {
+    s.ctx.pairId = pair;
+    s.drop.kept.set('first', kept());
+    s.offer('continuation', { batch: `cont-${id}`, id, drop: 'send', cont: 'first', rel: 'child.txt', size });
+    return s.sent.find((m) => m.t === T.FILE_ACCEPT && m.id === id);
+  };
+  // The same pairing reconnects: the kept ranges and destination are still its own.
+  const same = again('pair-old', 'last-old');
+  assert.ok(Array.isArray(same.resume), 'the same pairing is offered its ranges');
+  assert.equal(s.drop.active.get('last-old').top, oldFinal, 'and its destination');
+  // A new pairing with the same device id: neither the hashes nor the destination.
+  const fresh = path.join(s.dir, 'fresh');
+  fs.mkdirSync(fresh);
+  s.settings.files.folder = fresh;
+  const other = again('pair-new', 'last-new');
+  assert.ok(other, 'the new pairing is accepted as a new batch');
+  assert.equal('resume' in other, false, 'with none of the old range hashes');
+  assert.equal(s.drop.active.get('last-new').top, path.join(fresh, 'child.txt'), 'and the new destination');
+});
+
 test('a continuation fences sampled loose files and folders until publish', { timeout: 5000 }, async (t) => {
   const s = setup(t, true);
   s.settings.files.acceptDrops = true;

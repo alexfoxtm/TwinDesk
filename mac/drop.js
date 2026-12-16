@@ -1059,10 +1059,12 @@ class Drop extends EventEmitter {
       const asked = m.drop === 'send' && this.asked.allow(ctx, m, ws ?? undefined);
       if (m.drop === 'send' && !this._accepts() && !asked) return refuse('not_allowed');
       const saved = m.drop === 'send' && typeof m.cont === 'string' ? this.kept.get(m.cont) : null;
-      const was = saved && saved.from === source.deviceId ? saved : null;
+      // A kept batch belongs to the pairing that sent it, not just to its device id: a new pairing
+      // with the same id is not offered its old ranges or its old destination.
+      const was = saved && saved.from === source.deviceId && (!saved.pair || saved.pair === ctx.pairId) ? saved : null;
       // A phone's batch for another device of the mesh (shared/files-relay.js): into a folder of its own, passed on.
       const relay = m.drop === 'send' && !was && typeof m.to === 'string' && m.to && this.relayDir ? this.relayDir(m.to.slice(0, 64), m.batch) : '';
-      b = { from: source.deviceId, conn: source.conn, owner: route.owner, kind: m.drop, to: relay ? m.to.slice(0, 64) : '', dir: relay || (was ? was.dir : (pasted && pasted.dir) || this.cfg.folder || DOWNLOADS), app: !!(pasted && pasted.app), count, offered: 0, done: 0, ok: 0, tops: new Map(was?.tops), placed: new Map(was?.placed), failed: new Map(was?.failed), current: new Set(), transfers: new Set(),
+      b = { from: source.deviceId, pair: typeof ctx.pairId === 'string' ? ctx.pairId : '', conn: source.conn, owner: route.owner, kind: m.drop, to: relay ? m.to.slice(0, 64) : '', dir: relay || (was ? was.dir : (pasted && pasted.dir) || this.cfg.folder || DOWNLOADS), app: !!(pasted && pasted.app), count, offered: 0, done: 0, ok: 0, tops: new Map(was?.tops), placed: new Map(was?.placed), failed: new Map(was?.failed), current: new Set(), transfers: new Set(),
         bytes: Number(m.bytes) > 0 ? Number(m.bytes) : 0, doneBytes: 0, at: Date.now(), cont: was ? m.cont : '', previous: was, reserved: new Set(), seen: new Set(),
         flatNames: new Set(), askedGrant: asked ? this.asked.open : null, paste: pasted?.paste }; // bytes: the batch's total, when the sender says
       this.batches.set(m.batch, b);
@@ -1629,7 +1631,7 @@ class Drop extends EventEmitter {
     if (b.cont && this.kept.has(b.cont) && this.kept.get(b.cont) !== b.previous) return;
     const files = new Map(b.previous?.files || []);
     for (const [rel, rec] of records || []) files.set(rel, rec);
-    b.saved = { from: b.from, dir: b.dir, tops: b.tops, placed: b.placed, failed: b.failed, files, at: Date.now() };
+    b.saved = { from: b.from, pair: b.pair || '', dir: b.dir, tops: b.tops, placed: b.placed, failed: b.failed, files, at: Date.now() };
     this.kept.set(b.cont || batch, b.saved);
     for (const [k, v] of this.kept) if (this.kept.size > 20 || Date.now() - v.at > 7 * 86400000) this._dropKept(k);
   }

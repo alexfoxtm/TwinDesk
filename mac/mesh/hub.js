@@ -198,7 +198,7 @@ class Hub extends EventEmitter {
   // Forget a device: its guest link (we dialled it) and its host entry (it dialled us), both.
   forgetPeer(id) {
     this.heard.forget(id);
-    this._peerEvent('forgotten', id);
+    this._peerEvent('forgotten', id, { dropPair: true }); // both directions go
     this.forgotten.add(id);
     this._forgetPending(id);
     if (this.links.get(id)) this.links.forget(id);
@@ -207,7 +207,8 @@ class Hub extends EventEmitter {
 
   forgetGuest(id) {
     this.heard.forget(id);
-    this._peerEvent('forgotten', id);
+    // Only the inbound pairing goes: keep the pair while this Mac still dials it as a guest.
+    this._peerEvent('forgotten', id, { dropPair: !this.links.get(id) });
     this._forgetPending(id);
     if (this.pairing) this.pairing.forget(id);
   }
