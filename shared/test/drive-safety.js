@@ -115,12 +115,53 @@ test('a Drive folder that is gone (unmounted, moved) is not a deletion of everyt
   await b.stop();
 });
 
+test('a Drive folder missing when TwinDesk starts is filled again, not deleted everywhere', async () => {
+  const a = make('late-a', { name: 'Mac' }), b = make('late-b', { name: 'PC' });
+  await a.start();
+  await b.start();
+  write(a, 'keep.txt', 'precious');
+  write(a, 'old.txt', 'old');
+  await sync(a, b);
+  fs.rmSync(file(a, 'old.txt'));
+  await sync(a, b);
+  await a.stop();
+  fs.renameSync(a.dir, path.join(base, 'late-a-moved'));
+  a.sent.length = 0;
+  await a.start();
+  assert.ok(!a.sent.some((e) => e.d), 'nothing deleted is sent');
+  await sync(a, b);
+  assert.strictEqual(read(b, 'keep.txt'), 'precious');
+  assert.strictEqual(read(a, 'keep.txt'), 'precious', 'and it is here again');
+  assert.strictEqual(read(a, 'old.txt'), null, 'what was deleted before stays deleted');
+  await a.stop();
+  await b.stop();
+});
+
+test('the same version, time and author with other content still ends up the same on both', async () => {
+  const a = make('tie-a', { name: 'Mac' }), b = make('tie-b', { name: 'PC' });
+  await a.start();
+  await b.start();
+  const at = clock - 10000;
+  write(a, 'note.txt', 'one', at);
+  write(b, 'note.txt', 'two', at);
+  await a.scan();
+  await b.scan();
+  for (const d of [a, b]) d.index.set('note.txt', { ...d.index.get('note.txt'), v: { x: 1 }, by: 'x' });
+  await sync(a, b);
+  assert.strictEqual(read(a, 'note.txt'), read(b, 'note.txt'));
+  const all = list(a).map((r) => read(a, r)).sort();
+  assert.deepStrictEqual(all, ['one', 'two'], 'both contents are kept');
+  await a.stop();
+  await b.stop();
+});
+
 test('a folder the scan may not read is not a deletion of what is in it', async (t) => {
   if (process.platform === 'win32' || (process.getuid && process.getuid() === 0)) return t.skip('needs a user and chmod');
   const a = make('locked-a', { name: 'Mac' }), b = make('locked-b', { name: 'PC' });
   await a.start();
   await b.start();
   write(a, 'locked/deep.txt', 'deep');
+  write(a, 'beside.txt', 'beside');
   await sync(a, b);
   const locked = path.join(a.dir, 'locked');
   fs.chmodSync(locked, 0o000);
@@ -131,6 +172,10 @@ test('a folder the scan may not read is not a deletion of what is in it', async 
     assert.ok(!a.sent.some((e) => e.d));
     await oneWay(a, b);
     assert.strictEqual(read(b, 'locked/deep.txt'), 'deep');
+    // One locked folder does not hold back a deletion somewhere else.
+    fs.rmSync(file(a, 'beside.txt'));
+    await a.scan();
+    assert.deepStrictEqual(a.sent.filter((e) => e.d).map((e) => e.p), ['beside.txt']);
   } finally {
     fs.chmodSync(locked, 0o755);
   }

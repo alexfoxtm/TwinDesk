@@ -80,8 +80,9 @@ device in the middle (A meets B, later B meets C).
 - A file written in the last 2 s is still being written, so it's looked at again later. That is
   judged by its mtime; one hours ahead (another device's clock, an archive's timestamps) is not
   held back forever.
-- A scan that could not see the whole folder (the folder unmounted or gone, a folder it may not
-  read, the file cap reached) records no deletions: what it did not see is not gone.
+- What a scan could not see is not gone: a folder it may not read hides only what is in it, and the
+  Drive folder itself missing, or the file cap reached, means no deletions at all. A Drive folder
+  that is missing when TwinDesk starts is made again and filled from the other devices.
 - A file whose size and mtime match the index isn't hashed again.
 - Never synced: `.twindesk/`, `.DS_Store`, `._*`, `Thumbs.db`, `desktop.ini`, `Icon\r`, Office and
   LibreOffice lock files (`~$*`, `.~lock.*#`), unfinished downloads (`.crdownload`, `.part`,

@@ -111,7 +111,8 @@ const bump = (v, me) => ({ ...v, [me]: (v[me] || 0) + 1 });
 // The winner of a conflict between two files: the same answer on every device.
 function wins(a, b) {
   if (a.m !== b.m) return a.m > b.m;
-  return String(a.by) > String(b.by);
+  if (String(a.by) !== String(b.by)) return String(a.by) > String(b.by);
+  return a.h > b.h; // the same version twice (an index was lost): still one answer for both sides
 }
 
 // An entry from another device, checked (null when bad).
@@ -187,12 +188,15 @@ class Drive extends EventEmitter {
     if (this.state !== 'off') return;
     this.state = 'starting';
     const epoch = this.epoch = newEpoch();
-    await fsp.mkdir(this.folder, { recursive: true });
+    const made = await fsp.mkdir(this.folder, { recursive: true });
     if (this.state !== 'starting' || this.epoch !== epoch) return;
     await fsp.mkdir(path.join(this.folder, TMP_DIR), { recursive: true }).catch(() => {});
     if (this.state !== 'starting' || this.epoch !== epoch) return;
     this._clearTmp();
     this._load();
+    // The folder was not there (moved, or its disk is away) and is new and empty now: that is not a
+    // person deleting every file. What the index had is forgotten, and comes back from the others.
+    if (made) for (const [rel, L] of this.index) if (!L.d) this.index.delete(rel);
     this.seq = 0;
     this.seqOf.clear();
     this.state = 'idle';
@@ -292,15 +296,23 @@ class Drive extends EventEmitter {
     const seen = new Set();
     const changed = [];
     let unsettled = false;
-    // What the walk could not see (an unreadable folder, the Drive folder unmounted or gone, the file
-    // cap) is not proof of a deletion: no tombstones from a scan that didn't see everything.
+    // What the walk could not see is not proof of a deletion. Past the file cap that is everything;
+    // a folder it could not read (the Drive folder itself when it is gone: '') hides what is in it only,
+    // so one locked folder does not hold back the deletions everywhere else.
     let complete = true;
+    const unread = new Set();
+    const hidden = (rel) => {
+      if (!unread.size) return false;
+      if (unread.has('')) return true;
+      for (let i = rel.indexOf('/'); i > 0; i = rel.indexOf('/', i + 1)) if (unread.has(rel.slice(0, i))) return true;
+      return false;
+    };
     const files = [];
     const walk = async (dirAbs, relDir, depth) => {
-      if (depth > MAX_DEPTH) { complete = false; return; }
+      if (depth > MAX_DEPTH) { unread.add(relDir.normalize('NFC')); return; }
       if (files.length >= MAX_FILES) { complete = false; return; }
       let list;
-      try { list = await fsp.readdir(dirAbs, { withFileTypes: true }); } catch { complete = false; return; }
+      try { list = await fsp.readdir(dirAbs, { withFileTypes: true }); } catch { unread.add(relDir.normalize('NFC')); return; }
       for (const ent of list) {
         if (ignored(ent.name)) continue;
         const abs = path.join(dirAbs, ent.name);
@@ -338,7 +350,7 @@ class Drive extends EventEmitter {
       changed.push(e);
     }
     if (complete) for (const [rel, L] of this.index) {
-      if (L.d || seen.has(rel) || this.skipped.has(rel) || this.pending.has(rel)) continue;
+      if (L.d || seen.has(rel) || this.skipped.has(rel) || this.pending.has(rel) || hidden(rel)) continue;
       const e = { p: rel, s: 0, m: now, h: '', d: true, v: bump(L.v, this.me), by: this.me };
       this.index.set(rel, e);
       changed.push(e);
