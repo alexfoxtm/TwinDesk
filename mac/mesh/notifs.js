@@ -100,9 +100,18 @@ class Notifs extends EventEmitter {
     this.echoes = []; // {title, body, until}: shown here from another device, never sent back
 
     const bus = this.bus;
-    bus.on(T.NOTIF, (m, from, _conn, ws) => this._show(m, from, ws));
-    bus.on('notif.gone', (m, from) => { if (m && typeof m === 'object') this._goneFrom(m.id, from); });
-    bus.on(T.NOTIF_POLICY, (m, from) => {
+    // A message that names a socket acts only when it is that origin's current socket; a
+    // message injected with no socket still acts.
+    bus.on(T.NOTIF, (m, from, _conn, ws) => {
+      if (ws && ws !== this.replySocket(from)) return;
+      this._show(m, from, ws);
+    });
+    bus.on('notif.gone', (m, from, _conn, ws) => {
+      if (ws && ws !== this.replySocket(from)) return;
+      if (m && typeof m === 'object') this._goneFrom(m.id, from);
+    });
+    bus.on(T.NOTIF_POLICY, (m, from, _conn, ws) => {
+      if (ws && ws !== this.replySocket(from)) return;
       if (!m || typeof m !== 'object') return; // a malformed peer message changes nothing
       const e = this.mesh.get(from);
       if (e) e.notifPool = m.accept === true;

@@ -22123,3 +22123,28 @@ nothing).
 - 749 `b78f9459408a234e1921d717d45175adca2135cf` stays off this tip while td-rev-749d-fable is still running. 753 `4bce9a6fa63731090d7f01733ae2a553be3e99f9` stays off until its Fable review.
 - The shared suite was not re-run on this combined tip.
 - Push is a strict fast-forward of origin `HEAD:main`. No force, no upstream, no tag move.
+
+# Receipt: 811 Mesh notification bus socket gate
+
+- When: 2026-12-16.
+- Branch: `t3/811-mesh-notifs`, from `5f2aad93de73893946c369b764ba1b76dba0613b`.
+- Changed: `mac/mesh/notifs.js`. The `notif`, `notif.gone` and `notif.policy` bus
+  listeners now drop a message whose `ws` is present and is not `this.replySocket(from)`,
+  before `_show`, `_goneFrom` or the policy write. A message with no `ws` still acts, as
+  before. The gone and policy listeners now name their `ws` argument. `mac/notifs.js`,
+  `welcome`, `closed`, `forgotten` and the helper events are unchanged.
+- Test: `mac/mesh/test/notif-bus-socket.test.js` (bus and Notification stubbed). The
+  current socket shows the notice, sets the policy and clears its gone; another socket
+  does none of those; a missing `ws` still does all three; a malformed message changes
+  nothing.
+- Commands, with pinned Node 22.24.0 and `NODE_PATH=<mac node_modules>`:
+  - `node mac/mesh/test/notif-bus-socket.test.js` -> 0 (`notif-bus-socket: ok`)
+  - `node mac/mesh/test/notif-actions.test.js` -> 0 (`notif-actions: ok`)
+  - The same test against a temporary copy of `notifs.js` with the three `ws` checks
+    removed -> 1 (`another socket shows nothing`, 1 !== 0). Both temporary copies were
+    deleted.
+- Docs: `docs/tests.md` row "Notification input and Multi-device rich fields" gained the
+  socket clause and this test file.
+- Not checked: no Electron launch and no device; the Mesh entry is a plain object and the
+  bus is an EventEmitter.
+- Not pushed.
