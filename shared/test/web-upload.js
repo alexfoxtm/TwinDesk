@@ -79,6 +79,19 @@ try {
   assert.strictEqual(fs.readFileSync(path.join(recv, 'c.txt'), 'utf8'), 'payload');
   assert.deepStrictEqual(received, [path.join(recv, 'a 2.txt'), path.join(recv, 'c.txt')]);
 
+  // Forgetting the device while its upload is still on the way commits nothing: no chat item is
+  // written back for it, the file is not delivered, and the part file is cleared.
+  assert.ok(hub._chat(dev.id).length > 0, 'the device has a conversation before it is forgotten');
+  const receivedBefore = received.length;
+  const afterForget = await upload('late.txt', () => hub.forget(dev.id));
+  assert.notStrictEqual(afterForget.code, 200, 'an upload that outlived its device is refused');
+  assert.deepStrictEqual(hub.devices, [], 'the device stays forgotten');
+  assert.strictEqual(hub._byToken(token), null, 'the old file token no longer matches');
+  assert.ok(!fs.existsSync(hub._chatFile(dev.id)), 'no chat item is written back');
+  assert.strictEqual(received.length, receivedBefore, 'nothing is delivered');
+  assert.ok(!fs.existsSync(path.join(recv, 'late.txt')), 'the file is not kept');
+  assert.ok(!fs.existsSync(path.join(recv, 'late.txt.twindesk-part')), 'the part file is cleared');
+
   fs.rmSync(dir, { recursive: true, force: true });
   fs.rmSync(recv, { recursive: true, force: true });
   console.log('web-upload: ok');

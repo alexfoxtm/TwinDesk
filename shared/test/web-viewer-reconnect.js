@@ -179,9 +179,21 @@ function run() {
       overlay.frame.contentWindow = win3;
       window.TDHost.ready('viewer', win3);
       assert.ok(overlay, 'the viewer opens after Connect');
+      // A removed pairing also stops what this device is sharing or hearing, not only the viewer.
+      const stopped = [];
+      const stream = (what) => ({ getTracks: () => [{ stop: () => stopped.push(what) }] });
+      S.mic = { on: true, stream: stream('mic'), status: 'live' };
+      S.cam = { on: true, stream: stream('cam'), status: 'live' };
+      S.scr = { on: true, stream: stream('scr'), status: 'live' };
+      S.listening = true;
+      let audioClosed = false;
+      lpc = { close: () => { audioClosed = true; } };
       third.drop(4001);
       assert.equal(overlay, null, 'a removed pairing closes the viewer');
       assert.equal(S.creds, null, 'and the page forgets the pairing');
+      assert.deepEqual(stopped.sort(), ['cam', 'mic', 'scr'], 'the camera, microphone and screen stop');
+      assert.equal(audioClosed, true, 'the sound from the computer stops');
+      assert.equal(S.listening, false, 'the page is no longer listening');
     })();
   `;
 

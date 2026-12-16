@@ -450,8 +450,10 @@
   }
 
   function dropCreds(why) {
-    // The pairing is gone: the viewer has nothing left to reconnect to.
+    // The pairing is gone: the viewer has nothing left to reconnect to, and what this device was
+    // sharing (camera, microphone, screen) or hearing from the computer stops here too, quietly.
     closeOverlay(true);
+    stopCam(true); stopMic(true); stopScr(true); stopListen(true);
     const o = load();
     delete o.creds;
     save(o);
@@ -2851,10 +2853,10 @@
     if (navigator.mediaSession) navigator.mediaSession.metadata = new MediaMetadata({ title: tr('{name} audio', { name: pcName() }), artist: 'TwinDesk', artwork: [{ src: '/icon.png', sizes: '512x512', type: 'image/png' }] });
     refresh('sound');
   }
-  function stopListen() {
+  function stopListen(quiet) {
     if (!S.listening) return;
     S.listening = false;
-    send({ t: 'screen.stop' });
+    if (!quiet) send({ t: 'screen.stop' });
     if (lpc) lpc.close();
     lpc = null;
     laudio.srcObject = null;

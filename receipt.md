@@ -21174,3 +21174,53 @@ Full `./gradlew :app:testFullDebugUnitTest --offline`: exit `0`, 642 tests, 0 fa
 
 - Of the requested rule-removal tests, these were not made: the network re-pair lifetime (`Link.onPairOk` embedded branch), `asked()` refusing another pairing's capture, the capture service checking its owner at start, the refused guest welcome closing its socket (the socket state assertion did not distinguish it in the fixture), the stale `get(f)` guard, `keepRest` after Forget, and `finishPair` for a cancelled pairing. Each needs an interleaving or a live service the JVM fixture cannot drive without a production test hook. `Forget` clearing a pending unlock prompt is covered.
 - Robolectric only: no device, live peer, TLS handshake, MediaProjection prompt or real Keystore.
+# Receipt: Lane 641 · TwinDesk Web and Android TV: what a forgotten or replaced pairing leaves behind
+
+- Worktree `.t3/worktrees/twindesk/t3-bf95c304-49482be5a48ee2ca`, branch `t3/641-web-tv` from `alexfoxtm/main` `13d15854`.
+- Scope: `web/`, `android-tv/`, `shared/web/webhub.js`, the two Web tests, `docs/permissions.md`, `docs/tests.md`, this receipt. No file another lane owns was edited. No push, subagent, stash, device, emulator, APK or signing.
+
+## Found
+
+| Fault | Where | Result |
+|---|---|---|
+| A welcome commits its host record after Forget, or after a new pairing took the same id | `android-tv/app/src/main/java/com/twindesk/tv/Link.kt` `onWelcome` (`store.putHost`) | fixed |
+| A refused token forgets the host by id, also a newer pairing under it | `Link.kt` `onError` (`store.forgetHost`) | fixed |
+| An upload that outlives its device says yes, delivers the file and writes its Drop record back | `shared/web/webhub.js` `_upload` close, `_chatAdd` | fixed |
+| Forget on the page leaves the camera, microphone, screen sharing and the computer's sound running | `web/app.js` `dropCreds` | fixed |
+| The TV's shared choices (Resolution, Smoothness, sound, volume, Mirror/Extend) survive Forget and are used by a new pairing | `android-tv/app/src/main/java/com/twindesk/tv/Store.kt` `sound`, `mode`, `value`, `volume` | reported |
+| The viewer stays attached after its session closes, so its old-generation send/move callbacks still pass `mayServe` | `android-tv/app/src/main/java/com/twindesk/tv/Web.kt` `Screen.onClosed`, `Screen.serve` | reported |
+| A clipboard alert timer fires after Forget and pushes to the removed device | `shared/web/webhub.js` `_alert` (`alertTimers`) | reported |
+| A Shortcuts clipboard read answers after Forget | `shared/web/webhub.js` `_shortcut` (`_readClip().then`) | reported |
+| A download finishing after Forget writes its chat record back | `shared/web/webhub.js` `_download` (`tell`) | reported |
+| A file picker opened under one pairing delivers its result under another | `android-tv/app/src/main/java/com/twindesk/tv/MainActivity.kt` `onActivityResult` | reported |
+
+## What changed
+
+- `android-tv/app/src/main/java/com/twindesk/tv/Store.kt`: `touchHost(h)` updates the saved record only when that computer's saved id and token are still this pairing's; `forgetHostIf(h)` drops the credential only when the saved record is still the refused one. `Link.onWelcome` calls `touchHost` and closes without starting the session when it refuses; `onError` uses `forgetHostIf`.
+- `shared/web/webhub.js`: `_upload` rechecks the device at the commit, and `_chatAdd` refuses a device that is no longer paired.
+- `web/app.js`: `dropCreds` stops the camera, microphone, screen sharing and sound from the computer quietly; `stopListen` takes a `quiet` flag so nothing is sent on a closing socket.
+- Tests: `android-tv/app/src/test/java/com/twindesk/tv/StorePairingTest.kt` (Robolectric, added to the TV test dependencies), new checks in `shared/test/web-upload.js` and in the `web-viewer-reconnect.js` scenario.
+
+## Exits (read from the logs)
+
+| Check | Command | Before | After |
+|---|---|---|---|
+| TV pairing ownership | `android-tv/`: `./gradlew :app:testDebugUnitTest --tests '*StorePairingTest' --offline` | `1` (3 of 4 failed) | `0` |
+| All TV unit tests | `android-tv/`: `./gradlew :app:testDebugUnitTest --offline` | | `0` |
+| Web upload after Forget | `node shared/test/web-upload.js` | `1` (code 200, not refused) | `0` |
+| Web Forget stops streams | `node shared/test/web-viewer-reconnect.js` | `1` (no track stopped) | `0` |
+| Other Web suites | `node shared/test/web-*.js` | | `0` each |
+| Syntax | `node --check web/app.js shared/web/webhub.js shared/test/web-upload.js shared/test/web-viewer-reconnect.js` | | `0` |
+
+## Streams and keys after Forget
+
+- On the Web page, `forgotten`, `unknown` and a 4001 close now also stop this device's camera, microphone and screen capture and close the computer's sound, not only the viewer.
+- The Mac's `forget` removes the device record, so the `?t=` token of every file and media URL stops matching (`_byToken` is null) and a new request gets 401. A transfer already streaming keeps the bytes it already sent; it cannot be recalled.
+- The browser's push subscription is not removed when the computer forgets the page (only the page's own Forget does that), so the service worker can still be woken for messages the push service queued; the Mac sends no new ones.
+- On the TV, a refused token drops the host record, and the close stops the screen stream, the sound host and the file transfers. The viewer WebView is not detached (reported above), so its input callbacks can still act until a new offer moves the generation.
+
+## Limits
+
+- No real TV, computer, browser profile or device: Robolectric for `Store`, and the existing Node vm harness with faked DOM, sockets and media for the Web page.
+- The reported faults were read from the code and are not pinned by tests, because a failing test for unfixed behaviour would be left red in the tree.
+- The TV file-picker and viewer faults need an activity and a WebView to drive end to end, which this lane's no-device rule does not allow.

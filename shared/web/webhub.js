@@ -515,6 +515,9 @@ class WebHub extends EventEmitter {
     out.on('error', (e) => { error = e; });
     out.on('close', () => {
       if (!out.writableFinished || req.aborted || error) return discard(error);
+      // The token was checked when the upload started, and the device can be forgotten or
+      // replaced while the bytes are on their way: commit nothing for a device that is gone.
+      if (!this.devices.includes(dev)) return discard(null);
       publishUpload(part, dest, (e) => {
         if (e) return discard(e);
         write?.release();
@@ -1252,6 +1255,8 @@ class WebHub extends EventEmitter {
   }
 
   _chatAdd(devId, item) {
+    // A device that was forgotten has no conversation to write into again.
+    if (!this.devices.some((d) => d.id === devId)) return null;
     const list = this._chat(devId);
     const full = { id: crypto.randomUUID(), at: Date.now(), ...item };
     if (full.file && !full.file.fid) full.file.fid = crypto.randomBytes(9).toString('base64url');
