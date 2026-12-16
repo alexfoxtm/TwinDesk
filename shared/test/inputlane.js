@@ -197,7 +197,18 @@ const keepAlive = setInterval(() => {}, 1000); // the lane's own timers don't ho
 
     const moves = [];
     const evs = [];
-    h.on('move', (s) => moves.push({ ...s })); // the lane reuses its move object
+    // Counted in the receiver itself, at the first mn 50 delivery, and resolved on the second
+    // packet after it: a 5 ms poll can return after one or both tail resends (8 and 24 ms after the
+    // last send) have already arrived, so moves.length read after polling is not a baseline.
+    let first50 = 0;
+    let twoResends;
+    const both = new Promise((r) => { twoResends = r; });
+    h.on('move', (s) => {
+      moves.push({ ...s }); // the lane reuses its move object
+      if (!first50) {
+        if (s.mn === 50) first50 = moves.length;
+      } else if (moves.length === first50 + 2) twoResends();
+    });
     h.on('event', (m) => evs.push(m));
 
     // Packets from someone without the key: ignored. Before any legitimate send: once the lane has
@@ -215,12 +226,21 @@ const keepAlive = setInterval(() => {}, 1000); // the lane's own timers don't ho
 
     g.active(true);
     for (let i = 0; i < 50; i++) g.sendMove(mt2.add(1, -1));
-    await until(() => moves.length && moves[moves.length - 1].mn === 50);
+    // While active, the 250 ms ping also resends the latest move; a delayed event loop can stretch
+    // the wait below past that ping, so the tail window is watched with the lane not active (the
+    // tail timers do not need it) and active again afterwards for the down detection.
+    g.active(false);
+    await Promise.race([both, wait(4000).then(() => { throw new Error('no two tail resends'); })]);
     assert.ok(moves.length < 20, `throttled (${moves.length} packets for 50 moves)`);
-    const tail = moves.length;
-    await wait(40);
-    assert.strictEqual(moves.length, tail + 2, 'two tail resends');
+    assert.strictEqual(moves.length, first50 + 2, 'the first delivery and exactly two tail resends');
+    g.active(true);
     assert.deepStrictEqual([moves[moves.length - 1].cx, moves[moves.length - 1].cy], [50, -50]);
+    // The resends are the same move, not new ones: the driven side applies the first and drops the rest.
+    const tailPkts = moves.slice(first50 - 1);
+    assert.strictEqual(tailPkts.length, 3, 'the first delivery and two resends');
+    const ma3 = new L.MoveApply();
+    ma3.reset(1);
+    assert.deepStrictEqual(tailPkts.map((m) => (ma3.take({ ...m }) ? 'applied' : 'duplicate')), ['applied', 'duplicate', 'duplicate'], 'one move, two duplicates');
 
     g.sendEvent({ t: 'k.kd', code: 'KeyA', es: g.nextEs(), route: 1, mn: 50, mc: [50, -50] });
     await until(() => evs.length);
