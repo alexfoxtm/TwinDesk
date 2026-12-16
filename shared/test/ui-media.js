@@ -1625,6 +1625,36 @@ test('Photo Move starts from gallery selection and shows Trash only for an all-v
   assert.equal(s.moveTrash.textContent, 'Move 1 original to Trash on the phone?');
 });
 
+test('Photos tile and step button names: a tile is named by its file, a video keeps its duration or Video, and the steps use the translated Previous and Next', () => {
+  const f = mountMedia();
+  const day = localTs(2026, 11, 27, 12);
+  f.deliverList([
+    { id: 'p1', video: false, at: day, name: '/sdcard/DCIM/Camera/IMG_1.jpg', size: 10 },
+    { id: 'p2', video: false, at: day, name: 'IMG_2.jpg', size: 10 },
+    { id: 'v1', video: true, at: day, name: 'VID_1.mp4', size: 20, dur: 4000 },
+    { id: 'v2', video: true, at: day, name: 'VID_2.mp4', size: 20 },
+  ]);
+
+  // A tile's name is the file it shows, never its path.
+  assert.equal(f.tileById('p1').getAttribute('aria-label'), 'IMG_1.jpg');
+  assert.equal(f.tileById('p2').getAttribute('aria-label'), 'IMG_2.jpg');
+  // A video keeps what the tile shows: its duration, or the Video fallback with none.
+  assert.equal(f.tileById('v1').getAttribute('aria-label'), 'VID_1.mp4, 0:04');
+  assert.equal(f.tileById('v2').getAttribute('aria-label'), 'VID_2.mp4, Video');
+  const durText = (id) => f.tileById(id).children.find((n) => n.classList && n.classList.contains('hub-dur')).textContent;
+  assert.equal(durText('v1'), '0:04', 'the visible duration stays');
+  assert.equal(durText('v2'), 'Video', 'the visible Video fallback stays');
+
+  // The step buttons keep their glyphs and are named by the existing translated keys.
+  assert.equal(f.prevBtn.textContent, '‹');
+  assert.equal(f.nextBtn.textContent, '›');
+  assert.equal(f.prevBtn.getAttribute('aria-label'), 'Previous');
+  assert.equal(f.nextBtn.getAttribute('aria-label'), 'Next');
+  const ru = mountMedia({ locale: 'ru' });
+  assert.equal(ru.prevBtn.getAttribute('aria-label'), 'Назад', 'the name is translated, not hardcoded');
+  assert.equal(ru.nextBtn.getAttribute('aria-label'), 'Далее');
+});
+
 test('Photo Move hides for mixed selections, stale listings and partial verification', () => {
   const s = mountMedia();
   s.state.hub.photoMoveKey = 'current-key';
