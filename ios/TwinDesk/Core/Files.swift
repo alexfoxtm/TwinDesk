@@ -16,6 +16,7 @@ final class Files: Feature {
         let route: Link.FileRoute
         let hostName: String
         let targets: [ShareTarget]
+        let owner: ShareOwner
     }
 
     private var batchRoutes: [String: (route: Link.FileRoute, name: String, deadline: TimeInterval?)] = [:]
@@ -53,9 +54,12 @@ final class Files: Feature {
         guard let prompt = sharePrompt, prompt.id == id else { return }
         sharePrompt = nil
         let name = target.isEmpty ? prompt.hostName : prompt.targets.first { $0.id == target }?.name ?? ""
-        guard core.link.fileRouteCurrent(prompt.route),
+        guard let host = core.host, ShareOwner.goes(prompt.owner, to: ShareOwner(id: host.id, fp: host.fp, token: host.token)),
+              core.link.fileRouteCurrent(prompt.route),
               target.isEmpty || shareTargets.contains(where: { $0.id == target }),
               send(prompt.files, to: target, route: prompt.route) else {
+            // The computer or pairing changed: these files stay waiting for their own one.
+            requeue(prompt.files, prompt.owner)
             shareError = tr("Couldn’t send to {name}", ["name": name.isEmpty ? tr("the computer") : name])
             core.changed()
             return
@@ -264,6 +268,8 @@ final class Files: Feature {
         cancelledFileIDs.removeAll()
         if let prompt = sharePrompt {
             sharePrompt = nil
+            // Not lost: they wait for that same computer and pairing to come back.
+            requeue(prompt.files, prompt.owner)
             shareError = tr("Couldn’t send to {name}", ["name": prompt.hostName])
         }
         for file in outgoing { file.state = "cancelled"; file.stop?() }
@@ -624,7 +630,25 @@ final class Files: Feature {
 
     // Files shared to TwinDesk from another app ("Open in TwinDesk", "Copy to TwinDesk") land in
     // Documents/Inbox: they go to the computer, from a folder of ours (Inbox is read-only for us).
-    private var pendingShares: [URL] = []
+    // Each belongs to the computer and pairing current when it was shared (nil: none was paired,
+    // so the first one paired may take it), never to whichever computer connects next.
+    private struct PendingShare: Equatable {
+        let url: URL
+        let owner: ShareOwner?
+    }
+    private var pendingShares: [PendingShare] = []
+
+    // The pairing a share taken now belongs to: the session's computer, else the one last used
+    // or first paired. Nil only when no computer is paired.
+    private var currentShareOwner: ShareOwner? {
+        let host = core.host ?? core.store.lastHostId.flatMap { core.store.host($0) } ?? core.store.hosts().first
+        guard let host else { return nil }
+        return ShareOwner(id: host.id, fp: host.fp, token: host.token)
+    }
+
+    private func requeue(_ urls: [URL], _ owner: ShareOwner?) {
+        pendingShares.insert(contentsOf: urls.map { PendingShare(url: $0, owner: owner) }, at: 0)
+    }
 
     func importInbox() {
         let fm = FileManager.default
@@ -649,29 +673,62 @@ final class Files: Feature {
         let home = URL(fileURLWithPath: NSHomeDirectory()).resolvingSymlinksInPath().path
         let mine = url.resolvingSymlinksInPath().path.hasPrefix(home + "/") || url.path.hasPrefix(FileManager.default.temporaryDirectory.path)
         if !mine || (try? fm.moveItem(at: url, to: target)) == nil { try? fm.copyItem(at: url, to: target) }
-        if fm.fileExists(atPath: target.path) { pendingShares.append(target) }
+        if fm.fileExists(atPath: target.path) { pendingShares.append(PendingShare(url: target, owner: currentShareOwner)) }
     }
 
     // Files already in Outbox (ShareIn): sent now, or once connected.
     func queue(_ urls: [URL]) {
-        pendingShares.append(contentsOf: urls)
+        let owner = currentShareOwner
+        pendingShares.append(contentsOf: urls.map { PendingShare(url: $0, owner: owner) })
         flushShares()
     }
 
     func flushShares() {
-        guard core.connected, !pendingShares.isEmpty, sharePrompt == nil else { return }
-        let list = pendingShares
-        pendingShares = []
+        guard core.connected, !pendingShares.isEmpty, sharePrompt == nil, let host = core.host,
+              let route = core.link.fileRoute() else { return }
+        // Only what belongs to the computer connected now: another's waits for its own, and a
+        // share made before any was paired goes to the first one.
+        let now = ShareOwner(id: host.id, fp: host.fp, token: host.token)
+        let ready = pendingShares.filter { ShareOwner.goes($0.owner, to: now) }
+        guard !ready.isEmpty else { return }
+        pendingShares.removeAll { p in ready.contains(where: { $0.url == p.url }) }
+        let list = ready.map(\.url)
         let targets = shareTargets
-        if !targets.isEmpty, let route = core.link.fileRoute() {
-            sharePrompt = SharePrompt(files: list, route: route, hostName: core.host?.name ?? tr("the computer"), targets: targets)
+        if !targets.isEmpty {
+            sharePrompt = SharePrompt(files: list, route: route, hostName: core.host?.name ?? tr("the computer"), targets: targets, owner: now)
             core.changed()
-        } else {
-            send(list)
+        } else if !send(list, route: route) {
+            pendingShares.insert(contentsOf: ready, at: 0) // the route changed under us: still waiting
         }
     }
 
     var waitingShares: Int { pendingShares.count }
+
+    // A forgotten computer takes its waiting shares with it. Only our copies in Caches/Outbox
+    // are deleted, never the person's original file.
+    func forget(_ id: String) {
+        let gone = pendingShares.filter { $0.owner?.belongs(to: id) == true }
+        pendingShares.removeAll { $0.owner?.belongs(to: id) == true }
+        var urls = gone.map(\.url)
+        if let prompt = sharePrompt, prompt.owner.belongs(to: id) {
+            urls.append(contentsOf: prompt.files)
+            sharePrompt = nil
+        }
+        for url in urls { discard(url) }
+        if !urls.isEmpty { core.changed() }
+    }
+
+    private func discard(_ url: URL) {
+        let fm = FileManager.default
+        let out = fm.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("Outbox", isDirectory: true).standardizedFileURL
+        guard url.standardizedFileURL.path.hasPrefix(out.path + "/") else { return }
+        try? fm.removeItem(at: url)
+        let dir = url.deletingLastPathComponent()
+        if dir.deletingLastPathComponent().standardizedFileURL == out,
+           (try? fm.contentsOfDirectory(atPath: dir.path))?.isEmpty == true {
+            try? fm.removeItem(at: dir)
+        }
+    }
 
     // Files picked here (document picker, photos, the share sheet's inbox): offered to the computer.
     @discardableResult
