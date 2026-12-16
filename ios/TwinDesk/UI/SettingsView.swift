@@ -82,6 +82,7 @@ struct SettingsView: View {
                             HStack(spacing: 12) {
                                 Image(systemName: p.icon).font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
                                     .frame(width: 28, height: 28).background(p.color, in: RoundedRectangle(cornerRadius: 7))
+                                    .accessibilityHidden(true)
                                 Text(p.title)
                             }
                         }
@@ -327,12 +328,13 @@ private struct LanguagePicker: View {
                         if !l.flag.isEmpty { Text(l.flag).font(.title3) }
                         Text(l.name).foregroundStyle(.primary)
                         Spacer()
-                        if i18n.lang == l.code { Image(systemName: "checkmark").foregroundStyle(Color.accentColor).font(.body.weight(.semibold)) }
+                        if i18n.lang == l.code { Image(systemName: "checkmark").foregroundStyle(Color.accentColor).font(.body.weight(.semibold)).accessibilityHidden(true) }
                     }
                     .padding(.vertical, 9)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityAddTraits(i18n.lang == l.code ? .isSelected : [])
                 if l.code != I18n.languages.last?.code { Divider() }
             }
             Text(tr("The language TwinDesk uses on this {device}", ["device": Device.word])).font(.caption).foregroundStyle(.secondary).padding(.top, 6)

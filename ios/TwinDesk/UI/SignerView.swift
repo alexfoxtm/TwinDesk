@@ -91,7 +91,7 @@ struct SignerView: View {
     // One warning, AltStore recommended in it.
     private var warning: some View {
         HStack(alignment: .top, spacing: 12) {
-            Image(systemName: "exclamationmark.triangle.fill").font(.title2).foregroundStyle(TDColor.bad)
+            Image(systemName: "exclamationmark.triangle.fill").font(.title2).foregroundStyle(TDColor.bad).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 8) {
                 Text(tr("Not recommended")).font(.headline).foregroundStyle(TDColor.bad)
                 Text(tr("Apple has refused sign-ins from tools like this one, locked Apple IDs for a while, and stopped some from signing apps at all. Use an Apple ID made for this, not your main one."))
@@ -157,8 +157,9 @@ struct SignerView: View {
                     let done = !now && s.done.contains(k)
                     HStack(spacing: 10) {
                         if now { ProgressView().controlSize(.small).frame(width: 18) }
-                        else { Image(systemName: done ? "checkmark.circle.fill" : "circle").foregroundStyle(done ? TDColor.good : Color.secondary.opacity(0.5)).frame(width: 18) }
+                        else { Image(systemName: done ? "checkmark.circle.fill" : "circle").foregroundStyle(done ? TDColor.good : Color.secondary.opacity(0.5)).frame(width: 18).accessibilityHidden(true) }
                         Text(label(k)).font(.subheadline).fontWeight(now ? .semibold : .regular).foregroundStyle(now ? TDColor.text : done ? Color.secondary : Color.secondary.opacity(0.6))
+                            .accessibilityValue(done ? tr("Done") : now ? tr("Waiting") : tr("Not reached"))
                         Spacer()
                         if now && (k == "sign" || k == "install") && s.percent > 0 { Text("\(s.percent)%").font(.caption.monospacedDigit()).foregroundStyle(.secondary) }
                     }
@@ -204,6 +205,7 @@ struct SignerView: View {
                         else {
                             Image(systemName: it.status == "done" ? "checkmark.circle.fill" : it.status == "failed" ? "xmark.circle.fill" : it.status == "skip" ? "minus.circle" : "circle")
                                 .foregroundStyle(it.status == "done" ? TDColor.good : it.status == "failed" ? TDColor.bad : Color.secondary.opacity(0.6))
+                                .accessibilityHidden(true)
                         }
                     }
                     .frame(width: 18)
@@ -325,7 +327,7 @@ struct SignerView: View {
             Text(left(a.expires)).font(.caption.monospacedDigit()).foregroundStyle(soon ? TDColor.bad : .secondary)
             if busy { ProgressView().controlSize(.small).frame(width: 32) }
             else {
-                Button { if a.twindesk { s.refresh() } else { s.refresh(app: a.id) } } label: { Image(systemName: "arrow.clockwise") }
+                Button { if a.twindesk { s.refresh() } else { s.refresh(app: a.id) } } label: { Image(systemName: "arrow.clockwise").frame(minWidth: 44, minHeight: 44) }
                     .secondaryButton().controlSize(.small).disabled(!can)
                     .accessibilityLabel(tr("Refresh {name}", ["name": a.name]))
             }
@@ -349,7 +351,7 @@ struct SignerView: View {
     private var how: some View {
         VStack(alignment: .leading, spacing: 10) {
             Button { withAnimation { showHow.toggle() } } label: {
-                HStack { Text(tr("How this works")).font(.headline); Spacer(); Image(systemName: showHow ? "chevron.up" : "chevron.down") }.foregroundStyle(TDColor.text)
+                HStack { Text(tr("How this works")).font(.headline); Spacer(); Image(systemName: showHow ? "chevron.up" : "chevron.down").accessibilityHidden(true) }.foregroundStyle(TDColor.text)
             }
             if showHow {
                 Group {

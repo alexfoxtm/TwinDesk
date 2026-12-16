@@ -170,7 +170,7 @@ struct TilesCard: View {
                     HStack(spacing: 10) {
                         badge(d, 40)
                         VStack(alignment: .leading, spacing: 1) {
-                            Text(d.label).font(.subheadline.weight(.semibold)).lineLimit(1)
+                            Text(d.label).font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
                             if !d.state.isEmpty { Text(d.state).font(.caption2).foregroundStyle(d.on ? Color.white.opacity(0.8) : Color.secondary).lineLimit(2) }
                         }
                         Spacer(minLength: 0)
@@ -181,7 +181,7 @@ struct TilesCard: View {
                     VStack(alignment: .leading) {
                         badge(d, 52)
                         Spacer(minLength: 0)
-                        Text(d.label).font(.headline).lineLimit(1)
+                        Text(d.label).font(.headline).lineLimit(1).minimumScaleFactor(0.8)
                         if !d.state.isEmpty { Text(d.state).font(.caption).foregroundStyle(d.on ? Color.white.opacity(0.8) : Color.secondary).lineLimit(2) }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
@@ -196,14 +196,18 @@ struct TilesCard: View {
         }
         .buttonStyle(.plain)
         .hoverLift()
+        // In Edit the tile is a choice: speak which one is chosen.
+        .accessibilityAddTraits(editing && sel == d.id ? .isSelected : [])
         .overlay(alignment: .topLeading) {
             if editing {
                 Button { remove(d.id) } label: {
                     Image(systemName: "minus").font(.system(size: 11, weight: .bold)).foregroundStyle(.white)
                         .frame(width: 22, height: 22).background(Color(white: 0.45), in: Circle())
+                        // The badge stays 22 pt; its tap area is 44, centred on it.
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .offset(x: -5, y: -5)
+                .offset(x: -16, y: -16)
                 .accessibilityLabel(tr("Remove {label}", ["label": d.label]))
             }
         }
@@ -217,6 +221,8 @@ struct TilesCard: View {
                     .frame(width: size, height: size).background(Color.white.opacity(0.22), in: RoundedRectangle(cornerRadius: size * 0.28, style: .continuous))
             } else { FeatureIcon(symbol: d.symbol, color: d.color, size: size) }
         }
+        // The tile's text names it; the glyph is decoration.
+        .accessibilityHidden(true)
     }
 
     private func remove(_ id: String) {
@@ -238,10 +244,12 @@ struct TilesCard: View {
             }
             if let id = sel, let i = layout.items.firstIndex(where: { $0.id == id }), let d = byId[id] {
                 HStack(spacing: 10) {
-                    Text(d.label).font(.subheadline.weight(.medium)).lineLimit(1)
+                    Text(d.label).font(.subheadline.weight(.medium)).lineLimit(1).minimumScaleFactor(0.8)
                     Spacer()
-                    Button { move(i, -1) } label: { Image(systemName: "chevron.left") }.secondaryButton().disabled(i == 0)
-                    Button { move(i, 1) } label: { Image(systemName: "chevron.right") }.secondaryButton().disabled(i == layout.items.count - 1)
+                    Button { move(i, -1) } label: { Image(systemName: "chevron.left").frame(minWidth: 44, minHeight: 44) }
+                        .secondaryButton().disabled(i == 0).accessibilityLabel(tr("Previous"))
+                    Button { move(i, 1) } label: { Image(systemName: "chevron.right").frame(minWidth: 44, minHeight: 44) }
+                        .secondaryButton().disabled(i == layout.items.count - 1).accessibilityLabel(tr("Next"))
                 }
                 HStack {
                     Text(tr("Size"))

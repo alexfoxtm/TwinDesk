@@ -104,6 +104,7 @@ struct ArrangeSheet: View {
                         HStack(spacing: 12) {
                             Image(systemName: p.icon).font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
                                 .frame(width: 28, height: 28).background(p.color, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                .accessibilityHidden(true)
                             Text(p.title)
                             Spacer()
                             if i < bar { Text(tr("In the bar")).font(.caption).foregroundStyle(.secondary) }
@@ -253,7 +254,7 @@ struct SearchView: View {
 
     private var field: some View {
         HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
             TextField(tr("Search settings and features"), text: $q)
                 .focused($focused)
                 .textInputAutocapitalization(.never)
@@ -268,6 +269,7 @@ struct SearchView: View {
                     Image(systemName: "xmark.circle.fill")
                         .foregroundStyle(.secondary)
                         .frame(minWidth: 44, minHeight: 44)
+                        .accessibilityHidden(true)
                 }
                 .accessibilityLabel(tr("Clear"))
             }
@@ -296,7 +298,7 @@ struct SearchFieldButton: View {
     var body: some View {
         Button { ui.searching = true } label: {
             HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass")
+                Image(systemName: "magnifyingglass").accessibilityHidden(true)
                 Text(compact ? tr("Search") : tr("Search settings and features")).lineLimit(1)
                 Spacer()
             }

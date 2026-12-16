@@ -524,7 +524,7 @@ struct Sidebar: View {
                 ForEach(near, id: \.id) { d in
                     Button { d.go() } label: {
                         HStack(spacing: 12) {
-                            Image(systemName: d.symbol).font(.system(size: 17)).foregroundStyle(.secondary).frame(width: 30)
+                            Image(systemName: d.symbol).font(.system(size: 17)).foregroundStyle(.secondary).frame(width: 30).accessibilityHidden(true)
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(d.name).foregroundStyle(TDColor.text)
                                 Text(d.sub).font(.caption).foregroundStyle(.secondary)
@@ -706,6 +706,7 @@ struct PairSheet: View {
         VStack(spacing: 22) {
             Image(systemName: p?.phase == "failed" ? "exclamationmark.triangle" : "lock.shield")
                 .font(.system(size: 34, weight: .semibold)).glassChip(72, tint: p?.phase == "failed" ? .orange : .blue)
+                .accessibilityHidden(true)
             Text(p?.name ?? "").font(.title2.bold())
             switch p?.phase ?? "" {
             case "code":
@@ -760,7 +761,7 @@ private struct OwnTabBar: View {
             if search {
                 Button(action: onSearch) {
                     Image(systemName: "magnifyingglass").font(.system(size: 20, weight: .semibold)).foregroundStyle(TDColor.text)
-                        .frame(width: 56, height: 56)
+                        .frame(width: 56, height: 56).accessibilityHidden(true)
                         .background(.regularMaterial, in: Circle())
                 }
                 .buttonStyle(.plain)
@@ -777,7 +778,7 @@ private struct OwnTabBar: View {
             VStack(spacing: 3) {
                 Image(systemName: symbol).font(.system(size: 19, weight: on ? .semibold : .regular))
                     .foregroundStyle(on ? TDColor.accent : TDColor.muted)
-                    .frame(width: 52, height: 30)
+                    .frame(width: 52, height: 30).accessibilityHidden(true)
                     .background(on ? TDColor.accent.opacity(0.16) : .clear, in: Capsule())
                 Text(label).font(.system(size: 11, weight: on ? .semibold : .medium)).lineLimit(1).minimumScaleFactor(0.8)
                     .foregroundStyle(on ? TDColor.text : TDColor.muted)

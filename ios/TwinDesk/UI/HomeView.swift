@@ -119,9 +119,10 @@ struct OverviewView: View {
             }
             if core.dev.can.contains(.volume) {
                 HStack(spacing: 10) {
-                    Image(systemName: "speaker.fill").foregroundStyle(.secondary)
+                    Image(systemName: "speaker.fill").foregroundStyle(.secondary).accessibilityHidden(true)
                     Slider(value: Binding(get: { core.dev.volume ?? 0.5 }, set: { core.dev.setVolume($0) }), in: 0...1)
-                    Image(systemName: "speaker.wave.3.fill").foregroundStyle(.secondary)
+                        .accessibilityLabel(tr("Sound"))
+                    Image(systemName: "speaker.wave.3.fill").foregroundStyle(.secondary).accessibilityHidden(true)
                 }
             }
             // Side by side when there's room; one under another when there isn't: a fixed row
@@ -336,7 +337,7 @@ struct PcClipCard: View {
             ForEach(Array(list.enumerated()), id: \.element.id) { i, item in
                 Button { if !item.pic { core.clip.write(item.text) } } label: {
                     DenseRow(symbol: item.pic ? "photo" : "doc.on.clipboard", title: item.text, hint: ago(item.at), divider: i > 0) {
-                        if !item.pic { Image(systemName: "doc.on.doc").foregroundStyle(.secondary) }
+                        if !item.pic { Image(systemName: "doc.on.doc").foregroundStyle(.secondary).accessibilityHidden(true) }
                     }
                     .lineLimit(2)
                     .contentShape(Rectangle())
@@ -393,11 +394,11 @@ struct NowPlayingCard: View {
                 Text([now.artist, now.app].filter { !$0.isEmpty }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer()
-            Button { core.media.ctl("prev") } label: { Image(systemName: "backward.fill") }.buttonStyle(.plain)
+            Button { core.media.ctl("prev") } label: { Image(systemName: "backward.fill").frame(minWidth: 44, minHeight: 44) }.buttonStyle(.plain)
                 .accessibilityLabel(tr("Previous"))
-            Button { core.media.ctl("toggle") } label: { Image(systemName: now.playing ? "pause.fill" : "play.fill").font(.title2) }.buttonStyle(.plain)
+            Button { core.media.ctl("toggle") } label: { Image(systemName: now.playing ? "pause.fill" : "play.fill").font(.title2).frame(minWidth: 44, minHeight: 44) }.buttonStyle(.plain)
                 .accessibilityLabel(tr(now.playing ? "Pause" : "Play"))
-            Button { core.media.ctl("next") } label: { Image(systemName: "forward.fill") }.buttonStyle(.plain)
+            Button { core.media.ctl("next") } label: { Image(systemName: "forward.fill").frame(minWidth: 44, minHeight: 44) }.buttonStyle(.plain)
                 .accessibilityLabel(tr("Next track"))
         }
         .glassCard()

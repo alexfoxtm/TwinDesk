@@ -35,7 +35,7 @@ struct FilesView: View {
 
                 Button { openReceived() } label: {
                     HStack {
-                        Image(systemName: "folder.fill").foregroundStyle(.blue).glassChip(42, tint: .blue)
+                        Image(systemName: "folder.fill").foregroundStyle(.blue).glassChip(42, tint: .blue).accessibilityHidden(true)
                         VStack(alignment: .leading) {
                             Text(tr("Received")).font(.body.weight(.semibold))
                             // The destination is the last word, so no line limit: at a large
@@ -46,7 +46,7 @@ struct FilesView: View {
                                 .multilineTextAlignment(.leading)
                         }
                         Spacer()
-                        Image(systemName: "arrow.up.forward.app").foregroundStyle(.secondary)
+                        Image(systemName: "arrow.up.forward.app").foregroundStyle(.secondary).accessibilityHidden(true)
                     }
                 }
                 .buttonStyle(.plain).glassCard().hoverLift()
@@ -145,6 +145,7 @@ struct FilesView: View {
 
     private func transferIcon(_ b: Files.Batch) -> some View {
         Image(systemName: b.dir == "in" ? "arrow.down.circle.fill" : "arrow.up.circle.fill").foregroundStyle(b.dir == "in" ? .green : .blue)
+            .accessibilityHidden(true)
     }
 
     // A 200-unit file name keeps its ending (the extension) and gets two lines, not one ellipsis.
