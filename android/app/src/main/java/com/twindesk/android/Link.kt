@@ -927,6 +927,9 @@ class Link(
     // Opt-in low laptop battery from the paired Mac (LaptopPower.kt): the watch rides the pong and
     // the sample rides the ping. Null on the phone-to-phone link.
     @Volatile internal var laptopPower: LaptopPowerHook? = null
+    // Called when this phone drops a saved computer's pairing (the computer forgot it, or refused
+    // the token): what still waited to send to that pairing goes with it (Files.forgetHost).
+    @Volatile internal var pairForgotten: ((String) -> Unit)? = null
 
     // ---- socket ----
 
@@ -2235,8 +2238,9 @@ class Link(
                     store.forgetHostClearingCredentials(it.id, hostsKey)
                 }
             }
-            // The saved pair is gone now: the laptop watch must stop renewing before teardown.
-            removed?.let { laptopPower?.pairRemoved(it.id) }
+            // The saved pair is gone now: the laptop watch must stop renewing before teardown,
+            // and files waiting for that pairing go with it.
+            removed?.let { laptopPower?.pairRemoved(it.id); pairForgotten?.invoke(it.id) }
         }
     }
 
