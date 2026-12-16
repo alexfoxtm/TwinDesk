@@ -17877,3 +17877,50 @@ Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0, the `.node-ver
 ## Limits
 
 The bridge is exercised with a fake event emitter and stand-in sockets: no real socket, phone, Electron, UI, or Android provider write. The phone-side role check and provider writes are `MessagesReadStateTest.kt`'s (Robolectric), not rerun here. The page's own menu gating in `shared/ui-messages.js` was not rerun in a browser; its suite is in the 404-file sweep. Nothing is pushed or merged: HOLD candidate.
+
+---
+
+# Receipt: Messages read-state role and action belong to the live Android connection (Astra HOLD fix)
+
+- Worktree: `.t3/worktrees/twindesk/t3-d0089139-0dc0d228851e4db0`, branch `t3/phonehub-live-connection-guards`.
+- Checkout: clean, fast-forwarded to `5c5de158` (`git merge-base --is-ancestor 94eb6cd1 5c5de158` exited 0, then `git merge --ff-only 5c5de158` exited 0).
+- Files: `shared/phonehub.js`, `shared/test/phonehub-readstate.js`, `docs/permissions.md`, `docs/tests.md`, this receipt. Head: this commit (the receipt is committed with it). No phone, renderer or wire change. No push, device, screen input, contact, build, signing, stash or delegation.
+
+## Finding (Astra HOLD)
+
+The read-state bridge carried the role and the receipt, but it trusted them too widely. `hub.state` set `messages.readState` from any sender, so a late state from a socket the phone had already replaced could grant the role. It also granted it on `perm` `ask` or `none` and with the read permission missing, and on a socket-backed route whose outbound socket was released. A request could go out while the route was released or closing, and a released session with no `outbound()` at all still delivered its own receipt because the socketless check compared only object identity. The `thread` and `id` limits were 18 digits checked through `Number`, which both refused Android's 19-digit Long maximum and would round a 19-digit value.
+
+## Fix
+
+- `hub.state` maps `messages.readState` only when `livePhone(ctx, ws)` returns the phone connected now on its live connection, that phone is Android, `messages.readState` is boolean true, `perm` is `ok` or `partial`, and `missing` has no `read`. Other `hub.state` fields keep their mapping.
+- `sms.readstate` is accepted only with that role, a still-`ok`/`partial` permission and no missing `read`, the current phone and session (`samePhone`), and `livePhoneNow()`: an Android phone that is not released and, where the route names one, an outbound socket that is live.
+- `thread` must be a positive decimal Long of 1 to 19 digits, at most `9223372036854775807`; `id` is `s` or `m` plus the same. Both compare as `BigInt`, so 19 digits are exact and never pass through a JS number. The value is forwarded as the page sent it.
+- `livePhone` also drops a released session, which closes the socketless same-object receipt. The action, unknown `op`, dropped extra fields, bounded `ref`, and every other ask and answer keep their rules.
+
+## Test (written first, red)
+
+`shared/test/phonehub-readstate.js` (the real `PhoneHub`, a fake emitter and stand-in sockets) gained the 19-digit accept and over-max refuse cases, and a guards section: a state from a replaced socket sets no role while the replacement does; `ask`, `none`, a missing `read` and an iPhone set no role; a missing `send` keeps it; a null outbound sets no role and refuses the action; a released session refuses the action and its same-object socketless receipt.
+
+Against the unfixed `shared/phonehub.js` it failed at the first new accept, `archive is accepted with the role` (exit 1). With the fix it exits 0.
+
+## Exits (read from the log)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0, the `.node-version` pin). Shared modules: `NODE_PATH` at the main checkout's `mac/node_modules`; no per-worktree install.
+
+| Check | Command | Exit |
+|---|---|---|
+| Baseline suite, before the new assertions | `node shared/test/phonehub-readstate.js` | 0 |
+| New assertions, unfixed source (red) | the same | 1 (`archive is accepted with the role`) |
+| Fixed | the same | 0 |
+| Existing PhoneHub replies | `node shared/test/phonehub-current.js` | 0 |
+| Related shared suites | `photo-move`, `photo-alerts`, `carrier-ask-phone`, `ui-media` | 0 each |
+| Full shared fixture | every `shared/test/*.js` except `movebench.js` (404 files) | 0 (404 run, 0 failed) |
+| Related Mac suites | `node --test mac/test/photo-move.test.js`, `mac/test/photo-save-as.test.js`, `mac/test/otp-privacy.test.js` | 0 each |
+| Mesh phone apps | `node mac/mesh/test/phones.test.js` | 0 |
+| Mesh hub replacement | `node mac/mesh/test/mesh-3.test.js` | 0 |
+| Syntax | `node --check` on `shared/phonehub.js` and the test | 0 each |
+| Reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 27 files, 27 reachable, 0 not`) |
+
+## Limits
+
+The bridge is exercised with a fake event emitter and stand-in sockets: no real socket, phone, Electron, UI or Android provider write. The phone-side role check and provider writes are `MessagesReadStateTest.kt`'s (Robolectric), not rerun here. The renderer fix in `shared/ui-messages.js` is a separate change and is not in this receipt; its suite is in the 404-file sweep. Nothing is pushed or merged.
