@@ -13340,3 +13340,12 @@ The rename line is why this was not "report instead": the benchmark's focus flag
 - The focus is the vm stub's, not real browser focus: `Element.focus` records the options and the active element. The read-only benchmark is the browser DOM, but its focus flag compares node identity and so cannot confirm the restore; no browser assertion of the sibling restore was added.
 - Only `sidebar-rest.test.js` ran, not the full hosted gate or the other `shared/test` files.
 - No production edit, real data, device or screen input, contacts, signing, push, stash, delegation or heavy build; the only Git actions are the fast-forward and one local commit.
+
+## Files retention selector · 9125f93b
+
+The outbox selector uses its row’s translated Keep files to send label. The shared UI kit and retention settings are unchanged. The coordinator reran both checks using Node v22.24.0 from ~/orca/tmp/node-22.24.0/bin.
+
+- node shared/test/ui-files-transfer-focus.js exited 0. The synthetic DOM checks the translated accessible label.
+- node shared/test/outbox.js exited 0.
+
+These checks cover the renderer fixture and outbox logic. They do not measure screen-reader speech or real transfers.
