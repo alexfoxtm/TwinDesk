@@ -26,6 +26,9 @@ Module._load = function (id, ...args) {
 const { Drop } = require('../../mac/drop.js');
 Module._load = load;
 
+// FILE_DONE shows a saved path with the home folder as "~", so it is not a filesystem path as is.
+const shownPath = (p) => (p.startsWith('~/') ? path.join(os.homedir(), p.slice(2)) : p);
+
 const until = async (fn, ms = 5000) => {
   const end = Date.now() + ms;
   while (!fn()) {
@@ -97,7 +100,7 @@ const until = async (fn, ms = 5000) => {
   const clashPaths = clashes.map(([id, , body]) => {
     const done = sent.find((m) => m.t === P.T.FILE_DONE && m.id === id);
     assert.strictEqual(done.ok, true, done.error);
-    assert.strictEqual(fs.readFileSync(done.path, 'utf8'), body);
+    assert.strictEqual(fs.readFileSync(shownPath(done.path), 'utf8'), body);
     return done.path;
   });
   assert.strictEqual(new Set(clashPaths.map((p) => p.toLowerCase())).size, clashes.length, 'a path of its own for each');
