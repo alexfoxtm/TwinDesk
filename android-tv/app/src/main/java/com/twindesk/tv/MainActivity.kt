@@ -34,6 +34,7 @@ class MainActivity : Activity() {
     private var drawn = ""
     private val redraw: () -> Unit = { render() }
     private var pendingShare: List<Uri> = emptyList()
+    private var pickerFor: String? = null // the computer and pairing the file picker was opened for
     private val dp get() = resources.displayMetrics.density
 
     private val tabs = listOf("overview" to "Overview", "connection" to "Connection", "screen" to "Screen", "sound" to "Sound", "files" to "Files", "general" to "General", "about" to "About")
@@ -134,7 +135,17 @@ class MainActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != 1 || resultCode != RESULT_OK || data == null) return
+        if (requestCode != 1) return
+        val openedFor = pickerFor
+        pickerFor = null
+        if (resultCode != RESULT_OK || data == null) return
+        // The person may have forgotten this computer or paired another while the picker was open:
+        // the files go only to the session that asked for them.
+        if (!PickerOwner.maySend(openedFor, PickerOwner.key(tv.link.host), tv.link.connected)) {
+            val why = tv.link.message
+            Toast.makeText(this, if (why.isNotEmpty()) why else "Connect to a computer to send", Toast.LENGTH_LONG).show()
+            return
+        }
         val uris = data.clipData?.let { c -> (0 until c.itemCount).map { c.getItemAt(it).uri } } ?: listOfNotNull(data.data)
         tv.files.send(uris)
     }
@@ -148,7 +159,8 @@ class MainActivity : Activity() {
     private fun pickFiles() {
         val i = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
         val ok = runCatching { startActivityForResult(i, 1) }.isSuccess
-        if (!ok) Toast.makeText(this, "This TV has no file picker. Use Share in another app and pick TwinDesk TV.", Toast.LENGTH_LONG).show()
+        if (ok) pickerFor = PickerOwner.key(tv.link.host)
+        else Toast.makeText(this, "This TV has no file picker. Use Share in another app and pick TwinDesk TV.", Toast.LENGTH_LONG).show()
     }
 
     private fun showScreen() = startActivity(Intent(this, ViewerActivity::class.java))

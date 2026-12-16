@@ -47,15 +47,25 @@ class Store(private val ctx: Context) {
         (0 until a.length()).mapNotNull { runCatching { Host.from(a.getJSONObject(it)) }.getOrNull() }
     }.getOrDefault(emptyList())
 
-    // The newest first: the one Connect goes to when the app opens.
+    // The newest first: the one Connect goes to when the app opens. Its settings become the ones read.
     @Synchronized fun putHost(h: Host) {
+        // A pairing the person started by hand is a new one: it inherits nothing from the saved pair
+        // under the same id. A reconnect or a name/address update does not clear anything.
+        if (manualPairing) { clearSettings(h.id); manualPairing = false }
+        activeId = h.id
         val list = listOf(h) + hosts().filter { it.id != h.id }
-        prefs.edit().putString("hosts", JSONArray(list.take(10).map { it.json() }).toString()).apply()
+        prefs.edit().putString("activeId", h.id).putString("hosts", JSONArray(list.take(10).map { it.json() }).toString()).apply()
     }
 
     @Synchronized fun forgetHost(id: String) {
-        prefs.edit().putString("hosts", JSONArray(hosts().filter { it.id != id }.map { it.json() }).toString()).apply()
+        clearSettings(id)
+        if (activeId == id) activeId = ""
+        prefs.edit().remove("activeId").putString("hosts", JSONArray(hosts().filter { it.id != id }.map { it.json() }).toString()).apply()
     }
+
+    // The person started pairing by hand (Link.startPairing): its eventual host starts fresh.
+    fun beginPairing() { manualPairing = true }
+    fun endPairing() { manualPairing = false }
 
     // A welcome commits its host record only while it is still that pairing (same id and token):
     // a late answer from a socket of a forgotten or replaced pairing writes nothing back.
@@ -73,25 +83,38 @@ class Store(private val ctx: Context) {
         forgetHost(h.id)
     }
 
+    // The settings below belong to one computer (the last one connected or paired), so a new pairing
+    // never starts with the old one's choices. Forget and a manual pairing clear them; a reconnect or
+    // a renewed token under the same id keeps them.
+    @Volatile private var activeId: String = prefs.getString("activeId", "") ?: ""
+    @Volatile private var manualPairing = false
+
+    private fun clearSettings(id: String) {
+        if (id.isEmpty()) return
+        val edit = prefs.edit().remove("sound.$id").remove("mode.$id").remove("volume.$id")
+        for (k in prefs.all.keys) if (k.startsWith("value.$id.")) edit.remove(k)
+        edit.apply()
+    }
+
     // The computer's sound here (audio m2w): on, as a TV is a speaker; the computer still decides to send it.
     var sound: Boolean
-        get() = prefs.getBoolean("sound", true)
-        set(v) = prefs.edit().putBoolean("sound", v).apply()
+        get() = activeId.isEmpty() || prefs.getBoolean("sound.$activeId", true)
+        set(v) { if (activeId.isNotEmpty()) prefs.edit().putBoolean("sound.$activeId", v).apply() }
 
     // Screen › Mirror or Extend: what Show screen starts with.
     var mode: String
-        get() = prefs.getString("mode", "mirror") ?: "mirror"
-        set(v) = prefs.edit().putString("mode", v).apply()
+        get() = if (activeId.isEmpty()) "mirror" else prefs.getString("mode.$activeId", "mirror") ?: "mirror"
+        set(v) { if (activeId.isNotEmpty()) prefs.edit().putString("mode.$activeId", v).apply() }
 
     // Values shared with the computer (pair.sync {key, value}, as the phone's): res, the picture's
     // Resolution (0: the screen's own, 1080, 1440, 2160), and pace, its Smoothness (fast, smooth, steady).
-    fun value(key: String, def: String): String = prefs.getString("value.$key", def) ?: def
-    fun setValue(key: String, v: String) = prefs.edit().putString("value.$key", v).apply()
+    fun value(key: String, def: String): String = if (activeId.isEmpty()) def else prefs.getString("value.$activeId.$key", def) ?: def
+    fun setValue(key: String, v: String) { if (activeId.isNotEmpty()) prefs.edit().putString("value.$activeId.$key", v).apply() }
 
     // Sound › Volume, 0 to 100 (the page's own volume, over the TV's).
     var volume: Int
-        get() = prefs.getInt("volume", 100)
-        set(v) = prefs.edit().putInt("volume", v.coerceIn(0, 100)).apply()
+        get() = if (activeId.isEmpty()) 100 else prefs.getInt("volume.$activeId", 100)
+        set(v) { if (activeId.isNotEmpty()) prefs.edit().putInt("volume.$activeId", v.coerceIn(0, 100)).apply() }
 
     // Open the computer's screen here when it starts sharing to this TV: on.
     var autoShow: Boolean

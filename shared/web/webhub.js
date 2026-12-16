@@ -183,6 +183,7 @@ class WebHub extends EventEmitter {
     this.socks = new Map(); // device id -> Set of sockets (a page open in two tabs: two)
     this.pending = new Set(); // sockets before hello/pair
     this.chats = new Map(); // device id -> [items], loaded on first use
+    this.streams = new Set(); // open file downloads ({dev, rs, res}): stopped at Forget
     this.notifs = []; // this computer's recent notifications, for the pages that show them
     this.clip = { text: '', at: 0, history: [] };
     this.screenDev = null; // the device the screen (or sound) goes to
@@ -262,6 +263,12 @@ class WebHub extends EventEmitter {
     if (t && typeof t === 'object') t = t.headers['x-twindesk-token'] || new URL(t.url, 'http://x').searchParams.get('t');
     if (typeof t !== 'string' || t.length !== 40) return null;
     return this.devices.find((d) => crypto.timingSafeEqual(Buffer.from(this._token(d)), Buffer.from(t))) || null;
+  }
+
+  // The exact device record that started some work is still the paired one: not forgotten, and not
+  // replaced by a new pairing (a re-pair makes a new record, even under the same id).
+  _live(dev) {
+    return !!dev && this.devices.includes(dev);
   }
 
   // A Host header (or an Origin's host) that names this computer: one of its addresses, its .local
@@ -520,6 +527,13 @@ class WebHub extends EventEmitter {
       if (!this.devices.includes(dev)) return discard(null);
       publishUpload(part, dest, (e) => {
         if (e) return discard(e);
+        // The publish can wait too: the device may be gone by its answer.
+        if (!this._live(dev)) {
+          write?.release();
+          fs.rm(dest, { force: true }, () => {});
+          if (!req.aborted) { res.writeHead(401); res.end(); }
+          return;
+        }
         write?.release();
         if (req.aborted) return;
         res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -552,6 +566,16 @@ class WebHub extends EventEmitter {
       'Content-Type': type, 'Accept-Ranges': 'bytes', 'Cache-Control': 'private, max-age=3600',
       'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(name)}`,
     };
+    // A stream of this device, remembered so Forget can end it: its bytes already sent cannot be
+    // taken back, but the rest is not read or written.
+    const pipe = (rs) => {
+      const entry = { dev, rs, res };
+      this.streams.add(entry);
+      const done = () => this.streams.delete(entry);
+      rs.on('close', done);
+      res.on('close', done);
+      rs.pipe(res);
+    };
     // Ranges: a video plays (and seeks) in the page; a big download resumes.
     const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
     if (range && (range[1] || range[2])) {
@@ -562,16 +586,18 @@ class WebHub extends EventEmitter {
       if (start > end) { res.writeHead(416, { 'Content-Range': `bytes */${st.size}` }); return res.end(); }
       res.writeHead(206, { ...headers, 'Content-Range': `bytes ${start}-${end}/${st.size}`, 'Content-Length': end - start + 1 });
       if (req.method === 'HEAD') return res.end();
-      return fs.createReadStream(file, { start, end, highWaterMark: 1 << 20 }).pipe(res);
+      return pipe(fs.createReadStream(file, { start, end, highWaterMark: 1 << 20 }));
     }
     res.writeHead(200, { ...headers, 'Content-Length': st.size });
     if (req.method === 'HEAD') return res.end();
     const rs = fs.createReadStream(file, { highWaterMark: 1 << 20 });
     // A whole download (not a picture shown in the page): both sides see it go, then that it arrived.
+    // A device forgotten meanwhile is told nothing and records nothing.
     if (!inline && item.from === 'pc') {
       let got = 0;
       let told = 0;
       const tell = (done) => {
+        if (!this._live(dev)) return;
         item.file.got = done ? st.size : got;
         if (done) { item.file.saved = Date.now(); try { writeJson(this._chatFile(dev.id), this._chat(dev.id)); } catch (_) {} }
         this._send(dev.id, { t: 'chat.state', id: item.id, got: item.file.got, saved: item.file.saved || 0 });
@@ -579,9 +605,9 @@ class WebHub extends EventEmitter {
       };
       rs.on('data', (c) => { got += c.length; if (Date.now() - told > 300) { told = Date.now(); tell(false); } });
       res.on('finish', () => tell(got >= st.size));
-      res.on('close', () => { if (got < st.size) { item.file.got = 0; this._send(dev.id, { t: 'chat.state', id: item.id, got: 0, saved: item.file.saved || 0 }); this.emit('change'); } });
+      res.on('close', () => { if (got < st.size && this._live(dev)) { item.file.got = 0; this._send(dev.id, { t: 'chat.state', id: item.id, got: 0, saved: item.file.saved || 0 }); this.emit('change'); } });
     }
-    rs.pipe(res);
+    pipe(rs);
   }
 
   // Shortcuts (an iPhone's Back Tap, its share sheet) and scripts: the clipboard and the Drop.
@@ -592,6 +618,8 @@ class WebHub extends EventEmitter {
     if (p === '/api/clip' && (req.method === 'GET' || req.method === 'HEAD')) {
       if (!this.allow(dev).clipOut) { res.writeHead(403, { 'Content-Type': 'text/plain' }); return res.end(`Clipboard to ${dev.name} is off on ${this.self().name}`); }
       return this._readClip().then((text) => {
+        // The read can wait; the device can be forgotten or paired again meanwhile.
+        if (!this._live(dev)) { res.writeHead(401, { 'Content-Type': 'text/plain' }); return res.end('Not paired: copy the link again from TwinDesk Web › Shortcuts'); }
         res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
         res.end(req.method === 'HEAD' ? undefined : text || '');
       });
@@ -603,6 +631,8 @@ class WebHub extends EventEmitter {
     req.on('end', () => {
       const text = Buffer.concat(chunks).toString('utf8');
       if (!text.trim()) { res.writeHead(400, { 'Content-Type': 'text/plain' }); return res.end('Nothing to send'); }
+      // The body can arrive after the device was forgotten or paired again: act for neither.
+      if (!this._live(dev)) { res.writeHead(401, { 'Content-Type': 'text/plain' }); return res.end('Not paired: copy the link again from TwinDesk Web › Shortcuts'); }
       if (p === '/api/clip') {
         if (!this.allow(dev).clipIn) { res.writeHead(403, { 'Content-Type': 'text/plain' }); return res.end(`Clipboard from ${dev.name} is off on ${this.self().name}`); }
         try { this.clipboard.writeText(text); } catch (_) {}
@@ -707,7 +737,7 @@ class WebHub extends EventEmitter {
     this._sendWs(ws, { t: 'screen.state', status: this.screenDev === dev.id && (!this.screenPicker || this.screenReq?.ws === ws) ? this.screen.status : 'off', touch: !!this.touch });
     if (replacesViewer) this._screenStart(dev, req.m, ws, this.screenBinding);
     this._sendWs(ws, this._alertsMsg(dev));
-    if (this.devLocal) this._devState().then((x) => this._sendWs(ws, x));
+    if (this.devLocal) this._devState().then((x) => { if (this._live(dev)) this._sendWs(ws, x); });
     if (this.smbInfo) this._sendWs(ws, this._mount());
     if (this.media) this._sendWs(ws, { t: 'media.state', ...this._media() });
     this.emit('change');
@@ -807,14 +837,14 @@ class WebHub extends EventEmitter {
     if (t === 'push.off') { delete dev.push; this._saveDevices(); this._send(dev.id, this._alertsMsg(dev)); return this.emit('change'); }
     if (t === 'alerts') { dev.alerts = this._cleanAlerts(m.alerts); this._saveDevices(); this._send(dev.id, this._alertsMsg(dev)); return this._wantNotifs(); }
     if (t === 'push.test') return this._alert(dev, 'test', { title: `${this.self().name}`, body: 'Notifications from TwinDesk work on this device.' }, ws);
-    if (t === 'dev.get') return this.devLocal && this._devState().then((x) => this._sendWs(ws, x));
+    if (t === 'dev.get') return this.devLocal && this._devState().then((x) => { if (this._live(dev)) this._sendWs(ws, x); });
     if (t === 'dev.do') {
       if (!this.devLocal) return;
       const what = str(m.do, 20);
       if (!['ring', 'ringStop', 'lock', 'sleep', 'bluetooth', 'dnd', 'volume', 'mute'].includes(what)) return;
       Promise.resolve().then(() => this.devLocal.do({ do: what, on: !!m.on, ...(Number.isFinite(m.level) ? { level: m.level } : {}) }))
         .catch((e) => this._sendWs(ws, { t: 'dev.error', do: what, why: e.message }))
-        .finally(() => setTimeout(() => this._devState().then((x) => this._send(dev.id, x)), 400));
+        .finally(() => setTimeout(() => this._devState().then((x) => { if (this._live(dev)) this._send(dev.id, x); }), 400));
       return;
     }
     if (t === 'mount.get') return this.smbInfo && this._sendWs(ws, this._mount());
@@ -1198,6 +1228,8 @@ class WebHub extends EventEmitter {
     const key = `${dev.id}:${kind}`;
     const fire = () => {
       this.alertTimers.delete(key);
+      // A burst waits here: the device can be forgotten before it fires.
+      if (!this._live(dev)) return;
       if (kind !== 'test') dev.unread = (dev.unread || 0) + 1;
       const msg = {
         kind, tag: kind === 'clip' ? 'clip' : kind === 'test' ? 'test' : `${kind}-${Date.now()}`,
@@ -1206,6 +1238,7 @@ class WebHub extends EventEmitter {
       };
       if (dev.push && this.push) {
         this.push.send(dev.push, msg, { ttl: kind === 'clip' ? 600 : 6 * 3600, urgency: kind === 'notifs' ? 'normal' : 'high', topic: kind === 'clip' ? 'clip' : undefined }).then((r) => {
+          if (!this._live(dev)) return;
           if (r.gone) {
             delete dev.push;
             this._saveDevices();
@@ -1416,6 +1449,13 @@ class WebHub extends EventEmitter {
     if (tell) this._send(id, { t: 'forgotten' });
     this.devices = this.devices.filter((d) => d.id !== id);
     this._saveDevices();
+    // A clipboard alert waiting for this device, and a download still streaming, end here.
+    for (const [key, timer] of this.alertTimers) if (key.startsWith(id + ':')) { clearTimeout(timer); this.alertTimers.delete(key); }
+    for (const s of [...this.streams]) if (s.dev.id === id) {
+      this.streams.delete(s);
+      try { s.rs.destroy(); } catch (_) {}
+      try { s.res.destroy(); } catch (_) {}
+    }
     this.chats.delete(id);
     fs.rm(this._chatFile(id), { force: true }, () => {});
     fs.rm(this._dropDir(id), { recursive: true, force: true }, () => {});

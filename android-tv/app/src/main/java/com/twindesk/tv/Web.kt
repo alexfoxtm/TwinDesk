@@ -223,6 +223,9 @@ class Screen(private val tv: Tv) {
         state = null
         lastInfo = null
         startedByUs = false
+        // The pairing is gone (Forget or a refused token): the attached page may not send input or
+        // publish in the old offer's generation until a new offer arrives.
+        generation = ViewerAttach.afterSessionEnd(generation)
         host?.post(msg("stream.stop"))
     }
 

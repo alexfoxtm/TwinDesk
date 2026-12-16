@@ -72,4 +72,18 @@ internal object ViewerAttach {
     // and after a restart the old generation's publishes nothing either.
     fun mayPublish(attachedHost: Boolean, closed: Boolean, generation: Int, latest: Int): Boolean =
         attachedHost && !closed && generation == latest
+
+    // The session ended (Forget, or a refused token): the attached page's generation moves on at
+    // once, so its input and publishes are refused until a new offer arrives, not at that offer.
+    fun afterSessionEnd(latest: Int): Int = latest + 1
+}
+
+// Which session a file picker's result belongs to: the computer and pairing that opened it. A result
+// that comes back after Forget, after a new pairing, or after the link dropped is dropped, never sent
+// to whatever is connected now.
+internal object PickerOwner {
+    fun key(host: Host?): String? = host?.let { "${it.id}:${it.token}" }
+
+    fun maySend(openedFor: String?, current: String?, connected: Boolean): Boolean =
+        connected && openedFor != null && openedFor == current
 }

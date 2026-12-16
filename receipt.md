@@ -21224,3 +21224,70 @@ Full `./gradlew :app:testFullDebugUnitTest --offline`: exit `0`, 642 tests, 0 fa
 - No real TV, computer, browser profile or device: Robolectric for `Store`, and the existing Node vm harness with faked DOM, sockets and media for the Web page.
 - The reported faults were read from the code and are not pinned by tests, because a failing test for unfixed behaviour would be left red in the tree.
 - The TV file-picker and viewer faults need an activity and a WebView to drive end to end, which this lane's no-device rule does not allow.
+
+# Receipt: Lane 641 round 2 · the remaining forgotten-pairing faults, Web and Android TV
+
+- Same worktree and branch `t3/641-web-tv`, on top of `fb68ca09`.
+- Scope: `android-tv/`, `shared/web/webhub.js`, `web/`, the Web tests, `docs/permissions.md`, `docs/tests.md`, this receipt. No Mac file another lane owns was touched. No push, stash, reset, device or screen input. The compile slot was held with my own token and removed; the shared Gradle cache is broken, so `GRADLE_USER_HOME=~/orca/tmp/twindesk-gradle-home` was used and nothing in the shared one was deleted.
+
+## Items
+
+| # | Rule | Where | Test |
+|---|---|---|---|
+| 1 | A Shortcuts clipboard read answers nothing to a device forgotten while it waited | `shared/web/webhub.js` `_shortcut`, both the GET read and the POST body | `shared/test/web-forget.js shortcut` |
+| 2 | A download stops at Forget, is not recorded and is not announced | `_download` stream and `tell`, `forget` | `shared/test/web-forget.js download` |
+| 3 | The clipboard alert timer is cleared at Forget | `_alert` and `forget` | `shared/test/web-forget.js alert` |
+| 4 | A late pairing answer commits only in the run the person is doing | `android-tv/.../PairingRun.kt`, `Link.onPairOk`, `startPairing`, `cancelPairing`, `pairFailed` | `PairRunTest` |
+| 5 | Sound, mode, value and volume follow their computer: kept on reconnect, cleared by Forget and a manual pairing | `android-tv/.../Store.kt` | `StorePairingTest` |
+| 6 | A session end moves the viewer's generation on at once | `ViewerAttach.afterSessionEnd`, `Screen.onClosed` | `ViewerInputTest.sessionEndMovesTheGenerationOn` |
+| 7 | A picked file goes only to the computer and pairing that opened the picker | `PickerOwner`, `MainActivity.pickFiles` / `onActivityResult` | `ViewerInputTest.pickerOwner` |
+
+## Every other await, timer or callback in webhub.js that acts for a device
+
+| Place | Result |
+|---|---|
+| `_upload` write close and `publishUpload` callback | Rechecked with `_live` (round 1, and now the callback too) |
+| `_welcome` `_devState().then` | Rechecked with `_live` |
+| `dev.get` `_devState().then` | Rechecked with `_live` |
+| `dev.do` finally `setTimeout(... _devState().then)` | Rechecked with `_live` |
+| `_alert` push `.then` | Rechecked with `_live` |
+| `_screenPick` `await screenPicker.resolve` | Already guarded by `still()` (the same `screenReq`, the owning socket and the screen switch); Forget clears `screenReq` |
+| `_refreshScreenDesktops` `setTimeout` | Already guarded by `still()` |
+| `_welcome` `relinkTimer` | Already guarded by the device still existing and `screenReq` still that device; Forget clears both |
+| `_pollClip` | Broadcasts to the devices that exist now, not to one remembered device |
+| `capture.on('status')`, `capture.on('out')` | Act for the screen, not for a device; the device is read when the event fires |
+| `fs.rm` callbacks in `forget` | Only delete |
+
+## Exits
+
+| Check | Command | After |
+|---|---|---|
+| All TV unit tests | `android-tv/`: `./gradlew :app:testDebugUnitTest --offline` | `0` (8 StorePairing, 6 ViewerInput, 2 AboutVersion, 1 PairRun) |
+| All Web suites | `node shared/test/web-*.js` | `0` each (9 files) |
+
+## Mutation table (the rule removed in a scratch copy, then restored)
+
+| Rule removed | Test | Mutant | Restored |
+|---|---|---|---|
+| Web 1: `_live` recheck after the clipboard read | `web-forget shortcut` | `1` (200, not 401) | `0` |
+| Web 2a: stream cleanup at Forget | `web-forget download` | `1` (the stream is stopped at Forget) | `0` |
+| Web 2b: `_live` recheck in `tell` | `web-forget download` | `1` (something is announced) | `0` |
+| Web 3: alert timer clear at Forget | `web-forget alert` | `1` (the timer is cleared at Forget) | `0` |
+| TV 4: `PairingRun.owns` always true | `PairRunTest` | `1` | `0` |
+| TV 5a: no clear on a manual pairing | `StorePairingTest.aManualPairingInheritsNothing` | `1` | `0` |
+| TV 5b: no clear on Forget | `StorePairingTest.forgetGoesWithItsSettings` | `1` | `0` |
+| TV 5c: `value` global instead of per computer | `StorePairingTest.eachComputerKeepsItsOwn` | `1` | `0` |
+| TV 5d: clear on every `putHost` | `StorePairingTest.aReconnectOrARenewedRecordKeepsItsSettings` | `1` | `0` |
+| TV 6: `afterSessionEnd` does not move the generation | `ViewerInputTest.sessionEndMovesTheGenerationOn` | `1` | `0` |
+| TV 7: the picker sends whenever connected | `ViewerInputTest.pickerOwner` | `1` | `0` |
+
+## Left and why
+
+- The wiring of `PairingRun` in `Link`, `afterSessionEnd` in `Screen.onClosed` and `PickerOwner` in `MainActivity` is read, not run: the first needs real sockets and the others an Activity and a WebView. Their pure decisions are tested, and the mutations above are on those decisions.
+- A download or upload already streaming keeps the bytes it already sent; the rest is stopped at Forget. The token stops matching, so the same URL cannot be used again.
+- The browser's push subscription is still not unsubscribed when the Mac forgets the page (only the page's own Forget does that); the Mac sends no new pushes.
+
+## Not checked
+
+- No real TV, computer, browser profile or device; Robolectric for `Store`, the Node vm and hub fixtures for Web.
+- The Activity, WebView and WebRTC wiring is only read, as above.

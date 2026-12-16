@@ -35,6 +35,7 @@ data class PairState(
     val name: String,
     val code: String = "",
     val error: String = "",
+    val run: Int = 0, // the pairing run this answer belongs to
 )
 
 class Link(private val store: Store, private val events: Events) {
@@ -53,6 +54,7 @@ class Link(private val store: Store, private val events: Events) {
     val connected get() = state == "connected"
 
     private val exec = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "tv-link").apply { isDaemon = true } }
+    private val pairRun = PairingRun()
     @Volatile private var ws: WebSocket? = null
     private var mode = "" // session | pair
     private var nw = ""
@@ -106,7 +108,9 @@ class Link(private val store: Store, private val events: Events) {
         parting = false
         closeSocket()
         host = null
-        pair = PairState("connecting", address, port, name)
+        store.beginPairing()
+        val run = pairRun.start()
+        pair = PairState("connecting", address, port, name, run = run)
         open("pair", address, port, null)
         events.onChange()
     }
@@ -121,6 +125,8 @@ class Link(private val store: Store, private val events: Events) {
 
     fun cancelPairing() = run {
         val p = pair ?: return@run
+        pairRun.cancel()
+        store.endPairing()
         if (mode == "pair" && p.phase != "failed") raw(msg(Proto.T.PAIR_CANCEL))
         pair = null
         if (mode == "pair") closeSocket()
@@ -234,6 +240,8 @@ class Link(private val store: Store, private val events: Events) {
 
     private fun onPairOk(m: JSONObject) {
         val p = pair ?: return
+        // A late answer from a pairing the person already replaced or cancelled writes nothing.
+        if (pair !== p || !pairRun.owns(p.run)) return
         if (mode != "pair" || p.phase != "waiting") return
         val token = m.optString("token")
         val id = m.optString("macId")
@@ -325,6 +333,8 @@ class Link(private val store: Store, private val events: Events) {
 
     private fun pairFailed(error: String) {
         val p = pair ?: return
+        pairRun.cancel()
+        store.endPairing()
         pair = p.copy(phase = "failed", error = error, code = "")
         closeSocket()
         events.onChange()

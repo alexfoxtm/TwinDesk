@@ -142,4 +142,27 @@ class ViewerInputTest {
             assertEquals(c.name, c.may, ViewerAttach.mayPublish(c.attachedHost, c.closed, c.generation, c.latest))
         }
     }
+
+    // The session ended (Forget or a refused token): the old offer's input and publishes stop at once.
+    @Test
+    fun sessionEndMovesTheGenerationOn() {
+        val latest = ViewerAttach.afterSessionEnd(7)
+        assertEquals(8, latest)
+        assertEquals(false, ViewerAttach.mayServe(attachedHost = true, closed = false, generation = 7, latest = latest))
+        assertEquals(false, ViewerAttach.mayPublish(attachedHost = true, closed = false, generation = 7, latest = latest))
+    }
+
+    // A file picker's result belongs to the computer and pairing that opened it.
+    @Test
+    fun pickerOwner() {
+        val a = Host("pc-1", "Mac", "mac", "10.0.0.2", 47800, "fp", "tok-a")
+        val rePaired = a.copy(token = "tok-b")
+        val other = Host("pc-2", "Other", "mac", "10.0.0.3", 47800, "fp", "tok-c")
+        val opened = PickerOwner.key(a)
+        assertEquals(true, PickerOwner.maySend(opened, PickerOwner.key(a), connected = true))
+        assertEquals(false, PickerOwner.maySend(opened, PickerOwner.key(rePaired), connected = true))
+        assertEquals(false, PickerOwner.maySend(opened, PickerOwner.key(other), connected = true))
+        assertEquals(false, PickerOwner.maySend(opened, PickerOwner.key(a), connected = false))
+        assertEquals(false, PickerOwner.maySend(null, PickerOwner.key(a), connected = true))
+    }
 }
