@@ -19455,3 +19455,9 @@ Changed here:
 
 - Because a push during typing is now kept, the Name field could outlive its page, space or layout, and the next letter renamed another one. Each Name field now finds its own by id and does nothing when it is gone. Two new checks in `shared/test/ui-deck-merge.js`: exit `1` before, `0` after. The window-layout Name has the same change and no test of its own.
 - The Chrome check used fixed folders, so two checkouts testing at once could open each other's page. Each run now has its own folder, removed at the end.
+
+## Deck, continued: a push during typing is ignored again (2026-12-16, coordinator)
+
+A second review showed that keeping a push while a field has the keyboard is not safe yet: the controls in the side panel still describe the old layout, so Rows, Delete page, Move right, Try and an action's own fields could change or run something on another page or tile. That part of lane 635's first commit is taken out, so a push during typing is ignored as on `alexfoxtm/main`, and the Name change above, which was only needed for it, is taken out too, with its checks. Both limits, typing and the 300 ms before a save, are for lane 649.
+
+What stays from that commit: no save when the layout did not change, the rechecked drops, and no key move during a gesture.
