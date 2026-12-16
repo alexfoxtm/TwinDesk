@@ -80,15 +80,28 @@ class Smb extends EventEmitter {
     this.share = { busy: false, error: null, peer: null }; // peer = the PC's smb.state for our share
     this.shownOnce = false; // open the PC's folder in Finder the first time it connects
 
-    server.on(`t:${P.T.SMB_OFFER}`, (m, ctx) => {
+    // Only the live session's socket applies. A newer client replaces the old session
+    // (server.authenticate), and a resumed session keeps its old socket as a fallback
+    // (server._resume): neither may set or clear the PC's offer, unmount it, or change our
+    // share's peer, and what they still had queued must change nothing.
+    // Messages the app sends itself carry no ws; the session's context still decides those.
+    const live = (ctx, ws) => {
+      const c = server.current;
+      if (!c) return !ctx?.released; // the SMB tests' stub server tracks no session
+      return !!ctx && ctx.ws === c.ws && (ws == null || ws === c.ws);
+    };
+    server.on(`t:${P.T.SMB_OFFER}`, (m, ctx, ws) => {
+      if (!live(ctx, ws)) return;
       this.offer = { share: String(m.share || ''), user: String(m.user || ''), password: String(m.password || ''), port: Number(m.port) || 445, host: ctx.address };
       this.mountPc();
     });
-    server.on(`t:${P.T.SMB_REVOKE}`, () => {
+    server.on(`t:${P.T.SMB_REVOKE}`, (_m, ctx, ws) => {
+      if (!live(ctx, ws)) return;
       this.offer = null;
       this.unmountPc();
     });
-    server.on(`t:${P.T.SMB_STATE}`, (m) => {
+    server.on(`t:${P.T.SMB_STATE}`, (m, ctx, ws) => {
+      if (!live(ctx, ws)) return;
       this.share.peer = { mounted: !!m.mounted, error: m.error || null };
       this.emit('change');
     });

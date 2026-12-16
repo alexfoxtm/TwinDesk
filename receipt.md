@@ -21851,3 +21851,53 @@ Turning a guard off (`if (false && …)`) skips the rebuild, so the held 0/0/0 a
 After the always-write run, `cmp` matched both JS files to the copies taken before the mutants, and `node shared/test/mac-window-refresh.js` was exit 0 again.
 
 OpenCode helpers started failing at 3:57 PM ET with `Account authentication is unavailable`. One probe, `td-auth-probe`, was started and was still running when this section was written (status running). No further OpenCode refill or review was started from this commit. Finished branches stay on their own tips until that probe returns.
+
+# Receipt: shared-folder messages only from the live socket, lane 781
+
+- Branch: `t3/781-smb-live`, from `1f27c1ef` (`main` at the coordinator commit). No push, fetch, merge, rebase or force.
+- Files: `mac/smb.js`, `mac/test/smb-replaced-socket.js` (new), this receipt. `docs/tests.md` unchanged: no existing row covers Mac SMB socket liveness.
+- No device, app launch, signing or build was used.
+
+## The fault
+
+In Direct mode (`mac/smb.js`) the `smb.offer`, `smb.revoke` and `smb.state` listeners ran for any authenticated context: an offer stored its `ctx.address`, a revoke cleared the offer and unmounted, a state changed `share.peer`. After a newer client replaced the old session (`server.authenticate` marks the old context `released`), or after a resume left the old socket as the fallback (`server._resume`), the old socket could still do all of that.
+
+## The guard
+
+```js
+const live = (ctx, ws) => {
+  const c = server.current;
+  if (!c) return !ctx?.released; // the SMB tests' stub server tracks no session
+  return !!ctx && ctx.ws === c.ws && (ws == null || ws === c.ws);
+};
+```
+
+Applied to all three listeners. It is the same rule as `mac/input.js` (lane 770): only the session's primary socket, never a fallback, replaced or released one. Messages the app sends itself carry no `ws`, so the live context still decides those. `SMB_OFFER` keeps using the live context's address; the Mesh path (`mac/mesh/smbset.js`) is untouched.
+
+## Test
+
+`mac/test/smb-replaced-socket.js`, run as:
+
+`NODE_PATH=/Users/AleksandrSlobodanyuk/Projects/mj/bobo-audio/twindesk/mac/node_modules /Users/AleksandrSlobodanyuk/orca/tmp/node-22.24.0/bin/node mac/test/smb-replaced-socket.js`
+
+Exit 0, `mac replaced-socket smb ok`. It covers: a replaced socket sets no offer, the live primary sets its own with its address, the fallback sets none, a no-socket message for the live context applies, and a context replaced later sets none while the new one applies; a replaced or fallback revoke clears no offer, unmounts nothing and asks for no unmount while the live primary does all three; a replaced or fallback state changes no peer while the live primary sets it; and with no tracked session a released context is still refused.
+
+Mutation table (scratch copy of `mac/smb.js`, one guard removed at a time, then the copy restored):
+
+| Mutant | Exit | Failing assertion |
+|---|---|---|
+| offer guard removed | 1 | `a replaced socket sets no offer` |
+| revoke guard removed | 1 | `a replaced socket clears no offer` |
+| state guard removed | 1 | `a replaced socket changes no peer` |
+
+## Checks run (exit read from the log)
+
+| Check | Exit |
+|---|---|
+| the new test (pinned Node 22.24.0) | 0 |
+| `node mac/test/smb-secret.test.js` | 0 |
+
+## Limits
+
+- Offline stub server and helper: no real WebSocket, Electron, helper, mount, port or device.
+- The guard is about socket tenure; it adds no authorization for a live but unpermitted peer (the existing settings checks stay).
