@@ -64,26 +64,57 @@ const read = (f) => { try { return fs.readFileSync(path.join(dir, f), 'utf8'); }
     assert.ok(/\[crash\] child-process-gone: Utility Network Service: crashed \(exit 9\)/.test(crash), 'a helper crash: ' + crash);
     assert.ok(!/GPU/.test(crash), 'a clean exit is no crash');
 
-    // The link line: only while connected, rtt p50/p95, moves a second, the most queued.
-    let connected = true;
-    let rtt = 0;
-    process.env.TWINDESK_LINK_STATS = '1'; // off by default (no wakeups, no disk)
-    const stop = applog.linkStats(() => (connected ? { rtt: (rtt = (rtt % 10) + 1), lane: 1.5, queued: rtt * 100 } : null), 200, 10);
-    const moves = new KvmMoves({ send: () => {} });
-    for (let i = 0; i < 100; i++) moves.add(1, 0);
+    // The link line: only while connected, rtt p50/p95/p99/max, moves a second, the most queued.
+    // Samples and time are driven by hand: a fixed list of round trips and a clock moved one tick at
+    // a time, so every percentile, the rate and the whole line are exact instead of whatever landed
+    // in a real 200 ms window. The varied samples matter: with 1..10 twice, p95 and p99 are 10, not
+    // the smallest sample, so a percentile that reads sorted[0] fails the exact line below.
     const linkLines = () => read('link-stats.log').split('\n').filter((l) => l.includes('[link]')); // its own file (#143)
-    await wait(230);
-    connected = false;
-    await wait(250); // the window it went in
-    const after = linkLines().length;
-    await wait(450);
-    stop();
-    moves.drop();
-    const lines = linkLines();
-    assert.ok(lines.length >= 1, 'a line while connected');
-    assert.strictEqual(lines.length, after, 'none once not connected');
+    const savedStats = process.env.TWINDESK_LINK_STATS;
+    const realNow = Date.now;
+    const realSetInterval = global.setInterval;
+    const realClearInterval = global.clearInterval;
+    const perfHooks = require('perf_hooks');
+    const realMonitor = perfHooks.monitorEventLoopDelay;
+    const rtts = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+    let connected = true;
+    let at = 0;
+    let clock = realNow();
+    let tick = null;
+    const handle = { unref() {} };
+    let stop = null;
+    process.env.TWINDESK_LINK_STATS = '1'; // off by default (no wakeups, no disk)
+    const moves = new KvmMoves({ send: () => {} });
+    Date.now = () => clock;
+    global.setInterval = (fn) => { tick = fn; return handle; };
+    global.clearInterval = (h) => { if (h === handle) tick = null; };
+    perfHooks.monitorEventLoopDelay = () => ({ enable() {}, disable() {}, reset() {}, count: 1, percentile: () => 12e6, max: 20e6 });
+    try {
+      stop = applog.linkStats(() => {
+        if (!connected) return null;
+        const rtt = rtts[at++ % rtts.length];
+        return { rtt, lane: 1.5, queued: rtt * 100 };
+      }, 200, 10);
+      for (let i = 0; i < 100; i++) moves.add(1, 0);
+      for (let i = 0; i < 20; i++) { clock += 10; tick(); } // one 200 ms window: 20 samples, 100 moves
+      assert.strictEqual(linkLines().length, 1, 'a line after the first window');
+      connected = false;
+      const after = linkLines().length;
+      for (let i = 0; i < 40; i++) { clock += 10; tick(); } // two more windows, not connected
+      assert.strictEqual(linkLines().length, after, 'none once not connected');
+    } finally {
+      if (stop) stop();
+      moves.drop();
+      Date.now = realNow;
+      global.setInterval = realSetInterval;
+      global.clearInterval = realClearInterval;
+      perfHooks.monitorEventLoopDelay = realMonitor;
+      if (savedStats === undefined) delete process.env.TWINDESK_LINK_STATS;
+      else process.env.TWINDESK_LINK_STATS = savedStats;
+    }
     assert.ok(!read('TwinDesk.log').includes('[link] rtt'), 'TwinDesk.log keeps to events');
-    assert.ok(/\[link\] rtt p50 \d+ ms \/ p95 (9|10) ms \/ p99 (9|10) ms \/ max 10 ms, lane p50 1\.5 ms \/ max 1\.5 ms, kvm moves (4\d\d|5\d\d)\/s, queued max (900|1000) bytes, loop p99 [\d.]+ ms \/ max [\d.]+ ms/.test(lines[0]), lines[0]);
+    const line = linkLines()[0].slice(linkLines()[0].indexOf('[link]'));
+    assert.ok(/^\[link\] rtt p50 6 ms \/ p95 10 ms \/ p99 10 ms \/ max 10 ms, lane p50 1\.5 ms \/ max 1\.5 ms, kvm moves 500\/s, queued max 1000 bytes, loop p99 12\.0 ms \/ max 20\.0 ms$/.test(line), line);
 
     // Launched from the desktop menu on Linux there is no terminal: the pipe behind stdout is gone.
     // Node reports that EPIPE as an 'error' event on the stream, later, not as a throw — and every
