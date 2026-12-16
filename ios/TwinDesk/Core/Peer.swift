@@ -98,10 +98,30 @@ final class Peer: NSObject, LinkEvents, PeerServerHandler {
         core.mirror.peerTap = { [weak self] p in self?.screenOut.packet(p) }
         NotificationCenter.default.addObserver(forName: UIPasteboard.changedNotification, object: nil, queue: .main) { [weak self] _ in self?.clipNow() }
         NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in self?.clipNow() }
-        Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.tick() }
+        hosting()
+        updateTicker()
     }
 
-    private func changed() { core.changed() }
+    private func changed() { updateTicker(); core.changed() }
+
+    // The one-second timer runs only while there is something to check (IdleWork.swift
+    // PeerTick): a host session, a pairing, a phone waited for, a temporary host. It
+    // starts again when one returns, and stops itself at the end of the tick that ends it.
+    private var ticker: Timer?
+    private func updateTicker() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            let need = PeerTick.needed(hostSession: self.hostWs != nil, pairing: self.pairing != nil,
+                                       waiting: !self.waitingFor.isEmpty, temporaryHostUntil: self.tempUntil, now: Date())
+            if need {
+                guard self.ticker == nil else { return }
+                self.ticker = Timer.scheduledTimer(withTimeInterval: PeerTick.every, repeats: true) { [weak self] _ in self?.tick() }
+            } else {
+                self.ticker?.invalidate()
+                self.ticker = nil
+            }
+        }
+    }
 
     func paired() -> [Computer] { core.store.hosts(Self.hostsList) }
     func nearby() -> [Found] { core.discovery.phoneList() }
@@ -198,16 +218,14 @@ final class Peer: NSObject, LinkEvents, PeerServerHandler {
         }
     }
 
-    private var ticks = 0
     private func tick() {
-        ticks += 1
         // The host's side of liveness: the guest pings every second.
         if let w = hostWs {
             if Date().timeIntervalSince(w.lastRx) > Proto.timeout { NSLog("TwinDesk: peer: %@ stopped answering", peerName); w.close(); wsClose(w) }
             else { w.send(text(msg(Proto.T.ping, ["ts": Int(Date().timeIntervalSince1970 * 1000)]))) }
         }
         if let p = pairing, Date().timeIntervalSince(p.at) > 60 { pairing = nil; pairFailed(p.ws); fail(p.ws, Proto.E.pairTimeout, "Pairing timed out"); changed() }
-        if ticks % 5 == 0 { hosting() }
+        hosting() // a temporary host stops at its 120 s; the tick that ends it also stops this timer
         if !waitingFor.isEmpty {
             if let f = core.discovery.phone(waitingFor), f.port > 0 { waitingFor = ""; connect(f) }
             else if Date() > waitUntil {
@@ -217,6 +235,7 @@ final class Peer: NSObject, LinkEvents, PeerServerHandler {
                 changed()
             }
         }
+        updateTicker()
     }
 
     // ---- LinkEvents (the link's queue) ----
@@ -846,6 +865,7 @@ extension Peer {
             hostPort = 0
             changed()
         }
+        updateTicker() // a temporary host's 120 s is a reason for the tick
     }
 
     func setHostOn(_ v: Bool) { core.store.setFlag("peer.host", v); hosting(); changed() }
@@ -853,6 +873,7 @@ extension Peer {
     // Hosting for a phone that asked: it hears where (peer.hosting).
     private func allowHost(_ f: Found) {
         tempUntil = Date().addingTimeInterval(120)
+        updateTicker() // the tick is what stops the temporary host at the end
         let tell = { [weak self] in
             guard let self = self, self.hostPort > 0 else { return }
             self.core.discovery.sendTo(msg("peer.hosting", ["v": Proto.version, "id": self.core.store.deviceId, "name": self.core.store.deviceName, "port": Int(self.hostPort)]), f.address)

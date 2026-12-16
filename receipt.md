@@ -20270,3 +20270,43 @@ New strings: none. Existing "Left arrow", "Right arrow", "Up arrow", "Down arrow
 - Nodes scrolled out of view (empty clipped touch bounds) are not judged for size.
 - Not opened: peer mode (another phone), the viewer activities (`ViewerActivity`, `RemoteActivity`, Deck full screen), dialogs and sheets that another action opens, the tablet/wide layout (the Dock), and the TV app. Those were checked by reading only.
 - No real TalkBack, device, emulator or screen input was used; the nine languages and RTL were not exercised. The test runs in English.
+# Receipt: iPhone and iPad idle work (SubQ writer, round 1/3)
+
+- worktree: this session's, branch `t3/688-ios-idle`, base `td/iospair681` (`a5223514`)
+- files: `ios/TwinDesk/Core/IdleWork.swift` (new), `Peer.swift`, `Clip.swift`, `Computers.swift`, `MeshMgr.swift`, `Core.swift`, `ios/TwinDesk/UI/DeckView.swift`, `ios/test/idle-work.swift` (new), `docs/tests.md`, this receipt
+- No push, no xcodebuild, simulator, device or signing. The store/pairing/unlock/share files under review were not touched.
+
+## What was found
+
+The repeating work is listed in full in the lane's answer. The three loops that ran with nothing to do:
+
+- `Peer.swift` made a 1 s `Timer` in `init` and never stopped it (60 runs/min for the app's life, in front or in the background; only every fifth tick had anything to do: `hosting()`).
+- `Clip.swift` started a 1 s pasteboard watch on the first welcome and never stopped it; after Disconnect it was 60 runs/min that returned on the first line (`core.connected` is required to send).
+- `Computers.swift` and `MeshMgr.swift` asked over the link every 30 s while Overview was the last page shown, including with no link and in the background, and redrew every page with each identical answer.
+
+## Change
+
+- New `IdleWork.swift`: `PeerTick.needed(...)`, `PasteWatch.update(connected:)`, `LookPoll` (`look`, `link`, `setFront`, `polling`), each with the production interval (`every`).
+- `Peer` starts its ticker only while a reason holds (`updateTicker` from `changed()`, `hosting()`, `tick()` and `allowHost`), calls `hosting()` at init (it used to wait 5 s for the first tick) and every tick while one runs, and stops at the end of the tick that ends the last reason.
+- `Clip.watchSession(_:)` starts the watch on welcome and stops it on close.
+- `Computers`/`MeshMgr` poll only while looked at, linked and in front (`Core.setFront` tells them), and skip `changed()` when the roster is identical (`Device` is `Equatable`; the mesh view compares as `NSDictionary`).
+- `DeckView`'s 3 s state ask is a `.task(id: core.connected)` that returns while disconnected.
+
+## Tests (exit read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| New fixture | `xcrun swiftc -o … ios/TwinDesk/Core/IdleWork.swift ios/test/idle-work.swift && …` | 0 (`idle work: ok`) |
+| Mutant: PeerTick always true (the old timer) | the fixture against a scratch copy | 133 (`an idle Peer needs no timer`) |
+| Mutant: PasteWatch always true (the old watch) | the same | 133 (`nothing to watch without a session`) |
+| Mutant: LookPoll ignores link/front | the same | 133 (`nothing is asked while disconnected`) |
+| Lane checks | `ioschk.sh tc`: store-welcome, pair-run, pair-commit, unlock-forget, control-labels, lifecycle, i18n | 0 each |
+| Whole-app typecheck | `ioschk.sh tc` (the last block) | 0 |
+| iOS runners | every `ios/test/run-*.py` | 0 each except `run-broadcast-session.py`, timed out (124) twice (120 s and 240 s): the known hang on this Mac; it touches no file this lane changed |
+
+## Unresolved
+
+- Not changed, with the reason: `Discovery`'s 2 s beacon (60 s off screen) and its 10 s subnet sweep are discovery itself; `Link`'s 1 s ping (only while a session is open, cancelled on close) is liveness; `Ble`'s scan and rescan stop when every paired computer is linked and `BleServe` advertises only while it is needed; `Background`'s location and silent audio are the person's own switches; `Remote`'s 60 Hz aim, `Media`'s ring and the `Dock` task stop themselves; `EmbeddedNetwork`'s 4 s status poll of the running tailnet is the engine's only state source here.
+- `Ble.look(true)` also stays on in the background while Connection is the last page shown (unpaired scanning and advertising). Stopping it needs a foreground/background path through the view; left for a lane that owns that wiring.
+- `Link`'s quiet-link timer still fires every second while both ends are idle; changing it means changing the liveness design, not removing a loop that finds nothing.
+- The counts are runs, not battery: no device measured anything.
