@@ -11,18 +11,20 @@ const valid = (s) => typeof s === 'string' && s.length <= MAX && /^data:image\/p
 
 class IconsOut {
   constructor() {
-    this.session = null;
-    this.sent = new Set();
+    this.sessions = new Map(); // session -> Set of apps already sent, one entry per device session
   }
 
   // The icon to put in this notification for this session, or undefined (sent already, or none).
   take(session, app, icon) {
-    if (session !== this.session) {
-      this.session = session;
-      this.sent = new Set();
+    let sent = this.sessions.get(session);
+    if (!sent) {
+      sent = new Set();
+      this.sessions.set(session, sent);
+      if (this.sessions.size > 32) this.sessions.delete(this.sessions.keys().next().value);
     }
-    if (!valid(icon) || this.sent.has(app)) return undefined;
-    this.sent.add(app);
+    if (!valid(icon) || sent.has(app)) return undefined;
+    sent.add(app);
+    if (sent.size > 200) sent.delete(sent.values().next().value); // one bounded set per device session
     return icon;
   }
 }
