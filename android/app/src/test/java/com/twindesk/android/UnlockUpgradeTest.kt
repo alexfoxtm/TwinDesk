@@ -16,6 +16,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -150,5 +151,32 @@ class UnlockUpgradeTest {
 
         assertEquals("k-kept", hi(core).optString("key"))
         assertFalse(unlockPrefs().all.isEmpty())
+    }
+
+    // An older key is bound to the pairing saved when the app starts. One made later (a new QR code
+    // after a refusal over Tailscale) never takes it.
+    @Test fun anOlderKeyBelongsToThePairingSavedAtStart() {
+        seedHosts(host)
+        seedUnlock("k-legacy")
+        val core = core()
+        try {
+            assertTrue(unlockPrefs().getString("hostProof.${host.id}", "")!!.startsWith("k-legacy|"))
+            seedHosts(host.copy(token = "token-new", pairLifetime = "another-pairing"))
+            assertEquals("", hi(core).optString("key"))
+        } finally { stop(core) }
+    }
+
+    // The same refusal keeps the clipboard queue of a pairing that stays.
+    @Test fun aRefusalOverTailscaleKeepsTheClipboardQueue() = use { core ->
+        seedHosts(host)
+        val away = core.clip.read("away") as ClipAway
+        away.bind(host.id, host.fp, host.fp)
+        assertTrue(away.add("text", 1L, true, true, 50, 1000, 1000) { _, _ -> true })
+        core.onEmbeddedClosed(host, Proto.E.BAD_TOKEN)
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals(1, away.size)
+        core.onClosed(host, Proto.E.BAD_TOKEN)
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals(0, away.size)
     }
 }

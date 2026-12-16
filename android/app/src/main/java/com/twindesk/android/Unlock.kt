@@ -67,7 +67,7 @@ class Unlock(core: Core) : Feature(core) {
     private var hostId = ""
     private var hostName = ""
     private val staged = StagedKey { delete(it) } // computer id → key made for Add, until saved
-    init { runCatching { dropUnowned() } }
+    init { runCatching { settleOldKeys() } }
     private val refusals = HashMap<String, ArrayList<Long>>()
     private val quietUntil = HashMap<String, Long>()
     private var cancel: CancellationSignal? = null
@@ -118,15 +118,20 @@ class Unlock(core: Core) : Feature(core) {
         return key
     }
 
-    // At start: a key with no proof of its own whose computer is not saved was left by an older
-    // version's Forget. It goes now, before a new pairing takes that id and keyFor adopts it. Only a
-    // store that could be read says "not saved".
-    private fun dropUnowned() {
+    // At start, every key with no proof of its own (an older version's) is settled, before a new
+    // pairing can take that id and keyFor adopts it: the pairing saved now gets its proof, and a key
+    // whose computer is not saved was left by an older Forget and goes. A store that could not be
+    // read settles nothing.
+    private fun settleOldKeys() {
         for (name in prefs.all.keys.filter { it.startsWith("host.") }) {
             val host = name.removePrefix("host.")
             val key = rawKey(host)
             if (key.isEmpty() || (prefs.getString("hostProof.$host", "") ?: "").startsWith("$key|")) continue
-            if (pairNow(host) !is PairNow.Missing) continue
+            when (pairNow(host)) {
+                is PairNow.Saved -> { keyFor(host); continue }
+                PairNow.Unreadable -> continue
+                PairNow.Missing -> {}
+            }
             prefs.edit().remove("host.$host").remove("hostProof.$host").commit()
             delete(key)
         }
