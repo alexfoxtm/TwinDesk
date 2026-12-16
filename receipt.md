@@ -21851,3 +21851,28 @@ Turning a guard off (`if (false && …)`) skips the rebuild, so the held 0/0/0 a
 After the always-write run, `cmp` matched both JS files to the copies taken before the mutants, and `node shared/test/mac-window-refresh.js` was exit 0 again.
 
 OpenCode helpers started failing at 3:57 PM ET with `Account authentication is unavailable`. One probe, `td-auth-probe`, was started and was still running when this section was written (status running). No further OpenCode refill or review was started from this commit. Finished branches stay on their own tips until that probe returns.
+
+---
+
+# Receipt: only the live apps-lane session is obeyed
+
+- Branch: `t3/780-appsend-live`, from `1f27c1ef` (`git switch -c t3/780-appsend-live 1f27c1ef`)
+- Files: `mac/appsend.js`, `mac/test/appsend-replaced-socket.js` (new), `docs/tests.md` (the Viewer key modifiers row), this receipt. No product decision, no push, no device.
+
+## Why
+
+Every apps message was registered as `on(t, fn)` with no socket check: a newer client replaces the old session (`server.authenticate`), and a resumed session keeps its old socket as a fallback (`server._resume`), so either could still change accepts, list, launch, focus, close, return, resize or inject input.
+
+## What changed
+
+`mac/appsend.js` gets the same `live(ctx, ws)` check `mac/input.js` uses: with a session, the context must be the current one and the ws must be absent or the current one; with no session, a context that is not released still applies (the shape the existing stub-server tests rely on). It wraps `PAPP_POLICY`, `PAPPS_LIST`, `PAPP_LAUNCH`, `PAPP_FOCUS`, `PAPP_CLOSE`, `PAPP_RETURN`, `PAPP_SIZE` and every `IN_TYPES` type. `RTC2_ANSWER`/`RTC2_ICE` and the `ipcMain` handlers are untouched, as is `mac/apps.js`.
+
+`mac/test/appsend-replaced-socket.js` loads the real `AppSend` (electron stubbed through `Module._load`, as `mac/test/appsend-input-mods.js` does) with a stub server and helper, and for each guarded message checks: the live session applies it, no ws applies it, no session with an unreleased context applies it, a replaced context (with or without ws), a fallback ws, and a released context do nothing.
+
+## Checks
+
+| What | Command | Result |
+|---|---|---|
+| New test | `NODE_PATH=…/mac/node_modules node mac/test/appsend-replaced-socket.js` | 0 (`appsend replaced socket: ok`) |
+| Existing appsend test | `node mac/test/appsend-input-mods.js` | 0 (`appsend input mods: ok`) |
+| Mutants, one at a time, each restored | bypass the wrapper for one of the 7 papp registrations; bypass it for `in.wh`; accept the fallback ws; accept a replaced context; accept a released context; refuse no ws | 12/12 fail (exit 1) |
