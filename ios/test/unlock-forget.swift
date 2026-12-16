@@ -1,42 +1,201 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // Run from the repository root on macOS:
 // xcrun swiftc -o /tmp/unlock-forget ios/TwinDesk/Core/PairRun.swift ios/TwinDesk/Core/Unlock.swift ios/test/unlock-forget.swift && /tmp/unlock-forget
-// Compiles the production Unlock against a synthetic Core, Link, Mesh and Store: no device, no
-// biometric prompt and no real Keychain. The Secure Enclave key work is never entered; only the
-// saved key's lifetime and the pending request are exercised.
+// Compiles the production Unlock against a synthetic Core, Link, Mesh and Store, with a disposable
+// key folder and a key maker that the checks below replace: no device, no biometric prompt, no
+// Secure Enclave and no real Keychain.
 import Foundation
 
 @main
 struct UnlockForgetTest {
+    static func main() {
+        forgetDeletesTheKeys()
+        staleEnrolmentKeepsOnlyTheNewKey()
+        staleAnswerWithTheSameRequestIdCommitsNothing()
+        latePromptAnswerSendsNothing()
+        halfEnrolmentIsRemoved()
+        rePairingDropsTheStagedKey()
+        queuedAnswerForAnotherPairingIsRefused()
+        reconnectKeepsTheStagedKey()
+        print("unlock forget: ok")
+    }
+
+    // 1. Forget deletes both files, and a queued unlock.saved restores nothing.
+    static func forgetDeletesTheKeys() {
+        let h = Harness(macA)
+        h.enroll(rid: "r1", key: "k1")
+        h.answer(0)
+        h.wait("the key was sent") { h.sentKey("k1") }
+        precondition(h.files("k1") == (true, true), "both key files were written")
+        h.forget()
+        precondition(h.files("k1") == (false, false), "Forget deletes both files")
+        h.saved("k1")
+        precondition(h.pointer() == "", "a queued unlock.saved after Forget restores nothing")
+    }
+
+    // 2. A finishes after Forget and B's enrolment: B keeps its key, A's is removed.
+    static func staleEnrolmentKeepsOnlyTheNewKey() {
+        let h = Harness(macA)
+        let gate = DispatchSemaphore(value: 0), started = DispatchSemaphore(value: 0)
+        h.enroll(rid: "rA", key: "kA", gate: gate, started: started)
+        h.answer(0)
+        h.waitSignal(started)
+        h.forget()
+        h.welcome(macB)
+        h.enroll(rid: "rB", key: "kB")
+        h.answer(1)
+        h.wait("B's key was sent") { h.sentKey("kB") }
+        gate.signal()
+        h.drain()
+        precondition(h.files("kB") == (true, true), "B keeps its key")
+        precondition(h.files("kA") == (false, false), "A's stale completion removes only A's key")
+        h.saved("kB")
+        precondition(h.pointer() == "kB", "B's key is the staged one")
+    }
+
+    // 3. A's late completion sees a pending request with the same id: the generation still refuses it.
+    static func staleAnswerWithTheSameRequestIdCommitsNothing() {
+        let h = Harness(macA)
+        let gate = DispatchSemaphore(value: 0), started = DispatchSemaphore(value: 0)
+        h.enroll(rid: "rA", key: "kA", gate: gate, started: started)
+        h.answer(0)
+        h.waitSignal(started)
+        h.forget()
+        h.welcome(macB)
+        h.enroll(rid: "rA", key: "kB") // the same request id, not answered
+        gate.signal()
+        h.drain()
+        precondition(!h.sentKey("kA"), "a stale completion with the same request id sends nothing")
+        precondition(h.files("kA") == (false, false), "its own key is removed")
+    }
+
+    // 4. The prompt answered after Forget and a new pairing sends nothing.
+    static func latePromptAnswerSendsNothing() {
+        let h = Harness(macA)
+        h.enroll(rid: "rA", key: "kA") // the prompt is held, not answered
+        h.forget()
+        h.welcome(macB)
+        h.enroll(rid: "rA", key: "kB")
+        h.answer(0, false)
+        h.drain()
+        precondition(h.core.sent.allSatisfy { $0["t"] as? String != "unlock.no" }, "a late prompt answer refuses nothing for the new pairing")
+    }
+
+    // 5. A failure in the middle of an enrolment removes what that attempt made.
+    static func halfEnrolmentIsRemoved() {
+        let h = Harness(macA)
+        h.enroll(rid: "r1", key: "k1", fail: true)
+        h.answer(0)
+        h.wait("the failure was handled") { h.u.pending == nil }
+        precondition(h.files("k1") == (false, false), "a failed enrolment leaves no key file")
+    }
+
+    // 6. A re-pairing under the same id drops the staged key with its files.
+    static func rePairingDropsTheStagedKey() {
+        let h = Harness(macA)
+        h.enroll(rid: "r1", key: "k1")
+        h.answer(0)
+        h.wait("the key was sent") { h.sentKey("k1") }
+        h.welcome(macB)
+        precondition(h.files("k1") == (false, false), "a new pairing drops the old staged key")
+        h.saved("k1")
+        precondition(h.pointer() == "", "its queued unlock.saved is refused")
+    }
+
+    // 7. An answer handled after the link moved to another pairing is refused by the saved pair.
+    static func queuedAnswerForAnotherPairingIsRefused() {
+        let h = Harness(macA)
+        h.enroll(rid: "r1", key: "k1")
+        h.answer(0)
+        h.wait("the key was sent") { h.sentKey("k1") }
+        h.core.link.host = macB // a queued message can run before the welcome's main block
+        h.saved("k1")
+        precondition(h.pointer() == "", "an answer is only for the exact saved pairing")
+    }
+
+    // 8. A plain reconnect of the same pair keeps the staged key: the computer may have saved it.
+    static func reconnectKeepsTheStagedKey() {
+        let h = Harness(macA)
+        h.enroll(rid: "r1", key: "k1")
+        h.answer(0)
+        h.wait("the key was sent") { h.sentKey("k1") }
+        h.welcome(macA)
+        precondition(h.files("k1") == (true, true), "a reconnect keeps the staged key")
+        h.saved("k1")
+        precondition(h.pointer() == "k1", "the answer that was waiting still applies")
+    }
+
+    static let macA = Computer(id: "mac-1", name: "Mac", os: "mac", fp: String(repeating: "a", count: 64), token: "token-a")
+    static let macB = Computer(id: "mac-1", name: "Mac", os: "mac", fp: String(repeating: "b", count: 64), token: "token-b")
+
     static func drain() { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
 
-    static func main() {
+    final class Harness {
         let core = Core()
-        let unlock = Unlock(core)
-        let mac = Computer(id: "mac-1", name: "Mac")
-        let store = core.store
+        let u: Unlock
+        let folder: URL
+        private(set) var asks: [(Unlock.Pending, (Bool) -> Void)] = []
 
-        // The same pairing keeps its saved key: a reconnect is not a new pairing.
-        store.values[Unlock.preferenceKey(mac.id)] = "kOLD"
-        unlock.on = true
-        unlock.onWelcome(mac, [:])
-        drain()
-        precondition(core.sent.contains { $0["t"] as? String == "unlock.hi" && $0["key"] as? String == "kOLD" },
-                     "a reconnect of the same pair sends its saved key")
+        init(_ mac: Computer) {
+            core.store.values = [:]
+            folder = FileManager.default.temporaryDirectory.appendingPathComponent("unlock-test-" + UUID().uuidString, isDirectory: true)
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            u = Unlock(core)
+            u.keyFolder = folder
+            u.canBiometric = true
+            u.on = true
+            u.ask = { [weak self] p, done in self?.asks.append((p, done)) }
+            welcome(mac)
+        }
 
-        // Forget: the saved key goes (the Secure Enclave files it names with it).
-        unlock.forget(mac.id)
-        drain()
-        precondition(store.string(Unlock.preferenceKey(mac.id), "") == "", "Forget drops the saved key")
+        deinit { try? FileManager.default.removeItem(at: folder) }
 
-        // The id comes back with a new pairing: nothing is inherited from the old one.
-        core.sent = []
-        unlock.onWelcome(mac, [:])
-        drain()
-        precondition(core.sent.contains { $0["t"] as? String == "unlock.hi" && $0["key"] as? String == "" },
-                     "a new pairing with the same id gets no key from the old one")
+        func welcome(_ mac: Computer) {
+            core.link.host = mac
+            u.onWelcome(mac, [:])
+            UnlockForgetTest.drain()
+        }
 
-        print("unlock forget: ok")
+        // Starts an enrolment; its prompt is captured in asks, and the key work may be held.
+        func enroll(rid: String, key: String, gate: DispatchSemaphore? = nil, started: DispatchSemaphore? = nil, fail: Bool = false) {
+            u.enrollKeys = { _, made in
+                made = key
+                try Data("sign".utf8).write(to: self.u.file(key, "sign"))
+                try Data("open".utf8).write(to: self.u.file(key, "open"))
+                started?.signal()
+                gate?.wait()
+                if fail { throw NSError(domain: "test", code: 1) }
+                return msg("unlock.key", ["rid": rid, "key": key])
+            }
+            _ = u.onMessage("unlock.enroll", ["rid": rid, "user": "me", "nonce": "n", "wrap": ""])
+            UnlockForgetTest.drain()
+        }
+
+        func answer(_ i: Int, _ ok: Bool = true) { asks[i].1(ok) }
+        func forget() { u.forget(core.link.host?.id ?? "mac-1"); UnlockForgetTest.drain() }
+        func saved(_ key: String) { _ = u.onMessage("unlock.saved", ["key": key, "ok": true]); UnlockForgetTest.drain() }
+        func drain() { UnlockForgetTest.drain() }
+        func pointer() -> String { core.store.string(Unlock.preferenceKey("mac-1"), "") }
+        func sentKey(_ key: String) -> Bool { core.sent.contains { $0["t"] as? String == "unlock.key" && $0["key"] as? String == key } }
+        func files(_ key: String) -> (Bool, Bool) {
+            (FileManager.default.fileExists(atPath: u.file(key, "sign").path),
+             FileManager.default.fileExists(atPath: u.file(key, "open").path))
+        }
+
+        // The main queue must keep running for the prompt answer to start the key work.
+        func waitSignal(_ s: DispatchSemaphore) {
+            let end = Date().addingTimeInterval(3)
+            while s.wait(timeout: .now()) != .success {
+                precondition(Date() < end, "the key work did not start")
+                UnlockForgetTest.drain()
+            }
+        }
+
+        func wait(_ what: String, _ cond: @escaping () -> Bool) {
+            let end = Date().addingTimeInterval(3)
+            while !cond() && Date() < end { UnlockForgetTest.drain() }
+            precondition(cond(), what)
+        }
     }
 }
 
@@ -67,6 +226,9 @@ extension Dictionary where Key == String, Value == Any {
 struct Computer {
     let id: String
     var name: String
+    let os: String
+    let fp: String
+    let token: String
 }
 
 final class Link {
