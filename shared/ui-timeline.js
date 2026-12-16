@@ -54,6 +54,57 @@ UI.tab({
       chips[id] = { b, count };
       chipRow.append(b);
     }
+    // Roving focus over the filter chips: one tab stop. Arrows and Home/End move focus and
+    // the tab stop only; a chip filters on its own click, so Enter and Space keep their
+    // native activation. Direction is read from the rendered group, so an RTL page swaps
+    // Left and Right. The checked chip is the stop while focus is outside the group.
+    const chipButtons = CATS.map(([id]) => chips[id].b);
+    const usableChip = (i) => i >= 0 && i < chipButtons.length && !chipButtons[i].disabled && !chipButtons[i].hidden;
+    const checkedChip = () => chipButtons.findIndex((b) => b.getAttribute('aria-checked') === 'true');
+    const focusedChip = () => chipButtons.findIndex((b) => b === chipRow.ownerDocument.activeElement);
+    const firstChip = () => chipButtons.findIndex((_, i) => usableChip(i));
+    const lastChip = () => { for (let i = chipButtons.length - 1; i >= 0; i--) if (usableChip(i)) return i; return -1; };
+    function setChipStop(i) {
+      for (let j = 0; j < chipButtons.length; j++) chipButtons[j].tabIndex = j === i ? 0 : -1;
+    }
+    function stopOutsideChips() {
+      let i = checkedChip();
+      if (!usableChip(i)) i = firstChip();
+      setChipStop(i);
+    }
+    function refreshChipStop() {
+      const i = focusedChip();
+      if (usableChip(i)) setChipStop(i); else stopOutsideChips();
+    }
+    function goToChip(i) { if (usableChip(i)) chipButtons[i].focus(); }
+    function moveChip(from, step) {
+      for (let n = 0; n < chipButtons.length; n++) {
+        const i = (from + step * (n + 1) + chipButtons.length * (n + 1)) % chipButtons.length;
+        if (usableChip(i)) return goToChip(i);
+      }
+    }
+    chipButtons.forEach((b, i) => {
+      b.onkeydown = (e) => {
+        if (e.altKey || e.ctrlKey || e.metaKey) return;
+        const rtl = typeof getComputedStyle === 'function' && getComputedStyle(chipRow).direction === 'rtl';
+        if (e.key === 'ArrowRight') moveChip(i, rtl ? -1 : 1);
+        else if (e.key === 'ArrowLeft') moveChip(i, rtl ? 1 : -1);
+        else if (e.key === 'ArrowDown') moveChip(i, 1);
+        else if (e.key === 'ArrowUp') moveChip(i, -1);
+        else if (e.key === 'Home') goToChip(firstChip());
+        else if (e.key === 'End') goToChip(lastChip());
+        else return; // Enter, Space and Tab keep their native behaviour
+        e.preventDefault();
+      };
+      b.onfocus = refreshChipStop;
+      // On blur, relatedTarget says where focus went; activeElement may still be this chip.
+      b.onblur = (e) => {
+        const to = e && e.relatedTarget;
+        const i = to ? chipButtons.indexOf(to) : -1;
+        if (usableChip(i)) setChipStop(i); else stopOutsideChips();
+      };
+    });
+    stopOutsideChips();
     const bar = el('div', { class: 'tl-bar' }, [search, chipRow]);
     const list = el('div', { class: 'history tl-list' });
     const empty = el('div', { class: 'tl-empty', text: t('No activity yet') });
@@ -280,6 +331,7 @@ UI.tab({
         chips[id].b.classList.toggle('on', id === category);
         chips[id].b.setAttribute('aria-checked', id === category ? 'true' : 'false');
       }
+      refreshChipStop();
       const q = query.trim();
       const shownItems = TL.filter(items, { category, query: q }).slice(0, 400);
       const key = JSON.stringify([category, q,
