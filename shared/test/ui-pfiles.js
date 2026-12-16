@@ -1013,6 +1013,94 @@ test('a session change is rejected at submit even before its redraw', async () =
   assert.equal(f.inputByLabel('Move to'), undefined, 'and the stale editor is retired');
 });
 
+test('a session change before its redraw retires an armed Delete and an open Move field instead of rebuilding it empty', async () => {
+  const f = mountPfiles();
+  const fsDo = () => f.asked.filter((m) => m.t === 'fs.do');
+  f.state.hub.deviceId = 'phone-1';
+  f.state.hub.session = 7;
+  f.deliverList('', [{ name: 'alpha', dir: false }, { name: 'beta', dir: false }]);
+
+  f.clickNode(f.rowByName('alpha').label);
+  f.clickNode(f.deleteBtn);
+  assert.equal(f.deleteBtn.textContent, 'Delete alpha?');
+  f.clickNode(f.moveBtn);
+  await f.tick();
+  f.type(f.inputByLabel('Move to'), 'Reports', 7);
+
+  // The same phone reconnects: a new session, and no device event or redraw yet.
+  f.state.hub.session = 8;
+  f.clickNode(f.deleteBtn);
+  assert.deepEqual(fsDo(), [], 'the armed Delete is refused across the session change');
+
+  // A rebuilt stale field would be empty, and Enter on it would move the file to the
+  // storage root. The field must be gone instead.
+  const rebuilt = f.inputByLabel('Move to');
+  if (rebuilt) f.key(rebuilt, 'Enter');
+  assert.deepEqual(fsDo(), [], 'a stale Move field never sends the file to the storage root');
+  assert.equal(f.inputByLabel('Move to'), undefined, 'the stale editor is retired, not rebuilt empty');
+});
+
+test('two Delete clicks cannot arm and apply a selection that belongs to a previous session', () => {
+  const f = mountPfiles();
+  const fsDo = () => f.asked.filter((m) => m.t === 'fs.do');
+  f.state.hub.deviceId = 'phone-1';
+  f.state.hub.session = 7;
+  f.deliverList('', [{ name: 'gamma', dir: false }]);
+  f.clickNode(f.rowByName('gamma').label);
+
+  f.state.hub.session = 8; // no device event, no redraw
+  f.clickNode(f.deleteBtn); // would arm it for the new owner
+  f.clickNode(f.deleteBtn); // and then apply it
+  assert.deepEqual(fsDo(), [], 'the stale selection was never armed or deleted');
+});
+
+test('a device change with no device event resets the folder to Storage, while a same-owner push keeps it', () => {
+  const f = mountPfiles();
+  f.state.hub.deviceId = 'phone-A';
+  f.state.hub.session = 1;
+  f.deliverList('', [{ name: 'Sub', dir: true }]);
+  f.clickNode(f.rowByName('Sub').label);
+  f.deliverList('Sub', [{ name: 'Inner', dir: true }, { name: 'a.txt', dir: false }]);
+  assert.equal(f.asked.at(-1).path, 'Sub');
+
+  // Direct mode can replace the phone with only a state push: no twindesk-device event.
+  f.state.hub.deviceId = 'phone-B';
+  const asks = f.asked.length;
+  f.clickNode(f.rowByName('Inner').label); // A's row, clicked before the push
+  assert.deepEqual(f.asked.at(-1), { t: 'fs.list', path: '', hidden: false }, 'the new phone is asked for its own root');
+  assert.equal(f.asked.length, asks + 1);
+  assert.equal(f.rows().length, 0);
+  f.render();
+  assert.deepEqual(f.asked.at(-1), { t: 'fs.list', path: '', hidden: false }, 'the new phone is asked for its own root');
+  assert.equal(f.rows().length, 0);
+
+  // A late answer for the old phone's folder is not shown on the new one either.
+  const late = f.asked.length;
+  f.deliverList('Sub', [{ name: 'a.txt', dir: false }]);
+  assert.equal(f.asked.length, late);
+  assert.equal(f.rows().length, 0);
+
+  // The same owner's next push keeps the folder the person opened.
+  f.deliverList('', [{ name: 'Docs', dir: true }]);
+  f.clickNode(f.rowByName('Docs').label);
+  assert.equal(f.asked.at(-1).path, 'Docs');
+  f.render();
+  assert.equal(f.asked.at(-1).path, 'Docs', 'a same-owner render does not reset the folder');
+
+  // A completion from the old phone is not replayed as a request on the new one.
+  const g = mountPfiles();
+  g.state.hub.deviceId = 'phone-A';
+  g.state.hub.session = 1;
+  g.deliverList('', [{ name: 'Sub', dir: true }]);
+  g.clickNode(g.rowByName('Sub').label);
+  g.deliverList('Sub', [{ name: 'a.txt', dir: false }]);
+  g.state.hub.deviceId = 'phone-B';
+  const before = g.asked.length;
+  g.done({ ok: true, path: 'Sub' });
+  assert.equal(g.asked.length, before, 'no request for phone A’s folder on phone B');
+  assert.equal(g.rows().length, 0);
+});
+
 test('a chosen file that returns as a same-name folder leaves the selection, the anchor and an armed Delete', () => {
   const f = mountPfiles();
   f.deliverList('', [{ name: 'a.txt', dir: false }, { name: 'b.txt', dir: false }]);

@@ -76,6 +76,10 @@ UI.tab({
     const renameBtn = UI.button(tr('Rename'), () => editChosen('rename'), 'small');
     const moveBtn = UI.button(tr('Move to…'), () => editChosen('move'), 'small');
     const deleteBtn = UI.button(tr('Delete'), () => {
+      // A reconnect can change the owner before its redraw: retire the old rows, selection
+      // and editor first, so neither this arming nor a second click can apply them.
+      if (syncOwner()) return paint();
+      if (!chosen.size) return paintChosen();
       if (!confirmDelete) { confirmDelete = true; confirmOwner = deviceKey(); return paint(); }
       // The rows it was armed for may belong to a phone or session that is gone, even before
       // the next redraw: never delete from the one that replaced it.
@@ -183,6 +187,11 @@ UI.tab({
       listEpoch++;
       clearSelection();
       editorDraft = null;
+      paintedEditing = null;
+      // The old owner's folder is not a path on the new one: a request for it would
+      // ask phone B for phone A's directory. Start again at this one's storage top.
+      cwd = '';
+      asking = '';
       newRow.hidden = true;
       loaded = false;
     }
@@ -195,6 +204,7 @@ UI.tab({
     }
 
     function open(path) {
+      if (syncOwner()) path = cwd; // a stale row's folder is not this owner's: its root is
       if (path !== cwd) { items = []; listEpoch++; } // the old rows belong to a different folder
       cwd = path;
       asking = path;
@@ -350,6 +360,7 @@ UI.tab({
     }
 
     function paint() {
+      syncOwner(); // a repaint never draws the previous owner's rows or editor
       const parts = cwd ? cwd.split('/') : [];
       crumbs.replaceChildren(...[{ label: tr('Storage'), path: '' }].concat(parts.map((p, i) => ({ label: p, path: parts.slice(0, i + 1).join('/') })))
         .flatMap((c, i, all) => {
@@ -437,6 +448,7 @@ UI.tab({
     // A full paint still runs whenever a row's own shape changes, i.e. an inline Rename or Move
     // editor opens or closes.
     function paintChosen() {
+      if (syncOwner()) return paint(); // a selection from before the reconnect is not repainted
       if (editing || paintedEditing) return paint();
       renameBtn.hidden = chosen.size !== 1;
       moveBtn.hidden = renameBtn.hidden || UI.deviceKind(UI.state) !== 'android';
@@ -457,8 +469,11 @@ UI.tab({
     UI.hubOn('fs.list', (m) => {
       if ((m.path || '') !== cwd) return; // an answer for a folder left since
       // An answer can arrive before the state push that announces a reconnect: the owner is
-      // checked here too, so nothing of the old one is left when its listing lands.
+      // checked here too, so nothing of the old one is left when its listing lands. If the
+      // folder was reset with it, this answer belongs to a path no longer open.
+      const at = cwd;
       syncOwner();
+      if (at !== cwd) return;
       asking = '';
       loaded = true; // this answer is for the folder that's open
       if (m.error) {
@@ -488,6 +503,7 @@ UI.tab({
       paint();
     });
     UI.hubOn('fs.done', (m) => {
+      if (syncOwner()) return paint(); // a completion from the phone or session that is gone
       if (!m.ok) {
         status.textContent = tr(m.error || 'That didn’t work');
         announce(tr('That didn’t work'));
@@ -521,13 +537,7 @@ UI.tab({
     });
     paint();
     UI.onDeviceChange(() => { // another device: its folders, from the top
-      ownerKey = deviceKey(); // the event and the state that sent it agree
-      cwd = '';
-      items = [];
-      listEpoch++;
-      clearSelection();
-      newRow.hidden = true;
-      loaded = false;
+      retireOwner(); // the event and the state that sent it agree
       paint();
       if (!page.hidden && UI.hubReady(UI.state, 'files') && !UI.onBle(UI.state)) { loaded = true; open(cwd); }
     });

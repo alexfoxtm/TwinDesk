@@ -13466,3 +13466,62 @@ The fixture's inputs now model a browser's text field: assigning `value` puts th
 - Only `shared/test/ui-pfiles.js` ran; not the full hosted gate or any Android/iOS/Mac build.
 - The mutant trees hold only copies of `shared/ui-pfiles.js`, `shared/ui-share-lists.js` and the test, so they are not full merges.
 - No device or screen input, contacts, real data, signing, push, stash, delegation or heavy build. The Git action is one local commit.
+
+---
+
+# Receipt: Phone Files retires a previous owner before Delete, repaint or submit (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-6c75ac02-0e5fe0dbaea5d7cb`, branch `t3/fix-stale-pfiles-selection`.
+- Base: `40854f5e` (`Retire Phone Files state when the phone session changes`), fast-forwarded clean from `94eb6cd1` (`git merge --ff-only`, no stash).
+- Files: `shared/ui-pfiles.js`, `shared/test/ui-pfiles.js`, `docs/tests.md`, this receipt. No other runtime file.
+
+## Finding (reviewer HOLD)
+
+- Session 7: select `alpha`, arm Delete, open Move, type `Reports`. The session changes to 8 before any redraw. Clicking Delete disarmed the old confirmation but repainted the stale Move editor from scratch: its draft identity no longer matched, so the field came back empty. Enter then sent `move` with `to: ''`, the storage root.
+- The same stale selection could be deleted with two Delete clicks: the first armed it for the *new* owner (`confirmOwner = deviceKey()`), the second found the owner matching and sent `delete` for the old phone's paths and folder.
+- In Direct mode a device change can arrive only as a state push, with no `twindesk-device` event. `syncOwner()` retired the rows but kept `cwd`, so the page asked phone B for phone A's folder. A stale row click, a late listing and an old completion could each do the same.
+
+## Change
+
+- `retireOwner()` now also clears `cwd`, `asking` and `paintedEditing`, so a reconnect starts at the new owner's Storage.
+- `syncOwner()` guards the Delete handler (before arming), `paint()` (before any repaint), `paintChosen()`, `open()` (a stale row's folder becomes the new root), the `fs.list` answer (an answer for a folder reset with its owner is dropped) and `fs.done` (an old completion is not replayed as a request).
+- The `twindesk-device` handler now calls `retireOwner()` instead of repeating its steps.
+- Same-owner rebuilds still keep focus and inline drafts: `syncOwner()` returns false when the device-and-session key is unchanged, and the existing focus/draft tests pass unchanged.
+
+## Regression first
+
+Three new cases in `shared/test/ui-pfiles.js`, red on `40854f5e` before the source change:
+
+- session change before the redraw with an armed Delete and an open Move field: the field is retired, and Enter never sends a move;
+- two Delete clicks on a selection from a previous session: no `fs.do`;
+- a device change with no device event: the folder resets and the new phone is asked for its root, with the stale row click, late listing and old completion dropped, while a same-owner push keeps the folder.
+
+## Exits (read from the logs; pinned `~/orca/tmp/node-22.24.0/bin/node`, v22.24.0, the `.node-version` pin; logs in `~/orca/tmp/t3-pfiles-hold-lane/`)
+
+Round 1, red on the base source:
+
+| Check | Command | Exit |
+|---|---|---|
+| Red, `40854f5e` source with the new tests | `node shared/test/ui-pfiles.js` | `1` (17 pass, 3 fail, 1 skipped: tests 16, 17, 18) |
+
+Round 2, fixed source:
+
+| Check | Command | Exit |
+|---|---|---|
+| Default, fixed | `node shared/test/ui-pfiles.js` | `0` (20 pass, 0 fail, 1 skipped) |
+| Benchmark, fixed | `PFILES_BENCH=1 node shared/test/ui-pfiles.js` | `0` (21 pass, 0 fail) |
+| Mutant M1: `retireOwner` keeps `cwd` and `asking` | `node shared/test/ui-pfiles.js` | `1` (18 pass, 2 fail: tests 5, 18) |
+| Mutant M2: no `syncOwner` in Delete, `paint` or `paintChosen` | `node shared/test/ui-pfiles.js` | `1` (18 pass, 2 fail: tests 16, 17) |
+| Mutant M3: `open()` does not reset a stale folder | `node shared/test/ui-pfiles.js` | `1` (19 pass, 1 fail: test 18) |
+| Mutant M4: `fs.done` does not check the owner | `node shared/test/ui-pfiles.js` | `1` (19 pass, 1 fail: test 18) |
+| Syntax | `node --check shared/ui-pfiles.js` and `node --check shared/test/ui-pfiles.js` | `0` both |
+| Whitespace | `git diff --check` | `0` |
+
+## Limits
+
+- The DOM is synthetic: no real browser layout, paint, accessibility tree or screen reader. Focus is the fixture's `document.activeElement`.
+- The pinned Node 22.24.0 is the `.node-version` pin; the host Node was not used for these numbers.
+- Only `shared/test/ui-pfiles.js` ran; not the full hosted gate or any Android/iOS/Mac build.
+- The red and mutant trees hold only copies of `shared/ui-pfiles.js`, `shared/ui-share-lists.js` and the test, so they are not full merges.
+- The Move/Delete assertions stop at the page's `fs.do`; the phone's `FsBrowse` on the other end is not exercised.
+- No device or screen input, contacts, real data, signing, push, stash, delegation or heavy build. The Git action is one local commit.
