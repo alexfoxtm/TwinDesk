@@ -18842,3 +18842,7 @@ Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node`, `NODE_PATH` the existing 
 - `mac/ui-general.js` has no existing test, so the new test uses a stand-in kit that copies the real kit's habits; it proves the page's own writes, not the kit's.
 - The Matrix and Arrange numbers are from a small stand-in harness and from reading Arrange (a sort helper with no render), not from the app window.
 - Other lanes' files (`shared/ui-deck.js`, `ui-updater-modal.js`, `ui-messages.js`, `ui-sound-mix.js`, `outbox.js`) were not touched or measured.
+
+### Correction from the full suite (2026-12-16)
+
+The note above that `mac/ui-general.js` has no existing test is wrong: `shared/test/i18n-mac-general.js` builds and renders the real page. The full suite on `4f427dfb` gave 555 of 556, with that test at exit `1`: its stand-in switch had no `el`, while the real `UI.switch` (`mac/control.js`) returns `{ el, set, disable }`, and the guarded write reads `el.checked`. The stand-in now has the real shape and reports what its input shows. No page code changed. The test exits `0`.

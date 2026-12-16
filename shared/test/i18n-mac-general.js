@@ -27,7 +27,9 @@ function render(locale) {
     },
     card: (label, children) => el('card', { label }, children),
     button: (label, click) => el('button', { label, click }),
-    switch: (change, options) => ({ change, ...options, set(value) { this.value = value; }, disable() {} }),
+    // the real UI.switch returns { el, set, disable }, and what it shows is its input's checked
+    switch: (change, options) => ({ change, ...options, el: { checked: false }, get value() { return this.el.checked; },
+      set(value) { this.el.checked = !!value; }, disable() {} }),
     select: (options, change) => {
       const node = el('select', { options, change, set(value) { this.value = value; } });
       node.el = node; // the real UI.select returns { el, set, options }
