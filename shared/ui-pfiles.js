@@ -38,6 +38,9 @@ UI.tab({
     let confirmDelete = false;
     let editing = null; // { a, name } for the inline rename or move field
     let paintedEditing = null; // the editing state the list was last drawn with
+    let listEpoch = 0; // bumped when the device or folder changes: a name cannot carry focus across
+    let takeEditorFocus = false; // the field drawn now may take the keyboard
+    let paintedFocus = null; // where the keyboard was right after the last paint
     let refs = 0;
 
     function clearSelection() {
@@ -150,9 +153,14 @@ UI.tab({
     const join = (name) => (cwd ? `${cwd}/${name}` : name);
     const ref = () => `fs${++refs}`;
     const act = (m) => UI.hubAsk({ t: 'fs.do', ref: ref(), ...m });
+    // The phone and the session identify the device: a reconnect is a new one for focus.
+    const deviceKey = () => {
+      const h = UI.state && UI.state.hub;
+      return h ? `${h.deviceId || ''}\u0000${h.session == null ? '' : h.session}` : '';
+    };
 
     function open(path) {
-      if (path !== cwd) items = []; // the old rows belong to a different folder
+      if (path !== cwd) { items = []; listEpoch++; } // the old rows belong to a different folder
       cwd = path;
       asking = path;
       clearSelection();
@@ -269,11 +277,15 @@ UI.tab({
           paint();
           if (back && !back.hidden) back.focus();
         };
+        input._editor = edit; // this state's field, for a rebuild that must decide whether to keep focus
         input.addEventListener('keydown', (e) => { if (e.key === 'Enter') done(true); else if (e.key === 'Escape') done(false); });
         r = UI.row('', '', [UI.button(tr(moving ? 'Move to' : 'Rename'), () => done(true), 'small primary'), UI.button(tr('Cancel'), () => done(false), 'small')]);
         r.querySelector('.text').replaceChildren(input);
+        const take = takeEditorFocus;
         setTimeout(() => {
-          if (!list.contains(input)) return;
+          if (!list.contains(input) || !take) return;
+          // The person may have moved after the paint but before this callback: leave it there.
+          if (document.activeElement !== paintedFocus && document.activeElement !== input) return;
           input.focus();
           if (moving) return;
           const end = it.dir ? it.name.length : it.name.replace(/\.[^.]*$/, '').length || it.name.length;
@@ -300,6 +312,8 @@ UI.tab({
       r.classList.toggle('chosen', chosen.has(it.name));
       r.prepend(check, UI.icon(it.dir ? 'folder' : 'doc', `hub-fs-ico${it.dir ? ' dir' : ''}`));
       r._fsName = it.name; // identity for an in-place selection update, independent of the label
+      // What focus may follow across a rebuild: the same device, folder, row and kind.
+      r._fsId = { device: deviceKey(), folder: cwd, epoch: listEpoch, name: it.name, dir: !!it.dir };
       return r;
     }
 
@@ -319,8 +333,21 @@ UI.tab({
       // An editor closes when its own button or its choice goes away, so a later listing
       // that brings the same name back cannot reopen a stale field.
       if (editing && ((editing.a === 'move' ? moveBtn : renameBtn).hidden || !chosen.has(editing.name))) editing = null;
+      // A rebuild is not a reason to move the keyboard. A focused row checkbox comes back
+      // only on the same device, folder, row and kind; a field takes it back only if it had it.
+      const focused = document.activeElement;
+      const focusedRow = focused && focused.closest ? focused.closest('.hub-fs-row') : null;
+      const keepCheck = focusedRow && list.contains(focused) && focused.matches && focused.matches('input') && focused.type === 'checkbox'
+        ? focusedRow._fsId : null;
+      takeEditorFocus = !!editing && (paintedEditing !== editing || !!(focused && focused._editor === editing));
       list.replaceChildren(...items.map(row));
       if (!items.length) list.append(el('div', { class: 'hub-empty', text: asking === cwd ? tr('Loading…') : tr('This folder is empty') }));
+      if (keepCheck && !editing && keepCheck.epoch === listEpoch
+          && keepCheck.device === deviceKey() && keepCheck.folder === cwd) {
+        const again = list.children.find((c) => c._fsId && c._fsId.name === keepCheck.name && c._fsId.dir === keepCheck.dir);
+        const check = again && again.querySelector('input');
+        if (check) check.focus();
+      }
       selBar.hidden = !chosen.size;
       selText.textContent = tr('{count} chosen', { count: chosen.size });
       saveBtn.setAttribute('data-literal', '');
@@ -329,6 +356,7 @@ UI.tab({
       deleteBtn.textContent = confirmDelete ? tr(chosen.size === 1 ? 'Delete {file}?' : 'Delete {count} items?', { file: [...chosen][0], count: chosen.size }) : tr('Delete');
       deleteBtn.classList.toggle('danger', confirmDelete);
       paintedEditing = editing;
+      paintedFocus = document.activeElement;
     }
 
     // A selection-only change updates the rows in place: the checkbox the person is on keeps
@@ -412,6 +440,7 @@ UI.tab({
     UI.onDeviceChange(() => { // another device: its folders, from the top
       cwd = '';
       items = [];
+      listEpoch++;
       clearSelection();
       newRow.hidden = true;
       loaded = false;
