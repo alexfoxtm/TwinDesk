@@ -138,6 +138,6 @@ class PairSync(core: Core) : Feature(core) {
         val h = core.host ?: return
         val o = JSONObject()
         for (f in keys.keys) o.put(f, JSONObject().put("out", get(f, "out")).put("in", get(f, "in")))
-        core.store.setPairSync(h.id, o)
+        core.store.keepPairSync(h.id, o)
     }
 }

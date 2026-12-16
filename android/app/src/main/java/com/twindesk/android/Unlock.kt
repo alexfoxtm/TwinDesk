@@ -67,6 +67,7 @@ class Unlock(core: Core) : Feature(core) {
     private var hostId = ""
     private var hostName = ""
     private val staged = StagedKey { delete(it) } // computer id → key made for Add, until saved
+    init { runCatching { dropUnowned() } }
     private val refusals = HashMap<String, ArrayList<Long>>()
     private val quietUntil = HashMap<String, Long>()
     private var cancel: CancellationSignal? = null
@@ -115,6 +116,20 @@ class Unlock(core: Core) : Feature(core) {
         if (now !is PairNow.Saved) return ""
         prefs.edit().putString("hostProof.$host", "$key|${now.proof}").commit()
         return key
+    }
+
+    // At start: a key with no proof of its own whose computer is not saved was left by an older
+    // version's Forget. It goes now, before a new pairing takes that id and keyFor adopts it. Only a
+    // store that could be read says "not saved".
+    private fun dropUnowned() {
+        for (name in prefs.all.keys.filter { it.startsWith("host.") }) {
+            val host = name.removePrefix("host.")
+            val key = rawKey(host)
+            if (key.isEmpty() || (prefs.getString("hostProof.$host", "") ?: "").startsWith("$key|")) continue
+            if (pairNow(host) !is PairNow.Missing) continue
+            prefs.edit().remove("host.$host").remove("hostProof.$host").commit()
+            delete(key)
+        }
     }
 
     private sealed class PairNow {

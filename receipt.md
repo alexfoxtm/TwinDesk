@@ -21354,3 +21354,23 @@ Existing suites touching the changed files also pass: `mac/mesh/test/audioset.te
 - No real microphone, camera or speaker was opened, and the app was never launched: every test stubs Electron, the helper and osascript.
 - A renderer crash, sleep/wake, and a real Bluetooth call link are not reproduced here.
 - Reported, not changed (outside this lane or not provable headless): `PhoneHub.onCall` takes `call.state` without binding it to the current phone socket; `Mic`'s `mic.stop` carries no session, so a late stop could end a newer receive. Android and iOS were read only.
+# Receipt: Android review 732, answers (coordinator, on td/android728)
+
+The review held on two cases; both are fixed, with three of its low items.
+
+| Finding | Fix | Test |
+|---|---|---|
+| A 168 waiting file with no saved computer was adopted by a later pairing after a restart | `Files.loadWaiting` saves the entry as having no pairing, only when the saved computers could be read | `FilesWaitingOwnerTest.anEntryWithNoPairingStaysWithoutOneAfterARestart` |
+| A refusal over Tailscale deleted the unlock key of a pairing that stays | `Core.onLinkClosed` drops the key only for a refusal that also drops the record | `UnlockUpgradeTest.aRefusalOverTailscaleKeepsTheKeyOfThePairingThatStays` |
+| A key left by a 168 Forget was adopted by the next pairing | `Unlock.dropUnowned` at start | `UnlockUpgradeTest.aKeyWithNoSavedComputerGoesAtStart`, `aKeyStaysAtStartWhenTheStoreCannotBeRead` |
+| A Forget or another computer during a flush | `Files.send(waited)` asks the entry's pairing again; the owner is read once | `FilesWaitingOwnerTest.anEntryTakenByAFlushGoesOnlyToItsOwnPairing` |
+| A queued `pair.sync` wrote switches back after a Forget | `Store.keepPairSync` | `PairSyncTest.aMessageQueuedBeforeAForgetLeavesNoSwitchesBehind` |
+
+Not changed: a widget's own `Store` during the first start after an update, and a pairing cancelled just after its last check (both named by the review as very unlikely).
+
+Checked: `PairSyncTest`, `FilesWaitingOwnerTest`, `UnlockUpgradeTest`, `UnlockForgetTest` and the other waiting-file tests, 52 run, 0 failed; with the five rules switched off, exactly the five rule tests above fail.
+
+# Receipt: orders of Dec 16 after the 1:36 PM ET restart
+
+- Load guard: after the restart no new helpers, builds or suites until the 1-minute load was below 60. Lifted at 1:49 PM ET (load about 31): helpers back to a pool of 8 (floor 6) in small steps, one Opus 5.5 reviewer, gated merges and fast-forward fork pushes resumed. The suite the restart cut off was run again on this branch.
+- Writers stay SubQ Savant (opencode); reviews stay Opus 5.5 high (`claudeAgent`).

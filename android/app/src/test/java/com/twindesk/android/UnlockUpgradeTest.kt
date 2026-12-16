@@ -109,6 +109,41 @@ class UnlockUpgradeTest {
         assertTrue(unlockPrefs().getString("hostProof.${host.id}", "")!!.startsWith("k-new|"))
     }
 
+    // The older version's Forget left the key behind: it goes at the first start, before a new
+    // pairing of the same computer could adopt it.
+    @Test fun aKeyWithNoSavedComputerGoesAtStart() {
+        RuntimeEnvironment.getApplication().getSharedPreferences("twindesk", Context.MODE_PRIVATE)
+            .edit().putString("hosts", "[]").commit()
+        seedUnlock("k-left")
+        val core = core()
+        try {
+            assertNull(unlockPrefs().getString("host.${host.id}", null))
+            seedHosts(host)
+            assertEquals("", hi(core).optString("key"))
+        } finally { stop(core) }
+    }
+
+    @Test fun aKeyStaysAtStartWhenTheStoreCannotBeRead() {
+        seedHosts(host, raw = "not json")
+        seedUnlock("k-kept")
+        val core = core()
+        try { assertEquals("k-kept", unlockPrefs().getString("host.${host.id}", null)) } finally { stop(core) }
+    }
+
+    // Over Tailscale a refusal keeps the saved pairing, so its key stays; on the LAN both go.
+    @Test fun aRefusalOverTailscaleKeepsTheKeyOfThePairingThatStays() {
+        seedHosts(host)
+        seedUnlock("k-kept")
+        val core = core()
+        try {
+            assertEquals("k-kept", hi(core).optString("key"))
+            core.onEmbeddedClosed(host, Proto.E.BAD_TOKEN)
+            assertEquals("k-kept", unlockPrefs().getString("host.${host.id}", null))
+            core.onClosed(host, Proto.E.BAD_TOKEN)
+            assertNull(unlockPrefs().getString("host.${host.id}", null))
+        } finally { stop(core) }
+    }
+
     @Test fun aMatchingProofStillSendsTheKey() = use { core ->
         seedHosts(host)
         seedUnlock("k-kept", proof = core.unlock.savedProof(host.id))
