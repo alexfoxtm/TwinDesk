@@ -88,15 +88,27 @@ function assertNoPlaintextKey(dir) {
   }
 }
 
-// Read the sealed file through a changed shape, as a damaged or substituted write would:
-// the code must still be opening what is on disk, not the value it holds in memory.
-function readBackAs(t, change) {
-  const sealed = store.filePath('identity/tls.json');
-  const original = fs.readFileSync;
-  return t.mock.method(fs, 'readFileSync', (file, ...rest) => {
-    if (file !== sealed) return original(file, ...rest);
-    return JSON.stringify(change(JSON.parse(original(file, 'utf8'))));
-  });
+// Damage the sealed file on disk right after it is written, whatever name it has at that
+// point, and leave it damaged: a restart reads the same bytes. rmFails: the cleanup of that
+// file fails too. stop: the app dies right after the write.
+function damageWrites(t, change, { rmFails = false, stop = false } = {}) {
+  const isSealed = (file) => /^tls\b.*\.json$/.test(path.basename(String(file)));
+  const write = store.write;
+  const rm = fs.rmSync;
+  const mocks = [t.mock.method(store, 'write', (name, data) => {
+    write(name, data);
+    if (!isSealed(name)) return;
+    const file = store.filePath(name);
+    fs.writeFileSync(file, JSON.stringify(change(JSON.parse(fs.readFileSync(file, 'utf8')))));
+    if (stop) throw new Error('stopped after the write');
+  })];
+  if (rmFails) {
+    mocks.push(t.mock.method(fs, 'rmSync', (file, ...rest) => {
+      if (isSealed(file)) throw Object.assign(new Error('EIO: i/o error'), { code: 'EIO' });
+      return rm(file, ...rest);
+    }));
+  }
+  return () => mocks.forEach((m) => m.mock.restore());
 }
 
 // The certificate still parses and still holds the same public key (checkPrivateKey passes);
@@ -272,39 +284,47 @@ test('a sealed copy that cannot be read back is never trusted, and the legacy ke
   assert.equal(fs.existsSync(legacyKey), false);
 });
 
-test('a certificate damaged on disk after the write is refused, and the legacy key is kept', (t) => {
-  const { load, generateLegacy } = fixture(t);
-  const legacy = generateLegacy();
-  const legacyKey = store.filePath('identity/key.pem');
-  const mock = readBackAs(t, (saved) => ({ ...saved, certPem: flipCertSignature(saved.certPem) }));
-  try {
-    // The damaged certificate still holds the right public key, so only the fingerprint differs.
-    assert.equal(load().fp, fingerprint(legacy.certPem), 'the legacy identity is still what starts');
-    assert.equal(fs.readFileSync(legacyKey, 'utf8'), legacy.keyPem, 'the legacy key is kept');
-  } finally {
-    mock.mock.restore();
+// Both damages pass a check that only asks whether the key and the certificate agree.
+const damages = {
+  'a certificate with one changed signature byte': () => (saved) => ({ ...saved, certPem: flipCertSignature(saved.certPem) }),
+  'another key with its own matching certificate': () => {
+    const other = otherPair();
+    return () => ({ encryptedKey: Buffer.from(other.keyPem).reverse().toString('base64'), certPem: other.certPem });
+  },
+};
+const failures = {
+  'is refused': {},
+  'is refused, and so it is after a restart when its removal failed': { rmFails: true },
+  'is never loaded after a stop right after the write': { stop: true },
+};
+for (const [damage, make] of Object.entries(damages)) {
+  for (const [outcome, options] of Object.entries(failures)) {
+    test(`${damage} ${outcome}`, (t) => {
+      const { load, generateLegacy } = fixture(t);
+      const legacy = generateLegacy();
+      const fp = fingerprint(legacy.certPem);
+      const legacyKey = store.filePath('identity/key.pem');
+      const restore = damageWrites(t, make(), options);
+      try {
+        if (options.stop) assert.throws(load, /stopped after the write/);
+        else assert.equal(load().fp, fp, 'the legacy identity is still what starts');
+        assert.equal(fs.readFileSync(legacyKey, 'utf8'), legacy.keyPem, 'the legacy key is kept');
+        assert.equal(fs.existsSync(store.filePath('identity/tls.json')), false, 'the damaged copy never gets the real name');
+        if (!options.stop && !options.rmFails) {
+          assert.deepEqual(fs.readdirSync(store.filePath('identity')).sort(), ['cert.pem', 'key.pem'], 'it is removed');
+        }
+      } finally {
+        restore();
+      }
+      // The same folder, with the damaged bytes still there if nothing removed them.
+      const next = load();
+      assert.equal(next.fp, fp, 'the next start has the same fingerprint');
+      assert.equal(next.keyPem, legacy.keyPem);
+      assert.deepEqual(fs.readdirSync(store.filePath('identity')).sort(), ['cert.pem', 'tls.json'], 'and finishes the move');
+      assert.equal(load().fp, fp);
+    });
   }
-  assert.equal(load().fp, fingerprint(legacy.certPem));
-  assert.equal(fs.existsSync(legacyKey), false, 'a clean read-back then migrates');
-});
-
-test('a substituted key and certificate that match each other are refused', (t) => {
-  const { load, generateLegacy } = fixture(t);
-  const legacy = generateLegacy();
-  const legacyKey = store.filePath('identity/key.pem');
-  const other = otherPair();
-  const mock = readBackAs(t, () => ({
-    encryptedKey: Buffer.from(other.keyPem).reverse().toString('base64'),
-    certPem: other.certPem,
-  }));
-  try {
-    // checkedIdentity alone would accept this pair: the key matches its own certificate.
-    assert.equal(load().fp, fingerprint(legacy.certPem), 'the legacy identity is still what starts');
-    assert.equal(fs.readFileSync(legacyKey, 'utf8'), legacy.keyPem, 'the legacy key is kept');
-  } finally {
-    mock.mock.restore();
-  }
-});
+}
 
 test('a fresh identity whose seal cannot be opened is fatal, never started', (t) => {
   const { calls, dir, loadForStartup, state } = fixture(t);

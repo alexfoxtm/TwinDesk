@@ -36,6 +36,7 @@ function checkedIdentity(keyPem, certPem) {
 function loadTlsIdentity() {
   const encryptionAvailable = safeStorage.isEncryptionAvailable();
   const identityFile = 'identity/tls.json';
+  const pendingFile = 'identity/tls.pending.json';
   const legacyKeyPath = store.filePath('identity/key.pem');
   const saved = readOptional(store.filePath(identityFile));
   if (saved !== null) {
@@ -76,13 +77,14 @@ function loadTlsIdentity() {
     if (legacyCert === null) throw err;
     return identity;
   }
-  // Publish the sealed key and its certificate, then prove the file on disk reads back as
-  // this identity before retiring the plaintext key. A Keychain that seals but will not open,
-  // or a write that lands wrong, must not leave the Mac with neither copy. One copy migrates
-  // at a time: both mains take the single-instance lock before this runs, per data folder.
-  store.write(identityFile, { encryptedKey, certPem });
+  // Write the sealed key and its certificate under a name no start ever loads, prove that file
+  // reads back as this identity, and only then give it the real name. So tls.json is always a
+  // proven copy: a stop in between, or a failed cleanup, leaves the plaintext key in charge of
+  // the next start. One copy migrates at a time: both mains take the single-instance lock
+  // before this runs, per data folder.
+  store.write(pendingFile, { encryptedKey, certPem });
   try {
-    const saved = JSON.parse(readOptional(store.filePath(identityFile)));
+    const saved = JSON.parse(readOptional(store.filePath(pendingFile)));
     const readBack = checkedIdentity(
       safeStorage.decryptString(Buffer.from(saved.encryptedKey, 'base64')), saved.certPem);
     // It must be the identity sealed above, not merely a key and certificate that agree with
@@ -92,12 +94,14 @@ function loadTlsIdentity() {
       throw new Error('The saved Mac identity did not read back');
     }
   } catch (err) {
-    // Drop the copy that did not verify. The legacy pair is kept and still starts; a fresh
-    // identity has nothing to fall back to, so it fails instead of keeping a dead seal.
-    try { fs.rmSync(store.filePath(identityFile), { force: true }); } catch { /* key stays */ }
+    // Drop the copy that did not verify; one that will not go is never loaded, and the next
+    // try overwrites it. The legacy pair is kept and still starts; a fresh identity has nothing
+    // to fall back to, so it fails instead of keeping a dead seal.
+    try { fs.rmSync(store.filePath(pendingFile), { force: true }); } catch { /* never loaded */ }
     if (legacyCert === null) throw err;
     return identity;
   }
+  fs.renameSync(store.filePath(pendingFile), store.filePath(identityFile));
   fs.rmSync(legacyKeyPath, { force: true });
   return identity;
 }

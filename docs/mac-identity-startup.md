@@ -72,22 +72,23 @@ An existing `encryptedKey` is never re-sealed and an existing certificate is nev
 
 ## Publish (now)
 
-Migration writes the sealed copy and the certificate, reads that file back, decrypts it and checks it against the certificate, and only then deletes the legacy key:
+Migration writes the sealed copy and the certificate under a pending name that no start loads, reads that file back, decrypts it and compares it with the originals. Only then does it rename the file to `tls.json` and delete the legacy key:
 
 ```
-write(tls.json, { encryptedKey, certPem })
-saved = read(tls.json); key = decrypt(saved.encryptedKey)
+write(tls.pending.json, { encryptedKey, certPem })
+saved = read(tls.pending.json); key = decrypt(saved.encryptedKey)
     check key matches saved.certPem and equals the sealed key, certificate and fingerprint
-    fails: remove the copy just written (best effort); keep key.pem
+    fails: remove the pending copy (best effort); keep key.pem
            matching legacy pair: start on it
            fresh identity: throw     // never keep a seal nothing can open
+rename(tls.pending.json, tls.json)
 remove key.pem
 ```
 
 - Verification is a real read-back and decrypt, not a file-exists check, and the result must be the identity that was sealed, not just a key and certificate that agree with each other.
-- `key.pem` is removed only after verification.
-- No path leaves the legacy key deleted with an unverified sealed copy. Removing the unverified `tls.json` is best effort: if that removal fails, `key.pem` is kept but the next start is refused while the unreadable file is tried first. A denied decrypt of an existing `tls.json` keeps both files.
-- One copy migrates at a time. Both mains take `app.requestSingleInstanceLock()` before the identity load, and the lock is per data folder, so a second copy cannot publish into the same folder. A crash between the write and the removal is finished by the next load, which opens the sealed copy and then removes the key.
+- `key.pem` is removed only after verification and the rename.
+- Migration never gives an unverified copy the name `tls.json`. If it stops after the write, or cannot remove a pending copy that failed the check, the next start ignores that copy, still uses `key.pem`, and overwrites the pending file when it tries again. A `tls.json` that an older app version wrote was not verified this way; it is loaded as before. A denied decrypt of an existing `tls.json` keeps both files.
+- One copy migrates at a time. Both mains take `app.requestSingleInstanceLock()` before the identity load, and the lock is per data folder, so a second copy cannot publish into the same folder. A crash between the rename and the removal is finished by the next load, which opens the sealed copy and then removes the key.
 
 The design model in `identity-startup.test.js` still covers restoring a previous `tls.json`. The runtime never overwrites one: it migrates only when the file is absent, with one copy running.
 
@@ -104,7 +105,7 @@ The design model in `identity-startup.test.js` still covers restoring a previous
 | An existing `encryptedKey` and certificate are reused | real `identity.js` |
 | A failed publish keeps the legacy key | real `identity.js` |
 | Both mains gate every listener on the one load, consume `macId`/`macName` from it, and Mesh's `selfId` is the loaded `macId` | source scan of both mains, with mutants |
-| A sealed copy is read back, decrypted and compared with the original key, certificate and fingerprint before the legacy key goes; an unverifiable one is removed (best effort) and the legacy pair kept | real `identity.js`, synthetic `safeStorage` |
+| A sealed copy is read back, decrypted and compared with the original key, certificate and fingerprint before the legacy key goes; an unverifiable one never becomes `tls.json`, also after a restart, and the legacy pair is kept | real `identity.js`, synthetic `safeStorage` |
 | One copy migrates a data folder: the single-instance lock is taken before the identity load, and a refused lock quits | the guard run from both mains in a sandbox |
 | Restore of a previous `tls.json` on a failed publish | design model in `identity-startup.test.js` (the runtime never overwrites one) |
 

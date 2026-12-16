@@ -18961,3 +18961,20 @@ Removing only the `certPem` comparison survives, because the fingerprint is deri
 | `node --test mac/test/identity-storage.test.js` | exit `0` (10 pass) | exit `0` (10 pass) |
 | `node mac/test/fork-identity.js` | exit `0` | exit `0` |
 | `node --check` on both changed files, `git diff --check` | | exit `0` |
+
+### Lane 630, round 3 (2026-12-16, coordinator)
+
+A review of round 2 reproduced a restart gap: a damaged `tls.json` that could not be removed, or that was on disk when the app stopped right after the write, was accepted by the next start, which then deleted `key.pem` and changed the fingerprint. The stop-after-write case is on `alexfoxtm/main` too.
+
+Change: the sealed copy is written as `identity/tls.pending.json`, which no start loads. It is renamed to `tls.json` only after the read-back equals the originals.
+
+Corrections to the sections above: a failed cleanup no longer leads to a refused start. The Keychain dialog is also shown for failures that are not about the Keychain, such as a full disk; its text is unchanged.
+
+| Check | Before (round 2 `identity.js`) | After |
+|---|---|---|
+| `node --test mac/test/identity-startup.test.js mac/test/identity-storage.test.js` | exit `1`: the four restart tests fail (two damages, each with a failed removal and with a stop after the write) | exit `0` |
+| `node mac/test/fork-identity.js` | | exit `0` |
+
+Each of these makes the startup tests fail (exit `1`): no cleanup, publishing under the real name first, no disk read, no comparison, a fresh identity that goes on, the key never removed. The tests now leave the damaged bytes on disk instead of changing only what one read returns. Removing only the key comparison survives: the same certificate must still match the key.
+
+Limits: synthetic `safeStorage` only, no signed app or real Keychain, and nothing is fsynced. A `tls.json` written by an older version is still loaded without this proof.
