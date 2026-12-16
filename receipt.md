@@ -22454,3 +22454,43 @@ The test slices the listener out of `mac/main.js` and runs it with `vm.runInNewC
 - Guard removed from a copy of `mac/main.js`, one at a time, each restored: `ctx === peer.current` removed → exit 1 (`a no-socket message from a replaced session gets no answer`); `(!ws || ws === peer.current.ws)` removed → exit 1 (`a fallback socket gets no answer`).
 
 `docs/tests.md` has no Mac remote-hello row, so no row was added. Nothing was pushed.
+
+---
+
+# Receipt: ReZume's off policy answers only the live session (lane 789)
+
+- Branch: `t3/789-rz-policy-live`, base `1f27c1ef` (the coordinator commit).
+- No push, no PR.
+
+## Why
+
+`mac/main.js` answered every `rz.policy` with the off policy whenever ReZume was not
+loaded here: `if (!svc.rz && peer.current) …`. The listener ignored who sent it, so a
+replaced socket, or the fallback socket while it was not the session's primary, could
+make this Mac speak for a session it no longer was. `mac/mesh/main.js` already checks
+the sender (`from === svc.rzSolo.id()`).
+
+## What changed
+
+`mac/main.js`, that listener only: it now takes `(msg, ctx, ws)` and returns unless
+`ctx === peer.current` and, when a socket is given, `ws === peer.current.ws` (the
+session's primary; `server.js` promotes the fallback to `ctx.ws` when the primary
+closes). A message with no socket still applies to the live context. No live session,
+or ReZume already loaded, still sends nothing, as before. `shared/rezume.js`, the Drive
+adapter, the ReZume link adapter, `REMOTE_HELLO` and `SCREEN_CTL` are untouched.
+
+`mac/test/rz-policy-replaced-socket.js` slices the listener out of `mac/main.js` and runs
+it in a vm (as `mac/test/control-visible.js` does); it never requires `main.js` or boots
+Electron.
+
+## Tests
+
+Command (this worktree):
+
+`NODE_PATH=/Users/AleksandrSlobodanyuk/Projects/mj/bobo-audio/twindesk/mac/node_modules /Users/AleksandrSlobodanyuk/orca/tmp/node-22.24.0/bin/node mac/test/rz-policy-replaced-socket.js`
+
+- With the guard: exit 0, 6/6 pass.
+- With `mac/main.js` stashed back to the base listener: exit 1, 4 pass / 2 fail (the
+  fallback socket and the replaced socket/old context), then the fix was restored.
+
+`docs/tests.md` was not changed: no row there names a Mac test of this policy listener.
