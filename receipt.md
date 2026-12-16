@@ -21851,3 +21851,22 @@ Turning a guard off (`if (false && …)`) skips the rebuild, so the held 0/0/0 a
 After the always-write run, `cmp` matched both JS files to the copies taken before the mutants, and `node shared/test/mac-window-refresh.js` was exit 0 again.
 
 OpenCode helpers started failing at 3:57 PM ET with `Account authentication is unavailable`. One probe, `td-auth-probe`, was started and was still running when this section was written (status running). No further OpenCode refill or review was started from this commit. Finished branches stay on their own tips until that probe returns.
+
+## Lane 784, PC view: only the live socket changes the view
+
+`mac/pcview.js` now takes `screen.state`, an offer, ICE and a stop only from the live session's primary socket, through `live(ctx, ws)` (the same shape as `mac/input.js`: `server.current.ws`, and a message with no ws belongs to the live context). A replaced session, or a resumed session's fallback socket that is no longer primary, changes nothing; with no `server.current`, a context that is not released still applies as before. The app-window (`win`) and session filters are unchanged. `mac/test/pcview-replaced-socket.js` stubs Electron, opens no window and touches no network.
+
+| Check | Command | Exit |
+|---|---|---|
+| The new test (5 cases) | `node mac/test/pcview-replaced-socket.js` | 0 (`# pass 5`) |
+
+Mutations, one guard removed at a time from a copy of `mac/pcview.js`, the test run, the file restored:
+
+| Guard removed | Exit |
+|---|---|
+| `screen.state`: `if (!live(ctx, ws)) return;` | 1 |
+| the offer's `live(ctx, ws) &&` | 1 |
+| the ICE `live(ctx, ws) &&` | 1 |
+| the stop's `live(ctx, ws) &&` | 1 |
+
+Not pushed: `t3/784-pcview-live` is local, as the task asked.
