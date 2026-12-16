@@ -63,6 +63,17 @@ test('mesh: multi.json holding null starts with the defaults', () => {
   assert.strictEqual(s.layout, undefined);
 });
 
+test('mesh: a null multi.json does not throw when a one-to-one pairing is merged', () => {
+  write('settings.json', '{}');
+  write('multi.json', 'null');
+  write('paired.json', JSON.stringify([{ id: 'a'.repeat(32), name: 'Phone', os: 'android', tokenHash: 'cd'.repeat(32), pairedAt: 1, lastSeen: 1 }]));
+  write('hosts.json', JSON.stringify([{ macId: 'b'.repeat(32), macName: 'Other', token: 'ef'.repeat(32), address: '10.0.0.2', port: 47800 }]));
+  const paired = meshStore.read('paired.json', []);
+  const hosts = meshStore.read('hosts.json', []);
+  assert.ok(Array.isArray(paired) && paired.some((e) => e && e.id === 'a'.repeat(32)));
+  assert.ok(Array.isArray(hosts) && hosts.some((e) => e && e.macId === 'b'.repeat(32)));
+});
+
 test('mesh: a multi.json object is still read', () => {
   write('multi.json', JSON.stringify({ on: true, layout: { rev: 4 }, mesh: { autoJoin: false, chosen: true } }));
   const s = meshStore.loadSettings();

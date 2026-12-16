@@ -20,13 +20,19 @@ const MINE = { 'hosts.json': 'hosts-mesh.json', 'paired.json': 'paired-mesh.json
 const KEY = { 'hosts.json': (e) => e.token, 'paired.json': (e) => e.tokenHash }; // what makes an entry new
 const ID = (e) => e.macId || e.id;
 
+// Valid JSON that is not an object (null, an array, a number) is not multi.json.
+function multiDoc() {
+  const raw = store.read(MULTI, {});
+  return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+}
+
 function imported(name) {
-  const im = store.read(MULTI, {}).imported || {};
+  const im = multiDoc().imported || {};
   return Array.isArray(im[name]) ? im[name] : [];
 }
 
 function remember(name, keys) {
-  const m = store.read(MULTI, {});
+  const m = multiDoc();
   const im = { ...(m.imported || {}) };
   im[name] = [...imported(name), ...keys].slice(-50);
   store.write(MULTI, { ...m, imported: im });
@@ -61,9 +67,7 @@ function write(name, data) {
 
 function loadSettings() {
   const out = store.loadSettings();
-  const raw = store.read(MULTI, {});
-  // Valid JSON that is not an object (null, an array, a number) is not multi.json: defaults.
-  const m = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const m = multiDoc();
   out.layout = m.layout; // the shared layout (layout-sync.js); none until one was edited
   out.layoutDisplays = m.layoutDisplays || null; // the other devices' monitors (the monitor map, #225)
   // Join every device automatically: on unless switched off in the Multi-device tab, so every computer the
@@ -85,7 +89,7 @@ function saveSettings(s) {
   const { layout, layoutDisplays, mesh, ...rest } = s;
   store.saveSettings(rest);
   const join = !mesh || mesh.autoJoin !== false;
-  store.write(MULTI, { ...store.read(MULTI, {}), layout, layoutDisplays, mesh: { ...(join ? { autoJoin: true } : { autoJoin: false, chosen: true }), shareLogs: !mesh || mesh.shareLogs !== false, collectLogs: !mesh || mesh.collectLogs !== false, debug: normalizeDebug(mesh && mesh.debug) } });
+  store.write(MULTI, { ...multiDoc(), layout, layoutDisplays, mesh: { ...(join ? { autoJoin: true } : { autoJoin: false, chosen: true }), shareLogs: !mesh || mesh.shareLogs !== false, collectLogs: !mesh || mesh.collectLogs !== false, debug: normalizeDebug(mesh && mesh.debug) } });
 }
 
 module.exports = { init: store.init, filePath: store.filePath, read, write, loadSettings, saveSettings, validScrollSpeed: store.validScrollSpeed };

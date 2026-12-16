@@ -21339,3 +21339,11 @@ Faults that belong elsewhere (reported, not fixed):
 
 Not checked: a real permission prompt or TCC state, a real login item, a real second display or
 one unplugged while hidden, the Dock's own behaviour, and the app itself (never launched).
+
+## 738 null multi.json follow-up
+
+Muse held `c4b8d58d` because `multi.json` holding `null` still threw on startup. `loadSettings` already treated a non-object as empty, but `imported()` and `remember()` read `.imported` off the raw value. Pairing startup merges `paired.json` through that path (`mac/mesh/pairing.js`), before the window exists.
+
+`multiDoc()` now uses the same object check for `imported()`, `remember()`, `loadSettings` and `saveSettings`. A file of `null` is read as `{}`.
+
+`mac/test/store-shape.js` merges a one-to-one `paired.json` and `hosts.json` while `multi.json` is `null`. With the guard removed, that test exits 1 (`Cannot read properties of null`). With the guard, it exits 0 (Node v26.15.0). The parent is not in `61bcb525`. Not pushed.
