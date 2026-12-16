@@ -68,6 +68,7 @@ UI.tab({
 
     const virtOn = UI.switch((v) => api.setVirtual({ enabled: v }), { label: I18n.t('Virtual display') });
     const preset = UI.select(PRESETS.map((p, i) => ({ value: i, label: p.label })), () => { presetDirty = true; applyBtn.disabled = false; });
+    preset.el.setAttribute('aria-label', I18n.t('Size')); // its row also holds Apply, so the row does not name it
     let presetDirty = false;
     const applyBtn = UI.button(I18n.t('Apply'), () => {
       const p = PRESETS[Number(preset.el.value)];

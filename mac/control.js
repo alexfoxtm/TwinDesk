@@ -44,6 +44,8 @@ const ICONS = {
 };
 
 let namesSig = ''; // UI.names skips a whole-document pass when the peer text has not changed
+let rowLabelSeq = 0; // ids for row labels a control is named by (UI.row)
+const FORM_TAGS = new Set(['input', 'select', 'textarea', 'button']);
 const UI = {
   api: window.macshare,
   P: window.MacShareProtocol,
@@ -238,6 +240,45 @@ const UI = {
     return b;
   },
 
+  // A control's accessible name when nothing already names it:
+  // aria-label/labelledby, a title, its own text (a button or link), or a <label> around or for it.
+  nameless(c) {
+    if (c.getAttribute('aria-label') || c.getAttribute('aria-labelledby') || c.getAttribute('title')) return false;
+    const tag = (c.tagName || '').toLowerCase();
+    if (tag === 'button' || tag === 'a') return !String(c.textContent || '').trim();
+    for (let p = c.parentNode; p && p.tagName; p = p.parentNode) if (String(p.tagName).toLowerCase() === 'label') return false;
+    const id = c.getAttribute && c.getAttribute('id');
+    if (id && c.ownerDocument && c.ownerDocument.querySelector) {
+      try { if (c.ownerDocument.querySelector(`label[for="${id}"]`)) return false; } catch (e) { /* a stand-in with no selector support */ }
+    }
+    return true;
+  },
+
+  // The form controls under a node, in order (input, select, textarea, button).
+  formControls(root) {
+    const out = [];
+    const walk = (n) => {
+      for (const c of n.childNodes || []) {
+        if (!c || !c.tagName) continue;
+        if (FORM_TAGS.has(String(c.tagName).toLowerCase())) out.push(c);
+        walk(c);
+      }
+    };
+    walk(root);
+    return out;
+  },
+
+  // A row's only form control takes the row's own visible label as its accessible name.
+  // aria-labelledby, not a copied string: the name follows the label when a render renames it
+  // (a device's own name) or the language changes. A row with several controls, or whose control
+  // is already named, is left alone.
+  nameRow(lab, controlsEl) {
+    const forms = UI.formControls(controlsEl);
+    if (forms.length !== 1 || !UI.nameless(forms[0])) return;
+    if (!lab.getAttribute('id')) lab.setAttribute('id', `td-row-label-${++rowLabelSeq}`);
+    forms[0].setAttribute('aria-labelledby', lab.getAttribute('id'));
+  },
+
   // A row: label (+ hint) on the left, controls on the right. Returns the row with .hint/.label.
   // Labels and hints may name the computers: {me} (this computer's name), {name} / {Name} (the
   // other one's, or "the other computer"). UI.names fills them in again on every render.
@@ -248,14 +289,16 @@ const UI = {
     const hintEl = UI.el('span', { class: 'hint', text: literalHint ? hint || '' : UI.fill(hint || '') });
     if (!literalHint && String(hint || '').includes('{')) hintEl.dataset.peer = hint;
     if (!hint) hintEl.hidden = true;
+    const controlsEl = UI.el('div', { class: 'controls' }, [].concat(controls).map((c) => (c && c.el) || c));
     const row = UI.el('div', { class: 'row' }, [
       UI.el('div', { class: 'text' }, [lab, hintEl]),
-      UI.el('div', { class: 'controls' }, [].concat(controls).map((c) => (c && c.el) || c)),
+      controlsEl,
     ]);
     if (literal) row.dataset.literal = '';
     if (literalHint) hintEl.dataset.literal = '';
     row.label = lab;
     row.hint = hintEl;
+    UI.nameRow(lab, controlsEl);
     row.setHint = (t) => {
       if (!literalHint && String(t || '').includes('{')) hintEl.dataset.peer = t;
       else delete hintEl.dataset.peer;
@@ -266,6 +309,15 @@ const UI = {
     if (onClick) {
       row.classList.add('clickable');
       row.onclick = (e) => { if (!e.target.closest('input,button,select')) onClick(e); };
+      // A row that only acts on a click is a button too: a tab stop, Enter or Space. One with
+      // its own controls keeps them as the keyboard path (the row click is a pointer shortcut).
+      if (!UI.formControls(controlsEl).length) {
+        row.tabIndex = 0;
+        row.setAttribute('role', 'button');
+        row.onkeydown = (e) => {
+          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onClick(e); }
+        };
+      }
     }
     return row;
   },

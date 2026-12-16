@@ -474,4 +474,7 @@ function main() {
   console.log(`mac-window-refresh: ok (${results.length} rooms, ${LEFT.size} left to another lane)`);
 }
 
-main();
+if (require.main === module) main();
+
+// The Mac window's loader and stand-in DOM, reused by shared/test/mac-window-a11y.js.
+module.exports = { REPO, SCRIPTS, STATE, createDom, makeContext, pageFor };

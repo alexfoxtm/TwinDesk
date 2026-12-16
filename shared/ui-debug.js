@@ -82,6 +82,7 @@ UI.tab({
     const anySw = UI.switch((v) => api.setDebug({ any: v }), { label: I18n.t('Allow any command') });
     const anyRow = UI.row(I18n.t('Allow any command'), '', [anySw]);
     const vTag = UI.select([], () => {});
+    vTag.el.setAttribute('aria-label', I18n.t('Verbose log here')); // its row also holds the time buttons
     const vTime = UI.segmented([
       { value: 0, label: I18n.t('Off') }, { value: 15, label: I18n.t('15 min') }, { value: 60, label: I18n.t('1 h') }, { value: 120, label: I18n.t('2 h') },
     ], (m) => api.debugAsk('self', 'verbose', { tags: [vTag.el.value || 'all'], minutes: m })); // main pushes the state

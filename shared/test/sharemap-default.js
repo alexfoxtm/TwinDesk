@@ -25,7 +25,7 @@ test('Share screen cards can restore the shared setting from an assignment or ex
   const UI = {
     el, tab(spec) { this.spec = spec; },
     api: { setStreamTarget(id, choice) { assignments.push([id, choice.mode, choice.start === true]); } },
-    note: () => el('div'), switch: () => el('input'), segmented: () => { const seg = el('div'); seg.el = seg; return seg; }, select: () => el('select'),
+    note: () => el('div'), switch: () => el('input'), segmented: () => { const seg = el('div'); seg.el = seg; return seg; }, select: () => { const s = el('select'); s.el = s; return s; },
     row: (_label, _hint, controls) => el('div', {}, controls), card: (_title, children) => el('section', {}, children),
     button: (text, onclick) => el('button', { text, onclick }),
     paceRow: () => el('div', { render() {} }), monitorLabel: (name) => name,
