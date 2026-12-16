@@ -15988,3 +15988,48 @@ Each exited 0. Synthetic DOM only. No device, audio or screen reader check.
 - No per-worktree install: no `node_modules` was needed and the shared main checkout's was not used. The pinned Node binary was reused from `~/orca/tmp/node-22.24.0`.
 - No real clipboard, data, devices or screen input, contacts, signing, stash, push, delegation or heavy build was run, and no build output or DerivedData was produced.
 - Only the three named Node suites ran, not the full hosted gate. This receipt is the only kept evidence.
+
+---
+
+# Receipt: Overview focus across a re-layout (SubQ writer FIX, round 1/3)
+
+- Worktree: `.t3/worktrees/twindesk/t3-232b9290-628ba44682eab785`, branch `t3/overview-focus-restoration`, clean checkout fast-forwarded to `6e2c0d54` (425 commits; `git merge-base --is-ancestor HEAD 6e2c0d54` exited 0).
+- Files: `shared/ui-device-parts.js`, `shared/test/device-overview-focus.js`, `docs/tests.md`, this receipt. Head: this commit (the receipt is committed with it). No push, no device, no build, no signing.
+
+## Finding (Astra Overview HOLD)
+
+`lower()` restored a surviving Copy/Open focus right after rebuilding the list, but `flow()` runs after it and re-parents cards between the two columns. Appending a node elsewhere detaches it first, and a browser blurs anything focused inside a detached node, so the restored focus was lost whenever the layout moved the clipboard card or its column. A narrow-window change calls `flow()` directly, with no rebuild, so the same loss happened there.
+
+## Fix
+
+- `focusedKey()` returns the active element's `"historyId:kind"` only when it is a Copy/Open action inside the clipboard list, else `''`.
+- `layout(key)` runs `flow()`, then re-focuses `kept.get(key)` only when the clipboard card and the list are visible and the action is still in the list. A key captured outside the list focuses nothing; a hidden card or a gone action focuses nothing.
+- `update()` captures the key before any rebuild or move and ends with `layout(restore)`; the narrow media-query listener calls `layout(focusedKey())`, so a flow-only change restores the action without a rebuild.
+- `kept` holds the last rebuild's actions by `"historyId:kind"`, so the restore stays on the same action of the same item, never another row's Copy.
+
+## Test (extended first, then red)
+
+`shared/test/device-overview-focus.js`:
+
+- The synthetic DOM now blurs like a browser: `append`/`prepend` detach a node before inserting it, and a detach clears the active element when it was inside the moved node (an ancestor move included).
+- The narrow-window media query is test-driven: a change re-lays out with no rebuild and the same Copy keeps focus.
+- Card heights are test-driven: notifications 180 px, Clipboard 210 -> 140 as its second item leaves; Send files changes column and the Copy of item 1 keeps focus on the rebuilt list.
+
+## Exits (read from the log)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (v22.24.0, the `.node-version` pin).
+
+| Check | Command | Exit |
+|---|---|---|
+| Mutant: source fix reverted | `node shared/test/device-overview-focus.js` | 1 (`a narrow-only re-layout keeps the focused Copy`) |
+| Fixed | the same | 0 |
+| Related shared suites | `device-tiles-keyboard`, `profile-apps-visibility`, `i18n-mac-features`, `device-overview-top`, `phone-apps-ui.test`, `ui-segmented-keyboard` | 0 each |
+| Related Mac suite | `node mac/test/ios-native-screen.test.js` | 0 |
+| Full shared fixture | every `shared/test/*.js` except `movebench.js` (396 files), `NODE_PATH` at the main checkout's `mac/node_modules` | 0 (396 run, 0 failed) |
+| Same sweep without `NODE_PATH` | 396 files | 384 exited 0; 12 exited 1 (`Cannot find module 'ws'`; all 12 exited 0 with the shared modules) |
+| Syntax | `node --check` on both changed `.js` | 0 each |
+| Reachability | `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py .` | 0 (`scope: docs - 27 files, 27 reachable, 0 not`) |
+
+## Limits
+
+Synthetic DOM in Node, not a real browser: it models focus, the detach blur and `contains` ancestry. No screen reader, device, real clipboard, signing or build ran. Activity and its chips were not touched; their suites are in the 396-file sweep. Nothing is pushed.

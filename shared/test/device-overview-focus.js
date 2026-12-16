@@ -34,19 +34,28 @@ function setup() {
       this.textContent = '';
       this.offsetHeight = 12;
     }
+    // Like a browser: a focused element that leaves the document hands focus to the body (null
+    // here). Inserting a node elsewhere is a remove and an insert, so moving an ancestor of the
+    // focused element blurs it even though the node is back in the tree right after.
+    detach(x) {
+      if (!x.parent) return;
+      const i = x.parent.children.indexOf(x);
+      if (i >= 0) x.parent.children.splice(i, 1);
+      if (document.activeElement && contains(x, document.activeElement)) document.activeElement = null;
+      x.parent = null;
+    }
     append(...items) {
       for (const x of items) {
         if (!x) continue;
-        if (x.parent) x.parent.children.splice(x.parent.children.indexOf(x), 1);
+        this.detach(x);
         x.parent = this;
         this.children.push(x);
       }
     }
     prepend(...items) {
-      for (const x of items) { if (x.parent) x.parent.children.splice(x.parent.children.indexOf(x), 1); x.parent = this; }
+      for (const x of items) { this.detach(x); x.parent = this; }
       this.children.unshift(...items);
     }
-    // Like a browser: a focused element that leaves the document hands focus to the body (null here).
     replaceChildren(...items) {
       const gone = this.children;
       this.children = [];
@@ -84,16 +93,31 @@ function setup() {
     go() {},
   };
   const ClipAct = { of: (text) => (/^https?:/.test(text) ? { kind: 'link' } : /@/.test(text) ? { kind: 'mail' } : null) };
-  const window = { matchMedia: () => ({ matches: false, addEventListener() {} }), addEventListener() {}, ClipAct };
+  // The narrow-window media query, driven by a test: set(matches) fires the change listener.
+  const mq = {
+    matches: false,
+    listeners: [],
+    addEventListener(type, fn) { if (type === 'change') this.listeners.push(fn); },
+    set(matches) { this.matches = matches; for (const fn of this.listeners) fn(); },
+  };
+  const window = { matchMedia: () => mq, addEventListener() {}, ClipAct };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../ui-device-parts.js'), 'utf8'),
     { UI, window, document, ClipAct, Date: { now: () => clock } }, { filename: 'shared/ui-device-parts.js' });
 
   const all = (n) => [n, ...n.children.flatMap(all)];
   const byText = (root, text) => all(root).find((n) => n.tag === 'button' && n.textContent === text);
+  const action = (root, id, kind) => all(root).find((n) => n.tag === 'button' && n.dataset.hist === String(id) && n.dataset.act === kind);
+  const card = (root, title) => all(root).find((n) => n.tag === 'card' && n.title === title);
+  const size = (root, title, h) => { card(root, title).offsetHeight = h; };
   const lower = UI.deviceParts.lower(UI.row);
-  const update = (history) => lower.update({ clipboard: { enabled: true, history, historySize: history.length }, ui: { overview: {} } }, { devName: 'Phone' });
+  const update = (history, { clipboard = {}, state = {} } = {}) => lower.update({
+    notifs: { receive: true },
+    ...state,
+    clipboard: { enabled: true, history, historySize: history.length, ...clipboard },
+    ui: { overview: {} },
+  }, { devName: 'Phone' });
   const tick = () => { clock += 15000; };
-  return { document, lower, update, tick, byText, all, calls };
+  return { document, lower, update, tick, byText, action, card, size, mq, all, calls };
 }
 
 // A focused Copy action survives the 15 s rebuild: the new list's Copy, for the same item.
@@ -128,6 +152,40 @@ function setup() {
   assert.equal(calls.length, 1, 'and opens once');
   assert.equal(calls[0][0], 'open');
   assert.equal(calls[0][1].id, 21, 'and it opens the item that was focused, not the first row');
+}
+
+// A narrow-window change re-lays out the cards with no rebuild: the focused Copy's card moves to
+// the single column, which detaches and re-inserts it, and the same Copy gets the focus back.
+{
+  const { document, lower, update, byText, mq } = setup();
+  update([{ historyId: 11, at: 1, dir: 'in', text: 'hello' }]);
+  const copy = byText(lower.el, 'Copy');
+  copy.focus();
+  mq.set(true);
+  assert.equal(document.activeElement, copy, 'a narrow-only re-layout keeps the focused Copy');
+}
+
+// Two columns packed by height: notifications 180 px, clipboard 210 -> 140 as its second item
+// leaves. Send files then moves to the other column, re-inserting the clipboard card, and the
+// focused Copy of item 1 survives on the rebuilt list.
+{
+  const { document, lower, update, action, card, size } = setup();
+  const one = { historyId: 1, at: 1, dir: 'in', text: 'one' };
+  const two = { historyId: 2, at: 2, dir: 'out', text: 'two' };
+  update([one, two]);
+  size(lower.el, 'Latest notifications', 180);
+  size(lower.el, 'Clipboard', 210);
+  size(lower.el, 'Send files', 100);
+  const before = action(lower.el, 1, 'copy');
+  assert.ok(before, 'item 1 has a Copy action');
+  const dropBefore = card(lower.el, 'Send files').parent;
+  before.focus();
+  size(lower.el, 'Clipboard', 140);
+  update([one]);
+  const after = action(lower.el, 1, 'copy');
+  assert.ok(after && after !== before, 'the second item leaving rebuilt the list');
+  assert.notEqual(card(lower.el, 'Send files').parent, dropBefore, 'Send files shifted column');
+  assert.equal(document.activeElement, after, 'the surviving Copy of item 1 keeps the focus across the move');
 }
 
 // Guard: focus on a control beside the list (the notifications card) stays there.

@@ -590,7 +590,23 @@
           for (const col of [left, right]) { const last = plan.filter(([, x]) => x === col).pop(); if (last) last[0].classList.add('dv-fill'); }
         }
       };
-      narrow.addEventListener('change', flow);
+      // A re-layout moves cards between columns, and inserting a node elsewhere detaches it
+      // first, which a browser blurs. Keep the focused Copy/Open action across it: the last
+      // rebuild's actions by "historyId:kind", restored after flow() only when the action is
+      // still drawn (the same item, the same action, its card not hidden).
+      let kept = new Map();
+      const focusedKey = () => {
+        const a = typeof document !== 'undefined' ? document.activeElement : null;
+        return a && a.dataset && a.dataset.hist && a.dataset.act && clipList.contains(a)
+          ? `${a.dataset.hist}:${a.dataset.act}` : '';
+      };
+      const layout = (key) => {
+        flow();
+        if (!key || clipCard.hidden || lower.hidden) return;
+        const b = kept.get(key);
+        if (b && clipList.contains(b) && !b.hidden) b.focus();
+      };
+      narrow.addEventListener('change', () => layout(focusedKey()));
 
       let notifKey = '';
       let clipKey = '';
@@ -599,6 +615,8 @@
         el: lower,
         update(s, { phone, devName, top = [], ready = false }) {
           const ov = (s.ui && s.ui.overview) || {}; // General › Overview: what's left out
+          // Before anything rebuilds or moves: the focused action to restore after flow().
+          const restore = focusedKey();
 
           // latest notifications: while Notifications is on (or a fresh phone OTP offer is active)
           const nf = s.notifs || {};
@@ -662,13 +680,11 @@
           const ck = JSON.stringify([recent.map((h) => [h.historyId, h.at, h.dir, h.truncated, h.clipped, !!(h.image && h.image.copy)]), cb.historySize, devName, Math.floor(Date.now() / 15000)]);
           if (!clipCard.hidden && ck !== clipKey) {
             clipKey = ck;
-            // The "ago" hints refresh on a 15 s tick that replaces every row. Keep the focus on
-            // the same Copy/Open action of the same item when it was in this list and is still
-            // drawn: a card beside the list, or a control outside the page, keeps its own focus.
-            const active = typeof document !== 'undefined' ? document.activeElement : null;
-            const was = active && active.dataset && active.dataset.hist && clipList.contains && clipList.contains(active)
-              ? `${active.dataset.hist}:${active.dataset.act}` : '';
-            const kept = new Map();
+            // The "ago" hints refresh on a 15 s tick that replaces every row. kept holds the
+            // rebuilt actions by "historyId:kind"; layout(restore) focuses the same action of
+            // the same item afterwards if it is still drawn. A card beside the list, or a
+            // control outside the page, keeps its own focus: restore is '' for those.
+            kept = new Map();
             const action = (h, kind, label, run) => {
               const b = UI.button(label, run, 'small');
               b.dataset.hist = String(h.historyId);
@@ -689,7 +705,6 @@
               })(),
               (h.image ? h.image.copy : !h.truncated) ? action(h, 'copy', t('Copy'), () => api.copyHistory({ id: h.historyId })) : null,
             ])) : [row(cb.historySize === 0 ? t('Recent items are off') : t('Nothing yet'), cb.historySize === 0 ? t('Turn them on in Clipboard') : t('What’s copied on either side shows here'))]));
-            if (was && kept.has(was)) kept.get(was).focus();
           }
 
           // send files: while sending files is on (the Mac has no switch for it: always)
@@ -713,7 +728,7 @@
               }));
             }
           }
-          flow();
+          layout(restore);
         },
       };
     },
