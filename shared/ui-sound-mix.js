@@ -12,8 +12,7 @@
 // the device behind a row changes, they are rebuilt, and the focused control is found again by its
 // device, speaker and action, so the keyboard stays where it was while that control still exists
 // (never moved to another one). A refresh that changes nothing writes no text or name again, so
-// nothing is re-announced, and the periodic system-volume read leaves the slider alone while it has
-// the keyboard. A delay row closes on Escape, and the gear takes the keyboard back. A moment with no
+// nothing is re-announced. A delay row closes on Escape, and the gear takes the keyboard back. A moment with no
 // client (a link drop) keeps the last known device,
 // so the same peer's rows and focus survive the flap; a different peer still rebuilds. A slider's
 // delayed commit is bound to the row that made it: if that row is rebuilt, or its device or
@@ -360,9 +359,9 @@
       volAt = Date.now();
       api.soundVolume().then((r) => {
         sysVol = r && r.volume;
-        // The person may be on this slider: the poll never moves it under them (a slider mid-drag
-        // is skipped too, in volume.set). It follows the system again once they leave it.
-        if (typeof document === 'undefined' || document.activeElement !== selfVol.els[0]) selfVol.set(sysVol);
+        // volume.set skips only a slider being moved. One that merely has the keyboard must follow the
+        // volume keys: a slider keeps the focus after a click, and the next arrow key steps from its value.
+        selfVol.set(sysVol);
         selfRow.classList.toggle('novol', sysVol == null);
       }).catch(() => {});
     }
