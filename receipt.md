@@ -21061,3 +21061,49 @@ Checked: `PairSyncTest`, `FilesWaitingOwnerTest`, `UnlockUpgradeTest`, `UnlockFo
 - Load guard: after the restart no new helpers, builds or suites until the 1-minute load was below 60. Lifted at 1:49 PM ET (load about 31): helpers back to a pool of 8 (floor 6) in small steps, one Opus 5.5 reviewer, gated merges and fast-forward fork pushes resumed. The suite the restart cut off was run again on this branch.
 - Writers stay SubQ Savant (opencode); reviews stay Opus 5.5 high (`claudeAgent`).
 - The iPhone waiting-files branch (`td/ioswait726`) is left out of this push: Opus 739 held it (a waiting copy could be deleted before it arrived, and files shared with no computer paired no longer sent themselves).
+
+# Receipt: LocalSend connections, one address at a time
+
+- Branch: `t3/755-localsend-per-ip` (from `61bcb525`).
+- Head: this commit (code, test, docs and this receipt together).
+- Not pushed, signed or installed. No Android, iOS or Kotlin file touched.
+
+## Why
+
+The Node LocalSend server had the global cap (`server.maxConnections = 64`) and no per-address
+cap, so one stranger on the network could take every connection the Mac accepts and keep everyone
+else out. Android's `LocalSendCore.kt` already caps one address at `MAX_CONNECTIONS_PER_IP = 12`
+beside the global 64 and drops the count when the socket closes; its comment names no different
+product number, so the Node core uses 12.
+
+## What changed
+
+`shared/localsend/core.js`:
+
+- `MAX_CONNECTIONS_PER_IP = 12`, beside `MAX_CONNECTIONS`.
+- `Connections`: open connections by address, under both caps. `take(address)` when a connection
+  comes in, `drop(address)` when its socket closes. Exported for the test.
+- `_listen`'s `connection` handler keeps the local-address check, then closes an address with no
+  room and counts each socket until its `close`.
+
+`docs/localsend.md`: the Limits bullet names the 12 per address and 64 in all.
+
+`shared/test/localsend.js`: the cap section (counter with two addresses, then real loopback
+sockets).
+
+Not changed: upload status codes, the upload error log and file-name logging (lane 740).
+
+## Tests
+
+| Suite | Command | Result |
+|---|---|---|
+| `shared/test/localsend.js` | `node shared/test/localsend.js` | `localsend: ok`, exit 0 |
+| Mutation: per-address check removed from `Connections.take` | same | fails `the 13th from one address is refused` |
+| Mutation: `conns.take` removed from the server handler | same | fails `the thirteenth connection from loopback is dropped` |
+
+The two-address case is pinned on `Connections` with two addresses passed in: on this Mac every
+loopback socket is 127.0.0.1 (`127.0.0.2` is `EADDRNOTAVAIL`), so a real second address can't be
+opened without inventing a listener. The socket part still proves the server's own counting: twelve
+loopback TLS connections stay open, the thirteenth is dropped, and one more is taken after one
+closes.
+

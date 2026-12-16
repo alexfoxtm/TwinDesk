@@ -59,10 +59,11 @@ While it is off nothing is listened for, announced or accepted. On Android it ru
   characters and reserved names are removed, nothing existing is replaced. Characters that are not
   shown or that turn the text around (the right-to-left override in `invoice‮fdp.exe`) are taken
   out of file and device names. Letters that only look alike (Latin and Cyrillic "a") are not told apart.
-- **Limits.** Local addresses only; one question per address at a time and three in all, counted
-  again in the same step that asks, so requests arriving together still make one question; two
-  offers being read per address; a pause after a Decline; four transfers at once; 5000 files an
-  offer; a free-space check; idle sessions end.
+- **Limits.** Local addresses only; one address holds at most 12 connections and the server 64 in
+  all, so one stranger can't take every connection and keep everyone else out; one question per
+  address at a time and three in all, counted again in the same step that asks, so requests
+  arriving together still make one question; two offers being read per address; a pause after a
+  Decline; four transfers at once; 5000 files an offer; a free-space check; idle sessions end.
 - **Interfaces.** The port is open on every interface (addresses come and go), and a connection that
   arrives on an address that isn't a local network's is closed before TLS; one from an address that
   isn't local gets 403.
