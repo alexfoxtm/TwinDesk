@@ -38,6 +38,7 @@ const { Peer } = require('./peer');
 const { AudioSet } = require('./audioset');
 const store = require('./store');
 const P = require('../../shared/protocol.js');
+const { outboundOf } = require('../../shared/hub-route.js');
 
 // hub: the mesh hub (hub.js) for the pooled features; mesh: the shared/mesh.js registry; selfName():
 // this Mac's name, sent with its notifications; consent: shared/consent.js, each device's own two-way switches.
@@ -162,7 +163,8 @@ function startServices({ server, getSettings, pushState, onHelperReady, onSpaceI
     return h.selectedId;
   });
   const nameOf = (pid) => { const x = pid && meshHub.sessions.get(pid); return x ? x.displayName() : 'another device'; };
-  for (const t of [P.T.APPS_LIST, P.T.APP_LAUNCH]) meshHub.bus.on(t, (m, from) => { // before the route hears it
+  for (const t of [P.T.APPS_LIST, P.T.APP_LAUNCH]) meshHub.bus.on(t, (m, from, source, ws) => { // before the route hears it
+    if (ws && ws !== outboundOf(meshHub.sessions.get(from))) return;
     if (from === appsServeRoute.targetId) { appsFor = from; appsAt = Date.now(); return; }
     if (appsBusy()) {
       const why = `in use with ${nameOf(appsServeRoute.targetId)}`;
@@ -234,7 +236,8 @@ function startServices({ server, getSettings, pushState, onHelperReady, onSpaceI
   // More screens of one computer (screen.state with ch): a window per stream, made when the first one
   // starts and kept for the next time (at most 3 per computer). Nothing until then.
   const extraViews = new Map(); // `${device}#${ch}` -> PcView
-  meshHub.bus.on(P.T.SCREEN_STATE, (m, from) => {
+  meshHub.bus.on(P.T.SCREEN_STATE, (m, from, source, ws) => {
+    if (ws && ws !== outboundOf(meshHub.sessions.get(from))) return;
     const ch = m && Number.isInteger(m.ch) && m.ch > 0 && m.ch <= 3 ? m.ch : 0;
     if (!ch) return;
     const k = from + '#' + ch;
@@ -252,7 +255,8 @@ function startServices({ server, getSettings, pushState, onHelperReady, onSpaceI
   });
   pcViewRef = pcView;
   pcView.on('change', () => setImmediate(() => viewRoute.refresh())); // closed: it follows the selection again (later: never inside a move)
-  meshHub.bus.on(P.T.SCREEN_STATE, (m, from) => {
+  meshHub.bus.on(P.T.SCREEN_STATE, (m, from, source, ws) => {
+    if (ws && ws !== outboundOf(meshHub.sessions.get(from))) return;
     if (m.on !== true || from === viewRoute.targetId || !pcView.isOpen || pcView.session) return;
     const x = meshHub.sessions.get(from);
     if (!x || !x.connected || P.isPhoneOs(x.peerOs)) return;
