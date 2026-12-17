@@ -205,7 +205,10 @@ class ScreenHost {
       if (ws && ws !== outboundOf(this.hub.sessions.get(from))) return;
       this._input(m, from);
     });
-    hub.bus.on(T.IOS_SCREEN_STATE, (m) => onState(m)); // for the screens shown here
+    hub.bus.on(T.IOS_SCREEN_STATE, (m, from, _source, ws) => {
+      if (ws && ws !== outboundOf(this.hub.sessions.get(from))) return;
+      onState(m);
+    }); // for the screens shown here
     if (hub.on) hub.on('peerRemoved', (pid) => this.dropFrom(pid));
   }
 
