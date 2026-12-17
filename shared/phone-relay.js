@@ -27,6 +27,7 @@ const https = require('https');
 const crypto = require('crypto');
 const P = require('./protocol.js');
 const { NativeScreen, HEADER, live } = require('./nativescreen.js');
+const { outboundOf } = require('./hub-route.js');
 
 const T = P.T;
 const PULL = '/twindesk/iosscreen';
@@ -194,8 +195,16 @@ class ScreenHost {
     this.sources = [];
     this.viewers = new Map(); // key -> { from, id, src, dev, sink, s, off, behind }
     ScreenHost.active = this;
-    hub.bus.on(T.IOS_SCREEN_WANT, (m, from) => this._want(m, from));
-    hub.bus.on(T.IOS_INPUT, (m, from) => this._input(m, from));
+    // Only from the socket the session sends on now: a replaced one carries nothing (and no ws,
+    // as when it was injected, is not checked).
+    hub.bus.on(T.IOS_SCREEN_WANT, (m, from, _source, ws) => {
+      if (ws && ws !== outboundOf(this.hub.sessions.get(from))) return;
+      this._want(m, from);
+    });
+    hub.bus.on(T.IOS_INPUT, (m, from, _source, ws) => {
+      if (ws && ws !== outboundOf(this.hub.sessions.get(from))) return;
+      this._input(m, from);
+    });
     hub.bus.on(T.IOS_SCREEN_STATE, (m) => onState(m)); // for the screens shown here
     if (hub.on) hub.on('peerRemoved', (pid) => this.dropFrom(pid));
   }
