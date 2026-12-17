@@ -15,6 +15,9 @@ const { PairLimit, versionMessage } = require('../shared/pairlimit.js');
 const store = require('./store');
 
 const T = P.T;
+// A device id is 32 lowercase hex characters, or a lowercase UUID (8-4-4-4-12 hex): a newline,
+// a path, uppercase or a prefix is not one, and a pairing that sends one is refused.
+const DEVICE_ID = /^(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
 const PAIR_ERRORS = {
   [P.E.PAIR_REFUSED]: 'Pairing was refused.',
   [P.E.PAIR_TIMEOUT]: 'Pairing timed out.',
@@ -260,7 +263,7 @@ class Link extends EventEmitter {
   _onPairOk(msg) {
     const ps = this.pairState;
     if (this.mode !== 'pair' || !ps || ps.phase !== 'waiting') return;
-    if (typeof msg.token !== 'string' || !msg.token || typeof msg.macId !== 'string') {
+    if (typeof msg.token !== 'string' || !msg.token || typeof msg.macId !== 'string' || !DEVICE_ID.test(msg.macId)) {
       return this._pairFailed('The other computer sent a bad pairing message.');
     }
     const host = {
