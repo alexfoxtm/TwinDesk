@@ -10,6 +10,7 @@ const RETRY_EVERY_MS = 5 * 60 * 1000; // the introducer's plan again, with nothi
 const os = require('os');
 const I = require('../../shared/intro.js');
 const P = require('../../shared/protocol.js');
+const { outboundOf } = require('../../shared/hub-route.js');
 
 const GRANT_GAP_MS = 10000; // one grant per guest per this long
 const PLAN_DELAY_MS = 400; // roster messages come in bursts
@@ -35,9 +36,20 @@ class AutoJoin {
     this.state = new Map(); // plan(): "host>guest" -> last asked
     this.lastGrant = new Map(); // guest id -> last grant we made
     this.timer = null;
-    hub.bus.on(I.ASK, (m, from) => this._onAsk(m, from));
-    hub.bus.on(I.REPLY, (m, from) => this._onReply(m, from));
-    hub.bus.on(I.GRANT, (m, from) => this._onGrant(m, from));
+    // The socket the message arrived on must be this device's outbound one (a reconnect replaces
+    // it, and a stale socket must not ask, forward or store a credential). No ws means inject().
+    hub.bus.on(I.ASK, (m, from, source, ws) => {
+      if (ws && ws !== outboundOf(this.hub.sessions.get(from))) return;
+      this._onAsk(m, from);
+    });
+    hub.bus.on(I.REPLY, (m, from, source, ws) => {
+      if (ws && ws !== outboundOf(this.hub.sessions.get(from))) return;
+      this._onReply(m, from);
+    });
+    hub.bus.on(I.GRANT, (m, from, source, ws) => {
+      if (ws && ws !== outboundOf(this.hub.sessions.get(from))) return;
+      this._onGrant(m, from);
+    });
     mesh.on('roster', () => this.schedule());
     links.on('add', () => this.schedule());
     links.on('remove', () => this.schedule());
