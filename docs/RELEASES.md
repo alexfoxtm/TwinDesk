@@ -47,4 +47,17 @@ Screen control, clipboard policy, direct screen policy, phone mirror and awake, 
 | [#31](https://github.com/alexfoxtm/TwinDesk/issues/31) | Phone hub | done |
 | [#32](https://github.com/alexfoxtm/TwinDesk/issues/32) | Mesh phone bridge | done |
 
+## [3.3.4 (181)](https://github.com/alexfoxtm/TwinDesk/milestone/5)
+
+A carried socket that is not the live primary changes nothing. A message with no socket still runs. This build is four listeners. Writers take only these issues. The build number stays 180 until this scope lands and the suite is green.
+
+| Issue | What | Status |
+| --- | --- | --- |
+| [#33](https://github.com/alexfoxtm/TwinDesk/issues/33) | Developer disk image cancel | planned |
+| [#34](https://github.com/alexfoxtm/TwinDesk/issues/34) | Mesh chat conversations | planned |
+| [#35](https://github.com/alexfoxtm/TwinDesk/issues/35) | Direct desktop switch and refresh | planned |
+| [#36](https://github.com/alexfoxtm/TwinDesk/issues/36) | Relayed phone screen state | planned |
+
+182 and 183 are not opened. They get no issues until these four have landed.
+
 The photo hub, Keychain, the updater, and the other held items have no issues yet.
