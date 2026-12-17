@@ -10,7 +10,7 @@
 'use strict';
 
 const { EventEmitter } = require('events');
-const { viewOf } = require('../../shared/hub-route.js');
+const { viewOf, outboundOf } = require('../../shared/hub-route.js');
 
 class SmbSet extends EventEmitter {
   // Smb: ../smb.js; hub: the mesh hub; helper, getSettings, saveSettings: what Smb takes.
@@ -69,7 +69,14 @@ class SmbSet extends EventEmitter {
     return {
       on(ev, fn) {
         if (ev === 'client') e.clients.push(fn);
-        else if (ev.startsWith('t:')) hub.bus.on(ev.slice(2), (m, from) => from === id && fn(m, view() || {}));
+        else if (ev.startsWith('t:')) hub.bus.on(ev.slice(2), (m, from, _source, ws) => {
+          if (from !== id) return;
+          // ws is the socket the message arrived on. A replaced or released link carries a socket
+          // that is not this device's live outbound one, so it is not this device speaking.
+          // Without ws (inject, or a test) the message is taken as before.
+          if (ws && ws !== outboundOf(hub.sessions.get(from))) return;
+          return fn(m, view() || {});
+        });
       },
       sendToClient: (m) => hub.bus.send(id, m),
       server: { get current() { return view(); } },
