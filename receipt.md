@@ -22123,3 +22123,44 @@ nothing).
 - 749 `b78f9459408a234e1921d717d45175adca2135cf` stays off this tip while td-rev-749d-fable is still running. 753 `4bce9a6fa63731090d7f01733ae2a553be3e99f9` stays off until its Fable review.
 - The shared suite was not re-run on this combined tip.
 - Push is a strict fast-forward of origin `HEAD:main`. No force, no upstream, no tag move.
+
+---
+
+# Receipt: lane 836, layout and displays only from the live socket (SubQ implementation sub-agent)
+
+Branch `t3/836-layout-sync`, from `5f2aad93`. In `mac/mesh/layout-sync.js`, the `layout` and
+`layout.displays` listeners now take `(m, from, source, ws)` and act only when the carried socket is
+the sender's live one:
+
+```js
+const live = typeof this.bus.replySocket === 'function' ? this.bus.replySocket(from) : null;
+if (ws && ws !== live) return;
+```
+
+A socket replaced after a reconnect can still be open, and the bus delivers its messages; without
+the guard it could move the shared layout or overwrite every device's monitor map. A message with no
+carried socket (inject) still applies, and a carried one is dropped when `replySocket` is missing or
+returns null. The handler bodies (`_onLayout`, `_onDisplays`) and the `welcome` subscription are
+unchanged. The class keeps `this.bus` and has no sessions map: the live socket is asked of the bus.
+
+New `mac/mesh/test/layout-sync-socket.test.js` builds a real LayoutSync over an EventEmitter bus
+with a fake mesh peer: no Electron, device or network.
+
+## Tests and exits (read from the logs)
+
+Pinned Node 22.24.0 (`~/orca/tmp/node-22.24.0/bin/node`), `NODE_PATH=<mac node_modules>`:
+
+| Check | Command | Exit |
+|---|---|---|
+| New socket guard (5 cases) | `node mac/mesh/test/layout-sync-socket.test.js` | 0 (5 pass) |
+| Existing layout suite | `node mac/mesh/test/layout-sync.test.js` | 0 (all pass) |
+
+## Mutation (both guards removed, then restored and compared)
+
+- Guards removed: exit 1, three cases fail (`a replaced socket moves no layout`,
+  `no live socket: the layout is dropped`, `no replySocket: the layout is dropped`).
+
+## What was not checked
+
+- No Electron launch and no device: the hub bus is an EventEmitter and the mesh is a stub.
+- `docs/tests.md` was not changed: no row names this socket guard.
