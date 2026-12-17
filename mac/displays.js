@@ -32,6 +32,7 @@ class Displays extends EventEmitter {
     this.virtualId = null; // CGDirectDisplayID of our virtual display, when it exists
     this.virtualProcess = null;
     this.extras = new Map(); // slot -> the current native instance
+    this.extraLast = new Map(); // slot -> the display id it had last: a re-made one says 'extra-moved' (old id, new id)
     this.extraHolds = new Map(); // scoped capture owners -> slot
     this.extraInstance = 0;
     this.extraConfigs = new WeakMap();
@@ -389,6 +390,13 @@ class Displays extends EventEmitter {
     x.existingIds = null;
     x.enumerated = false;
     this._observeExtraDisplay(screen.getAllDisplays().find((d) => d.id === id));
+    // A slot made again (macOS gave it a new id) keeps the devices it was shared to: they follow the
+    // id. Only the live allocation speaks for the slot; a retiring predecessor is not the slot.
+    if (this.extras.get(x.slot) === x) {
+      const was = this.extraLast.get(x.slot);
+      this.extraLast.set(x.slot, id);
+      if (reply && Number.isSafeInteger(was) && was > 0 && was !== id) this.emit('extra-moved', was, id);
+    }
   }
 
   _reconcileRetirements() {
@@ -513,6 +521,13 @@ class Displays extends EventEmitter {
 
   extraDisplay(slot) {
     return this.list().find((d) => d.extra === slot) || null;
+  }
+
+  // The display id a slot's current allocation has, even when the settings no longer list it:
+  // removeVirtual tells the streams before the removal is applied.
+  extraOwned(slot) {
+    const x = this.extras.get(slot);
+    return x && Number.isSafeInteger(x.id) && x.id > 0 ? x.id : null;
   }
 
   extrasView() {
