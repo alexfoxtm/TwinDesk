@@ -23872,3 +23872,7 @@ The scratch copy was discarded (`~/orca/tmp/camshare-791-scratch` no longer exis
 # Receipt: stage fork build 177
 
 `ios/ForkBuild.xcconfig` CURRENT_PROJECT_VERSION is 177. macOS and iOS use it as CFBundleVersion. Android versionCode is 100177. Marketing version stays 3.3.4. This is the build for the landed socket batch once the shared suite is green. Nothing is pushed from this note.
+
+# Receipt: mesh debug arrives on the live guest link
+
+The shared suite on `f18c9d66` failed only `shared/test/phone-debug.test.js`. Test 2 asks the Mac for hello after `session.setLink(guest)`. The fixture still delivered that ask through `fromHost` on the host socket. Lane 832's guard in `shared/meshdebug.js` correctly drops a carried socket that is not `outboundOf` the session, and the ask's timers are unref'd, so the promise never settled and node cancelled the rest of the file. Tests 3 and 4 pass when run alone. The guard was not changed. `receive` now uses `_fromLink` on the live outbound socket once the guest link is up. `node shared/test/phone-debug.test.js` then exited 0 (4 pass, 0 fail).

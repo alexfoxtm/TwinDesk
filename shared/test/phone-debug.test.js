@@ -68,6 +68,13 @@ function desktop(id, deliver) {
   }
   function receive(peer, msg, ws) {
     const s = hub.sessions.get(peer);
+    // The guest link is the live socket once it is up. A host-ctx delivery is the
+    // replaced one, and mesh debug drops it. Arrive on the link instead.
+    if (s.linkUp) {
+      const live = typeof s.outbound === 'function' ? s.outbound() : (s.link && s.link.ws);
+      s._fromLink(msg, ws || live);
+      return;
+    }
     s.fromHost(msg, s.ctx, ws || s.ctx.ws);
   }
   const allow = (...ids) => { settings.mesh.debug = service.next({ allow: ids }); };
