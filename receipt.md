@@ -23647,3 +23647,13 @@ No `docs/tests.md` row existed for the listener; the client already had one, so 
 | New socket guard test | `node shared/test/mesh-mgr-socket.test.js` | 0 |
 | Existing mesh-mgr test | `node shared/test/mesh-mgr.test.js` | 0 |
 | Mutant: the four guard lines removed | `node shared/test/mesh-mgr-socket.test.js` | 1 (`mgr.dev: a different carried ws is not`); guard restored, exit 0 |
+
+# Receipt: mesh view socket guard (831)
+
+- When: 2026-12-16.
+- Base: `5f2aad93de73893946c369b764ba1b76dba0613b`.
+- `shared/mesh-view.js`: the `mesh.dev`, `mesh.ask` and `mesh.do` bus listeners drop a carried `ws` that is not the session's live outbound socket (`outboundOf` from `shared/hub-route.js`). `onHub` passes `hub.sessions`. A missing `ws` still runs the old body, and so does a carried `ws` when the session's `outbound()` is the live socket.
+- `shared/test/mesh-view-socket.test.js`: `node shared/test/mesh-view-socket.test.js` exited 0. With the guard removed it exited 1 (the "another socket is dropped" cases), and after restoring the guard it exited 0 again.
+- For `mesh.do`, a phone with a missing `ws` still gets `mesh.done`, and a phone on another socket gets none.
+- No other test in `shared/test` or `mac/mesh/test` requires `mesh-view.js`. No Electron and no device.
+- `docs/tests.md` unchanged: it has no row for these listeners.

@@ -18,6 +18,7 @@
 'use strict';
 
 const { Pool } = require('./mesh.js');
+const { outboundOf } = require('./hub-route.js');
 
 const T = { ASK: 'mesh.ask', VIEW: 'mesh.view', DO: 'mesh.do', DONE: 'mesh.done', DEV: 'mesh.dev' };
 const REPUBLISH_MS = 60000;
@@ -41,9 +42,9 @@ class MeshView {
     this.viewKey = new Map(); // phone id → the last view sent
     this.sentKey = '';
     this.sentAt = 0;
-    this.bus.on(T.DEV, (m, from) => this._heardDev(m, from));
-    this.bus.on(T.ASK, (m, from) => this._asked(from));
-    this.bus.on(T.DO, (m, from) => { if (this.isPhone(from)) this.bus.send(from, { t: T.DONE, rid: str(m && m.rid, 40), ok: false, why: 'off' }); });
+    this.bus.on(T.DEV, (m, from, source, ws) => { if (ws && ws !== outboundOf(this.sessions && this.sessions.get(from))) return; this._heardDev(m, from); });
+    this.bus.on(T.ASK, (m, from, source, ws) => { if (ws && ws !== outboundOf(this.sessions && this.sessions.get(from))) return; this._asked(from); });
+    this.bus.on(T.DO, (m, from, source, ws) => { if (ws && ws !== outboundOf(this.sessions && this.sessions.get(from))) return; if (this.isPhone(from)) this.bus.send(from, { t: T.DONE, rid: str(m && m.rid, 40), ok: false, why: 'off' }); });
     this.bus.onPeer('welcome', () => { this.sentKey = ''; this.tick(); });
     this.bus.onPeer('closed', (id) => { this.watchers.delete(id); this.viewKey.delete(id); this.push(); });
   }
@@ -113,7 +114,7 @@ function onHub({ hub, mesh, selfId, name, os, devLocal, onChange }) {
   const P = require('./protocol.js');
   const peer = (id) => (hub.sessions && hub.sessions.get(id)) || null;
   return new MeshView({
-    bus: hub.bus, mesh, selfId, name, os, onChange,
+    bus: hub.bus, mesh, selfId, name, os, onChange, sessions: hub.sessions,
     isPhone: (id) => { const s = peer(id); return !!s && P.isPhoneOs(s.peerOs); },
     devices: () => hub.peers({ indirect: true }).filter((d) => !P.isPhoneOs(d.os)).map((d) => ({ id: d.id, name: d.name, os: d.os, online: !!d.connected || d.state === 'via' })),
     battery: () => (devLocal && devLocal.batteryNow ? devLocal.batteryNow() : null),
