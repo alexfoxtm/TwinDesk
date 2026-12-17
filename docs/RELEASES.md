@@ -87,6 +87,6 @@ A Direct guest does not save a host id that is not a device id. A host does not 
 | Issue | What | Status |
 | --- | --- | --- |
 | [#43](https://github.com/alexfoxtm/TwinDesk/issues/43) | Direct guest host id | done |
-| [#44](https://github.com/alexfoxtm/TwinDesk/issues/44) | Pairing id shape | planned |
-| [#45](https://github.com/alexfoxtm/TwinDesk/issues/45) | Quiet code after a copy | planned |
+| [#44](https://github.com/alexfoxtm/TwinDesk/issues/44) | Pairing id shape | done |
+| [#45](https://github.com/alexfoxtm/TwinDesk/issues/45) | Quiet code after a copy | done |
 | [#46](https://github.com/alexfoxtm/TwinDesk/issues/46) | Mesh stream test bindings | planned |
