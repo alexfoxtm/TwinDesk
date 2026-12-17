@@ -22,6 +22,9 @@ const T = P.T;
 // A host without `os` is an older Mac.
 const osOf = (o) => (Object.values(P.OS).includes(o) ? o : P.OS.MAC);
 const KEEPALIVE_TICK_MS = 250; // how often the keep-alive decides whether to ping
+// A device id is 32 lowercase hex characters, or a lowercase UUID (8-4-4-4-12 hex): a newline,
+// a path, uppercase or a prefix is not one, and a pairing that sends one is refused.
+const DEVICE_ID = /^(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
 
 const PAIR_ERRORS = {
   [P.E.PAIR_REFUSED]: 'Pairing was refused.',
@@ -313,7 +316,7 @@ class Link extends EventEmitter {
   _onPairOk(msg) {
     const ps = this.pairState;
     if (this.mode !== 'pair' || !ps || ps.phase !== 'waiting') return;
-    if (typeof msg.token !== 'string' || !msg.token || typeof msg.macId !== 'string') {
+    if (typeof msg.token !== 'string' || !msg.token || typeof msg.macId !== 'string' || !DEVICE_ID.test(msg.macId)) {
       return this._pairFailed('The other computer sent a bad pairing message.');
     }
     this.pairing = {
