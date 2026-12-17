@@ -22891,6 +22891,30 @@ naming the mesh Drive adapter, so no row was added.
 - `shared/test/term-names-socket.test.js` (new, no Electron): covers the live socket, no socket, a different socket, a null `replySocket`, and a bus without `replySocket`.
 - `docs/tests.md`: the existing Terminal nicknames row now names the socket guard and the new test.
 
+# Receipt: iOS signing hears only the live peer
+
+- When: 2026-12-16.
+- Lane: `t3/840-iossign`, base `5f2aad93de73893946c369b764ba1b76dba0613b`.
+- Scope: `shared/iossign.js`, its new socket test, and this receipt. No push.
+
+## What changed
+
+`shared/iossign.js`, the one wrapper that gates typed peer messages (welcome, closed and every
+handler body are unchanged):
+
+- The peer callback is `(m, ctx, ws)`. Before the existing `_local`, `_ios` and object checks:
+  `if (ws && ws !== (live && live.ws)) return;` and `if (ctx && ctx !== live) return;`, where
+  `live` is `link.current`.
+- A carried `ws` must be the live connection's, and a carried `ctx` must be the live context. A
+  missing one still runs, so an older link that sends neither keeps working. A carried `ws` is
+  dropped when there is no live connection or the live context names no socket: the check is the
+  strict form, not `ws && live && ws !== live`.
+
+`shared/test/iossign-socket.js` (new, no Electron): a plain EventEmitter link with an iOS current
+context. It asserts STATE is delivered for the live `ws`, for a missing `ws` and `ctx`, and for the
+live `ctx` alone; and that STATE is not delivered for another connection's `ws`, another `ctx`, a
+carried `ws` when the live context names none, and a carried `ws` with no live session.
+
 ## Tests (exit read from the log)
 
 Pinned Node 22.24.0 (`~/orca/tmp/node-22.24.0/bin/node`), `NODE_PATH=<mac node_modules>`:
@@ -23959,3 +23983,15 @@ Pinned `node` 22.24.0 (`~/orca/tmp/node-22.24.0/bin`); `NODE_PATH` at `.../twind
 ## Unresolved
 
 None.
+
+| iOS signing | `node shared/test/iossign.js` | 0 (`iossign: ok`) |
+| Headless install contract | `node shared/test/iossign-headless.js` | 0 (`iossign-headless: ok`) |
+| Linux keyring | `node shared/test/iossign-keyring.js` | 0 (`iossign-keyring: ok`) |
+| New socket test | `node shared/test/iossign-socket.js` | 0 (`iossign-socket: ok`) |
+| Same socket test, the `ws` check deleted | `node shared/test/iossign-socket.js` | 1 (assertion at the different-ws case) |
+
+## What was not checked
+
+- No Electron launch, helper, device, Apple call or signing: the link is an EventEmitter and the
+  feature is off in the fixture.
+- No docs row names this behaviour, so `docs/tests.md` is unchanged.
