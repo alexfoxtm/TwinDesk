@@ -3,13 +3,16 @@
 // file.offer lands in Downloads › TwinDesk; ours go out from a picker or another app's Share. Each file's
 // bytes go as one HTTPS stream on the session's port when the computer gave a token (welcome {fx},
 // "fast files", shared/fastfile.js), else as file.chunk on the session. The SHA-256 is checked either way.
+// An interrupted file goes on from the ranges both sides checked (FileResume.kt).
 package com.twindesk.tv
 
 import android.content.ContentValues
 import android.net.Uri
 import android.os.Build
+import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import android.system.Os
 import android.util.Log
 import android.webkit.MimeTypeMap
 import com.twindesk.android.Proto
@@ -21,24 +24,28 @@ import okhttp3.RequestBody
 import okio.BufferedSink
 import org.json.JSONObject
 import java.io.IOException
-import java.io.OutputStream
 import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 
+private const val FILE_RESUME = "file.resume" // W->M {id, off}: the sender checked the proposed ranges
+
 class Files(private val tv: Tv) {
     // uri: the MediaStore row (Android 10 and later); file: Downloads/TwinDesk/… itself on Android 8 and 9.
-    private class Incoming(val id: String, val batch: String, val name: String, val size: Long, val out: OutputStream, val uri: Uri?, val file: java.io.File? = null) {
-        val hash: MessageDigest = MessageDigest.getInstance("SHA-256")
-        var got = 0L
-        var seq = 0
+    private class Incoming(val id: String, val batch: String, val name: String, val rel: String, val from: String, val size: Long, val r: FileResume.Receive, val uri: Uri?, val file: java.io.File?) {
         @Volatile var pulling = false
         @Volatile var heldEnd: JSONObject? = null
         @Volatile var stop: (() -> Unit)? = null
     }
-    private class Outgoing(val id: String, val uri: Uri, val name: String, val size: Long) { @Volatile var state = "offered" }
+    private class Outgoing(val id: String, val uri: Uri, val name: String, val size: Long) {
+        @Volatile var state = "offered"
+        @Volatile var resumeAsked: List<String>? = null // file.accept's ranges the Mac kept
+        @Volatile var off = 0L // where sending starts after they checked out
+    }
+    // An interrupted file kept for a later offer of the same rel: its ranges are whole from the start.
+    private class Partial(val from: String, val rel: String, val name: String, val size: Long, val off: Long, val hashes: List<String>, val uri: Uri?, val file: java.io.File?)
     private class Batch(val id: String, val count: Int) { var done = 0; var ok = true; var first = "" }
 
     private val io = Executors.newSingleThreadExecutor { r -> Thread(r, "tv-files").apply { isDaemon = true } }
@@ -46,6 +53,8 @@ class Files(private val tv: Tv) {
     private val incoming = ConcurrentHashMap<String, Incoming>()
     private val batches = ConcurrentHashMap<String, Batch>()
     private val outgoing = CopyOnWriteArrayList<Outgoing>()
+    // Interrupted files that can go on: keyed by computer, rel and size, newest last (see park).
+    private val partials = LinkedHashMap<String, Partial>()
     @Volatile private var fxBroken = false
     @Volatile var line = ""; private set // what the TV shows: "Receiving 2 files…", "Received photo.jpg"
     val busy get() = incoming.isNotEmpty() || outgoing.isNotEmpty()
@@ -61,7 +70,8 @@ class Files(private val tv: Tv) {
     fun onWelcome() { fxBroken = false }
 
     fun onClosed() = io.execute {
-        for (f in incoming.values) { f.stop?.invoke(); runCatching { f.out.close() }; drop(f) }
+        // A file with whole ranges at its start waits for the next offer instead of starting over.
+        for (f in incoming.values.toList()) { f.stop?.invoke(); park(f) }
         incoming.clear()
         batches.clear()
         outgoing.clear()
@@ -74,10 +84,17 @@ class Files(private val tv: Tv) {
             Proto.T.FILE_END -> io.execute { end(m) }
             Proto.T.FILE_PULL -> io.execute { pull(m) }
             Proto.T.FILE_CANCEL -> io.execute {
-                abort(m.optString("id"), "cancelled", false)
-                outgoing.removeAll { it.id == m.optString("id") }
+                val id = m.optString("id")
+                // Pause keeps the file's whole ranges for the batch that carries on.
+                if (m.optBoolean("pause")) incoming[id]?.let { park(it) } else abort(id, "cancelled", false)
+                outgoing.removeAll { it.id == id }
             }
-            Proto.T.FILE_ACCEPT -> outgoing.find { it.id == m.optString("id") }?.let { it.state = "accepted"; io.execute { pump() } }
+            FILE_RESUME -> io.execute { incoming[m.optString("id")]?.r?.resume(m.optLong("off", 0)) }
+            Proto.T.FILE_ACCEPT -> outgoing.find { it.id == m.optString("id") }?.let {
+                it.state = "accepted"
+                m.optJSONArray("resume")?.let { a -> it.resumeAsked = (0 until a.length()).map { i -> a.optString(i) } }
+                io.execute { pump() }
+            }
             Proto.T.FILE_REFUSE -> outgoing.removeAll { it.id == m.optString("id") }
             Proto.T.FILE_DONE, Proto.T.FILES_DONE -> {}
             else -> return false
@@ -107,45 +124,133 @@ class Files(private val tv: Tv) {
             return refuse(id, "not_allowed")
         }
         val batchId = (if (drop == "drag") m.optString("drag") else m.optString("batch")).ifEmpty { id }
-        val rel = m.optString("rel").ifEmpty { m.optString("name") }.split('/').filter { it.isNotEmpty() }.map(::clean)
+        val raw = m.optString("rel").ifEmpty { m.optString("name") }
+        val rel = raw.split('/').filter { it.isNotEmpty() }.map(::clean)
         if (rel.isEmpty()) return refuse(id, "bad_name")
         val batch = batches.getOrPut(batchId) { Batch(batchId, m.optInt("count", 1).coerceAtLeast(1)) }
         val name = rel.last()
         if (batch.first.isEmpty()) batch.first = name
+        val from = tv.link.host?.id ?: ""
+        val key = partialKey(from, raw, size)
+        val kept = if (from.isEmpty()) null else partials[key]
         try {
-            incoming[id] = if (Build.VERSION.SDK_INT >= 29) {
+            val uri: Uri?
+            val file: java.io.File?
+            if (kept != null) {
+                partials.remove(key)
+                uri = kept.uri
+                file = kept.file
+            } else if (Build.VERSION.SDK_INT >= 29) {
                 val values = ContentValues().apply {
                     put(MediaStore.Downloads.DISPLAY_NAME, name)
                     put(MediaStore.Downloads.MIME_TYPE, mimeOf(name))
                     put(MediaStore.Downloads.RELATIVE_PATH, (listOf("Download", "TwinDesk") + rel.dropLast(1)).joinToString("/") + "/")
                     put(MediaStore.Downloads.IS_PENDING, 1)
                 }
-                val uri = tv.ctx.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: throw IOException("no space")
-                Incoming(id, batchId, name, size, tv.ctx.contentResolver.openOutputStream(uri)!!, uri)
+                uri = tv.ctx.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: throw IOException("no space")
+                file = null
             } else {
                 // Android 8 and 9: the folder itself, with the storage permission (asked for in MainActivity).
                 @Suppress("DEPRECATION")
                 val dir = java.io.File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS), (listOf("TwinDesk") + rel.dropLast(1)).joinToString("/"))
                 dir.mkdirs()
-                var file = java.io.File(dir, name)
+                var f = java.io.File(dir, name)
                 var i = 2
                 val dot = name.lastIndexOf('.')
-                while (file.exists()) file = java.io.File(dir, if (dot > 0) "${name.substring(0, dot)} ${i++}${name.substring(dot)}" else "$name ${i++}")
-                Incoming(id, batchId, file.name, size, file.outputStream(), null, file)
+                while (f.exists()) f = java.io.File(dir, if (dot > 0) "${name.substring(0, dot)} ${i++}${name.substring(dot)}" else "$name ${i++}")
+                uri = null
+                file = f
             }
-            tv.send(msg(Proto.T.FILE_ACCEPT, "id" to id))
+            val r = FileResume.Receive(size, openSink(uri, file), kept?.hashes ?: emptyList())
+            incoming[id] = Incoming(id, batchId, if (uri == null) file!!.name else name, raw, from, size, r, uri, file)
+            // The ranges we have whole: the Mac checks them before it skips a byte.
+            if (kept != null) tv.send(msg(Proto.T.FILE_ACCEPT, "id" to id, "resume" to org.json.JSONArray(kept.hashes)))
+            else tv.send(msg(Proto.T.FILE_ACCEPT, "id" to id))
             note(if (batch.count == 1) "Receiving $name…" else "Receiving ${batch.count} files…")
         } catch (e: Exception) {
             Log.w("TwinDeskTV", "offer $name: ${e.message}")
+            if (kept != null) partials[key] = kept
             refuse(id, "not_allowed")
             finished(batch, false)
         }
     }
 
+    private fun openSink(uri: Uri?, file: java.io.File?): FileResume.Sink =
+        if (uri != null) MediaSink(tv.ctx.contentResolver.openFileDescriptor(uri, "rw") ?: throw IOException("no file"))
+        else FileSink(file ?: throw IOException("no file"))
+
+    // The Downloads entry on Android 10 and later, or the file itself on 8 and 9, read and written
+    // at an offset so a resumed file goes on where the Mac checked.
+    private class MediaSink(private val pfd: ParcelFileDescriptor) : FileResume.Sink {
+        private val fd = pfd.fileDescriptor
+        override fun read(off: Long, len: Int): ByteArray? {
+            val b = ByteArray(len)
+            var n = 0
+            while (n < len) {
+                val r = Os.pread(fd, b, n, len - n, off + n)
+                if (r <= 0) break
+                n += r
+            }
+            return if (n == 0) null else if (n == len) b else b.copyOf(n)
+        }
+        override fun write(off: Long, b: ByteArray, len: Int) {
+            var at = off
+            var from = 0
+            while (from < len) {
+                val n = Os.pwrite(fd, b, from, len - from, at)
+                if (n <= 0) throw IOException("write failed")
+                from += n
+                at += n
+            }
+        }
+        override fun truncate(off: Long) { Os.ftruncate(fd, off) }
+        override fun close() { pfd.close() }
+    }
+
+    private class FileSink(f: java.io.File) : FileResume.Sink {
+        private val raf = java.io.RandomAccessFile(f, "rw")
+        override fun read(off: Long, len: Int): ByteArray? {
+            raf.seek(off)
+            val b = ByteArray(len)
+            var n = 0
+            while (n < len) { val r = raf.read(b, n, len - n); if (r < 0) break; n += r }
+            return if (n == 0) null else if (n == len) b else b.copyOf(n)
+        }
+        override fun write(off: Long, b: ByteArray, len: Int) { raf.seek(off); raf.write(b, 0, len) }
+        override fun truncate(off: Long) { raf.setLength(off) }
+        override fun close() { raf.close() }
+    }
+
     // A file that didn't arrive whole: gone again.
     private fun drop(f: Incoming) {
+        runCatching { f.r.close() }
         f.uri?.let { runCatching { tv.ctx.contentResolver.delete(it, null, null) } }
         f.file?.delete()
+    }
+
+    private fun partialKey(from: String, rel: String, size: Long) = "$from\n$rel\n$size"
+
+    // Keeps an interrupted file's whole leading ranges (cut off after them) for a later offer of
+    // the same computer, rel and size. Nothing whole: it is dropped.
+    private fun park(f: Incoming) {
+        incoming.remove(f.id)
+        f.stop?.invoke()
+        val kept = runCatching { f.r.park() }.getOrNull()
+        if (kept == null || f.from.isEmpty()) { drop(f); return }
+        runCatching { f.r.close() }
+        val key = partialKey(f.from, f.rel, f.size)
+        partials.remove(key)?.let { discard(it) }
+        partials[key] = Partial(f.from, f.rel, f.name, f.size, kept.off, kept.hashes, f.uri, f.file)
+        while (partials.size > 8) {
+            val oldest = partials.entries.first()
+            partials.remove(oldest.key)
+            discard(oldest.value)
+        }
+    }
+
+    private fun discard(p: Partial) {
+        p.uri?.let { runCatching { tv.ctx.contentResolver.delete(it, null, null) } }
+        p.file?.delete()
     }
 
     private fun refuse(id: String, why: String) { tv.send(msg(Proto.T.FILE_REFUSE, "id" to id, "why" to why)) }
@@ -155,10 +260,8 @@ class Files(private val tv: Tv) {
         if (f.pulling) return abort(f.id, "out of order", true)
         try {
             val data = android.util.Base64.decode(m.optString("data"), android.util.Base64.DEFAULT)
-            if (m.optInt("seq") != f.seq++ || f.got + data.size > f.size) return abort(f.id, "out of order", true)
-            f.out.write(data)
-            f.hash.update(data)
-            f.got += data.size
+            val off = if (m.has("off")) m.optLong("off") else null
+            if (!f.r.chunk(data, m.optInt("seq"), off)) return abort(f.id, "out of order", true)
         } catch (e: Exception) {
             abort(f.id, e.message ?: "write failed", true)
         }
@@ -169,8 +272,8 @@ class Files(private val tv: Tv) {
         if (f.pulling) { f.heldEnd = m; return }
         incoming.remove(f.id)
         val batch = batches[f.batch]
-        val ok = f.got == f.size && f.hash.digest().hex() == m.optString("sha256")
-        runCatching { f.out.close() }
+        val ok = f.r.complete() && f.r.digest() == m.optString("sha256").lowercase()
+        runCatching { f.r.close() }
         if (!ok) {
             drop(f)
             tv.send(msg(Proto.T.FILE_DONE, "id" to f.id, "ok" to false, "error" to "checksum"))
@@ -186,7 +289,6 @@ class Files(private val tv: Tv) {
     private fun abort(id: String, why: String, tell: Boolean) {
         val f = incoming.remove(id) ?: return
         f.stop?.invoke()
-        runCatching { f.out.close() }
         drop(f)
         if (tell) tv.send(msg(Proto.T.FILE_CANCEL, "id" to id))
         Log.w("TwinDeskTV", "file ${f.name}: $why")
@@ -209,7 +311,8 @@ class Files(private val tv: Tv) {
         val token = tv.link.fxToken
         val end = tv.link.endpoint()
         val client = tv.link.https()
-        if (m.has("fx2") || f == null || fxBroken || token.isEmpty() || end == null || client == null || f.pulling || f.got > 0 || f.seq > 0) {
+        // A file with kept ranges is not pulled from byte 0: {failed} makes the Mac send it as chunks from the offset.
+        if (m.has("fx2") || f == null || fxBroken || token.isEmpty() || end == null || client == null || f.pulling || f.r.got > 0 || f.r.seq > 0 || f.r.pos > 0) {
             tv.send(msg(Proto.T.FILE_PULL, "id" to id, "failed" to true).apply { if (m.has("fx2")) put("fx2", 1) })
             return
         }
@@ -229,11 +332,9 @@ class Files(private val tv: Tv) {
                             val n = s.read(buf)
                             if (n < 0) break
                             if (incoming[f.id] !== f) throw IOException("cancelled")
-                            if (f.got + n > f.size) throw IOException("more than offered")
+                            if (f.r.pos + n > f.size) throw IOException("more than offered")
                             wrote = true
-                            f.out.write(buf, 0, n)
-                            f.hash.update(buf, 0, n)
-                            f.got += n
+                            f.r.pulled(buf.copyOf(n))
                         }
                     }
                 }
@@ -277,7 +378,20 @@ class Files(private val tv: Tv) {
         while (true) {
             val f = outgoing.firstOrNull { it.state == "accepted" } ?: return
             f.state = "sending"
-            val sha = try { if (!fxBroken && tv.link.fxToken.isNotEmpty()) upload(f) else null } catch (e: Early) {
+            val asked = f.resumeAsked
+            if (asked != null) {
+                f.resumeAsked = null
+                val d = try {
+                    FileResume.verify(f.size, asked, { off, len -> readAt(f.uri, off, len) }, sizeOf(f.uri))
+                } catch (e: Exception) {
+                    Log.w("TwinDeskTV", "resume ${f.name}: ${e.message}")
+                    FileResume.Checked(0, null)
+                }
+                f.off = d.off
+                // The Mac's kept ranges check out: it writes at the offset, and the checked bytes stay unsent.
+                if (d.off > 0) tv.send(msg(FILE_RESUME, "id" to f.id, "off" to d.off))
+            }
+            val sha = try { if (f.off == 0L && !fxBroken && tv.link.fxToken.isNotEmpty()) upload(f) else null } catch (e: Early) {
                 Log.w("TwinDeskTV", "fast file ${f.name}: ${e.message}: file.chunk for this session")
                 fxBroken = true
                 null
@@ -295,6 +409,24 @@ class Files(private val tv: Tv) {
     }
 
     private class Early(message: String) : IOException(message)
+
+    // The source file for the resume check, at an offset.
+    private fun readAt(uri: Uri, off: Long, len: Int): ByteArray? {
+        tv.ctx.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+            val b = ByteArray(len)
+            var n = 0
+            while (n < len) {
+                val r = Os.pread(pfd.fileDescriptor, b, n, len - n, off + n)
+                if (r <= 0) break
+                n += r
+            }
+            return if (n == 0) null else if (n == len) b else b.copyOf(n)
+        }
+        return null
+    }
+
+    private fun sizeOf(uri: Uri): Long =
+        runCatching { tv.ctx.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize } ?: -1L }.getOrDefault(-1L)
 
     private fun upload(f: Outgoing): String {
         val token = tv.link.fxToken
@@ -339,7 +471,19 @@ class Files(private val tv: Tv) {
         var seq = 0
         try {
             tv.ctx.contentResolver.openInputStream(f.uri)!!.use { s ->
+                if (f.off > 0) {
+                    // The checked ranges are hashed again (file.end is the whole file's) but not sent.
+                    var left = f.off
+                    val skip = ByteArray(256 * 1024)
+                    while (left > 0) {
+                        val n = s.read(skip, 0, minOf(left, skip.size.toLong()).toInt())
+                        if (n < 0) throw IOException("the file shrank")
+                        md.update(skip, 0, n)
+                        left -= n
+                    }
+                }
                 val buf = ByteArray(Proto.FILE_CHUNK_BYTES)
+                var first = true
                 while (true) {
                     if (!outgoing.contains(f) || !tv.link.connected) return
                     while (tv.link.queued() > 1024 * 1024) Thread.sleep(5)
@@ -347,7 +491,11 @@ class Files(private val tv: Tv) {
                     while (n < buf.size) { val r = s.read(buf, n, buf.size - n); if (r < 0) break; n += r }
                     if (n <= 0) break
                     md.update(buf, 0, n)
-                    tv.send(msg(Proto.T.FILE_CHUNK, "id" to f.id, "seq" to seq++, "data" to android.util.Base64.encodeToString(buf, 0, n, android.util.Base64.NO_WRAP)))
+                    val data = android.util.Base64.encodeToString(buf, 0, n, android.util.Base64.NO_WRAP)
+                    // The first chunk after a resume says where it starts: the Mac checks it before writing.
+                    tv.send(if (first && f.off > 0) msg(Proto.T.FILE_CHUNK, "id" to f.id, "seq" to seq++, "data" to data, "off" to f.off)
+                            else msg(Proto.T.FILE_CHUNK, "id" to f.id, "seq" to seq++, "data" to data))
+                    first = false
                     if (n < buf.size) break
                 }
             }
