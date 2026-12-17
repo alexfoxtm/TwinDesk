@@ -22828,6 +22828,35 @@ The new test stubs Electron, adb, scrcpy and the native screen, follows `mac/tes
 
 `docs/tests.md`: no row matches these five listeners (the Mesh phone input owner row covers input and ADB pairing), so it was left alone.
 
+# Receipt: pc.media only from the live socket (SubQ writer, round 1/3)
+
+- Worktree: this checkout.
+- Branch: `t3/819-pcnow`, base `5f2aad93de73893946c369b764ba1b76dba0613b`.
+- Files: `shared/pcnow.js`, `shared/test/pcnow.js`, this receipt. `docs/tests.md` is unchanged (it has no pc.media row). No push, no device, no build.
+
+## Finding
+
+Both `pc.media.want` and `pc.media.ctl` were gated only on `isPhone(ctx || server.current)`. A carried ws from a replaced session (`server.authenticate`) or a resumed session's old socket (`server._resume`) could still set want or press a media key, because the context alone is the phone.
+
+## Change
+
+`shared/pcnow.js` takes the `live(ctx, ws)` rule from `mac/input.js` (read only, not edited), defined in the constructor where `server` is in scope. Both listeners now take `(m, ctx, ws)` and require `live` beside `isPhone`. `send()` and `stop()` are unchanged.
+
+- A missing ws passes while `ctx` is the current session's context: a message the app injects itself carries no ws.
+- A carried ws that is not `server.current.ws` is refused: no media key, no want.
+- The `isPhone(ctx || server.current)` fallback stays for the phone check, but `live` refuses a missing ctx while a session is current, so a foreign socket cannot ride the fallback.
+
+## Tests (exit read from the log)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node`; `NODE_PATH` at `~/Projects/mj/bobo-audio/twindesk/mac/node_modules`.
+
+| Check | Command | Exit |
+|---|---|---|
+| pcnow | `node shared/test/pcnow.js` | 0 (`pcnow ok`) |
+| Mutant: `|| !live(ctx, ws)` removed from both listeners | the same | 1 (`a carried ws that is not the current socket presses no media key`) |
+
+The existing stub already emits `server.current` as ctx, so no stub needed pointing at the session. `shared/test/pcnow.js` gains the foreign-ws case (a carried ws presses no key, sets no want, stops no reading) next to the existing missing-ws cases, which still pass.
+
 ## Unresolved
 
 None. Nothing is pushed.
@@ -23350,3 +23379,5 @@ NO_COLOR warning is not a failure.
   `foreign ws: no _got`.
 - `docs/tests.md` unchanged: it has Now Playing rows, but none for the phone media socket rule.
 - Not pushed.
+
+

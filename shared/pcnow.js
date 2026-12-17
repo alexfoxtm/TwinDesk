@@ -19,16 +19,25 @@ class PcNow {
     this.want = false;
     this.sentArt = null; // the artwork the phone has (sent only when it changes)
     this.media.on('change', () => this.send());
+    // Only the live session's primary socket drives media. A newer client replaces the old
+    // session (server.authenticate), and a resumed session keeps its old socket as a fallback
+    // (server._resume): neither may press a key or set want. A message the app sends itself
+    // carries no ws; the session's context still decides those. Same rule as mac/input.js.
+    const live = (ctx, ws) => {
+      const c = server.current;
+      if (!c) return !ctx?.released;
+      return !!ctx && ctx.ws === c.ws && (ws == null || ws === c.ws);
+    };
     server.on('closed', (ctx) => isPhone(ctx) && this.stop());
-    server.on(`t:${T.PC_MEDIA_WANT}`, (m, ctx) => {
-      if (!isPhone(ctx || server.current)) return;
+    server.on(`t:${T.PC_MEDIA_WANT}`, (m, ctx, ws) => {
+      if (!isPhone(ctx || server.current) || !live(ctx, ws)) return;
       this.want = !!(m && m.on);
       this.sentArt = null;
       this.media.active(this.want);
       if (this.want) this.send();
     });
-    server.on(`t:${T.PC_MEDIA_CTL}`, (m, ctx) => {
-      if (!isPhone(ctx || server.current) || !m) return;
+    server.on(`t:${T.PC_MEDIA_CTL}`, (m, ctx, ws) => {
+      if (!isPhone(ctx || server.current) || !m || !live(ctx, ws)) return;
       const a = m.a === 'prev' ? 'previous' : m.a;
       if (['play', 'pause', 'toggle', 'next', 'previous'].includes(a)) this.media.do(a);
     });

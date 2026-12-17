@@ -69,6 +69,16 @@ server.emit(`t:${P.T.PC_MEDIA_CTL}`, { a: 'toggle' }, server.current);
 server.emit(`t:${P.T.PC_MEDIA_CTL}`, { a: 'rm -rf' }, server.current);
 assert.deepStrictEqual(did, ['previous', 'toggle'], 'only known controls, prev as previous');
 
+// A carried ws that is not the live socket (a replaced or resumed session's old one): no key, no want.
+const socket = {};
+const foreign = {};
+server.current = { os: P.OS.ANDROID, ws: socket };
+server.emit(`t:${P.T.PC_MEDIA_CTL}`, { a: 'next' }, server.current, foreign);
+assert.deepStrictEqual(did, ['previous', 'toggle'], 'a carried ws that is not the current socket presses no media key');
+server.emit(`t:${P.T.PC_MEDIA_WANT}`, { on: false }, server.current, foreign);
+assert.strictEqual(n.want, true, 'a carried ws that is not the current socket does not set want');
+assert.deepStrictEqual(actives, [true], 'and does not stop reading');
+
 const pc = { os: 'win' };
 server.emit(`t:${P.T.PC_MEDIA_CTL}`, { a: 'next' }, pc);
 assert.deepStrictEqual(did, ['previous', 'toggle'], 'a computer peer controls nothing');
