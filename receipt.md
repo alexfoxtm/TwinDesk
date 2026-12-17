@@ -22123,3 +22123,38 @@ nothing).
 - 749 `b78f9459408a234e1921d717d45175adca2135cf` stays off this tip while td-rev-749d-fable is still running. 753 `4bce9a6fa63731090d7f01733ae2a553be3e99f9` stays off until its Fable review.
 - The shared suite was not re-run on this combined tip.
 - Push is a strict fast-forward of origin `HEAD:main`. No force, no upstream, no tag move.
+
+---
+
+# Receipt: mesh unlock listener socket guard (SubQ writer)
+
+- Worktree: this checkout (`~/.t3/worktrees/twindesk/t3-f5f3265d-7a3d7dc7432a0f32`)
+- Branch: `t3/828-unlock-mesh`, base `5f2aad93de73893946c369b764ba1b76dba0613b` (fork main)
+- Files: `shared/unlock-client.js`, `shared/test/unlock-client-socket.test.js` (new), `docs/tests.md` (one row), this receipt. No push, no device, no Electron.
+- Finding: the mesh unlock listener accepted `unlock.*` answers from any socket a session carried, so an answer arriving on a stale or replaced socket could reach `heard` as if it came from the live outbound one.
+
+## Change
+
+`shared/unlock-client.js`, only the hub listener loop:
+
+```js
+for (const t of BACK) hub.bus.on(t, (m, from, source, ws) => {
+  if (ws && ws !== outboundOf(hub.sessions.get(from))) return;
+  heard(t, m || {}, from);
+});
+```
+
+`outboundOf` is `require('./hub-route.js').outboundOf`. When a `ws` is present it must be the session's outbound socket; a missing `ws` still calls `heard`. The direct link path, `welcome`, `closed` and the body of `heard` are unchanged.
+
+## Test
+
+`shared/test/unlock-client-socket.test.js` drives a fake hub (`bus`, `sessions`, `peers`) and asserts through `client.state().targets`: the outbound socket reaches `heard`, a missing `ws` still does, and a different carried `ws` does not.
+
+| Check | Command (Node 22.24.0) | Exit |
+|---|---|---|
+| New test | `node shared/test/unlock-client-socket.test.js` | 0 (1 pass) |
+| Existing unlock-client test | `node shared/test/unlock-peers.js` | 0 (1 pass) |
+| Mutant: the `outboundOf` check disabled | `node shared/test/unlock-client-socket.test.js` | 1 (`a different carried ws does not reach heard`, `true !== false`) |
+| Mutant reverted | re-run | 0 |
+
+No `docs/tests.md` row existed for the listener; the client already had one, so a socket-guard row was added beside it.
