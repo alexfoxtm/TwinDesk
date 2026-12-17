@@ -24539,3 +24539,22 @@ only, never `mac/main.js` or `mac/mesh/main.js`, so no Electron launches.
 | Copy of `phoneview.js` with the new guards removed | `sed '/socket-guard/d' mac/phoneview.js > mac/.phoneview-unguarded.tmp.js` | 0 |
 | The same test against that copy | `PHONEVIEW_MODULE=mac/.phoneview-unguarded.tmp.js node --test mac/test/phoneview-mirror-awake-socket.test.js` | 1 (4 failures: stale mirror open with and without `server.outbound`, stale mirror close, stale awake) |
 | Temp copy removed | `rm -f mac/.phoneview-unguarded.tmp.js` | 0 |
+---
+
+# Receipt: phone hub ignores a replaced socket (#31)
+
+- Worktree: this lane's worktree, branch `t3/180-phonehub`, base `c6665cbada170d6ea34d30736b9698a1ba1fb88d`
+- Files: `shared/phonehub.js`, `shared/test/phonehub-live-socket.test.js`, this receipt. No push.
+
+## What changed
+
+Each listener that still changed state on a message carried over a socket the phone has since replaced now returns first, when the message carries a socket (`ws`) and `livePhone(ctx, ws)` is null: `hub.state` (before it writes `this.state`, unpairs or kicks backup), `hub.set`, `hub.bt`, `call.state`, `share.offer`, `share.set`, `media.new`, and Photo backup's answers for `media.index`, `media.has`, `media.backup`, `media.changed`. With no carried socket the body runs as before; `livePhone`/`currentPhone`, the answer path, the media-move check and the read-state line are unchanged.
+
+## Tests (exit read from the log)
+
+| Check | Command | Exit |
+|---|---|---|
+| New test | `~/orca/tmp/node-22.24.0/bin/node shared/test/phonehub-live-socket.test.js` | 0 |
+| A sandbox copy of `shared/phonehub.js` with the 8 new guard lines removed, same test | `~/orca/tmp/node-22.24.0/bin/node <sandbox>/shared/test/phonehub-live-socket.test.js` | 1 |
+
+The test requires only `shared/phonehub.js` and `shared/protocol.js`, never `mac/main.js` or `mac/mesh/main.js`. Each of the 8 guards was also removed alone: each run exits 1.
