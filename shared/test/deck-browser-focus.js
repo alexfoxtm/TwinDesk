@@ -31,6 +31,7 @@ const EXPECTED = {
   'deck-picker.js': 14,
   'deck-drag-resize.js': 15,
   'deck-menu-updater.js': 10,
+  'deck-hidden-save.js': 4,
   'messages-actions.js': 10,
   'mixer.js': 12,
   'stalled-load.js': 2,

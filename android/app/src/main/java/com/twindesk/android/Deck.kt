@@ -161,6 +161,9 @@ class Deck(core: Core) : Feature(core) {
     var state by mutableStateOf<JSONObject?>(null); private set
     // The window space's running apps, their windows and the displays (deck.wins).
     var wins by mutableStateOf<JSONObject?>(null); private set
+    // The last layout's revision the computer sent: the base of this phone's next save, so the
+    // computer applies only what changed here (an older computer ignores it).
+    var rev = ""; private set
     // The last tile's answer: its id and why it didn't run ("" when it did).
     var done by mutableStateOf<Pair<String, String>?>(null); private set
 
@@ -197,7 +200,7 @@ class Deck(core: Core) : Feature(core) {
         }
     }
 
-    private fun reset() { offered = false; layout = null; apps = null; state = null; wins = null; done = null }
+    private fun reset() { offered = false; layout = null; apps = null; state = null; wins = null; done = null; rev = "" }
     override fun onWelcome(host: Host) { main.post { reset(); core.changed() } }
     override fun onClosed() { main.post { reset(); core.changed() } }
 
@@ -207,6 +210,7 @@ class Deck(core: Core) : Feature(core) {
             Proto.T.DECK_LAYOUT -> main.post {
                 val c = m.optJSONArray("can") ?: JSONArray()
                 layout = m.optJSONObject("layout")
+                rev = m.optString("rev")
                 can = (0 until c.length()).map { c.optString(it) }.toSet()
                 caps = m.optJSONObject("caps")
                 platform = m.str("platform", 10).ifEmpty { if (m.optBoolean("mac")) "mac" else "" }
@@ -246,10 +250,20 @@ class Deck(core: Core) : Feature(core) {
     }
 
     // Edited here: shown at once; the computer keeps its own paths, normalizes it and sends it back.
-    fun save(l: JSONObject) { layout = l; core.changed(); core.send(msg(Proto.T.DECK_SAVE, "layout" to l)) }
+    fun save(l: JSONObject) {
+        layout = l
+        core.changed()
+        val m = msg(Proto.T.DECK_SAVE, "layout" to l)
+        if (rev.isNotEmpty()) m.put("base", rev)
+        core.send(m)
+    }
     fun edit(fn: (JSONObject) -> Unit) {
-        val l = JSONObject((layout ?: return).toString())
+        val cur = layout ?: return
+        val l = JSONObject(cur.toString())
         fn(l)
+        // Nothing written (a tile, page or space the edit was for is gone): no save, so no
+        // unchanged layout replaces a newer push.
+        if (l.toString() == cur.toString()) return
         save(l)
     }
 
@@ -1627,6 +1641,7 @@ internal fun snapZone(fx: Float, fy: Float): JSONObject? {
 @Composable
 private fun TileEditor(core: Core, d: Deck, t: JSONObject, page: JSONObject, close: () -> Unit) {
     val id = t.optString("id")
+    val opened = remember(id) { JSONObject(t.toString()) } // the tile as it was when the editor opened
     var label by remember(id) { mutableStateOf(t.str("label", 40)) }
     var icon by remember(id) { mutableStateOf(t.str("icon", 16)) }
     var color by remember(id) { mutableStateOf(t.optString("color", "#0a84ff")) }
@@ -1711,7 +1726,15 @@ private fun TileEditor(core: Core, d: Deck, t: JSONObject, page: JSONObject, clo
         },
         confirmButton = {
             TextButton(onClick = {
-                d.edit { l -> tileIn(l, id)?.apply { put("label", label); put("icon", icon); put("color", color); put("w", w); put("h", h); put("action", action) } }
+                // Only the fields the person changed since opening: a field the computer changed
+                // meanwhile is kept, and a tile that is gone is not written.
+                if (d.find(id) != null) {
+                    val now = JSONObject().apply {
+                        put("label", label); put("icon", icon); put("color", color); put("w", w); put("h", h); put("action", action)
+                    }
+                    val patch = DeckPatch.changed(opened, now, listOf("label", "icon", "color", "w", "h", "action"))
+                    d.edit { l -> tileIn(l, id)?.apply { patch.keys().forEach { k -> put(k, patch.get(k)) } } }
+                }
                 Tiles.pin(core.store, id, pinned)
                 close()
             }) { Text(tr("Save"), color = pal.accent) }

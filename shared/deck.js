@@ -7,12 +7,13 @@
 // Wire (shared/protocol.js DECK_*), only between this computer and a phone or web device:
 //   computer → device  deck.offer {v}: on its welcome. A device without a Deck says nothing back,
 //                      and this computer shows no Deck page.
-//   device → computer  deck.hello {}: it has a Deck → deck.layout {layout, can, caps, mac}
+//   device → computer  deck.hello {}: it has a Deck → deck.layout {layout, rev, can, caps, mac}
 //                      deck.run {id}: a tile → deck.done {id, ok, why?}
 //                      deck.set {id, value}: a slider tile being dragged (the last one wins)
 //                      deck.state {obs?}: → deck.state {state}: levels, devices, switches, for its tiles
 //                      (OBS Studio's too, shared/obs.js, when a tile uses it or obs: true, its editor)
-//                      deck.save {layout}: edited on the device → deck.layout to every device
+//                      deck.save {layout, base?}: edited on the device, from the layout with revision
+//                      base → deck.layout to every device
 //                      deck.apps {}: → deck.apps {apps: [{id, name, icon}]}
 //                      deck.wins {}: the window space → deck.wins {apps, displays, front}
 //                      deck.place {wid, display, zone?}: a window into a zone, or onto a display
@@ -55,6 +56,7 @@ const T = P.T;
 const RUN_GAP_MS = 40; // one tile at a time: a burst of taps can't pile up key presses
 const SET_GAP_MS = 60; // a dragged slider: at most this often, the last value always
 const ZG = M.ZONE_GRID;
+const HISTORY = 16; // layouts kept per phone session, for a save made from one of them
 
 function deckLink(ctx, server) {
   if (!ctx || ctx.authed === false || ctx.released) return null;
@@ -92,6 +94,11 @@ class Deck {
     this.busy = false;
     this.slide = new Map(); // tile id → {value, timer, at}
     this.micLevel = null;
+    // The revisions of the layout this session sent: the last few, by revision, so a device's
+    // save can say which layout its edit was made from and only its own changes are applied.
+    this.rev = 0;
+    this.pushed = ''; // the last layout sent (JSON), to keep one revision while it is unchanged
+    this.history = new Map(); // 'r12' → that layout (what the device got)
     Deck.all.add(this);
     const bus = this.server.hub?.bus;
     const on = (t, fn) => {
@@ -131,7 +138,25 @@ class Deck {
     on(T.DECK_STATE, (m) => {
       this.pushState(m.obs === true, m.mix === true).catch(() => {});
     });
-    on(T.DECK_SAVE, (m) => m.layout && this.setLayout(M.fromDevice(this.layout, m.layout)));
+    on(T.DECK_SAVE, (m) => {
+      if (!m.layout) return;
+      const base = typeof m.base === 'string' ? m.base.slice(0, 40) : '';
+      const known = base ? this.history.get(base) : null;
+      // An older phone sends no base, or one this session no longer knows (a restart, or too
+      // long ago): its whole layout is taken, as before.
+      if (!known) return this.setLayout(M.fromDevice(this.layout, m.layout));
+      const current = M.forDevice(this.layout, { windows: this.caps.windows });
+      const fromPhone = M.normalize(m.layout);
+      // A device gets a local tile's action without its path ({k: open, set: true}), which
+      // normalizes to {k: open, path: ''}: merged as they are, the phone's echo of a tile it never
+      // touched looks like an edit, and this computer's change of that tile's action is lost.
+      // Compare normalized with normalized; fromDevice puts the paths back afterwards.
+      const merged = M.merge(M.normalize(known), M.normalize(current), fromPhone, 'theirs');
+      // The phone's next save may carry the same base (it has not seen the answer yet), so what
+      // it sent becomes this session's layout for that base: a change then undone ends undone.
+      this.history.set(base, fromPhone);
+      this.setLayout(M.fromDevice(this.layout, merged));
+    });
     on(T.DECK_APPS, () => this._apps());
     on(T.DECK_WINS, () => this._wins());
     on(T.DECK_PLACE, (m) => this._place(m));
@@ -191,7 +216,16 @@ class Deck {
 
   _layout() {
     if (!this._surfaceGuard()()) return;
-    this.server.sendToClient({ t: T.DECK_LAYOUT, layout: M.forDevice(this.layout, { windows: this.caps.windows }), can: this.can, caps: this.caps, mac: this.platform === 'mac', platform: this.platform });
+    const layout = M.forDevice(this.layout, { windows: this.caps.windows });
+    // One revision per layout this session sent; the same layout keeps its revision.
+    const key = JSON.stringify(layout);
+    if (key !== this.pushed) {
+      this.pushed = key;
+      this.rev += 1;
+      this.history.set(`r${this.rev}`, JSON.parse(key));
+      while (this.history.size > HISTORY) this.history.delete(this.history.keys().next().value);
+    }
+    this.server.sendToClient({ t: T.DECK_LAYOUT, layout, rev: `r${this.rev}`, can: this.can, caps: this.caps, mac: this.platform === 'mac', platform: this.platform });
   }
 
   async _apps() {

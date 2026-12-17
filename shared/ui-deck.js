@@ -46,7 +46,6 @@
       const mac = /Mac/.test(navigator.platform);
       let platform = mac ? 'mac' : /Win/.test(navigator.platform) ? 'win' : 'linux';
       let L = null; // the layout being edited
-      let sent = ''; // the last layout saved from here (JSON), to tell our own echo from a device's edit
       let spaceId = '';
       let pageId = '';
       let selId = '';
@@ -66,6 +65,13 @@
       let can = [];
       let caps = {};
       let saveTimer = null;
+      // The merge (deck-model.js M.merge): base is the last layout both sides had, theirs a
+      // layout pushed while a field, a gesture or the save holds mine. Controls keep working on
+      // mine, the layout they were drawn for; theirs is merged when the field is left or the edit
+      // is saved. saveWanted: a save due while the page was hidden, sent when it is shown again.
+      let base = null;
+      let theirs = null;
+      let saveWanted = false;
       let tryNote = '';
       let sizeFocus = ''; // the size radio that takes the keyboard back after the next side draw
 
@@ -85,6 +91,9 @@
       // A control drawn earlier may act after a layout push changed or removed its tile. It never
       // acts on the node it closed over: the tile is looked up by its id in the current layout.
       const tileHere = (id) => { const p = page(); return !!(p && p.tiles.some((x) => x.id === id)); };
+      // A tile the latest push deleted, while that push waits for its merge: controls drawn for it
+      // do nothing. A tile added here since the base is not in the push and is not gone.
+      const gone = (id) => !!(theirs && base && M.find(base, id) && !M.find(theirs, id));
 
       // An edit: applied, normalized, drawn and saved (a moment later, once per burst of typing).
       // The save is queued only when the layout really changed: a control acting on a page, tile
@@ -99,8 +108,55 @@
         draw(redrawSide, true);
         if (JSON.stringify(L) === before) return;
         clearTimeout(saveTimer);
-        saveTimer = setTimeout(() => { saveTimer = null; sent = JSON.stringify(L); api.deckSave(L); }, 300);
+        saveTimer = setTimeout(() => {
+          saveTimer = null;
+          // The tab may be hidden (another page shown): the push that arrived meanwhile was
+          // never rendered, so saving here would overwrite it. Save when the page shows again.
+          if (offscreen()) { saveWanted = true; return; }
+          if (applyTheirs()) {
+            if (heldGesture() || typing()) stale = true;
+            else draw();
+          }
+
+          api.deckSave(L);
+          // What was saved is what both sides have now: the next push is read from it, so a
+          // change the phone makes next is not taken for one already here.
+          base = M.normalize(L);
+        }, 300);
       }
+
+      const typing = () => !!(body.contains(document.activeElement) && document.activeElement.matches
+        && document.activeElement.matches('input, textarea, select'));
+      // The page is not shown (another tab, or the window hidden): its layout pushes are not
+      // rendered, so a save now would overwrite them unseen.
+      const offscreen = () => {
+        if (document.hidden) return true;
+        for (let n = body; n; n = n.parentElement) if (n.hidden) return true;
+        return false;
+      };
+      // Merge the pushed layout kept aside into mine (mine wins a real conflict: it is the later
+      // edit here), and make it the new base. Returns whether there was one.
+      function applyTheirs() {
+        if (!theirs) return false;
+        L = M.merge(base, L, theirs, 'mine');
+        base = theirs;
+        theirs = null;
+        return true;
+      }
+      // A save still waiting when the Deck window is hidden or closed is sent now: the page may
+      // never be shown again to send it (a hidden tab waits for the tab; a hidden or closed
+      // window waits for nothing). What arrived meanwhile is merged first, as on showing.
+      function flushSave() {
+        if (!L || (!saveTimer && !saveWanted)) return;
+        clearTimeout(saveTimer);
+        saveTimer = null;
+        saveWanted = false;
+        if (applyTheirs()) stale = true;
+        api.deckSave(L);
+        base = M.normalize(L);
+      }
+      document.addEventListener('visibilitychange', () => { if (document.hidden) flushSave(); });
+      window.addEventListener('pagehide', flushSave);
 
       function draw(withSide = true, own = false) {
         // A held gesture keeps its nodes (see above): a draw from any route but the gesture
@@ -469,7 +525,7 @@
           // A layout push may have deleted the tile this session started on. M.resize would
           // refuse it, but change() would still save the whole layout, and that save would drop
           // the phone's next push. End the gesture instead: it changes and saves nothing.
-          if (!tileHere(tl.id)) { finish(); return; }
+          if (!tileHere(tl.id) || gone(tl.id)) { finish(); return; }
           const w = Math.max(1, Math.min(M.SPAN, Math.floor((ev.clientX - r.left) / cw) - tl.x + 1));
           const h = Math.max(1, Math.min(M.SPAN, Math.floor((ev.clientY - r.top) / ch) - tl.y + 1));
           if (`${w}x${h}` === last) return;
@@ -523,9 +579,12 @@
         if (dragging && dragNode && !body.contains(dragNode)) clearDrag();
         return dragging || resizing;
       }
-      // Draw a fetch that landed mid-gesture, once nothing is held any more. Returns whether it drew.
+      // Draw a fetch that landed mid-gesture, once nothing is held any more. A pushed layout kept
+      // aside while the gesture was held is merged first. Returns whether it drew.
       function flushStale() {
-        if (heldGesture() || !stale) return false;
+        if (heldGesture()) return false;
+        if (applyTheirs()) stale = true;
+        if (!stale) return false;
         // The same guarded paint as the 3 s refresh: a field being typed in keeps the page, and
         // the tile or size radio that had the keyboard gets it back. A refused draw keeps stale
         // for the next tick.
@@ -535,9 +594,9 @@
       // polling widget, so the deferred layout is drawn once the field is left.
       document.addEventListener('focusout', () => {
         setTimeout(() => {
+          if (typing()) return;
+          if (applyTheirs()) stale = true;
           if (!stale) return;
-          const a = document.activeElement;
-          if (a && a.matches && a.matches('input, textarea, select') && body.contains(a)) return;
           flushStale();
         }, 0);
       });
@@ -549,6 +608,7 @@
           node.classList.remove('over');
           const id = e.dataTransfer.getData('text/x-deck');
           dragging = false;
+          if (applyTheirs()) stale = true; // the drop acts on the layout the phone has
           if (id) onDrop(id);
           endDrag();
         };
@@ -614,7 +674,7 @@
       function remove(id) {
         // The tile may be gone already (a layout push while its control was on screen): nothing
         // to remove, and no save of a layout that did not change.
-        if (!tileHere(id)) return;
+        if (!tileHere(id) || gone(id)) return;
         change(() => { const p = page(); p.tiles = p.tiles.filter((x) => x.id !== id); selId = ''; });
       }
 
@@ -660,13 +720,13 @@
               field(t('Name'), input(p.name, (v) => change(() => { page().name = v; }, { side: false }), { maxlength: 30 })),
               // One side is chosen, the other follows the screen (16:9), so tiles stay about square.
               L.orient === 'portrait'
-                ? field(t('Columns'), pick(SIDES.map((n) => ({ value: n, label: String(n) })), p.cols, (v) => change(() => { Object.assign(page(), M.fit(Number(v), 'portrait')); })))
-                : field(t('Rows'), pick(SIDES.map((n) => ({ value: n, label: String(n) })), p.rows, (v) => change(() => { Object.assign(page(), M.fit(Number(v), 'landscape')); }))),
+                ? field(t('Columns'), pick(SIDES.map((n) => ({ value: n, label: String(n) })), p.cols, (v) => { if (theirs && !M.pageOf(theirs, spaceId, p.id)) return; change(() => { const q = (space().pages || []).find((x) => x.id === p.id); if (q) Object.assign(q, M.fit(Number(v), 'portrait')); }); }))
+                : field(t('Rows'), pick(SIDES.map((n) => ({ value: n, label: String(n) })), p.rows, (v) => { if (theirs && !M.pageOf(theirs, spaceId, p.id)) return; change(() => { const q = (space().pages || []).find((x) => x.id === p.id); if (q) Object.assign(q, M.fit(Number(v), 'landscape')); }); })),
               el('p', { class: 'deck-field-hint', text: t('A smaller grid cuts tiles past its edge, and removes those that start past it.') }),
               el('div', { class: 'deck-actions' }, [
-                UI.button(t('Move left'), () => change(() => { const ps = space().pages; const i = ps.indexOf(page()); if (i > 0) ps.splice(i - 1, 0, ps.splice(i, 1)[0]); }), 'small'),
-                UI.button(t('Move right'), () => change(() => { const ps = space().pages; const i = ps.indexOf(page()); if (i < ps.length - 1) ps.splice(i + 1, 0, ps.splice(i, 1)[0]); }), 'small'),
-                space().pages.length > 1 ? UI.button(t('Delete page'), () => change(() => { const s2 = space(); s2.pages = s2.pages.filter((x) => x.id !== p.id); pageId = s2.pages[0].id; }), 'small destructive') : null,
+                UI.button(t('Move left'), () => { if (theirs && !M.pageOf(theirs, spaceId, p.id)) return; change(() => { const ps = space().pages; const i = ps.findIndex((x) => x.id === p.id); if (i > 0) ps.splice(i - 1, 0, ps.splice(i, 1)[0]); }); }, 'small'),
+                UI.button(t('Move right'), () => { if (theirs && !M.pageOf(theirs, spaceId, p.id)) return; change(() => { const ps = space().pages; const i = ps.findIndex((x) => x.id === p.id); if (i >= 0 && i < ps.length - 1) ps.splice(i + 1, 0, ps.splice(i, 1)[0]); }); }, 'small'),
+                space().pages.length > 1 ? UI.button(t('Delete page'), () => change(() => { const s2 = space(); s2.pages = s2.pages.filter((x) => x.id !== p.id); pageId = s2.pages.length ? s2.pages[0].id : ''; }), 'small destructive') : null,
               ]),
             ]),
             spacePanel(space()),
@@ -677,7 +737,9 @@
           // The side may outlive its tile (a deferred layout push): act on the tile as it is now,
           // and do nothing at all when it is gone.
           const x = sel();
-          if (!x) return false;
+          if (!x || gone(x.id)) return false;
+          const live = theirs && M.find(theirs, x.id);
+          if (live && live.action.k !== x.action.k) return false; // the panel's action is not the tile's any more
           change(() => fn(x), o);
           return true;
         };
@@ -718,7 +780,15 @@
             // is read live: a resize updates the radios in place.
             if (x.on) return;
             const cur = sel();
-            if (!cur || cur.id !== tl.id) return; // the tile this panel was drawn for is gone
+            if (!cur || cur.id !== tl.id || gone(cur.id)) return; // the tile this panel was drawn for is gone
+            const pg = theirs && theirs.spaces.flatMap((q) => q.pages || []).find((q) => q.id === p.id);
+            if (theirs && (!pg || !M.fits(pg, cur.x, cur.y, w, h, cur.id))) {
+              // The pushed layout has no room: refuse it as the panel would after its draw.
+              sizeFocus = '';
+              applyTheirs();
+              draw(true, true);
+              return;
+            }
             sizeFocus = `${w}x${h}`;
             change(() => { L = M.resize(L, cur.id, w, h); });
           };
@@ -761,7 +831,9 @@
         rows.push(el('div', { class: 'deck-actions' }, [
           UI.button(t('Try on this computer'), async () => {
             const cur = sel();
-            if (!cur) return;
+            if (!cur || gone(cur.id)) return;
+            const live = theirs && M.find(theirs, cur.id);
+            if (live && live.action.k !== cur.action.k) return; // run only the action the panel showed
             const k = cur.action.k;
             if (M.DEVICE.includes(k)) tryNote = t('This one works on the phone');
             else if (k === 'slider') tryNote = t('Drag it on the phone');
@@ -778,7 +850,7 @@
             // The panel is not redrawn by a resize, so the tile it closed over can be a size
             // behind: copy the tile as the layout has it now, and nothing when it is gone.
             const src = sel();
-            if (!src) return;
+            if (!src || gone(src.id)) return;
             change(() => {
               const p2 = page();
               const f = M.free(p2, src.w, src.h);
@@ -800,7 +872,7 @@
       }
       function spacePanel(s) {
         return panel(t('Space'), [
-          field(t('Name'), input(s.name, (v) => change(() => { space().name = v; }, { side: false }), { maxlength: 30 })),
+          field(t('Name'), input(s.name, (v) => change(() => { const q = L.spaces.find((x) => x.id === s.id); if (q) q.name = v; }, { side: false }), { maxlength: 30 })),
           L.spaces.length > 1 ? el('div', { class: 'deck-actions' }, [
             UI.button(t('Delete space'), () => change(() => { L.spaces = L.spaces.filter((x) => x.id !== s.id); spaceId = L.spaces[0].id; }), 'small destructive'),
           ]) : null,
@@ -1599,13 +1671,34 @@
         if (d.platform) platform = d.platform;
         where.textContent = d.surface && d.surface.length ? t('On {names}. Changes show there at once.', { names: d.surface.join(', ') }) : '';
         const incoming = JSON.stringify(d.layout);
-        const editing = body.contains(document.activeElement) && document.activeElement.matches('input, textarea, select');
-        if (!L || (incoming !== sent && incoming !== JSON.stringify(L) && !editing && !saveTimer)) {
-          const first = !L;
-          L = M.normalize(d.layout);
-          sent = incoming;
+        const norm = M.normalize(d.layout);
+        if (!L) {
+          L = norm;
+          base = M.normalize(norm); // its own copy: an edit mutates L before it is normalized
           draw();
-          if (first) refresh();
+          refresh();
+          return;
+        }
+        if (incoming !== JSON.stringify(L)) {
+          // A push while a field is typed in, a gesture is held or a save waits is kept aside:
+          // every control keeps working on the layout it was drawn for. Otherwise it is merged
+          // now; the latest push is always the newest, so one kept aside is replaced by it.
+          if (typing() || heldGesture() || saveTimer) theirs = norm;
+          else { L = M.merge(base, L, norm, 'mine'); base = norm; draw(); }
+        } else {
+          // The push is what this page already shows (the echo of a save, or the phone's own
+          // value): nothing waits to be merged any more, and it is the layout both sides have.
+          // Without this a push kept aside stays, and the next save merges a stale one: a tile
+          // deleted on the phone comes back, an undone rename returns.
+          theirs = null;
+          base = M.normalize(norm);
+        }
+        // A save due while the page was hidden: the push it never rendered is merged first.
+        if (saveWanted && !offscreen()) {
+          saveWanted = false;
+          applyTheirs();
+          api.deckSave(L);
+          base = M.normalize(L);
         }
       };
     },

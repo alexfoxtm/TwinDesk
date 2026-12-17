@@ -12,6 +12,7 @@ import UIKit
 final class Deck: Feature {
     private(set) var offered = false
     private(set) var layout: JSON?
+    private(set) var rev = "" // the layout's revision from the computer (DeckWire)
     private(set) var can = Set<String>()
     private(set) var caps: JSON?
     private(set) var platform = ""
@@ -35,7 +36,7 @@ final class Deck: Feature {
     var lookAlpha: Double? { let a = layout?.obj("look")?.int("alpha", 0) ?? 0; return a >= 10 ? Double(min(100, a)) / 100 : nil }
     var lookBg: String { let s = layout?.obj("look")?.str("bg", max: 7) ?? ""; return s.count == 7 && s.hasPrefix("#") ? s : "" }
 
-    private func reset() { offered = false; layout = nil; apps = nil; state = nil; wins = nil; done = nil }
+    private func reset() { offered = false; layout = nil; apps = nil; state = nil; wins = nil; done = nil; rev = "" }
     override func onWelcome(_ host: Computer, _ m: JSON) { DispatchQueue.main.async { self.reset(); self.core.changed() } }
     override func onClosed() { DispatchQueue.main.async { self.reset(); self.core.changed() } }
 
@@ -46,6 +47,7 @@ final class Deck: Feature {
         case "deck.layout":
             DispatchQueue.main.async {
                 self.layout = m.obj("layout")
+                self.rev = DeckWire.rev(m)
                 self.can = Set((m["can"] as? [String]) ?? [])
                 self.caps = m.obj("caps")
                 let p = m.str("platform", max: 10)
@@ -94,10 +96,14 @@ final class Deck: Feature {
     }
 
     // Edited here: shown at once; the computer keeps its own paths, normalizes it and sends it back.
-    func save(_ l: JSON) { layout = l; core.changed(); _ = core.send(msg("deck.save", ["layout": l])) }
+    func save(_ l: JSON) { layout = l; core.changed(); _ = core.send(DeckWire.save(l, base: rev)) }
     func edit(_ fn: (inout JSON) -> Void) {
         guard var l = layout else { return }
+        let before = l
         fn(&l)
+        // Nothing written (a tile, page or space the edit was for is gone): no save, so no
+        // unchanged layout replaces a newer push.
+        if NSDictionary(dictionary: l).isEqual(NSDictionary(dictionary: before)) { return }
         save(l)
     }
 

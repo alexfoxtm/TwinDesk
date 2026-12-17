@@ -255,7 +255,8 @@ applied by the computer that receives the keys, just before injection, `shared/m
 | `net.need` | `why: 'fallback'` | Network fallback (General, off by default): the network dropped, keep a link up for the session until released. Any `why` is a reason to host, so an older phone hosts it too |
 | `net.lan` (phone to computer) | none | The phone's own Wi-Fi is back while it hosts a fallback link: the computer releases it and the session moves onto the network again. An older phone never sends it: the link stays until the session ends or Back to Bluetooth |
 | `deck.state` (ask) | `obs: true` | An OBS tile's editor wants OBS Studio's scenes and sources; the answer's `state.obs` is `{on, record, paused, stream, vcam, scene, scenes, inputs}` or `{on: false, why}`. Sent without the ask only when a tile uses OBS. A computer without OBS tiles ignores it |
-| `deck.layout` | `can`, `caps` | Which Deck actions this computer can run, so the phone's tile editor offers only those |
+| `deck.layout` | `rev`, `can`, `caps` | The layout's revision, and which Deck actions this computer can run, so the phone's tile editor offers only those |
+| `deck.save` (phone to computer) | `base` | The revision the phone's edit was made from, so the computer merges only its changes onto its own layout. An older phone sends none, an older computer ignores it ([protocol.md](protocol.md#deck)) |
 
 ## Per-device pages
 

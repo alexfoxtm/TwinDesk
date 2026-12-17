@@ -21664,6 +21664,7 @@ Not re-measured, and the palette was not touched: round 1's measured list stands
 - A room path the 11 states do not reach is not measured; light mode, the owner's real window size and real Electron focus are not exercised.
 - The app was not launched, and nothing was signed, pushed or sent to a device.
 
+
 # Receipt: Deck layout merge both ways, and the phone's save base (SubQ implementation sub-agent)
 
 - Worktree: `.t3/worktrees/twindesk/t3-f254eb6c-0d6fde1833b20cd3`, branch `t3/649-deck-phone-merge`, from `td/deck661` (`d354e70b`, one commit on `td/deck657`), clean before the work. No push, no stash, no reset.
@@ -23772,3 +23773,64 @@ The new test covers both listeners with: the live socket handled, a missing sock
 ## Unresolved
 
 None. No push.
+
+---
+
+# Receipt: a tile moved by both sides is kept once (SubQ writer, lane 749)
+
+- worktree: this checkout; branch `t3/749-deck-merge`, tip `04774f2cf57a00149641aa31f13ac8e636e14ffe` at the start
+- files: `shared/deck-model.js`, `shared/test/deck-merge.js`, this receipt. No push, no merge, no rebase, no new branch, no device.
+- round 1/3, review hold fixed.
+
+## Finding (review hold)
+
+`where(l, id)` returned only the first page holding an id. `merge()` used it to remove the tile before settling it on the merged page, so when both sides moved the same tile onto different pages the layout held two copies after the merge: the one on the other page was never removed, and the winner's page could also get the tile pushed a second time. `where()` itself stays first-page (its callers `move`, `resize` and `ui-deck` want one place), and a same id on two pages is still a legitimate layout (the existing duplicate-id test).
+
+## Fix (`shared/deck-model.js`)
+
+- New `whereAll(l, id)`: every `{space, page}` holding the id. `where(l, id)` is now `whereAll(l, id)[0] || null`, same result as before for its callers.
+- In `merge()`'s cross-page match, every copy of the id is removed (`for (const had of whereAll(out, id)) ...`) before the merged tile is settled once. The guard above it is unchanged: only ids unique in every side are matched this way.
+
+## Regression (`shared/test/deck-merge.js`)
+
+`A tile both sides move onto different pages is kept once`: base has tile `t` on `p1`; mine moves it to `p2`, theirs to `p3`. For each `prefer` (`mine`, `theirs`) it asserts the merged layout holds exactly one copy of `t`, on the winner's page (`p2` / `p3`). A first-page-only lookup fails it: before the fix, mine gave copies on `['p2','p3']` (exit 1, AssertionError); after, `['p2']`. No test was weakened or deleted.
+
+## Exits (read from the log, pinned Node 22.24.0 at `~/orca/tmp/node-22.24.0/bin`, `NODE_PATH` at a Mac checkout's `node_modules`)
+
+| Check | Command | Exit |
+|---|---|---|
+| Deck merge (with the regression) | `NODE_PATH=/Users/AleksandrSlobodanyuk/Projects/mj/bobo-audio/twindesk/mac/node_modules /Users/AleksandrSlobodanyuk/orca/tmp/node-22.24.0/bin/node shared/test/deck-merge.js` | 0 (`deck-merge: model ok`, `deck-merge: save base ok`) |
+| Deck | `NODE_PATH=/Users/AleksandrSlobodanyuk/Projects/mj/bobo-audio/twindesk/mac/node_modules /Users/AleksandrSlobodanyuk/orca/tmp/node-22.24.0/bin/node shared/test/deck.js` | 0 (`deck: ok`) |
+| Mutant: the regression against the old first-page removal | the same `deck-merge.js` command before the fix | 1 (`AssertionError: one copy, on the winner's page (mine)`, actual `['p2','p3']`) |
+| Every other Deck suite (`deck-android`, `deck-apps`, `deck-browser-focus`, `deck-catalog`, `deck-ios`, `deck-look`, `deck-obs-ipc`) | the same interpreter | 0 each |
+
+## Unresolved
+
+None. The change is committed on `t3/749-deck-merge`; nothing is pushed.
+
+# Receipt: lane 749 follow-up, a delete wins over a move and a spare page stays under the cap (SubQ writer)
+
+- worktree: this checkout; branch `t3/749-deck-merge`, from `71e1ab27` (`whereAll` fix). No push, no fetch, no merge, no rebase, no new branch, no device.
+- files: `shared/deck-model.js`, `shared/test/deck-merge.js`, `docs/tests.md` (one existing row), this receipt.
+
+## Two findings in merge()
+
+1. **A deleted tile came back when the other side moved it.** The cross-page loop needed the id once on base, mine and theirs, so a delete (0 on a side) skipped it; page by page the move is an add on the new page and `one()` kept it. The loop now treats an id missing from a side whose base page still exists as a delete and removes every copy. A side that deleted the page is not a tile delete: a tile the other side moved is still kept.
+2. **A tile was dropped when its target page was full and the space was at the page cap.** `spare()` pushed a page, the cross-page loop emptied it and spared again past `MAX_PAGES`, and the final `normalize()` cut the tile's page. `spare()` now uses any free cell on an existing page first (growing rows to the maximum if needed) and adds a page only while the space is under its cap.
+
+`where()`/`whereAll()` are unchanged, and the `whereAll` fix (a tile both sides moved is kept once, on the winner's page) still passes.
+
+## Regressions (`shared/test/deck-merge.js`)
+
+- `a delete is not undone by a move`: base has `t` on `p1`; one side deletes it, the other moves it to `p2`; for `prefer` mine and theirs, in both roles, the result has no `t`.
+- `the tile is kept with N pages`: one space, `p2` filled at 8 × 8, mine moves `t` onto it; with 19 pages (the cap) and with 3, `t` is kept once and the result is normalized.
+
+Both fail on `71e1ab27` (assertion errors) and pass after the fix.
+
+## Exits (read from the log, pinned Node 22.24.0, `NODE_PATH` at a Mac checkout's `node_modules`)
+
+| Check | Command | Exit |
+|---|---|---|
+| Deck merge | `node shared/test/deck-merge.js` | 0 (`model ok`, `save base ok`) |
+| Deck | `node shared/test/deck.js` | 0 (`deck: ok`) |
+| Mutant: both regressions on `71e1ab27` | the same `deck-merge.js` against the old `deck-model.js` | 1 each (`a delete is not undone by a move (mine)`, `the tile is kept with 19 pages`) |

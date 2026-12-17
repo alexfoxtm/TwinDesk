@@ -549,6 +549,175 @@
     return normalize(n);
   }
 
+  // Two JSON values, the same: key order never matters.
+  function same(a, b) {
+    if (a === b) return true;
+    if (typeof a !== typeof b || !a || !b || typeof a !== 'object') return false;
+    if (Array.isArray(a) !== Array.isArray(b)) return false;
+    if (Array.isArray(a)) return a.length === b.length && a.every((v, i) => same(v, b[i]));
+    const ka = Object.keys(a), kb = Object.keys(b);
+    return ka.length === kb.length && ka.every((k) => Object.hasOwn(b, k) && same(a[k], b[k]));
+  }
+  const plain = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+  // An array whose every entry is an object with its own id: spaces, pages, tiles, layouts, sets.
+  function keyed(...lists) {
+    for (const list of lists) {
+      const ids = new Set();
+      for (const x of list) {
+        if (!plain(x) || typeof x.id !== 'string' || !x.id || ids.has(x.id)) return false;
+        ids.add(x.id);
+      }
+    }
+    return true;
+  }
+
+  // Three-way merge of layouts (or of any part of one): base is the last layout both sides had,
+  // mine and theirs what each side has now. A side that did not change a value takes the other
+  // side's; both changed the same field: the winner named by `prefer` ('theirs' by default) takes
+  // it, the later edit. Deleted on either side stays deleted, added on either side stays with its
+  // own id and contents, and entries of a list are matched by id and keep the order of the side
+  // that changed it, or, for a list without ids (a macro's steps, a layout's zones), by place
+  // while every side has the same length. A tile's place and size are one value, a page's grid is
+  // one value, and a tile is never dropped: see settle() below. The result is normalized, like
+  // every layout.
+  function merge(base, mine, theirs, prefer = 'theirs') {
+    const win = (m, t) => (prefer === 'mine' ? m : t);
+    const mergeList = (b, m, t) => {
+      const bm = new Map(b.map((x) => [x.id, x])), mm = new Map(m.map((x) => [x.id, x])), tm = new Map(t.map((x) => [x.id, x]));
+      const val = new Map();
+      for (const id of new Set([...b, ...m, ...t].map((x) => x.id))) {
+        const v = one(bm.get(id), mm.get(id), tm.get(id));
+        if (v !== undefined) val.set(id, v);
+      }
+      // The order of the side that changed it, relative to base: a page or tile reordered by the
+      // side that is not preferred is not put back. Both changed it: the preferred side's.
+      const seq = (list) => list.map((x) => x.id).filter((id) => val.has(id));
+      const bs = seq(b), ms = seq(m), ts = seq(t);
+      const eq = (a, c) => a.length === c.length && a.every((v, i) => v === c[i]);
+      const first = prefer === 'mine' ? ms : ts, second = prefer === 'mine' ? ts : ms;
+      const order = !eq(ms, bs) && eq(ts, bs) ? ms : eq(ms, bs) && !eq(ts, bs) ? ts : first;
+      const out = order.map((id) => val.get(id));
+      for (const id of second) if (val.has(id) && !order.includes(id)) out.push(val.get(id));
+      return out;
+    };
+    function one(b, m, t) {
+      if (same(t, b)) return m;
+      if (same(m, b)) return t;
+      // Both sides changed it: a value gone from either side was deleted there and stays gone.
+      if (b !== undefined && (m === undefined || t === undefined)) return undefined;
+      // An action whose kind one side changed (and the other has another kind) is one edit, not
+      // fields to mix (a volume's level never lands in an app action): the winner's whole action.
+      if (plain(b) && plain(m) && plain(t) && typeof b.k === 'string' && (m.k !== b.k || t.k !== b.k) && m.k !== t.k) return win(m, t);
+      if (plain(b) && plain(m) && plain(t)) {
+        // A value made of several fields is one value: a tile's place and size, a page's grid.
+        // Merged apart, one side's move and the other's resize could put a tile on another tile
+        // or off its grid (normalize() would drop it), and a page could get a grid neither side
+        // had. Both changed it: the winner's.
+        const G = [['x', 'y', 'w', 'h'], ['cols', 'rows', 'fit']].find((g) => g.every((k) => k in b));
+        const pick = (o) => G.map((k) => o[k]);
+        const whole = !G ? null : same(pick(t), pick(b)) ? m : same(pick(m), pick(b)) ? t : win(m, t);
+        const out = {};
+        for (const k of new Set([...Object.keys(b), ...Object.keys(m), ...Object.keys(t)])) {
+          if (G && G.includes(k)) { if (whole[k] !== undefined) out[k] = whole[k]; continue; }
+          const v = one(b[k], m[k], t[k]);
+          if (v !== undefined) out[k] = v;
+        }
+        return out;
+      }
+      if (Array.isArray(b) && Array.isArray(m) && Array.isArray(t)) {
+        if (keyed(b, m, t)) return mergeList(b, m, t);
+        if (b.length === m.length && b.length === t.length && b.every((x) => plain(x))) {
+          return b.map((x, i) => one(x, m[i], t[i]));
+        }
+      }
+      return win(m, t);
+    }
+    // A tile onto a page where it fits: its own place and size, then any free cell, then the
+    // other sides' own place and size (the move or resize that lost), then a row more.
+    const settle = (p, t, alts = []) => {
+      const put = (g, w = t.w, h = t.h) => {
+        w = Math.min(Math.max(1, Number(w) || 1), p.cols); h = Math.min(Math.max(1, Number(h) || 1), p.rows);
+        const x = Math.min(Math.max(0, Number(g.x) || 0), p.cols - w), y = Math.min(Math.max(0, Number(g.y) || 0), p.rows - h);
+        if (!fits(p, x, y, w, h)) return false;
+        Object.assign(t, { x, y, w, h });
+        return true;
+      };
+      if (put(t)) return true;
+      let f = free(p, Math.min(t.w, p.cols), Math.min(t.h, p.rows));
+      if (f && put(f)) return true;
+      for (const a of alts) if (a && put(a, a.w, a.h)) return true;
+      while (p.rows < GRID[1]) {
+        p.rows += 1;
+        f = free(p, Math.min(t.w, p.cols), Math.min(t.h, p.rows));
+        if (f && put(f)) return true;
+      }
+      f = free(p, 1, 1);
+      if (!f) return false;
+      Object.assign(t, { ...f, w: 1, h: 1 });
+      return true;
+    };
+    const b = base || {}, m = mine || {}, t = theirs || {};
+    const joined = one(b, m, t);
+    const out = normalize(joined);
+    // The last resort, so a tile is never dropped: any free cell, then a page of its own at the
+    // end of its space while the space is under its page cap (normalize() cuts one past it).
+    const spare = (s, p, tile) => {
+      const put = (q) => {
+        for (let rows = q.rows; ; rows++) {
+          const f = free({ ...q, rows }, 1, 1);
+          if (f) { q.rows = rows; q.tiles.push({ ...tile, ...f, w: 1, h: 1 }); return true; }
+          if (rows >= GRID[1]) return false;
+        }
+      };
+      if (s.pages.some(put)) return;
+      if (s.pages.length < MAX_PAGES) s.pages.push({ ...p, id: newId('p'), name: `Page ${s.pages.length + 1}`, tiles: [{ ...tile, x: 0, y: 0, w: 1, h: 1 }] });
+    };
+    // A tile normalize() dropped after the merge (two tiles on one cell, or one off the grid)
+    // is put back on its page instead of being lost.
+    out.spaces.forEach((s, i) => {
+      const rs = (Array.isArray(joined.spaces) && joined.spaces.find((x) => x && x.id === s.id)) || (Array.isArray(joined.spaces) ? joined.spaces[i] : null);
+      const raw = rs && Array.isArray(rs.pages) ? rs.pages : [];
+      (s.pages || []).forEach((p, j) => {
+        for (const tile of raw[j] && Array.isArray(raw[j].tiles) ? raw[j].tiles : []) {
+          if (!tile || typeof tile !== 'object' || where(out, tile.id)) continue;
+          const alts = [b, m, t].map((l) => find(l, tile.id)).filter(Boolean);
+          if (settle(p, tile, alts)) p.tiles.push(tile);
+          else spare(s, p, tile);
+        }
+      });
+    });
+    // A tile one side moved to another page is matched by id across the whole layout: page by
+    // page, the move is a delete on the old page and an add on the new, so the other side's edit
+    // of it would be lost, and the tile itself when its new page was deleted. Only ids that are
+    // unique in every side (two tiles can share an id on two pages) and that changed page.
+    const count = (l) => { const n = new Map(); for (const s of l.spaces || []) for (const p of s.pages || []) for (const x of p.tiles || []) n.set(x.id, (n.get(x.id) || 0) + 1); return n; };
+    const cb = count(b), cm = count(m), ct = count(t);
+    const pageIn = (l, id) => { for (const s of l.spaces || []) for (const p of s.pages || []) if (p.id === id) return p; return null; };
+    for (const id of cb.keys()) {
+      if (cb.get(id) !== 1 || (cm.get(id) || 0) > 1 || (ct.get(id) || 0) > 1) continue;
+      const at = [b, m, t].map((l) => where(l, id));
+      if (!at[0]) continue;
+      // Deleted on a side whose page is still there: stays deleted, even when the other side
+      // moved it to another page (page by page, the move is an add there and would keep it).
+      // A page deleted takes its tiles with it, but a tile the other side moved is kept below.
+      if ([m, t].some((l, i) => !at[i + 1] && pageIn(l, at[0].page.id))) {
+        for (const had of whereAll(out, id)) had.page.tiles = had.page.tiles.filter((x) => x.id !== id);
+        continue;
+      }
+      if (at.some((x) => !x) || (at[0].page.id === at[1].page.id && at[1].page.id === at[2].page.id)) continue;
+      const tile = one(find(b, id), find(m, id), find(t, id));
+      if (tile === undefined) continue; // deleted on a side: stays deleted
+      const to = pageIn(out, one(at[0].page.id, at[1].page.id, at[2].page.id)) || pageIn(out, at[0].page.id) || out.spaces.flatMap((s) => s.pages || [])[0];
+      if (!to) continue;
+      // Every copy goes, not just the first page's: the tile can be on two pages (both sides
+      // moved it), and one is left to settle.
+      for (const had of whereAll(out, id)) had.page.tiles = had.page.tiles.filter((x) => x.id !== id);
+      if (settle(to, tile, at.map((x) => x.page.tiles.find((v) => v.id === id)))) to.tiles.push(tile);
+      else spare(out.spaces.find((s) => (s.pages || []).includes(to)) || out.spaces[0], to, tile);
+    }
+    return normalize(out);
+  }
+
   const space = (l, id) => (l.spaces || []).find((s) => s.id === id) || null;
   const pageOf = (l, spaceId, pageId) => { const s = space(l, spaceId); return (s && (s.pages || []).find((p) => p.id === pageId)) || null; };
   // A tile by its id, wherever it is (ids are unique in a layout).
@@ -569,10 +738,14 @@
     }
     return false;
   }
-  function where(l, id) {
-    for (const s of l.spaces || []) for (const p of s.pages || []) if (p.tiles.some((x) => x.id === id)) return { space: s, page: p };
-    return null;
+  // Every page holding a tile id (two tiles can share an id on two pages).
+  function whereAll(l, id) {
+    const at = [];
+    for (const s of l.spaces || []) for (const p of s.pages || []) if (p.tiles.some((x) => x.id === id)) at.push({ space: s, page: p });
+    return at;
   }
+  // The first page holding a tile id, wherever it is.
+  function where(l, id) { return whereAll(l, id)[0] || null; }
 
   const covers = (t, x, y) => x >= t.x && x < t.x + t.w && y >= t.y && y < t.y + t.h;
   const overlaps = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
@@ -651,7 +824,7 @@
 
   const api = {
     KINDS, LOCAL, DEVICE, MEDIA, WHATS, MODS, COLORS, SYMBOLS, GRID, SPAN, ZONE_GRID,
-    normalize, fit, starter, starterLayouts, look, LOOK, LOOKS, STYLES, template, TEMPLATES, pageFile, deckFile, fromFile, action, combo, codesOf, url, forDevice, fromDevice,
+    normalize, fit, starter, starterLayouts, look, LOOK, LOOKS, STYLES, template, TEMPLATES, pageFile, deckFile, fromFile, action, combo, codesOf, url, forDevice, fromDevice, same, merge,
     space, pageOf, find, uses, widgets, repoOf, TOOLS, where, fits, free, move, resize, symbolOf, iconOf, newId,
   };
   if (typeof module === 'object' && module.exports) module.exports = api;
