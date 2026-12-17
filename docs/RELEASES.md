@@ -111,5 +111,5 @@ A sealed Mac identity that does not decrypt still starts from the legacy key whe
 | [#51](https://github.com/alexfoxtm/TwinDesk/issues/51) | Developer install command on the Mac signer | done |
 | [#52](https://github.com/alexfoxtm/TwinDesk/issues/52) | Android phone resumes an interrupted file | planned |
 | [#53](https://github.com/alexfoxtm/TwinDesk/issues/53) | iPhone resumes an interrupted file | planned |
-| [#54](https://github.com/alexfoxtm/TwinDesk/issues/54) | Mac keeps a partial file across a restart | planned |
+| [#54](https://github.com/alexfoxtm/TwinDesk/issues/54) | Mac keeps a partial file across a restart | done |
 | [#55](https://github.com/alexfoxtm/TwinDesk/issues/55) | Android TV resumes an interrupted file | planned |
