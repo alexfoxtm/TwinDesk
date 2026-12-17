@@ -135,7 +135,11 @@ class Clip extends EventEmitter {
       if (ws && ws === sess(from)?.outbound()) this.away.policy(from, m);
       this._changed();
     });
-    bus.on(P.T.CLIP_REQUEST, () => this.sendIfChanged('request'));
+    bus.on(P.T.CLIP_REQUEST, (m, from, source, ws) => {
+      const live = sess(from) && sess(from).outbound();
+      if (ws && ws !== live) return;
+      this.sendIfChanged('request');
+    });
     bus.onPeer('welcome', (id) => {
       this.away.welcome(id);
       const e = this.mesh.get(id);
