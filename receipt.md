@@ -24276,3 +24276,23 @@ carried socket with a null `outbound()` does not; a carried socket with no sessi
 
 - No Electron and no real socket or device: the bus, session map, mesh, settings and clipboard are
   fakes, and the test only records whether `sendIfChanged` was called.
+
+# Receipt: screen.desktops only from the live outbound socket (849)
+
+- When: 2026-12-16.
+- Base: `5f2aad93de73893946c369b764ba1b76dba0613b`, branch `t3/849-screen-desktops`.
+- `mac/mesh/services.js`: the SCREEN_DESKTOPS listen wrapper now takes `(msg, id, source, ws)` and,
+  before `fn`, drops a carried socket that is not the session's current `outbound()`. A missing
+  socket still asks. Extracted as `screenDesktopsListen(meshHub)` and exported so the test can
+  register the same wrapper the app uses; `startServices` calls it unchanged.
+- `mac/mesh/test/screen-desktops-socket.test.js`: a fake bus (EventEmitter) and sessions map, with
+  electron stubbed as in `load-all.js`; it does not require `mac/mesh/main.js` and starts nothing.
+  Cases: live socket reaches `fn`; missing socket reaches `fn`; a different socket does not; a
+  null `outbound()` drops a carried socket; a session without `outbound` drops one; a gone session
+  drops one and a missing socket still asks.
+- `NODE_PATH=…/mac/node_modules node --test mac/mesh/test/screen-desktops-socket.test.js` exited 0
+  (6 passed). With the guard line removed it exited 1 (4 failed); restored, it exited 0 again.
+- `mac/mesh/test/load-all.js` exited 0 (112 modules, 36 classes), and
+  `shared/test/mac-spaces.js` exited 0.
+- `docs/tests.md` unchanged: no row names the desktop list listener.
+- No push, fetch, merge, rebase or PR.

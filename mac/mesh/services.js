@@ -40,6 +40,18 @@ const store = require('./store');
 const P = require('../../shared/protocol.js');
 const { outboundOf } = require('../../shared/hub-route.js');
 
+// The screen.desktops ask reaches DesktopRefresh only from the socket its session is sending on
+// now: a carried socket that is no longer that outbound is dropped. A message that carries no
+// socket still asks; the guard fences only what it carries.
+function screenDesktopsListen(meshHub) {
+  return (fn) => meshHub.bus.on(P.T.SCREEN_DESKTOPS, (msg, id, source, ws) => {
+    const session = meshHub.sessions && meshHub.sessions.get(id);
+    const live = session && typeof session.outbound === 'function' ? session.outbound() : null;
+    if (ws && ws !== live) return;
+    fn(msg, { id, source, ws, request: msg });
+  });
+}
+
 // hub: the mesh hub (hub.js) for the pooled features; mesh: the shared/mesh.js registry; selfName():
 // this Mac's name, sent with its notifications; consent: shared/consent.js, each device's own two-way switches.
 function startServices({ server, getSettings, pushState, onHelperReady, onSpaceInvalidated, hub: meshHub, mesh, layoutSync, selfName = () => '', consent = null }) {
@@ -100,7 +112,7 @@ function startServices({ server, getSettings, pushState, onHelperReady, onSpaceI
     if (event === 'locationChanged') onHelperReady();
   });
   const desktopRefresh = new DesktopRefresh({
-    listen: (fn) => meshHub.bus.on(P.T.SCREEN_DESKTOPS, (msg, id, source) => fn(msg, { id, source, request: msg })),
+    listen: screenDesktopsListen(meshHub),
     authorize: (ctx) => screenGate(ctx.source, Spaces.meshGate(() => meshHub.sessions.get(ctx.id), ctx.source)),
     viewFor: (ctx) => {
       const st = ctx && stream.byId.get(ctx.id);
@@ -374,4 +386,4 @@ function startServices({ server, getSettings, pushState, onHelperReady, onSpaceI
   };
 }
 
-module.exports = { startServices };
+module.exports = { startServices, screenDesktopsListen };
