@@ -34,8 +34,16 @@ class PeerLogs {
   }
 
   start() {
-    this.bus.on('log.get', (m, from) => this._serve(m, from));
-    this.bus.on('log.data', (m, from) => this._got(m, from));
+    this.bus.on('log.get', (m, from, source, ws) => {
+      const live = typeof this.bus.replySocket === 'function' ? this.bus.replySocket(from) : null;
+      if (ws && ws !== live) return;
+      return this._serve(m, from);
+    });
+    this.bus.on('log.data', (m, from, source, ws) => {
+      const live = typeof this.bus.replySocket === 'function' ? this.bus.replySocket(from) : null;
+      if (ws && ws !== live) return;
+      return this._got(m, from);
+    });
     this.timer = setInterval(() => this.tick(), this.tickMs);
     if (this.timer.unref) this.timer.unref();
     return this;

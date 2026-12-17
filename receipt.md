@@ -22450,6 +22450,22 @@ The listener reads the context and socket `peer` already passes. It calls `onScr
 - `mac/main.js`: on the `t:` arm, call `fn(m)` only when `peer.current` exists and `ctx.ws === peer.current.ws`, with a carried `ws` either absent or that same socket. With no live session, an unreleased context still acts and a released one does not.
 - `mac/test/iossign-replaced-socket.js` (new): slices only that `link.on` from `mac/main.js` with `fs` and `vm.runInNewContext`; it does not require `mac/main.js` and does not boot Electron.
 
+---
+
+# Receipt: PeerLogs drops a carried socket that is not the live one
+
+- Worktree: this one, branch `t3/835-peerlogs` (from `5f2aad93`).
+- Files: `shared/peerlogs.js`, `shared/test/peerlogs-socket.test.js`, this receipt. `mac/mesh/main.js` untouched; `docs/tests.md` unchanged (it has no row for these listeners).
+
+## Change
+
+`start()`'s `log.get` and `log.data` listeners take `(m, from, source, ws)` and first run:
+
+    const live = typeof this.bus.replySocket === 'function' ? this.bus.replySocket(from) : null;
+    if (ws && ws !== live) return;
+
+`replySocket` is the production mesh bus's live outbound socket for a session (`mac/mesh/hub.js` `_makeBus`). A message carried on any other socket is dropped; a missing `ws` (an inject) and a message on the live socket still reach `_serve` / `_got`. When the bus has no `replySocket`, or it returns null, a carried `ws` is dropped.
+
 ## Tests
 
 | Check | Command | Exit |
@@ -23744,3 +23760,15 @@ ws is not; a bus with no `replySocket` drops a carried ws and still handles a mi
 ## Unresolved
 
 `docs/tests.md` has no row for these two listeners; it was left unchanged, so the row is still owed.
+
+| New | `node shared/test/peerlogs-socket.test.js` | 0 (`peerlogs socket: all passed`) |
+| Existing | `node shared/test/peerlogs.test.js` | 0 (`peerlogs: all passed`) |
+| Mutant: `log.get` guard removed | the new test | 1 (`log.get from another socket`) |
+| Mutant: `log.data` guard removed | the new test | 1 (`log.data from another socket`) |
+| Restored | both tests | 0 each |
+
+The new test covers both listeners with: the live socket handled, a missing socket handled, another carried socket dropped, `replySocket` null with a carried socket dropped, and a bus without `replySocket` dropping a carried socket while still handling a missing one. Plain Node (22.24.0), no Electron.
+
+## Unresolved
+
+None. No push.
