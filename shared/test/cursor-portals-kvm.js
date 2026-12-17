@@ -35,7 +35,7 @@ function node(name, screens) {
   const server = new EventEmitter();
   server.current = { deviceId: name === 'A' ? 'B' : 'A', name: 'Peer', lastRx: Date.now(), transport: 'ip' };
   server.messages = [];
-  server.sendToClient = (msg) => { server.messages.push(msg); if (server.other) setImmediate(() => server.other.emit(`t:${msg.t}`, msg)); };
+  server.sendToClient = (msg) => { server.messages.push(msg); if (server.other) setImmediate(() => server.other.emit(`t:${msg.t}`, msg, server.other.current)); };
   const h = helper(), settings = makeSettings();
   const fileSend = Object.assign(new EventEmitter(), { dragOn: false, peerDrag: false, planDrag: () => null });
   const drop = { dragIn: { dragging: false, onDriven() {}, cancel() {} }, cancelDrag() {} };
@@ -195,8 +195,8 @@ const waitAccept = (route) => new Promise((resolve) => {
     // Preserve A's actual outbound message. Only the copy delivered to B simulates build 165,
     // which included the Command bit even when the key was released before acceptance.
     const receiver = A.server.other;
-    A.server.other = { emit(type, m) {
-      return receiver.emit(type, m.t === P.T.KVM_TAKE ? { ...m, crossingFlags: 1 } : m);
+    A.server.other = { emit(type, m, ctx, ...rest) {
+      return receiver.emit(type, m.t === P.T.KVM_TAKE ? { ...m, crossingFlags: 1 } : m, ctx || receiver.current, ...rest);
     } };
     A.helper.emit('event', 'portal', { id: 'laptop', offset: 0.25, crossingFlags: 1 });
     await tick();

@@ -43,7 +43,7 @@ function computer(name, withLane) {
     const copy = JSON.parse(JSON.stringify(m));
     setTimeout(() => {
       link.other.current.lastRx = Date.now();
-      link.other.emit(`t:${copy.t}`, copy);
+      link.other.emit(`t:${copy.t}`, copy, link.other.current);
     }, link.wssDelay);
     return true;
   };

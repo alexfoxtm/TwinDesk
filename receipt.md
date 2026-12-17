@@ -22810,3 +22810,14 @@ passes when run alone, so this is not suite load either.
 | `mac/test/clipboard-page-feed.js` | 0 |
 
 No full suite was run. Nothing was pushed, fetched, merged, rebased or opened as a PR.
+
+# Receipt: KVM harness delivers the live session
+
+The four shared tests that fail on published main `5f2aad93` emit a peer message with no context. Production `Peer._deliver` emits `(msg, ctx, ws)`. `mac/kvm.js` accepts `kvm.take` only when `ctx` is `server.current`. The guards stay. The harness now passes the receiving session:
+
+- `shared/test/crossing-modifier-settings.js` passes `server.current` on both `t:kvm.take` emits.
+- `shared/test/cursor-portals-kvm.js` passes `server.other.current` from `sendToClient`. The build-165 wrapper forwards that context, and uses `receiver.current` when the wrapper itself has none.
+- `shared/test/cursor-portals-process.js` passes `server.current` on a wire message.
+- `shared/test/inputlane-kvm.js` passes `link.other.current`.
+
+Re-ran on this tip with Node 22.24.0: crossing-modifier-settings, cursor-portals-kvm, cursor-portals-process, inputlane-kvm, i18n-player-owners, and mac-clipboard-queue all exit 0. No product guard was weakened.

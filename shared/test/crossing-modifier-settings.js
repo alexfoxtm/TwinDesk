@@ -50,10 +50,10 @@ try {
   store.saveSettings(settings);
   assert.equal(store.loadSettings().kvm.crossingModifier, '', 'invalid saved settings cannot block crossing');
   actions.setKvm({ crossingModifier: 'Command' });
-  server.emit('t:kvm.take', { route: 1, mouse: true, keyboard: true });
+  server.emit('t:kvm.take', { route: 1, mouse: true, keyboard: true }, server.current);
   assert.equal(helper.commands.filter((command) => command.cmd === 'armReturn').at(-1).args.requireModifier, false,
     'an older peer cannot trap the pointer at the return edge');
-  server.emit('t:kvm.take', { route: 2, mouse: true, keyboard: false, crossingModifierV1: true, crossingFlags: 1 });
+  server.emit('t:kvm.take', { route: 2, mouse: true, keyboard: false, crossingModifierV1: true, crossingFlags: 1 }, server.current);
   assert.equal(helper.commands.filter((command) => command.cmd === 'armReturn').at(-1).args.requireModifier, true,
     'a compatible peer can gate the return even with keyboard sharing disabled');
   assert.deepEqual(helper.commands.filter((command) => command.cmd === 'crossingFlags').at(-1)?.args, { flags: 1 },

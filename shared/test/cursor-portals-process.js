@@ -41,7 +41,7 @@ if (process.argv[2] === 'peer') {
       target: { display: '3', side: 'bottom', from: 0, to: 1 }, modifiers: ['Command'], key: '' },
   ];
   process.on('message', ({ type, message, request }) => {
-    if (type === 'wire') server.emit(`t:${message.t}`, message);
+    if (type === 'wire') server.emit(`t:${message.t}`, message, server.current);
     if (type === 'init') { kvm.map.onDisplays({ displays: message, portalVersion: 3 }); kvm.config(); }
     if (type === 'portal') helper.emit('event', 'portal', { id: 'msi', offset: 0.05 });
     if (type === 'return') helper.emit('event', 'return', { offset: 0.5 });
