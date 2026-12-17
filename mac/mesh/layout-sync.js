@@ -222,13 +222,19 @@ class LayoutSync {
     const displays = this.allDisplays();
     const ids = Object.keys(world);
     const phone = (k) => this._isPhone(k);
+    // The origin it already has holds its monitors: keep it, so a later drag doesn't re-anchor the
+    // device to the box's current corner (#58).
+    const stored = W.normalize({ [id]: world[id] })[id] || {};
+    const o = stored.ox === undefined ? {} : { ox: stored.ox, oy: stored.oy };
     const at = W.drop(world, displays, ids, id, x, y, Number.isFinite(snap) ? snap : 60, phone);
-    Object.assign(world, W.settle({ ...world, [id]: at }, displays, ids, phone, id)); // the rest close up around it
-    // The origin of the displays this device has now: its monitors keep this place when the list
-    // changes later (a monitor added above or to the left, one taken away), #58. None sent yet: no
-    // origin, so its usual screen places as before.
-    const b = Array.isArray(displays[id]) && displays[id].length ? W.bounds(W.screensOf(displays, id, phone(id))) : null;
-    if (b) world[id] = { ...world[id], ox: b.x, oy: b.y };
+    Object.assign(world, W.settle({ ...world, [id]: { ...at, ...o } }, displays, ids, phone, id)); // the rest close up around it
+    // No origin yet: record where this device's displays start now. Its monitors then keep this place
+    // when the list changes later (a monitor added above or to the left, one taken away), #58. None
+    // sent yet: no origin, so its usual screen places as before.
+    if (world[id].ox === undefined) {
+      const b = Array.isArray(displays[id]) && displays[id].length ? W.bounds(W.screensOf(displays, id, phone(id))) : null;
+      if (b) world[id] = { ...world[id], ox: b.x, oy: b.y };
+    }
     const r = L.arrange(this.view(), world, this.selfId);
     if (!r.ok) return null;
     this._commit(L.keepUnknown(r.layout, this.layout, this._known()));

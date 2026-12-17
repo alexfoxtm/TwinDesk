@@ -90,4 +90,32 @@ assert.deepStrictEqual(W.normalize({ A: { x: 1, y: 2, ox: -200000, oy: 200000 } 
   const placed = byId(W.placed(w, displays, ids), 'A');
   assert.deepStrictEqual([placed['1'].x, placed['1'].y, placed['2'].x, placed['2'].y], [w.A.x, w.A.y, w.A.x + 1920, w.A.y]);
 }
+
+// ---- a later drag of a device that already has ox, oy keeps the origin ----
+// The display above is already there, so A's stored anchor (0, 0) and its bounding-box origin
+// (0, -1080) disagree. The drag must use the stored anchor's geometry, and must not re-anchor A.
+{
+  const A = [{ id: '0', x: 0, y: -1080, w: 1920, h: 1080 }, { id: '1', x: 0, y: 0, w: 1920, h: 1080 }];
+  const world = { A: { x: 0, y: 0, ox: 0, oy: 0 }, B: { x: -1440, y: 0 } }; // B meets A's left monitor at 0
+  const layout = { rev: 1, by: 'A', cells: { A: { x: 0, y: 0 }, B: { x: 1, y: 0 } }, world };
+  const saved = {};
+  const ls = new LayoutSync({
+    bus: { on: () => {}, onPeer: () => {} },
+    mesh: { peers: () => [] },
+    selfId: 'A',
+    storage: { get: () => layout, set: (l) => { saved.layout = l; } },
+    knownIds: () => ['B'],
+    myDisplays: () => A,
+    displaysStorage: { get: () => ({ B: lap }), set: () => {} },
+    endsChain: () => false,
+  });
+  const at = ls.move('A', 400, 50, 0);
+  assert.ok(at, 'the drag went through');
+  const w = saved.layout.world;
+  assert.deepStrictEqual([w.A.ox, w.A.oy], [0, 0], 'the stored origin, not the new box corner');
+  const m = byId(W.placed(w, { A, B: lap }, ['A', 'B']), 'A');
+  assert.deepStrictEqual([m['1'].x, m['1'].y], [at.x, at.y], 'the left monitor sits at the anchor drop chose');
+  assert.strictEqual(m['1'].y, 50, 'not slid down by the new box corner');
+  assert.strictEqual(w.B.x + lap[0].w, m['1'].x, 'the left neighbour still meets it at the same point');
+}
 console.log('layout-anchor: ok');
