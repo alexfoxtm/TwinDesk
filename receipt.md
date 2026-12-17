@@ -22755,6 +22755,29 @@ absent, an unreleased context may act; when it exists, `ctx.ws` must be
 `ws` from the live iPhone still applies. The other phone listeners (input, ADB pair,
 mirror, sound) and `mac/mesh/phone-bridge.js` are unchanged.
 
+# Receipt: mesh phone.wired only from the phone's live connection
+
+- Branch: `t3/806-mesh-wired`, from `5f2aad93de73893946c369b764ba1b76dba0613b`.
+- Not pushed.
+
+## Why
+
+`mac/mesh/wired.js` accepted `phone.wired` when the nonce matched a cable it had asked,
+whatever connection sent it. Mesh views are new objects per message, so a replaced socket for
+the same device id could still claim the USB serial and write `byDevice`.
+
+## What changed
+
+`mac/mesh/wired.js`, only the `peer.on('t:phone.wired')` listener:
+
+- After the nonce match, it reads `this.peer.ctxOf(ctx.deviceId)` and compares the connection
+  (`ctx.conn || ctx.ws`) with the phone's current one (`live.conn || live.ws`). No current
+  connection, or a different one, returns before `byDevice` is written.
+- Object identity is not compared (`ctx === peer.current` / `ctx === ctxOf()` are not used).
+- The nonce match, both existing log lines, `cable.note`, and the `change` event are unchanged.
+
+Not changed: `mac/wired.js`, `mac/phone-bridge.js`, `docs/tests.md` (no row matches this rule).
+
 ## Tests (exit read from the log)
 
 Pinned Node 22.24.0 (`~/orca/tmp/node-22.24.0/bin/node`),
@@ -22978,3 +23001,17 @@ and the no-live-session unreleased/released split. It does not require
 - `mac/main.js` `setupHub`: `SHARE_OFFER`, `SHARE_SET`, `tether.state`, and `phonenet.state` load the hub only from the live primary socket. Direct rule matches `mac/input.js`: no session accepts an unreleased context; otherwise `ctx.ws` is the current socket and a carried `ws` is absent or that socket. Android-only and `m.can === true` stay. The `client` listener is unchanged.
 - Test: `NODE_PATH=/Users/AleksandrSlobodanyuk/Projects/mj/bobo-audio/twindesk/mac/node_modules /Users/AleksandrSlobodanyuk/orca/tmp/node-22.24.0/bin/node mac/test/share-wake-replaced-socket.js` exited 0 (7 pass).
 - `docs/tests.md` unchanged. Not pushed.
+
+| New listener cases | `node mac/mesh/test/wired-phone-wired.test.js` | 0 (`mesh wired phone.wired: passed`) |
+| Existing mesh wired suite | `node mac/mesh/test/wired.test.js` | 0 (`wired: passed`) |
+| New cases with the connection check removed (temporary copy of module and test, both deleted) | `node mac/mesh/test/wired-phone-wired.tmp-nocheck.test.js` | 1 (`a replaced connection is not recorded: true !== false`) |
+
+The new cases: the live connection is recorded (and `cable.note` and `change` still run);
+`ws` is compared when `conn` is absent; a second connection for the same device id is not
+recorded; a view with no current connection is not recorded; an unknown device id is not
+recorded; a wrong nonce is still ignored.
+
+## What was not checked
+
+- No Electron launch and no device: `peer` is an EventEmitter stub with `ctxOf`/`all`, `adb`
+  is stubbed, and connections are plain strings.
