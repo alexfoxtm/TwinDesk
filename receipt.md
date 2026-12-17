@@ -24423,3 +24423,65 @@ Pinned Node 22.24.0 (`~/orca/tmp/node-22.24.0/bin/node`),
 - `main.js` is not loaded by the test, so the four call sites are checked by reading and by
   `load-all.js`'s module load, not by driving each listener.
 - No Electron launch, device or real socket; the helper's cases are the only behaviour asserted.
+
+# Receipt: Mesh SCREEN_CTL from a replaced socket (#27)
+
+- Worktree: this checkout, branch `t3/180-screen-ctl` from `c6665cba` (`Bind IPA extension metadata to the discovered app`).
+- Files: `mac/mesh/main.js`, `mac/mesh/test/screen-ctl-live-socket.test.js` (new), this receipt.
+  No push, fetch, merge or PR. `mac/mesh/live-socket.js` and `docs/tests.md` are unchanged.
+
+## What changed
+
+The `hub.bus.on(P.T.SCREEN_CTL)` listener in `mac/mesh/main.js` compared the carried socket for
+the iPhone viewer and for the host-sharing stop, but a non-iPhone computer path reached
+`onScreenCtl` on any carried socket. A reconnect can leave the old socket open and the bus still
+delivers its messages.
+
+One line before `onScreenCtl(m, from)`:
+
+```js
+if (staleSocket(hub.bus, from, ws)) return;
+```
+
+`staleSocket` (`mac/mesh/live-socket.js`) returns false when `ws` is missing or null, so an
+injected message still runs; a carried socket is dropped when `bus.replySocket(from)` is missing,
+null or different. The iPhone viewer check and the host-sharing stop check are untouched and still
+run first, each with its own socket comparison.
+
+## Tests (exit read from the log)
+
+Pinned Node 22.24.0 (`~/orca/tmp/node-22.24.0/bin/node`). The test reads the listener from
+`mac/mesh/main.js` as source and runs it in a `vm` context with a fake hub bus, so it requires
+neither `mac/main.js` nor `mac/mesh/main.js` and no Electron launches. An optional argument runs
+the same test against a copy of the listener.
+
+| Check | Command | Exit |
+|---|---|---|
+| New socket guard test | `node mac/mesh/test/screen-ctl-live-socket.test.js` | 0 (5 passed) |
+| Same test on a copy with the guard removed | `node mac/mesh/test/screen-ctl-live-socket.test.js ~/orca/tmp/t3-180-screen-ctl-no-guard.js` | 1 (`a computer on a replaced socket does not reach onScreenCtl`) |
+| Syntax | `node --check mac/mesh/main.js` and `node --check mac/mesh/test/screen-ctl-live-socket.test.js` | 0 |
+
+The no-guard copy was written from the working tree with the guard line (and its comment) deleted:
+
+```sh
+python3 - <<'PY'
+from pathlib import Path
+src = Path('mac/mesh/main.js').read_text()
+old = ("    // A computer's message on a replaced socket changes nothing; a missing socket is an inject.\n"
+       "    if (staleSocket(hub.bus, from, ws)) return;\n"
+       "    onScreenCtl(m, from);\n")
+assert src.count(old) == 1
+Path.home().joinpath('orca/tmp/t3-180-screen-ctl-no-guard.js').write_text(src.replace(old, '    onScreenCtl(m, from);\n'))
+PY
+```
+
+The five cases: a computer on the live reply socket reaches the handler; a computer on a replaced
+socket does not; a computer with no carried socket still does; host sharing stops only from its
+live socket; an iPhone viewer is still held to its live socket.
+
+## What was not checked
+
+- No Electron launch, device or real socket: the listener is driven with a fake `EventEmitter`
+  bus and plain session objects.
+- The full mesh suite was not run; only this new test was.
+- `docs/tests.md` was intentionally not edited in this lane.

@@ -1441,6 +1441,8 @@ app.whenReady().then(() => {
     // Injected messages have no socket: a computer still runs. An iPhone must be the live viewer on that socket.
     if (ios && (!st || !ws || session.inbound()?.ws !== ws || source?.ws !== ws ||
         st.peer.current?.conn !== ws || (m.share !== false && st.viewer !== true))) return;
+    // A computer's message on a replaced socket changes nothing; a missing socket is an inject.
+    if (staleSocket(hub.bus, from, ws)) return;
     onScreenCtl(m, from);
   });
   // Two-way switches shared with the other computer, per pair (pairsync.js).
