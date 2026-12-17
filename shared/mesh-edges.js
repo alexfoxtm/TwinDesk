@@ -42,8 +42,18 @@ class MeshEdges {
     this.by = new Map(); // origin id -> { pairs: {peerId: {feature: {out, in}}}, up: [ids], at }
     this.sentKey = '';
     this.sentAt = 0;
-    this.bus.on(TYPE, (m, from) => this._heard(m, from));
-    this.bus.on(CELL, (m, from) => this._cell(m, from));
+    // A message stamped with the socket it arrived on runs only while that is still the session's
+    // live outbound socket (hub.js _makeBus replySocket); no ws at all (inject) runs as before.
+    this.bus.on(TYPE, (m, from, source, ws) => {
+      const live = typeof this.bus.replySocket === 'function' ? this.bus.replySocket(from) : null;
+      if (ws && ws !== live) return;
+      this._heard(m, from);
+    });
+    this.bus.on(CELL, (m, from, source, ws) => {
+      const live = typeof this.bus.replySocket === 'function' ? this.bus.replySocket(from) : null;
+      if (ws && ws !== live) return;
+      this._cell(m, from);
+    });
     this.bus.onPeer('welcome', () => { this.sentKey = ''; this.tick(); }); // a device came: it hears ours
   }
 
