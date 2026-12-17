@@ -23631,3 +23631,19 @@ No `docs/tests.md` row existed for the listener; the client already had one, so 
 
 - No Electron launch and no real mesh session; `outboundOf` runs against fake session objects.
 - No push, fetch, merge, rebase or PR, per the brief.
+
+---
+
+# Receipt: MeshMgr socket guard on the four bus listeners
+
+- Worktree: prepared for `t3/830-mesh-mgr`; branch `t3/830-mesh-mgr` from `5f2aad93`.
+- Files: `shared/mesh-mgr.js`, `shared/test/mesh-mgr-socket.test.js` (new), this receipt. No push, no build, no device.
+- `onHub` passes `sessions: hub.sessions` into the MeshMgr options.
+- `mgr.dev`, `mgr.offer`, `mgr.cmd`, `mgr.res` now take `(m, from, source, ws)` and start with `if (ws && ws !== outboundOf(this.sessions && this.sessions.get(from))) return;` (`outboundOf` from `./hub-route.js`). A missing ws still runs the old body; a carried ws that is not the live outbound socket, or any carried ws when `outboundOf` is null, is dropped.
+- `shared/test/mesh-mgr.test.js` unchanged: it delivers `(msg, from)` with no ws.
+
+| Check | Command | Exit |
+|---|---|---|
+| New socket guard test | `node shared/test/mesh-mgr-socket.test.js` | 0 |
+| Existing mesh-mgr test | `node shared/test/mesh-mgr.test.js` | 0 |
+| Mutant: the four guard lines removed | `node shared/test/mesh-mgr-socket.test.js` | 1 (`mgr.dev: a different carried ws is not`); guard restored, exit 0 |

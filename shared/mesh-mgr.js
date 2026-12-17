@@ -31,6 +31,7 @@
 'use strict';
 
 const { Pool } = require('./mesh.js');
+const { outboundOf } = require('./hub-route.js');
 
 const T = { DEV: 'mgr.dev', OFFER: 'mgr.offer', CMD: 'mgr.cmd', RES: 'mgr.res' };
 const PERMS = ['power', 'unlock'];
@@ -95,10 +96,22 @@ class MeshMgr {
     this.sentKey = '';
     this.sentAt = 0;
     this.last = '';
-    this.bus.on(T.DEV, (m, from) => this._heardDev(m, from));
-    this.bus.on(T.OFFER, (m, from) => this._heardOffer(m || {}, from));
-    this.bus.on(T.CMD, (m, from) => this._heardCmd(m || {}, from));
-    this.bus.on(T.RES, (m, from) => this._heardRes(m || {}, from));
+    this.bus.on(T.DEV, (m, from, source, ws) => {
+      if (ws && ws !== outboundOf(this.sessions && this.sessions.get(from))) return;
+      this._heardDev(m, from);
+    });
+    this.bus.on(T.OFFER, (m, from, source, ws) => {
+      if (ws && ws !== outboundOf(this.sessions && this.sessions.get(from))) return;
+      this._heardOffer(m || {}, from);
+    });
+    this.bus.on(T.CMD, (m, from, source, ws) => {
+      if (ws && ws !== outboundOf(this.sessions && this.sessions.get(from))) return;
+      this._heardCmd(m || {}, from);
+    });
+    this.bus.on(T.RES, (m, from, source, ws) => {
+      if (ws && ws !== outboundOf(this.sessions && this.sessions.get(from))) return;
+      this._heardRes(m || {}, from);
+    });
     this.bus.onPeer('welcome', (id) => { this.sentKey = ''; this.tick(); this._reoffer(id); });
     this.bus.onPeer('closed', () => this.onChange());
     if (!this.canManage && this.cfg.on) { this.cfg.on = false; this.save(); } // a build that can't (any more)
@@ -380,7 +393,7 @@ function onHub({ hub, mesh, selfId, name, settings, save, devLocal, wake, wakes,
   const P = require('./protocol.js');
   const peer = (id) => (hub.sessions && hub.sessions.get(id)) || null;
   return new MeshMgr({
-    bus: hub.bus, mesh, selfId, name, settings, save, onChange, wake, wakes, locked,
+    bus: hub.bus, sessions: hub.sessions, mesh, selfId, name, settings, save, onChange, wake, wakes, locked,
     canManage: process.platform === 'darwin',
     isPhone: (id) => { const s = peer(id); if (s) return P.isPhoneOs(s.peerOs); const d = hub.peers({ indirect: true }).find((x) => x.id === id); return !!d && P.isPhoneOs(d.os); },
     devices: () => hub.peers({ indirect: true }).filter((d) => !P.isPhoneOs(d.os)).map((d) => ({ id: d.id, name: d.name, online: !!d.connected || d.state === 'via' })),
