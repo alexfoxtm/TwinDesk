@@ -144,22 +144,22 @@ Keyboard presets for one-to-one sharing on the Mac, and a contract test for each
 | --- | --- | --- |
 | [#53](https://github.com/alexfoxtm/TwinDesk/issues/53) | iPhone resumes an interrupted file | parked |
 | [#62](https://github.com/alexfoxtm/TwinDesk/issues/62) | Keyboard presets for one-to-one sharing | in progress |
-| [#63](https://github.com/alexfoxtm/TwinDesk/issues/63) | Contract test for `shared/adbmdns.js` | in progress |
-| [#64](https://github.com/alexfoxtm/TwinDesk/issues/64) | Contract test for `shared/adbqr.js` | in progress |
-| [#65](https://github.com/alexfoxtm/TwinDesk/issues/65) | Contract test for `shared/blelan.js` | in progress |
-| [#66](https://github.com/alexfoxtm/TwinDesk/issues/66) | Contract test for `shared/ios-cable.js` | in progress |
+| [#63](https://github.com/alexfoxtm/TwinDesk/issues/63) | Contract test for `shared/adbmdns.js` | done |
+| [#64](https://github.com/alexfoxtm/TwinDesk/issues/64) | Contract test for `shared/adbqr.js` | done |
+| [#65](https://github.com/alexfoxtm/TwinDesk/issues/65) | Contract test for `shared/blelan.js` | done |
+| [#66](https://github.com/alexfoxtm/TwinDesk/issues/66) | Contract test for `shared/ios-cable.js` | done |
 | [#67](https://github.com/alexfoxtm/TwinDesk/issues/67) | Contract test for `shared/iosnet.js` | in progress |
-| [#68](https://github.com/alexfoxtm/TwinDesk/issues/68) | Contract test for `shared/local-net.js` | in progress |
-| [#69](https://github.com/alexfoxtm/TwinDesk/issues/69) | Contract test for `shared/mesh-files-relay.js` | in progress |
-| [#70](https://github.com/alexfoxtm/TwinDesk/issues/70) | Contract test for `shared/otp-type.js` | in progress |
-| [#71](https://github.com/alexfoxtm/TwinDesk/issues/71) | Contract test for `shared/phone-debug.js` | in progress |
-| [#72](https://github.com/alexfoxtm/TwinDesk/issues/72) | Contract test for `shared/reclaim.js` | in progress |
+| [#68](https://github.com/alexfoxtm/TwinDesk/issues/68) | Contract test for `shared/local-net.js` | done |
+| [#69](https://github.com/alexfoxtm/TwinDesk/issues/69) | Contract test for `shared/mesh-files-relay.js` | done |
+| [#70](https://github.com/alexfoxtm/TwinDesk/issues/70) | Contract test for `shared/otp-type.js` | done |
+| [#71](https://github.com/alexfoxtm/TwinDesk/issues/71) | Contract test for `shared/phone-debug.js` | done |
+| [#72](https://github.com/alexfoxtm/TwinDesk/issues/72) | Contract test for `shared/reclaim.js` | done |
 | [#73](https://github.com/alexfoxtm/TwinDesk/issues/73) | Contract test for `shared/sound-local.js` | in progress |
-| [#74](https://github.com/alexfoxtm/TwinDesk/issues/74) | Contract test for `shared/staged-file.js` | in progress |
-| [#75](https://github.com/alexfoxtm/TwinDesk/issues/75) | Contract test for `shared/turn.js` | in progress |
+| [#74](https://github.com/alexfoxtm/TwinDesk/issues/74) | Contract test for `shared/staged-file.js` | done |
+| [#75](https://github.com/alexfoxtm/TwinDesk/issues/75) | Contract test for `shared/turn.js` | done |
 | [#76](https://github.com/alexfoxtm/TwinDesk/issues/76) | Contract test for `shared/awake.js` | in progress |
-| [#77](https://github.com/alexfoxtm/TwinDesk/issues/77) | Contract test for `shared/laser.js` | in progress |
-| [#78](https://github.com/alexfoxtm/TwinDesk/issues/78) | Contract test for `shared/blepolicy.js` | in progress |
-| [#79](https://github.com/alexfoxtm/TwinDesk/issues/79) | Contract test for `shared/look-early.js` | in progress |
-| [#80](https://github.com/alexfoxtm/TwinDesk/issues/80) | Contract test for `shared/player-i18n.js` | in progress |
-| [#81](https://github.com/alexfoxtm/TwinDesk/issues/81) | Contract test for `shared/ui-relay.js` | in progress |
+| [#77](https://github.com/alexfoxtm/TwinDesk/issues/77) | Contract test for `shared/laser.js` | done |
+| [#78](https://github.com/alexfoxtm/TwinDesk/issues/78) | Contract test for `shared/blepolicy.js` | done |
+| [#79](https://github.com/alexfoxtm/TwinDesk/issues/79) | Contract test for `shared/look-early.js` | done |
+| [#80](https://github.com/alexfoxtm/TwinDesk/issues/80) | Contract test for `shared/player-i18n.js` | done |
+| [#81](https://github.com/alexfoxtm/TwinDesk/issues/81) | Contract test for `shared/ui-relay.js` | done |
