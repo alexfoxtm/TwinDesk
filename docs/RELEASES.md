@@ -60,10 +60,10 @@ A carried socket that is not the live primary changes nothing. A message with no
 
 ## [3.3.4 (182)](https://github.com/alexfoxtm/TwinDesk/milestone/6)
 
-A mesh screen.space ask from a replaced socket changes no desktop. A message with no socket still runs. Upstream `3f167159` (v3.3.5) and DuoDesk `50125ca0` added nothing further for this build.
+A mesh screen.space ask from a replaced socket changes no desktop. A message with no socket still runs. The shared suite on `e00b5bd0` is green (`pass=457`, `fail=0`, `check_bad=0`). [#37](https://github.com/alexfoxtm/TwinDesk/issues/37) lands on fork main with this build.
 
 | Issue | What | Status |
 | --- | --- | --- |
-| [#37](https://github.com/alexfoxtm/TwinDesk/issues/37) | Mesh desktop switch | planned |
+| [#37](https://github.com/alexfoxtm/TwinDesk/issues/37) | Mesh desktop switch | done |
 
 The photo hub, Keychain, the updater, and the other held items still have no issues.

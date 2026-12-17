@@ -1,5 +1,15 @@
 # Changelog
 
+## [TwinDesk fork 3.3.4 (182)](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-182)
+
+### Fixed
+
+- Switching desktops from another device ignores a socket that is no longer the live one. A message with no socket still switches the desktop.
+
+### Changed
+
+- This cut is fork build 182. The marketing version stays 3.3.4. The Android phone versionCode is 100182.
+
 ## [TwinDesk fork 3.3.4 (181)](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-181)
 
 ### Fixed
