@@ -1,5 +1,22 @@
 # Changelog
 
+## [TwinDesk fork 3.3.4 (187)](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-187)
+
+### Fixed
+
+- A Mac that cannot decrypt its sealed identity still starts when the older key matches.
+- The Mac update check can see a newer fork prerelease.
+- Multi-device Local API send files the way a one-to-one send already does.
+- The Mac signer can install to a paired iPhone or iPad from profiles it already has.
+- An interrupted file continues on Android and Android TV. A Mac partial survives a restart.
+- A sound switch for a mesh device that is not on screen starts or stops that device's audio when the switch changes.
+- The Mac loads its device identity once per open. A second ask does not decrypt again, and a denial is not tried again.
+
+### Changed
+
+- This cut is fork build 187. The marketing version stays 3.3.4. The Android phone versionCode is 100187.
+- Fork build 186 was not published. An interrupted file on iPhone stays open for a later build.
+
 ## [TwinDesk fork 3.3.4 (185)](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-185)
 
 ### Fixed

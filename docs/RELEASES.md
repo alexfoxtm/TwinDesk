@@ -110,13 +110,15 @@ A sealed Mac identity that does not decrypt still starts from the legacy key whe
 | [#50](https://github.com/alexfoxtm/TwinDesk/issues/50) | Multi-device Local API can send files | done |
 | [#51](https://github.com/alexfoxtm/TwinDesk/issues/51) | Developer install command on the Mac signer | done |
 | [#52](https://github.com/alexfoxtm/TwinDesk/issues/52) | Android phone resumes an interrupted file | done |
-| [#53](https://github.com/alexfoxtm/TwinDesk/issues/53) | iPhone resumes an interrupted file | planned |
+| [#53](https://github.com/alexfoxtm/TwinDesk/issues/53) | iPhone resumes an interrupted file | in progress |
 | [#54](https://github.com/alexfoxtm/TwinDesk/issues/54) | Mac keeps a partial file across a restart | done |
 | [#55](https://github.com/alexfoxtm/TwinDesk/issues/55) | Android TV resumes an interrupted file | done |
 
+Build 186 was not published. The shared suite on `c8b9dfb6` is green (`pass=470`, `fail=0`, `check_bad=0`). [#48](https://github.com/alexfoxtm/TwinDesk/issues/48) through [#52](https://github.com/alexfoxtm/TwinDesk/issues/52), [#54](https://github.com/alexfoxtm/TwinDesk/issues/54), and [#55](https://github.com/alexfoxtm/TwinDesk/issues/55) are on fork main and ship in 187. [#53](https://github.com/alexfoxtm/TwinDesk/issues/53) stays open on this milestone.
+
 ## [3.3.4 (187)](https://github.com/alexfoxtm/TwinDesk/milestone/11)
 
-A sound switch for a Mac mesh device that is not the selected one starts or stops that device's audio when the switch changes. One Mac identity load is shared in the process: a second ask does not decrypt again, and a denial is not retried. [#56](https://github.com/alexfoxtm/TwinDesk/issues/56) and [#57](https://github.com/alexfoxtm/TwinDesk/issues/57) are the scope. Build 186 is not cut. The suite on `c8b9dfb6` is green (`pass=470`, `fail=0`, `check_bad=0`). Marketing version stays 3.3.4 and the build number stays 185. [#53](https://github.com/alexfoxtm/TwinDesk/issues/53) stays on milestone 10.
+A sound switch for a Mac mesh device that is not the selected one starts or stops that device's audio when the switch changes. One Mac identity load is shared in the process: a second ask does not decrypt again, and a denial is not retried. [#56](https://github.com/alexfoxtm/TwinDesk/issues/56) and [#57](https://github.com/alexfoxtm/TwinDesk/issues/57) are the scope. The shared suite on `06e48c01` is green (`pass=472`, `fail=0`, `check_bad=0`). This cut is fork build 187. [#53](https://github.com/alexfoxtm/TwinDesk/issues/53) stays on milestone 10. Upstream `3f167159` and DuoDesk `50125ca0` are unchanged.
 
 | Issue | What | Status |
 | --- | --- | --- |
