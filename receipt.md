@@ -22123,3 +22123,47 @@ nothing).
 - 749 `b78f9459408a234e1921d717d45175adca2135cf` stays off this tip while td-rev-749d-fable is still running. 753 `4bce9a6fa63731090d7f01733ae2a553be3e99f9` stays off until its Fable review.
 - The shared suite was not re-run on this combined tip.
 - Push is a strict fast-forward of origin `HEAD:main`. No force, no upstream, no tag move.
+
+# Receipt: the mesh edges listeners run only from the live socket
+
+- Worktree: the prepared task worktree, branch `t3/834-mesh-edges`, base `5f2aad93` (`git switch -c t3/834-mesh-edges 5f2aad93`).
+- Files: `shared/mesh-edges.js`, `shared/test/mesh-edges-socket.test.js` (new), this receipt. No push, no device, no build.
+
+## What changed
+
+`MeshEdges` keeps `this.bus` and no sessions map, so it cannot tell a live socket from one the
+session replaced. The production bus (`mac/mesh/hub.js` `_makeBus`) already answers that with
+`replySocket(id)` (that session's outbound socket, or null); it is used, with no sessions
+argument and no call-site change.
+
+Only the two listeners are guarded, `mesh.edges` (`_heard`) and `mesh.cell` (`_cell`). Each is
+now `(m, from, source, ws)` and starts with:
+
+```js
+const live = typeof this.bus.replySocket === 'function' ? this.bus.replySocket(from) : null;
+if (ws && ws !== live) return;
+```
+
+A missing ws still runs the old body (inject). A carried ws is dropped when `replySocket` is
+missing or returns null: the check never accepts a carried ws against a null live socket.
+`welcome`, `_heard`, `_cell` and every other method are untouched, and so is `mac/mesh/main.js`.
+The existing `shared/test/mesh-edges.test.js` delivers `(m, from)` with no ws on a bus without
+`replySocket`, so it takes the old path unchanged.
+
+## Exits (read from the log, pinned Node 22.24.0 at `~/orca/tmp/node-22.24.0/bin`, `NODE_PATH` set)
+
+| Check | Command | Exit |
+|---|---|---|
+| New socket guard, both types | `node shared/test/mesh-edges-socket.test.js` | 0 (`mesh-edges-socket: ok`) |
+| Existing matrix test | `node shared/test/mesh-edges.test.js` | 0 (`mesh-edges: ok`) |
+| Mutant: the `mesh.edges` guard removed | the new test | 1 (`mesh.edges: replySocket is asked about the sender`) |
+| Mutant: the `mesh.cell` guard removed | the new test | 1 (`mesh.cell: replySocket is asked about the sender`) |
+| Both guards restored | the new test, then the existing one | 0 each |
+
+The new test covers, for both types: `replySocket` returns the live socket and it is handled;
+a missing ws is handled; a different carried ws is not; `replySocket` returns null and a carried
+ws is not; a bus with no `replySocket` drops a carried ws and still handles a missing ws.
+
+## Unresolved
+
+`docs/tests.md` has no row for these two listeners; it was left unchanged, so the row is still owed.
