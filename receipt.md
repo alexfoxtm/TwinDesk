@@ -22973,6 +22973,14 @@ forget the device's key while its live session was still up.
   rather than trusted.
 - Direct mode's `server.on` path is unchanged. No sessions map was added.
 
+# Receipt: mesh wake info only from the live socket
+
+- When: 2026-12-16 20:04 EST.
+- Worktree: `t3/846-wake-mesh`, from `5f2aad93de73893946c369b764ba1b76dba0613b`.
+- Problem: the mesh bus listener for `wol.info` learned a device's wake address from any socket that carried the message, including a replaced or released one.
+- Change: in `mac/wake.js`, `bus.on(WOL_INFO)` reads `bus.replySocket(from)` and returns before `_learn` when the message carries a `ws` that is not the live one. A message with no `ws` still runs the old body, and a carried `ws` is dropped when `replySocket` is missing or returns null. The Direct `server.on` path, `mac/mesh/main.js` and the welcome sender are unchanged.
+- Test: `mac/test/wake-mesh-socket.test.js`, a fake bus with no Electron: the live socket learns, a missing `ws` learns, a different `ws` does not, a null `replySocket` drops a carried `ws`, and a missing `replySocket` drops a carried `ws`.
+
 ## Tests (exit read from the log)
 
 Pinned Node 22.24.0 (`~/orca/tmp/node-22.24.0/bin/node`), `NODE_PATH=<mac node_modules>`:
@@ -24183,3 +24191,12 @@ ws does not, and a null or missing `replySocket` drops a carried ws.
 
 - No Electron and no real mesh hub: the bus is an EventEmitter fake and HOME is a temp folder.
 - The hub's own `replySocket` (`mac/mesh/hub.js`) is not driven; only the listener contract is.
+
+| New mesh socket test | `node mac/test/wake-mesh-socket.test.js` | 0 (5 pass, 0 fail) |
+| Same test with the guard removed | `node mac/test/wake-mesh-socket.test.js` | 1 (2 pass, 3 fail: the three carried-socket cases) |
+
+## What was not checked
+
+- No Electron launch and no real mesh hub: the bus is a fake `EventEmitter` with `onPeer`, `send` and an optional `replySocket`, and peers are plain objects.
+- `docs/tests.md` was not changed: no row names mesh wake info.
+- Not pushed and no PR was opened, as the task asked.

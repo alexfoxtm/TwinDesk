@@ -50,7 +50,14 @@ class Wake extends EventEmitter {
     };
     if (bus) {
       bus.onPeer('welcome', (id) => bus.send(id, info()));
-      bus.on(P.T.WOL_INFO, (m, from) => { const x = peer(from); if (x) this._learn(from, x, m); });
+      // Only the device's live socket may teach us its address: a replaced or released one is
+      // dropped, while a message with no socket (an inject) still runs the old body.
+      bus.on(P.T.WOL_INFO, (m, from, source, ws) => {
+        const live = typeof bus.replySocket === 'function' ? bus.replySocket(from) : null;
+        if (ws && ws !== live) return;
+        const x = peer(from);
+        if (x) this._learn(from, x, m);
+      });
     } else {
       server.on('client', (ctx) => server.send(ctx, info()));
       // Learn only from the live primary socket: a replaced context or a resumed session's
