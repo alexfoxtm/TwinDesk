@@ -203,6 +203,8 @@ function loadSettings() {
   out.folderSync.peers = cleanFolderSyncPeers(s.folderSync && s.folderSync.peers);
   if (!out.silence.peers || typeof out.silence.peers !== 'object') out.silence.peers = {};
   out.kvm.scrollSpeed = validScrollSpeed(out.kvm.scrollSpeed);
+  out.keys.modMap = require('../shared/modmap.js').clean(out.keys.modMap, true);
+  out.keys.presets = require('../shared/key-presets').clean(out.keys.presets);
   out.rezume = require('../shared/rezume.js').normalize(s.rezume);
   out.modules = require('../shared/modules.js').normalize(s.modules); // General › Modules
   out.ui.language = require('../shared/i18n.js').savedLanguage(out.ui.language);
