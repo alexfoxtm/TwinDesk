@@ -24423,3 +24423,22 @@ Pinned Node 22.24.0 (`~/orca/tmp/node-22.24.0/bin/node`),
 - `main.js` is not loaded by the test, so the four call sites are checked by reading and by
   `load-all.js`'s module load, not by driving each listener.
 - No Electron launch, device or real socket; the helper's cases are the only behaviour asserted.
+
+## Mesh phone bridge: a replaced socket (#32)
+
+The mesh route delivers `t:` events as `(message, view)`; `view.conn` is the arrival socket, or
+null when it is not an ingress. One local helper in `mac/mesh/phone-bridge.js`, `liveView(view)`,
+compares it with the live outbound (`server.current.conn`) by socket, never by view identity; when
+both are null the previous body runs. It guards the seven listeners that match by device id only:
+`phone.input`, `adb.pair`, `phone.mirror.state`, `phone.sound.state`, `phone.sound`, `phone.mic`
+and `phone.mic.state`. `drives()` and `mine()` are unchanged, and no third socket argument was
+added.
+
+## Tests (exit read from the log)
+
+Node 22.24.0 (`~/orca/tmp/node-22.24.0/bin/node`).
+
+| Check | Command | Exit |
+|---|---|---|
+| New test | `node mac/mesh/test/phone-bridge-live-socket.test.js` | 0 (8 passed) |
+| A copy with the guard removed from the listeners | `cp mac/mesh/phone-bridge.js mac/mesh/.phone-bridge-noguard.js && perl -0pi -e 's/ \|\| !liveView\(ctx\)//g; s/liveView\(ctx\) && //g' mac/mesh/.phone-bridge-noguard.js && sed "s#require('../phone-bridge.js')#require('../.phone-bridge-noguard.js')#" mac/mesh/test/phone-bridge-live-socket.test.js > mac/mesh/test/.phone-bridge-live-socket-noguard.test.js && node mac/mesh/test/.phone-bridge-live-socket-noguard.test.js; rm -f mac/mesh/.phone-bridge-noguard.js mac/mesh/test/.phone-bridge-live-socket-noguard.test.js` | 1 (7 failures) |

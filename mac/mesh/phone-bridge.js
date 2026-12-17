@@ -113,8 +113,14 @@ class PhoneBridge extends EventEmitter {
     // MIUI) is "not yet", never "pair again": only adb refusing the key asks for a code. Kept
     // across restarts.
     this.known = new Set(readJson(knownFile(), []));
+    // A t: view is made for each message: view.conn is the socket it arrived on (null when that
+    // socket is not an ingress of the session). A reconnect replaces the session's socket while
+    // the old one can still deliver, so a listener that matches by device id alone must not act on
+    // that view. The live outbound is the route's current view's conn. Both null (nothing to
+    // compare): as before. The sockets are compared, never the view objects (a new one each time).
+    const liveView = (view) => (view ? view.conn : null) === (server.current ? server.current.conn : null);
     server.on(`t:${T.PHONE_INPUT}`, (m, ctx) => {
-      if (!isPhone(ctx) || !this.drives(ctx.deviceId)) return;
+      if (!isPhone(ctx) || !this.drives(ctx.deviceId) || !liveView(ctx)) return;
       if (m.on !== true) {
         if (this.pan) this.pan.end();
         if (this.views) { this.views.activeApp = ''; this.views.multipleApps = true; this.views.a11y = false; }
@@ -147,7 +153,7 @@ class PhoneBridge extends EventEmitter {
     phone.on('adb', () => this._kick());
     // The pairing code typed on the phone (its guide's notification), with its pairing port.
     server.on(`t:${T.ADB_PAIR}`, (m, ctx) => {
-      if (!isPhone(ctx) || !this.drives(ctx.deviceId)) return;
+      if (!isPhone(ctx) || !this.drives(ctx.deviceId) || !liveView(ctx)) return;
       const port = Number(m.port) | 0;
       const address = this.adbAddress();
       this.pair(m.code, port > 0 && port < 65536 ? `${address}:${port}` : '');
@@ -185,7 +191,7 @@ class PhoneBridge extends EventEmitter {
     };
     // The phone's own screen capture (Mirroring › Native): to its window.
     server.on(`t:${T.PHONE_MIRROR_STATE}`, (m, ctx) => {
-      if (mine(ctx) && P.isPhoneOs(ctx.os) && m && (ctx.os !== P.OS.IOS || ctx.conn)) {
+      if (liveView(ctx) && mine(ctx) && P.isPhoneOs(ctx.os) && m && (ctx.os !== P.OS.IOS || ctx.conn)) {
         NativeScreen.state(m, server);
       }
     });
@@ -194,16 +200,16 @@ class PhoneBridge extends EventEmitter {
     this.netSound = { asked: false, on: false, waiting: false, error: '' };
     const soundReset = () => Object.assign(this.netSound, { asked: false, on: false, waiting: false, error: '' });
     server.on(`t:${T.PHONE_SOUND_STATE}`, (m, ctx) => {
-      if (!isPhone(ctx) || !this.drives(ctx.deviceId)) return;
+      if (!isPhone(ctx) || !this.drives(ctx.deviceId) || !liveView(ctx)) return;
       Object.assign(this.netSound, { on: m.on === true, waiting: m.waiting === true, error: typeof m.error === 'string' ? m.error.slice(0, 200) : '' });
       this.emit('change');
     });
-    server.on(`t:${T.PHONE_SOUND}`, (m, ctx) => isPhone(ctx) && this.drives(ctx.deviceId) && this.netSound.asked && this.views && this.views.netAudio(m));
+    server.on(`t:${T.PHONE_SOUND}`, (m, ctx) => isPhone(ctx) && this.drives(ctx.deviceId) && liveView(ctx) && this.netSound.asked && this.views && this.views.netAudio(m));
     // An iPhone's microphone (its app captures it, phone.mic.want): into the same window kind as Android's.
     this.iosMic = { asked: false, on: false, error: '' };
-    server.on(`t:${T.PHONE_MIC}`, (m, ctx) => ctx && ctx.os === P.OS.IOS && mine(ctx) && this.views && this.views.netMicAudio(m));
+    server.on(`t:${T.PHONE_MIC}`, (m, ctx) => ctx && ctx.os === P.OS.IOS && mine(ctx) && liveView(ctx) && this.views && this.views.netMicAudio(m));
     server.on(`t:${T.PHONE_MIC_STATE}`, (m, ctx) => {
-      if (!ctx || ctx.os !== P.OS.IOS || !mine(ctx)) return;
+      if (!ctx || ctx.os !== P.OS.IOS || !mine(ctx) || !liveView(ctx)) return;
       Object.assign(this.iosMic, { on: m.on === true, error: typeof m.error === 'string' ? m.error.slice(0, 200) : '' });
       this.emit('change');
     });
