@@ -1,5 +1,23 @@
 # Changelog
 
+## [TwinDesk fork 3.3.4 (189)](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-189)
+
+### Added
+
+- Keyboard presets for one-to-one sharing on the Mac. A preset can send another key, a shortcut, or an action. With no preset selected, modifier settings and Ctrl/Command swap stay as they are.
+
+### Fixed
+
+- Command-K still closes search when the key event has no target.
+- An iOS network port above 65535 is refused, and a join stays on this computer.
+- Setting the volume with no helper no longer throws.
+- Outside the Mac app, a file transfer does not hold the computer awake.
+
+### Changed
+
+- This cut is fork build 189. The marketing version stays 3.3.4. The Android phone versionCode is 100189.
+- An interrupted file on iPhone stays open for a later build.
+
 ## [TwinDesk fork 3.3.4 (188)](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-188)
 
 ### Fixed

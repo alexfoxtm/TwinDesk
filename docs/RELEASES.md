@@ -138,7 +138,7 @@ A computer's monitors stay where they were placed when one of its displays appea
 
 ## [3.3.4 (189)](https://github.com/alexfoxtm/TwinDesk/milestone/13)
 
-Keyboard presets for one-to-one sharing on the Mac, and a contract test for each shared module below that has none. Each test lane owns one source file and one new test. An interrupted file on iPhone stays parked on [#53](https://github.com/alexfoxtm/TwinDesk/issues/53) until it is restaffed. The marketing version stays 3.3.4. This plan does not bump the build number.
+Keyboard presets for one-to-one sharing on the Mac. A preset can send another key, a shortcut, or an action. With no preset selected, modifier settings and Ctrl/Command swap stay as they are. Command-K still closes search. An iOS network port above 65535 is refused. Setting the volume with no helper does not throw. Outside the Mac app, a file transfer does not hold the computer awake. The shared suite on `31844015` is green (`pass=493`, `fail=0`, `check_bad=0`). This cut is fork build 189. [#53](https://github.com/alexfoxtm/TwinDesk/issues/53) moves to [3.3.4 (190)](https://github.com/alexfoxtm/TwinDesk/milestone/14) and stays parked. The marketing version stays 3.3.4. Upstream `3f167159` and DuoDesk `50125ca0` are unchanged.
 
 | Issue | What | Status |
 | --- | --- | --- |
