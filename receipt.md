@@ -22123,3 +22123,41 @@ nothing).
 - 749 `b78f9459408a234e1921d717d45175adca2135cf` stays off this tip while td-rev-749d-fable is still running. 753 `4bce9a6fa63731090d7f01733ae2a553be3e99f9` stays off until its Fable review.
 - The shared suite was not re-run on this combined tip.
 - Push is a strict fast-forward of origin `HEAD:main`. No force, no upstream, no tag move.
+
+# Receipt: Mesh lock.now from the session's socket
+
+- When: 2026-12-16 19:01 EST.
+- Base: `5f2aad93de73893946c369b764ba1b76dba0613b`.
+- Branch: `t3/815-mesh-lock`.
+
+The `lock.now` bus listener in `mac/mesh/main.js` accepted any connected computer, whichever
+socket carried the message. It now accepts the session's outbound socket, while an injected
+message with no socket still locks.
+
+## What changed
+
+- One listener in `mac/mesh/main.js`: it receives `(m, from, source, ws)` and keeps `isPc(from)`.
+  When `ws` is present and is not `require('../../shared/hub-route.js').outboundOf(session)`, it
+  returns before `lockSync.onMessage`. A missing `ws` still calls `onMessage` for a computer.
+- New `mac/mesh/test/lock-now-bus-socket.test.js`: it slices that one listener with `fs` and
+  `vm` (no `mac/mesh/main.js` boot) and uses the real `outboundOf`.
+
+Not changed: `mac/main.js`, `driveWake`, `padShare`, `RZ_POLICY`, `NET_CAPS`, `SCREEN_CTL`,
+`docs/tests.md` (it had no row for Mesh lock.now).
+
+## Tests (exit read from the log)
+
+Pinned Node 22.24.0 (`~/orca/tmp/node-22.24.0/bin/node`), `NODE_PATH=<mac node_modules>`:
+
+| Check | Command | Exit |
+|---|---|---|
+| Lock now socket guard (3 cases) | `node --test mac/mesh/test/lock-now-bus-socket.test.js` | 0 (3 pass, 0 fail) |
+| Same test with the guard reverted | `node --test mac/mesh/test/lock-now-bus-socket.test.js` | 1 (the different-socket case locks without the guard) |
+
+The cases are a live outbound socket and a missing socket still lock, a lock carried on a
+different socket does not, and a phone or unknown device does nothing.
+
+## What was not checked
+
+- No Electron launch and no device: the listener runs in a `vm` context with stubbed `hub`,
+  `lockSync` and `isPc`.
