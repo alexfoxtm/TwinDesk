@@ -207,7 +207,7 @@ class IosNet extends EventEmitter {
       d.waiting.delete(sock);
       this._fill(id); // another one waits in its place
       const port = m ? Number(m[1]) : 0;
-      if (!port || !this.allowed(port)) return sock.destroy();
+      if (!port || port > 65535 || !this.allowed(port)) return sock.destroy();
       this._join(sock, port, after);
     };
     sock.on('data', onData);
