@@ -16,11 +16,38 @@ const { WebHub } = require('../../../shared/web/webhub.js');
 const { StreamSet } = require('../streams.js');
 const { Input } = require('../../input.js');
 const { SpaceSwitch } = require('../../space-switch.js');
+const { staleSocket } = require('../live-socket.js');
 const { node, close, waitFor, pairPhone, helloPhone, hello, rawConnect } = require('./lib/mesh.js');
 
 const T = P.T;
 const tests = [];
 const test = (name, fn) => tests.push([name, fn]);
+
+// services.js loads the whole Mac service set at require time, electron's app and windows among
+// them. Every electron property is a callable stub, as in screen-space-socket.test.js; no real
+// Electron. The real exported listeners then run against the fixture's hub.
+function loadServices() {
+  const target = function stub() {};
+  const stub = new Proxy(target, {
+    get(t, key) {
+      if (key === Symbol.toPrimitive) return () => '';
+      if (key === 'then') return () => stub;
+      return stub;
+    },
+    apply() { return stub; },
+    construct() { return stub; },
+  });
+  const realLoad = Module._load;
+  Module._load = function (request) {
+    if (request === 'electron') return stub;
+    return realLoad.apply(this, arguments);
+  };
+  try {
+    return require('../services.js');
+  } finally {
+    Module._load = realLoad;
+  }
+}
 
 const MODEL = [
   { id: '1', name: 'Built-in', x: 0, y: 0, w: 3024, h: 1964, scale: 2, primary: true },
@@ -431,14 +458,16 @@ test('native and Web Extend and Mirror keep a second Default capture on the same
     const createInput = main.slice(main.indexOf('    input: (bus, target)'), main.indexOf('    remote: (bus, getSettings)'));
     const input = runInNewContext(`({ ${createInput} }).input`, { Input, svc: { helper }, settings: { web: {}, keys: {} }, apple: () => false });
     runInNewContext(control, { o: { input, screenPicker: web.screenPicker }, hub: web, capture: webCap });
-    web.inBus.emit('t:in.mm', { t: 'in.mm', x: 0.3, y: 0.4 });
+    // The inBus has no reply socket: give the message the web device as its context, with no ws.
+    const fromWeb = { deviceId: dev.id };
+    web.inBus.emit('t:in.mm', { t: 'in.mm', x: 0.3, y: 0.4 }, fromWeb);
     assert.deepStrictEqual(injected.at(-1).virtualDisplay, { slot: 1, id: extra.id, instance: extra.extraInstance });
     assert.strictEqual(injected.at(-1).webScreen, true);
     assert.strictEqual(injected.at(-1).meshScreen, undefined);
     settings.virtuals = [];
     await displays.applyVirtual();
     const inputCount = injected.length;
-    web.inBus.emit('t:in.mm', { t: 'in.mm', x: 0.5, y: 0.6 });
+    web.inBus.emit('t:in.mm', { t: 'in.mm', x: 0.5, y: 0.6 }, fromWeb);
     assert.strictEqual(injected.length, inputCount);
     assert.strictEqual(web._screenView(), null);
     web._screenStop();
@@ -602,7 +631,7 @@ function wireMeshScreenControl(hub, { set, settings, actions }) {
   const route = main.slice(main.indexOf('  hub.bus.on(P.T.SCREEN_CTL'), main.indexOf('  // Two-way switches shared with the other computer'));
   runInNewContext(`let sharingBy; ${control}
 ${route}`, {
-    P, hub, svc: { stream: set }, settings, actions, displayMode: () => 'mirror',
+    P, hub, svc: { stream: set }, settings, actions, displayMode: () => 'mirror', staleSocket,
   });
 }
 
@@ -2203,7 +2232,8 @@ test('added-slot desktop switches stay bound to the authenticated viewer’s inp
 
     const services = readFileSync(require.resolve('../services.js'), 'utf8');
     const wiring = services.slice(services.indexOf('  const desktopReply ='), services.indexOf('  const spaceLook ='));
-    runInNewContext(wiring, { screenReply: require('../../input.js').screenReply, SpaceSwitch, P, helper, stream: set, meshHub: A.hub, s: () => settings, kvm: null });
+    const { screenSpaceListen } = loadServices();
+    runInNewContext(wiring, { screenReply: require('../../input.js').screenReply, SpaceSwitch, P, helper, stream: set, meshHub: A.hub, s: () => settings, kvm: null, screenSpaceListen });
 
     let holdArm = false;
     let finishArm;
