@@ -22123,3 +22123,37 @@ nothing).
 - 749 `b78f9459408a234e1921d717d45175adca2135cf` stays off this tip while td-rev-749d-fable is still running. 753 `4bce9a6fa63731090d7f01733ae2a553be3e99f9` stays off until its Fable review.
 - The shared suite was not re-run on this combined tip.
 - Push is a strict fast-forward of origin `HEAD:main`. No force, no upstream, no tag move.
+
+# Receipt: mesh input only from a device's reply socket
+
+- Branch: `t3/844-input-mesh` (from `5f2aad93de73893946c369b764ba1b76dba0613b`).
+- Files: `mac/input.js`, `mac/test/input-mesh-socket.test.js`. `docs/tests.md` was left alone: no row names this mesh input path.
+
+## What changed
+
+`mac/input.js`, in the `if (bus)` branch only (the Direct `live()` path is unchanged):
+
+- `IN_TYPES` and `CLIP_REQUEST` listeners now take `(msg, from, source, ws)`. Before the old body:
+  `const live = typeof bus.replySocket === 'function' ? bus.replySocket(from) : null; if (ws && ws !== live) return;`
+- A missing `ws` (the app's own injection) still runs the old body. A carried `ws` is dropped when
+  `replySocket` is missing or returns null, so an old socket after a reconnect or resume changes nothing.
+- No sessions map was added, and the `closed` handler is as it was.
+
+## Tests (exit read from the log)
+
+Pinned Node 22.24.0 (`~/orca/tmp/node-22.24.0/bin/node`), `NODE_PATH=<mac node_modules>`:
+
+| Check | Command | Exit |
+|---|---|---|
+| New mesh socket test | `node mac/test/input-mesh-socket.test.js` | 0 (`mac mesh input socket ok`) |
+| Existing Direct guard | `node mac/test/input-replaced-socket.js` | 0 (`mac replaced-socket input ok`) |
+| New test with the guards removed | `node mac/test/input-mesh-socket.test.js` | 1 (`a different socket injects nothing`, 3 !== 2) |
+| New test restored | `node mac/test/input-mesh-socket.test.js` | 0 |
+
+The fake bus is an `EventEmitter` with `onPeer` and `replySocket`; no Electron. Both listener groups
+cover the live socket acting, a missing `ws` acting, a different `ws` not acting, and a carried `ws`
+dropped when `replySocket` returns null or is missing.
+
+## What was not checked
+
+- No Electron launch and no device: the bus and helper are stubs and the display is synthetic.

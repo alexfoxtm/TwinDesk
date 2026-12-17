@@ -77,9 +77,20 @@ class Input {
     this.releaseProbe = Date.now() % 0x40000000; // not reused by a restarted Mac app with the same helper
 
     if (bus) {
-      for (const t of IN_TYPES) bus.on(t, (msg, from) => takes(from) && this._onInput(msg, from));
+      // Only the socket a device replies on may drive input: after a reconnect or a resume, an
+      // older socket's queued messages change nothing. A message the app injects itself carries
+      // no ws and still runs; a carried ws is dropped when there is no reply socket.
+      for (const t of IN_TYPES) bus.on(t, (msg, from, source, ws) => {
+        const live = typeof bus.replySocket === 'function' ? bus.replySocket(from) : null;
+        if (ws && ws !== live) return;
+        if (takes(from)) this._onInput(msg, from);
+      });
       bus.onPeer('closed', (id) => { if (id === this.from) this.releaseAll(); });
-      bus.on(P.T.CLIP_REQUEST, (m, from) => { if (from === this.from) this.releaseAll(); }); // its Monitor 2 lost focus
+      bus.on(P.T.CLIP_REQUEST, (m, from, source, ws) => { // its Monitor 2 lost focus
+        const live = typeof bus.replySocket === 'function' ? bus.replySocket(from) : null;
+        if (ws && ws !== live) return;
+        if (from === this.from) this.releaseAll();
+      });
       return;
     }
     if (!listen) return; // Mesh authorizes and routes the same events before injection.
