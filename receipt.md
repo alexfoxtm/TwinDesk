@@ -22721,6 +22721,27 @@ the three listeners are sliced with fs and run in a vm (as `mac/test/control-vis
 ws neither sets `appsFor`, nor creates an extra view, nor selects; a missing ws still does each; the
 device's live outbound socket still does each. Each slice is also asserted to contain the guard.
 
+# Receipt: Mesh lock.now from the session's socket
+
+- When: 2026-12-16 19:01 EST.
+- Base: `5f2aad93de73893946c369b764ba1b76dba0613b`.
+- Branch: `t3/815-mesh-lock`.
+
+The `lock.now` bus listener in `mac/mesh/main.js` accepted any connected computer, whichever
+socket carried the message. It now accepts the session's outbound socket, while an injected
+message with no socket still locks.
+
+## What changed
+
+- One listener in `mac/mesh/main.js`: it receives `(m, from, source, ws)` and keeps `isPc(from)`.
+  When `ws` is present and is not `require('../../shared/hub-route.js').outboundOf(session)`, it
+  returns before `lockSync.onMessage`. A missing `ws` still calls `onMessage` for a computer.
+- New `mac/mesh/test/lock-now-bus-socket.test.js`: it slices that one listener with `fs` and
+  `vm` (no `mac/mesh/main.js` boot) and uses the real `outboundOf`.
+
+Not changed: `mac/main.js`, `driveWake`, `padShare`, `RZ_POLICY`, `NET_CAPS`, `SCREEN_CTL`,
+`docs/tests.md` (it had no row for Mesh lock.now).
+
 ## Tests (exit read from the log)
 
 Pinned Node 22.24.0 (`~/orca/tmp/node-22.24.0/bin/node`), `NODE_PATH=<mac node_modules>`:
@@ -23258,3 +23279,14 @@ Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (Node v22.24.0); `NODE_PA
 | Mesh load | `node mac/mesh/test/load-all.js` | 0 (112 modules required, 36 classes built; services.js loads) |
 
 `docs/tests.md` has no row for these listeners, so it was left unchanged.
+
+| Lock now socket guard (3 cases) | `node --test mac/mesh/test/lock-now-bus-socket.test.js` | 0 (3 pass, 0 fail) |
+| Same test with the guard reverted | `node --test mac/mesh/test/lock-now-bus-socket.test.js` | 1 (the different-socket case locks without the guard) |
+
+The cases are a live outbound socket and a missing socket still lock, a lock carried on a
+different socket does not, and a phone or unknown device does nothing.
+
+## What was not checked
+
+- No Electron launch and no device: the listener runs in a `vm` context with stubbed `hub`,
+  `lockSync` and `isPc`.

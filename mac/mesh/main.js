@@ -994,7 +994,12 @@ app.whenReady().then(() => {
     platform: 'mac', helper: svc.helper, enabled: () => settings.app.lockTogether === true,
     send: (m) => { for (const pid of hub.bus.connectedIds()) if (isPc(pid)) hub.bus.send(pid, m); },
   }).start();
-  hub.bus.on('lock.now', (m, from) => isPc(from) && lockSync.onMessage(hub.sessions.get(from).displayName()));
+  hub.bus.on('lock.now', (m, from, source, ws) => {
+    if (!isPc(from)) return;
+    const s = hub.sessions.get(from);
+    if (ws && ws !== require('../../shared/hub-route.js').outboundOf(s)) return;
+    lockSync.onMessage(s.displayName());
+  });
   svc.kvm.onMoveWindow = (m, to) => {
     const wid = Number(m.moving);
     if (!wid || svc.pcApps.returnWindow(wid)) return;
