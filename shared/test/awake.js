@@ -66,29 +66,33 @@ function scenario(electron, fn) {
 
 fakeTimers();
 try {
-  // Outside Electron: nothing to block, and neither call throws, however often it is called.
+  // Outside Electron: touch() and release() do nothing, and neither throws, however often it is called.
   scenario(null, (awake, quiet) => {
     assert.strictEqual(awake.HOLD_MS, 60000, 'HOLD_MS stays 60000');
     assert.strictEqual(typeof awake.touch, 'function');
     assert.strictEqual(typeof awake.release, 'function');
     assert.doesNotThrow(() => awake.touch());
-    assert.doesNotThrow(() => awake.touch()); // same second: still fine
-    assert.strictEqual(timers.size, 1, 'one timer for the hold');
-    assert.strictEqual([...timers][0].ms, 60000, 'let go HOLD_MS after the last byte');
-    assert.strictEqual([...timers][0].unrefed, true, 'the hold timer never keeps the process alive');
-    assert.deepStrictEqual(quiet.state().holds, ['files'], 'the transfer holds the quiet links, no Electron needed');
+    assert.doesNotThrow(() => awake.touch());
+    assert.strictEqual(timers.size, 0, 'no hold timer outside Electron');
+    assert.deepStrictEqual(quiet.state().holds, [], 'no quiet hold outside Electron');
     assert.doesNotThrow(() => awake.release());
-    assert.deepStrictEqual(quiet.state().holds, [], 'release drops the quiet hold');
-    assert.strictEqual(timers.size, 0, 'release clears the hold timer');
+    assert.strictEqual(timers.size, 0);
+    assert.deepStrictEqual(quiet.state().holds, []);
     assert.doesNotThrow(() => awake.release()); // already released
     assert.doesNotThrow(() => awake.touch());
     assert.doesNotThrow(() => awake.release());
+    assert.strictEqual(timers.size, 0);
+    assert.deepStrictEqual(quiet.state().holds, []);
   });
 
-  // Electron without powerSaveBlocker (a renderer or utility process): same, no throw.
-  scenario({}, (awake) => {
+  // Electron without powerSaveBlocker (a renderer or utility process): the same no-op.
+  scenario({}, (awake, quiet) => {
     assert.doesNotThrow(() => awake.touch());
+    assert.strictEqual(timers.size, 0, 'no hold timer without a blocker');
+    assert.deepStrictEqual(quiet.state().holds, []);
     assert.doesNotThrow(() => awake.release());
+    assert.strictEqual(timers.size, 0);
+    assert.deepStrictEqual(quiet.state().holds, []);
   });
 
   // The main process: one 'prevent-app-suspension' while bytes move, re-armed by a later touch,
@@ -105,6 +109,8 @@ try {
       assert.deepStrictEqual(started, ['prevent-app-suspension']);
       assert.deepStrictEqual(quiet.state().holds, ['files']);
       assert.strictEqual(timers.size, 1);
+      assert.strictEqual([...timers][0].ms, 60000, 'let go HOLD_MS after the last byte');
+      assert.strictEqual([...timers][0].unrefed, true, 'the hold timer never keeps the process alive');
 
       clock += 500;
       awake.touch(); // within the same second: held already, no second blocker
