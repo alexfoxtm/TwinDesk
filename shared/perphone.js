@@ -92,7 +92,13 @@ function phoneRemote({ PhoneRemote, opts, wanted, phones }) {
   return {
     unit(u) {
       // Off here (not made): the phone's Remote page hears so.
-      u.link.on(`t:${P.T.REMOTE_HELLO}`, () => !set.of(u) && u.link.current && u.link.sendToClient({ t: P.T.REMOTE_STATE, allowed: false, off: true, why: REMOTE_OFF_WHY, voice: false, voiceWhy: P.KEYBOARD_OFF }));
+      u.link.on(`t:${P.T.REMOTE_HELLO}`, (m, ctx, ws) => {
+        const live = u.link.current;
+        if (set.of(u) || !live) return;
+        if (ctx && ctx !== live) return;
+        if (ws && ws !== live.ws) return;
+        u.link.sendToClient({ t: P.T.REMOTE_STATE, allowed: false, off: true, why: REMOTE_OFF_WHY, voice: false, voiceWhy: P.KEYBOARD_OFF });
+      });
       return set.unit(u);
     },
     // Turned on: made for every phone there is.
@@ -118,6 +124,15 @@ function anyPhone({ want = () => true } = {}) {
   let held = null; // the one phone this link is with, as the one-to-one link has one peer
   const up = (u) => !!(u.link.current && want(u.link.current));
   const emit = (ev, ...a) => { for (const [e, fn] of handlers) if (e === ev) fn(...a); };
+  // A phone's message reaches fn only while that phone is held and on its live socket: one carried
+  // from an older socket (or another phone's) is dropped. No ws (an older sender) still goes through.
+  const forward = (u, fn) => (m, ctx, ws) => {
+    if (held !== u) return;
+    const live = u.link.current;
+    if (ctx && ctx !== live) return;
+    if (ws && ws !== (live && live.ws)) return;
+    fn(m, ctx);
+  };
   // Nobody held: the first phone connected (and wanted) is, and its welcome goes out.
   const pick = (skip = null) => {
     if (held) return;
@@ -137,14 +152,14 @@ function anyPhone({ want = () => true } = {}) {
     unit(u) {
       units.push(u);
       watch(u);
-      for (const [ev, fn] of handlers) if (ev !== 'welcome' && ev !== 'closed') u.link.on(`t:${ev}`, (m, ctx) => { if (held === u) fn(m, ctx); });
+      for (const [ev, fn] of handlers) if (ev !== 'welcome' && ev !== 'closed') u.link.on(`t:${ev}`, forward(u, fn));
       pick();
     },
     link: {
       on(ev, fn) {
         handlers.push([ev, fn]);
         if (ev === 'welcome' || ev === 'closed') return;
-        for (const u of units) u.link.on(`t:${ev}`, (m, ctx) => { if (held === u) fn(m, ctx); });
+        for (const u of units) u.link.on(`t:${ev}`, forward(u, fn));
       },
       send(m) { if (held && held.link.current) held.link.sendToClient(m); },
       get current() { return held ? held.link.current : null; },
