@@ -210,7 +210,9 @@ final class Files: Feature {
         // an early failure is forgotten: the prefix still in the file is kept.
         let key = Self.keptKey(f.from, f.rel, f.size)
         if let old = kept.removeValue(forKey: key), old.url != f.url { try? FileManager.default.removeItem(at: old.url) }
-        guard let prefix = Fx2.keepable(f.url, size: f.size, off: f.off, got: f.got, fx2: f.fx2Done.snapshot(), have: f.have) else {
+        // A kept file's proposed ranges are in it already: the computer has not answered
+        // file.resume, so off and have are still empty and only the proposal names them.
+        guard let prefix = Fx2.keepable(f.url, size: f.size, off: f.off, got: f.got, fx2: f.fx2Done.snapshot(), have: f.have, proposal: f.proposal) else {
             try? FileManager.default.removeItem(at: f.url)
             return
         }
@@ -488,7 +490,12 @@ final class Files: Feature {
         guard !f.started else { return }
         f.started = true
         let off = Fx2.resumeOffset(m.has("off") ? m.int64("off", -1) : nil, proposal: f.proposal, size: f.size)
-        if off == 0 { try? f.handle.truncate(atOffset: 0) }
+        if off == 0 {
+            // The computer did not start after the proposal: its bytes are cut off, so the
+            // proposal no longer names anything in the file.
+            f.proposal = []
+            try? f.handle.truncate(atOffset: 0)
+        }
         try? f.handle.seek(toOffset: UInt64(off))
         f.off = off
         if off > 0, !f.seeded {
@@ -507,6 +514,8 @@ final class Files: Feature {
         if off > 0 {
             try? f.handle.seek(toOffset: UInt64(off))
         } else {
+            // Not honoured: the prefix goes with the truncation, so it is not proposed again.
+            f.proposal = []
             try? f.handle.truncate(atOffset: 0)
             try? f.handle.seek(toOffset: 0)
         }
