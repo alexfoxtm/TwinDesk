@@ -89,6 +89,24 @@ class DropTest {
         reopened.onClosed()
     }
 
+    @Test fun receivedFileNameDropsBidiAndInvisibleMarksAndMapsControls() = withCore { core ->
+        val socket = RecordingSocket()
+        connect(core, socket)
+        val route = requireNotNull(core.link.currentTrustedRoute())
+        core.drop.setOn(true)
+        val bytes = "keep these bytes".toByteArray()
+        val item = JSONObject().put("id", "name-test-1").put("from", "mac-a").put("name", "Mac").put("os", "mac")
+            .put("at", System.currentTimeMillis()).put("to", core.store.deviceId)
+            .put("file", JSONObject().put("name", "invoice\u202Efdp\u200B.txt\u007F")
+                .put("size", bytes.size).put("mime", "text/plain")
+                .put("data", android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)))
+        core.drop.onMessage(Drop.MSG, JSONObject().put("item", item), route)
+        waitUntil { core.drop.view().any { it.file != null } }
+        val received = core.drop.view().single { it.file != null }
+        assertEquals("invoicefdp.txt_", received.file!!.name)
+        assertArrayEquals(bytes, core.drop.fileOf(received)!!.readBytes())
+    }
+
     @Test fun retiredRoutesAndInvalidDestinationsNeverBroadcastOrWriteReceivedItems() = withCore { core ->
         val old = RecordingSocket()
         connect(core, old)

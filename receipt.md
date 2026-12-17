@@ -22821,3 +22821,12 @@ The four shared tests that fail on published main `5f2aad93` emit a peer message
 - `shared/test/inputlane-kvm.js` passes `link.other.current`.
 
 Re-ran on this tip with Node 22.24.0: crossing-modifier-settings, cursor-portals-kvm, cursor-portals-process, inputlane-kvm, i18n-player-owners, and mac-clipboard-queue all exit 0. No product guard was weakened.
+
+# Receipt: Android Drop safeName matches shared
+
+- Branch: `t3/798-android-drop-name` (from `5f2aad93`).
+- Code head: `4d33ef26ea3fc57176ad2b67f36a08ed5142d8a4`.
+- `android/.../Drop.kt`: `safeName` strips `[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff\u061c]`, then maps `[\\/:*?"<>|\u0000-\u001f\u007f]` to `_`, then the existing leading-dot, trim and empty-name behavior. Size limit and picture path unchanged.
+- `DropTest.receivedFileNameDropsBidiAndInvisibleMarksAndMapsControls`: a received `invoice\u202Efdp\u200B.txt\u007F` is stored as `invoicefdp.txt_` and its bytes read back intact.
+- Test (from `android/`): `./gradlew :app:testFullDebugUnitTest --tests 'com.twindesk.android.DropTest.receivedFileNameDropsBidiAndInvisibleMarksAndMapsControls' --offline`. With the old regex the same test failed (`org.junit.ComparisonFailure`, exit 1); after the fix it exits 0.
+- No push, fetch, merge, rebase or PR.
