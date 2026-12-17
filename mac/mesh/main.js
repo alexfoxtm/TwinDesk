@@ -72,6 +72,7 @@ const { Server } = require('./server');
 const { Pairing } = require('./pairing');
 const { Mesh } = require('../../shared/mesh.js');
 const LayoutSync = require('./layout-sync'); // the mesh's shared layout (docs/mesh.md)
+const { staleSocket } = require('./live-socket'); // a bus message from a replaced socket changes nothing
 const { startServices } = require('./services');
 const { meshSession } = require('../../shared/connection-doctor-session.js');
 const { setupIpc, TABS } = require('./ipc');
@@ -960,14 +961,20 @@ app.whenReady().then(() => {
   };
   svc.getDrive = () => svc.drive || null;
   if (settings.drive.on || (settings.drive.folders || []).length) svc.loadDrive(); // Drive, or shared folders
-  require('../../shared/drive-wake.js').driveWake((t, fn) => hub.bus.on(t, (m, from) => {
+  require('../../shared/drive-wake.js').driveWake((t, fn) => hub.bus.on(t, (m, from, source, ws) => {
+    if (staleSocket(hub.bus, from, ws)) return; // a replaced socket never reaches Drive
     const s = hub.sessions.get(from);
     if (!s || !s.connected || P.isPhoneOs(s.peerOs)) return; // an authenticated computer, not a phone
     fn(m, from);
   }), () => svc.drive, svc.loadDrive); // a computer's shared folder offered here
   // Controller sharing (Camera & Controller). A Mac only sends.
   padShare = new (require('../../shared/pad-share.js').PadShare)({
-    send: (to, m) => hub.bus.send(to, m), on: (t, fn) => hub.bus.on(t, fn), connected: (to) => hub.bus.connectedIds().includes(to),
+    send: (to, m) => hub.bus.send(to, m),
+    on: (t, fn) => hub.bus.on(t, (m, from, source, ws) => {
+      if (staleSocket(hub.bus, from, ws)) return; // a replaced socket never reaches PadShare
+      fn(m, from);
+    }),
+    connected: (to) => hub.bus.connectedIds().includes(to),
     devices: () => hub.peers({ indirect: true }),
     lane: (to) => { const s = hub.sessions && hub.sessions.get(to); return (s && s.lane && s.lane()) || null; },
     getSettings: () => settings, save: () => store.saveSettings(settings), loadPad: null, onChange: pushState,
@@ -1272,7 +1279,10 @@ app.whenReady().then(() => {
     get: () => settings.rezume.with,
     set: (v) => { settings.rezume.with = v; store.saveSettings(settings); pushState(); },
   } });
-  hub.bus.on(P.T.RZ_POLICY, (m, from) => { if (!svc.rz && from && from === svc.rzSolo.id()) hub.bus.send(from, { t: P.T.RZ_POLICY, on: false, web: false, docs: false, apps: false, push: false }); }); // off here: the phone shows it off
+  hub.bus.on(P.T.RZ_POLICY, (m, from, source, ws) => {
+    if (staleSocket(hub.bus, from, ws)) return;
+    if (!svc.rz && from && from === svc.rzSolo.id()) hub.bus.send(from, { t: P.T.RZ_POLICY, on: false, web: false, docs: false, apps: false, push: false });
+  }); // off here: the phone shows it off
   svc.loadRezume = () => {
     if (svc.rz || !settings.rezume.on) return svc.rz || null;
     const { shell } = require('electron');
@@ -1697,7 +1707,10 @@ function setupNet() {
   hub.netId = null;
   // Each device's last net.caps (what it can do to leave Bluetooth): the hook gets it when it binds there.
   const netCaps = new Map();
-  hub.bus.on(P.T.NET_CAPS, (m, from) => netCaps.set(from, m));
+  hub.bus.on(P.T.NET_CAPS, (m, from, source, ws) => {
+    if (staleSocket(hub.bus, from, ws)) return; // a replaced socket does not update the saved caps
+    netCaps.set(from, m);
+  });
   hub.bus.onPeer('closed', (pid) => netCaps.delete(pid));
   svc.net = new NetLink({
     os: P.OS.MAC,
