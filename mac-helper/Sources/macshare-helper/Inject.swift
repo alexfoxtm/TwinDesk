@@ -199,9 +199,15 @@ final class Injector {
     post(e)
   }
 
+  func nextInputSource() {
+    modsOnly = false
+    InputSources.next()
+  }
+
   /// mods (in.kd from a viewer, mac/input.js): 1 Shift, 2 Control, 4 Option, 8 Command down where
   /// the keys are typed, as this Mac's keys (after the Ctrl/Cmd swap); nil = not said.
-  func key(_ code: String, down: Bool, mods: Int? = nil) {
+  /// preset: a key a keyboard preset sends, which never switches the input source by its modifiers.
+  func key(_ code: String, down: Bool, mods: Int? = nil, preset: Bool = false) {
     if down, let mods, mods >= 0, KeyCodes.modifiers[code] == nil, code != "Fn", code != "CapsLock" {
       settleMods(mods)
     }
@@ -226,7 +232,7 @@ final class Injector {
         tapMods.insert(code)
       } else if tapDown.remove(code) != nil && tapDown.isEmpty {
         let kinds = Set(tapMods.map(Injector.kind))
-        if modsOnly && (kinds == ["Fn"] || kinds == ["Alt", "Shift"] || kinds == ["Meta", "Shift"]) { InputSources.next() }
+        if !preset && modsOnly && (kinds == ["Fn"] || kinds == ["Alt", "Shift"] || kinds == ["Meta", "Shift"]) { InputSources.next() }
         modsOnly = false
       }
       if code == "Fn" { return } // only its tap means something (above)
