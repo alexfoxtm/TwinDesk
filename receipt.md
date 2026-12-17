@@ -23994,6 +23994,30 @@ with a fake mesh peer: no Electron, device or network.
 
 ## Tests and exits (read from the logs)
 
+
+# Receipt: the Direct unlock link only hears its live socket
+
+- Branch: `t3/847-unlock-link`, from `5f2aad93de73893946c369b764ba1b76dba0613b` ("Log the six gated lanes on fork main").
+- Files: `shared/unlock-client.js` and the new `shared/test/unlock-link-socket.test.js`.
+- No push, fetch, merge, rebase or PR.
+
+## Why
+
+In Direct mode the unlock client listened to every `unlock.*` message the peer emitted and trusted `cur()` alone. A message carried from a socket the link had already replaced could still be taken while the same computer stayed current. The mesh bus path already uses `outboundOf`; it is unchanged.
+
+## What changed
+
+`shared/unlock-client.js`, only the non-mesh `link.on` loop over `BACK`:
+
+- The listener is `(m, ctx, ws)`, matching the peer's `t:<type>` emit of `(msg, ctx, ws)`.
+- The old `cur()` id check stays first: with no current computer nothing is heard.
+- Then `if (ws && ws !== (link.current && link.current.ws)) return;` before `heard()`.
+  - A listener called without a socket (an older caller, the existing unlock test) still runs the old body.
+  - A carried socket is dropped when `link.current` is null.
+  - `ctx` is not also required: the check is the socket identity.
+
+## Tests (exit read from the log)
+
 Pinned Node 22.24.0 (`~/orca/tmp/node-22.24.0/bin/node`), `NODE_PATH=<mac node_modules>`:
 
 | Check | Command | Exit |
@@ -24200,3 +24224,18 @@ ws does not, and a null or missing `replySocket` drops a carried ws.
 - No Electron launch and no real mesh hub: the bus is a fake `EventEmitter` with `onPeer`, `send` and an optional `replySocket`, and peers are plain objects.
 - `docs/tests.md` was not changed: no row names mesh wake info.
 - Not pushed and no PR was opened, as the task asked.
+
+| New link socket test | `node shared/test/unlock-link-socket.test.js` | 0 (4 pass, 0 fail) |
+| Same test with the ws check removed | as above, that line deleted | 1 (3 pass, 1 fail: `a message carried from another socket is dropped`) |
+| Restored | as above | 0 (4 pass, 0 fail) |
+| Existing unlock test | `node shared/test/unlock-peers.js` | 0 (1 pass, 0 fail) |
+
+The four new cases: a missing ws is heard, the live ws is heard, another ws is not, and a carried ws with `link.current = null` is dropped.
+
+## Docs
+
+`docs/tests.md` is unchanged: no row names this unlock link. Its biometric-unlock rows name `shared/test/unlock-peers.js`, and this test adds no new journey.
+
+## What was not checked
+
+- No Electron launch and no device: the link is an EventEmitter and the signer is software.
