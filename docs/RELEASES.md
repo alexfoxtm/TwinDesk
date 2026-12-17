@@ -98,3 +98,18 @@ A Direct activity copy invalidates a quiet one-time code before it writes the cl
 | Issue | What | Status |
 | --- | --- | --- |
 | [#47](https://github.com/alexfoxtm/TwinDesk/issues/47) | Direct quiet code after a copy | done |
+
+## [3.3.4 (186)](https://github.com/alexfoxtm/TwinDesk/milestone/10)
+
+A sealed Mac identity that does not decrypt still starts from the legacy key when that key matches. The Mac update check can see a newer fork prerelease. Multi-device Local API send files the way Direct already does. The Mac signer can install to a paired iPhone or iPad from cached profiles only. An interrupted file continues on Android, iPhone, and Android TV, and a Mac partial survives a restart. [#48](https://github.com/alexfoxtm/TwinDesk/issues/48) through [#55](https://github.com/alexfoxtm/TwinDesk/issues/55) are the scope. Writers take only these items.
+
+| Issue | What | Status |
+| --- | --- | --- |
+| [#48](https://github.com/alexfoxtm/TwinDesk/issues/48) | Keychain decrypt falls back to the legacy identity key | planned |
+| [#49](https://github.com/alexfoxtm/TwinDesk/issues/49) | Mac update check sees a newer prerelease | planned |
+| [#50](https://github.com/alexfoxtm/TwinDesk/issues/50) | Multi-device Local API can send files | planned |
+| [#51](https://github.com/alexfoxtm/TwinDesk/issues/51) | Developer install command on the Mac signer | planned |
+| [#52](https://github.com/alexfoxtm/TwinDesk/issues/52) | Android phone resumes an interrupted file | planned |
+| [#53](https://github.com/alexfoxtm/TwinDesk/issues/53) | iPhone resumes an interrupted file | planned |
+| [#54](https://github.com/alexfoxtm/TwinDesk/issues/54) | Mac keeps a partial file across a restart | planned |
+| [#55](https://github.com/alexfoxtm/TwinDesk/issues/55) | Android TV resumes an interrupted file | planned |
