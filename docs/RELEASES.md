@@ -55,7 +55,7 @@ A carried socket that is not the live primary changes nothing. A message with no
 | --- | --- | --- |
 | [#33](https://github.com/alexfoxtm/TwinDesk/issues/33) | Developer disk image cancel | done |
 | [#34](https://github.com/alexfoxtm/TwinDesk/issues/34) | Mesh chat conversations | done |
-| [#35](https://github.com/alexfoxtm/TwinDesk/issues/35) | Direct desktop switch and refresh | planned |
+| [#35](https://github.com/alexfoxtm/TwinDesk/issues/35) | Direct desktop switch and refresh | done |
 | [#36](https://github.com/alexfoxtm/TwinDesk/issues/36) | Relayed phone screen state | done |
 
 182 and 183 are not opened. They get no issues until these four have landed.
