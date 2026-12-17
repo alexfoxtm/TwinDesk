@@ -23204,3 +23204,28 @@ Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (Node 22.24.0); `NODE_PATH
 | Adjacent | `node mac/mesh/test/kvm-idle-tick.test.js` | 0 |
 
 The temporary `kvm.js` copy and its test copy were deleted after the mutant run.
+
+---
+
+# Receipt: mesh SMB bus socket guard, round 1/3 (SubQ writer)
+
+- Worktree: `.t3/worktrees/twindesk/t3-99c89d1f-6692feeb64f92cad`
+- Branch: `t3/813-mesh-smbset`, from `5f2aad93`
+- Files: `mac/mesh/smbset.js`, `mac/mesh/test/smbset-bus-socket.test.js`, this receipt. No push, no device, no build.
+
+## What changed
+
+`_device`'s `t:` registration took `(m, from)` and called `fn` for any message of the device id, whatever socket carried it. It now takes `(m, from, _source, ws)`: `from === id` stays, and when `ws` is present it must be `outboundOf(hub.sessions.get(from))` (from `shared/hub-route.js`) or the handler returns before `fn`. A message on a replaced or released link's socket is no longer taken as the device speaking. Without `ws` (inject, or a test) `fn` is called as before.
+
+## Tests (exit read from the log)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (Node v22.24.0); `NODE_PATH` at `/Users/AleksandrSlobodanyuk/Projects/mj/bobo-audio/twindesk/mac/node_modules`.
+
+| Check | Command | Exit |
+|---|---|---|
+| New test | `node mac/mesh/test/smbset-bus-socket.test.js` | 0 (`passed: smbset bus socket`) |
+| Existing test | `node mac/mesh/test/smbset.test.js` | 0 (`passed: smbset`) |
+| Mutant: the `ws && ws !== outboundOf(...)` guard removed | the new test | 1 (`a message on another socket does not reach the Smb`) |
+| Mutant reverted | the new test | 0 |
+
+`docs/tests.md` has no mesh SMB row, so it is unchanged.
