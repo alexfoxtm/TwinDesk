@@ -83,7 +83,10 @@ class Chats {
         if (this.matchRequest?.dev === id) this.matchRequest = null;
       });
       bus.on(T.CONV, (m, id, source, ws) => {
-        if (isPhone(id) && m && (!MESSAGING.test(m.app) || exact(id, source, ws))) this._conv(m, id);
+        if (!isPhone(id) || !m) return;
+        const live = typeof bus.replySocket === 'function' ? bus.replySocket(id) : null;
+        if (ws && ws !== live) return;
+        if (!MESSAGING.test(m.app) || exact(id, source, ws)) this._conv(m, id);
       });
       bus.on(T.PICD, (m, id, source, ws) => {
         if (!isPhone(id)) return;
