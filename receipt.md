@@ -22776,6 +22776,22 @@ release. `mac/input.js` already refuses that for Direct input.
 - Not changed: `_onLinks`, `_onCable`, `welcome` and `closed` bodies; `docs/tests.md` (it has no iOS links or cable row).
 - The `ios.links` and `ios.cable` listeners take `(m, from, source, ws)`. When `ws` is present it must equal `outboundOf(this.hub.sessions.get(from))` (`shared/hub-route.js`); a missing `ws` is taken as before.
 
+# Receipt: mesh file clip paste and key socket guard
+
+- When: 2026-12-16.
+- Branch: `t3/822-fclip-paste` from `5f2aad93de73893946c369b764ba1b76dba0613b`.
+- `shared/fclip-mesh.js`: the `FCLIP_PASTE` listener and the `FCLIP_KEY` branch of `_listen` now take
+  the carried `ws`. When a `ws` is present and it is not `outboundOf(hub.sessions.get(from))`, the
+  message is dropped before `_sendTo` or `fn`. A missing `ws` keeps the old behavior. A carried `ws`
+  is also dropped when the session has no live outbound socket. The `FCLIP_KEY` KVM partner check is unchanged.
+- Added `shared/test/fclip-mesh-socket.js`: a live outbound socket and a missing `ws` still paste and
+  still deliver a key from the driving partner; a different carried `ws` does neither, including when
+  the session's outbound is null.
+- The existing hub stub delivers one socket and that socket is each session's outbound, so its paste
+  and key messages stay live.
+- Not changed: `FCLIP_OFFER`, `FCLIP_GONE`, `_route`, `_sendTo`'s body, `_closed`, `mac/fclip.js`.
+- `docs/tests.md` has no row for mesh file clip, so it is unchanged.
+
 ## Tests (exit read from the log)
 
 Pinned Node 22.24.0 (`~/orca/tmp/node-22.24.0/bin/node`), `NODE_PATH=<mac node_modules>`:
@@ -23434,3 +23450,10 @@ The new cases are `ios.links: the outbound socket and no socket are taken, anoth
 ## What was not checked
 
 - No Electron launch and no device: the hub, bus and sessions are plain objects.
+
+| Mesh file clip (existing) | `node shared/test/fclip-mesh.js` | 0 (`fclip-mesh: ok`) |
+| Mesh file clip socket guard (new) | `node shared/test/fclip-mesh-socket.js` | 0 (`fclip-mesh-socket: ok`) |
+| New test, paste guard removed | same, on a temp copy | 1 (assertion) |
+| New test, key guard removed | same, on a temp copy | 1 (assertion) |
+
+No Electron and no device: the FileClip, hub and sockets are stubs.
