@@ -100,6 +100,51 @@ const stream = { audio: { on: false } };
   assert.deepStrictEqual(set.devices().filter((d) => d.sound.view().sending).map((d) => d.id), ['ryzen', 'amx']);
 }
 
+// A sound switch for a device that isn't selected starts or stops that device's sound when it changes
+// (hub.consent's 'change'); the selected device's switch stays the settings' (consent.set refuses it).
+{
+  const hub = fakeHub(['ryzen', 'amx', 'nitro']);
+  hub.selectedId = 'nitro';
+  const settings = { audio: { send: false, receive: true }, pairSync: {} };
+  const cap = capture();
+  hub.consent = consent({ features: { audio: { out: ['audio', 'send'], in: ['audio', 'receive'] } }, settings: () => settings, selectedId: () => hub.selectedId });
+  const set = new AudioSet({ Audio: FakeAudio, Peer, hub, audioHub: cap, stream, getSettings: () => settings });
+  const r = set.byId.get('ryzen');
+  hub.from('ryzen', { t: 'audio.policy', accept: true });
+  assert.strictEqual(r.sending, null, 'the switch is off');
+  hub.consent.set('ryzen', 'audio', 'out', true);
+  assert.ok(r.sending, 'turning it on starts sending');
+  assert.deepStrictEqual([...cap.users], ['audio:ryzen']);
+  hub.consent.set('ryzen', 'audio', 'out', false);
+  assert.strictEqual(r.sending, null, 'turning it off stops sending');
+  assert.deepStrictEqual([...cap.users], []);
+  assert.strictEqual(hub.consent.set('nitro', 'audio', 'out', true), false, 'the selected device goes through settings');
+  assert.strictEqual(set.byId.get('nitro').applied, 0, 'and not this path');
+}
+
+// Another feature's pair change only re-evaluates: it starts no sound whose switch is off, and stops none
+// that should stay on. The same switch applied twice doesn't flap a live send.
+{
+  const hub = fakeHub(['ryzen', 'amx', 'nitro']);
+  hub.selectedId = 'nitro';
+  const settings = { audio: { send: false, receive: true }, pairSync: {} };
+  const cap = capture();
+  hub.consent = consent({ features: { audio: { out: ['audio', 'send'], in: ['audio', 'receive'] }, clipboard: { out: ['clipboard', 'send'], in: ['clipboard', 'receive'] } }, settings: () => settings, selectedId: () => hub.selectedId });
+  const set = new AudioSet({ Audio: FakeAudio, Peer, hub, audioHub: cap, stream, getSettings: () => settings });
+  const r = set.byId.get('ryzen'), a = set.byId.get('amx');
+  hub.from('ryzen', { t: 'audio.policy', accept: true });
+  hub.from('amx', { t: 'audio.policy', accept: true });
+  hub.consent.set('ryzen', 'audio', 'out', true);
+  const live = r.sending;
+  assert.ok(live);
+  hub.consent.set('ryzen', 'clipboard', 'out', true);
+  assert.strictEqual(r.sending, live, 'a live send stays');
+  hub.consent.set('amx', 'clipboard', 'out', true);
+  assert.strictEqual(a.sending, null, 'no sound for a device whose sound switch is off');
+  hub.consent.set('ryzen', 'audio', 'out', true); // unchanged
+  assert.strictEqual(r.sending, live, 'a second apply of the same switch does not flap it');
+}
+
 // A new selection applies every device's switches (settings.audio is the selected one's); another change doesn't.
 {
   const hub = fakeHub(['a', 'b']);

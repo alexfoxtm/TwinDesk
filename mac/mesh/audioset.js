@@ -18,9 +18,26 @@ class AudioSet extends EventEmitter {
     super();
     Object.assign(this, { Audio, Peer, hub, audioHub, stream, getSettings, saveSettings });
     this.byId = new Map(); // device id -> Audio
+    this.pairAudio = new Map(); // device id -> its sound switches as last applied (hub.consent)
     // What each Audio reads of the hub: the selection, for whose switches are in settings.audio.
     // Nothing holds sound to a device (no sticky route): every device has its own.
     this.meshHub = { get selectedId() { return hub.selectedId; }, get consent() { return hub.consent || null; }, setAudioSticky() {} }; // each device's own pair (hub.consent)
+    // A device's own sound switches (hub.consent, shared/consent.js) act when they change: the selected
+    // device's are the settings (the Audio page), every other device's are only its pair. A change for
+    // another feature only re-evaluates, which leaves a live send as it is (evaluate() is idempotent).
+    const consent = hub.consent;
+    if (consent && typeof consent.on === 'function') {
+      consent.on('change', (id) => {
+        if (!id || id === hub.selectedId) return; // the selected device's switch is the settings: consent.set refuses it
+        const a = this.byId.get(id);
+        if (!a) return;
+        const now = this._audioPair(id);
+        const was = this.pairAudio.get(id);
+        this.pairAudio.set(id, now);
+        if (was && now && was.out === now.out && was.in === now.in) a.evaluate();
+        else a.applySettings(); // a sound switch: its policy and receive too
+      });
+    }
     hub.on('peerAdded', (id) => this._ensure(id));
     hub.on('peerRemoved', () => this.evaluate()); // the graph without it
     this.selectedId = hub.selectedId;
@@ -43,9 +60,16 @@ class AudioSet extends EventEmitter {
     a._on = (key) => (key === 'send' ? sendsTo(this.hub, this.getSettings(), id) : on(key));
     a.on('change', () => this.emit('change'));
     this.byId.set(id, a);
+    if (this.hub.consent) this.pairAudio.set(id, this._audioPair(id));
     if (this.speakers) a.setSpeakers(this.speakers);
     route.refresh(); // 'client' now: it's connected
     this.evaluate();
+  }
+
+  // One device's sound switches in its pair (shared/consent.js), or null without a consent.
+  _audioPair(id) {
+    const c = this.hub.consent;
+    return c ? { out: !!c.get(id, 'audio', 'out'), in: !!c.get(id, 'audio', 'in') } : null;
   }
 
   evaluate() {
