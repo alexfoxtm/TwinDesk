@@ -22123,3 +22123,25 @@ nothing).
 - 749 `b78f9459408a234e1921d717d45175adca2135cf` stays off this tip while td-rev-749d-fable is still running. 753 `4bce9a6fa63731090d7f01733ae2a553be3e99f9` stays off until its Fable review.
 - The shared suite was not re-run on this combined tip.
 - Push is a strict fast-forward of origin `HEAD:main`. No force, no upstream, no tag move.
+
+# Receipt: term.names only from the live socket
+
+- When: 2026-12-16.
+- Base: `5f2aad93de73893946c369b764ba1b76dba0613b` (branch `t3/837-term-names`).
+- `shared/term-names.js`: the `term.names` listener now reads `live = this.bus.replySocket(from)` when the bus has one, and returns for a carried socket that is not live (`if (ws && ws !== live) return`). No carried socket is still heard, and a missing or null `replySocket` drops a carried one. `welcome`, `_heard` and `_publish` are unchanged; no sessions map or extra argument was added.
+- `shared/test/term-names-socket.test.js` (new, no Electron): covers the live socket, no socket, a different socket, a null `replySocket`, and a bus without `replySocket`.
+- `docs/tests.md`: the existing Terminal nicknames row now names the socket guard and the new test.
+
+## Tests (exit read from the log)
+
+Pinned Node 22.24.0 (`~/orca/tmp/node-22.24.0/bin/node`), `NODE_PATH=<mac node_modules>`:
+
+| Check | Command | Exit |
+|---|---|---|
+| Existing nicknames test | `node shared/test/term-names.js` | 0 (`term-names: passed`) |
+| New socket test | `node shared/test/term-names-socket.test.js` | 0 (`term-names-socket: passed`) |
+| New socket test with the guard removed | same, `shared/term-names.js` stashed | 1 (fails at `a different socket is dropped`) |
+
+## What was not checked
+
+- No Electron launch and no device: the bus is an EventEmitter and the mesh is a stub.

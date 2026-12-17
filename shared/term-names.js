@@ -41,7 +41,11 @@ class TermNames {
   constructor(o) {
     Object.assign(this, { onChange: () => {}, names: () => ({}), scope: 'upstream' }, o);
     this.pool = new Pool({ name: 'termnames', selfId: this.selfId, peers: () => this.mesh.peers().filter((e) => e.mesh && !this.isPhone(e.id)).map((e) => ({ id: e.id, mesh: true, pool: true, send: (msg) => e.send(msg) })) });
-    this.bus.on(T, (m, from) => this._heard(m, from));
+    this.bus.on(T, (m, from, source, ws) => {
+      const live = typeof this.bus.replySocket === 'function' ? this.bus.replySocket(from) : null;
+      if (ws && ws !== live) return;
+      this._heard(m, from);
+    });
     this.bus.onPeer('welcome', () => this._publish());
   }
 
