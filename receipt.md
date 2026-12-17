@@ -23302,3 +23302,33 @@ different socket does not, and a phone or unknown device does nothing.
   node 22.24.0 and the given NODE_PATH. The socket test also checks the listener source, so it
   fails if the `outboundOf` guard is removed. The NO_COLOR warning is not a failure.
 - Not pushed, not merged, no PR: the branch is `t3/816-mesh-movewin`.
+
+# Receipt: the auto-join bus listeners take only the outbound socket
+
+- When: 2026-12-16.
+- Branch: `t3/817-mesh-autojoin`, from `5f2aad93de73893946c369b764ba1b76dba0613b`.
+- `mac/mesh/autojoin.js`: the three `hub.bus` listeners (`I.ASK`, `I.REPLY`, `I.GRANT`) now take
+  `(m, from, source, ws)` and return when `ws` is present and is not
+  `outboundOf(this.hub.sessions.get(from))` (`shared/hub-route.js`). A missing `ws` (inject) still
+  calls the handler. `_onAsk`, `_onReply` and `_onGrant` are unchanged, and `mac/mesh/main.js` is not
+  touched.
+- `mac/mesh/test/autojoin-bus-socket.test.js` (new): a live outbound socket and a missing `ws` reach
+  the ASK and REPLY handlers; a different carried `ws` reaches none of ASK, REPLY and GRANT; a valid
+  GRANT carried on another socket stores no credential while the same grant on the live socket does;
+  every intro listener in the source is guarded with `outboundOf`.
+- `docs/tests.md`: one new row for the bus-socket unit test.
+
+| Test | Command | Exit |
+|---|---|---|
+| New bus socket guard | `node mac/mesh/test/autojoin-bus-socket.test.js` | 0 (4 pass) |
+| Existing auto-join | `node mac/mesh/test/autojoin.test.js` | 0 (6 pass) |
+
+Both ran with Node 22.24.0 (`/Users/AleksandrSlobodanyuk/orca/tmp/node-22.24.0/bin/node`) and
+`NODE_PATH=/Users/AleksandrSlobodanyuk/Projects/mj/bobo-audio/twindesk/mac/node_modules`. The
+NO_COLOR warning is not a failure.
+
+## What was not checked
+
+- No real hub or device: the new test wires an `EventEmitter` bus and fake sessions, so it checks the
+  listener guard, not a live reconnect.
+- `mac/main.js` and `mac/mesh/main.js` were not loaded.
