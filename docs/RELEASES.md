@@ -70,12 +70,12 @@ The photo hub, Keychain, the updater, and the other held items still have no iss
 
 ## [3.3.4 (183)](https://github.com/alexfoxtm/TwinDesk/milestone/7)
 
-A mesh guest does not save a host id that is not a device id. A null `multi.json` does not throw. A replaced web pairing does not keep the old push subscription or download the old files. A relayed notification clears on the peers it was forwarded to. Removing a virtual display ends the additional screen stream that was mirroring it. Upstream `3f167159` and DuoDesk `50125ca0` are unchanged since build 182 was scoped. The installed build stays 182.
+A mesh guest does not save a host id that is not a device id. A null `multi.json` does not throw. A replaced web pairing does not keep the old push subscription or download the old files. A relayed notification clears on the peers it was forwarded to. Removing a virtual display ends the additional screen stream that was mirroring it. The shared suite on `fad3bc1a` is green (`pass=461`, `fail=0`, `check_bad=0`). [#38](https://github.com/alexfoxtm/TwinDesk/issues/38) through [#42](https://github.com/alexfoxtm/TwinDesk/issues/42) land on fork main with this build. Upstream `3f167159` and DuoDesk `50125ca0` are unchanged since build 182 was scoped.
 
 | Issue | What | Status |
 | --- | --- | --- |
-| [#38](https://github.com/alexfoxtm/TwinDesk/issues/38) | Mesh guest host id | planned |
-| [#39](https://github.com/alexfoxtm/TwinDesk/issues/39) | Null multi.json | planned |
-| [#40](https://github.com/alexfoxtm/TwinDesk/issues/40) | Replaced web pairing | planned |
-| [#41](https://github.com/alexfoxtm/TwinDesk/issues/41) | Relayed notification dismiss | planned |
-| [#42](https://github.com/alexfoxtm/TwinDesk/issues/42) | Virtual display extra stream | planned |
+| [#38](https://github.com/alexfoxtm/TwinDesk/issues/38) | Mesh guest host id | done |
+| [#39](https://github.com/alexfoxtm/TwinDesk/issues/39) | Null multi.json | done |
+| [#40](https://github.com/alexfoxtm/TwinDesk/issues/40) | Replaced web pairing | done |
+| [#41](https://github.com/alexfoxtm/TwinDesk/issues/41) | Relayed notification dismiss | done |
+| [#42](https://github.com/alexfoxtm/TwinDesk/issues/42) | Virtual display extra stream | done |

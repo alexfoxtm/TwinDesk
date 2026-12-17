@@ -1,5 +1,19 @@
 # Changelog
 
+## [TwinDesk fork 3.3.4 (183)](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-183)
+
+### Fixed
+
+- A mesh guest no longer saves a host id that is not a device id. An id already saved still loads.
+- A multi.json that is null, a list, or a number no longer throws, and an existing imported list is kept.
+- Replacing or forgetting a web pairing during push setup does not subscribe for the new computer or send the old key. Save All does not download the old files under a later token.
+- Dismissing a notification that was relayed to other computers clears it there too. A replaced socket still changes nothing.
+- Removing a virtual display stops an additional screen that was mirroring it. A display that comes back under a new id is followed.
+
+### Changed
+
+- This cut is fork build 183. The marketing version stays 3.3.4. The Android phone versionCode is 100183.
+
 ## [TwinDesk fork 3.3.4 (182)](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-182)
 
 ### Fixed
