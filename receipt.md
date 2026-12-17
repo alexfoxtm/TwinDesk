@@ -22123,3 +22123,52 @@ nothing).
 - 749 `b78f9459408a234e1921d717d45175adca2135cf` stays off this tip while td-rev-749d-fable is still running. 753 `4bce9a6fa63731090d7f01733ae2a553be3e99f9` stays off until its Fable review.
 - The shared suite was not re-run on this combined tip.
 - Push is a strict fast-forward of origin `HEAD:main`. No force, no upstream, no tag move.
+
+---
+
+# Receipt: per-phone socket guards (#842)
+
+- Branch: `t3/842-perphone`, from `5f2aad93de73893946c369b764ba1b76dba0613b`.
+- Owns `shared/perphone.js` only; `shared/phone-remote.js` is untouched.
+
+## Why
+
+`anyPhone` forwarded a phone's `t:` message whenever that phone was held, even if
+the message was carried from an older socket of the same phone. `phoneRemote`'s
+Remote-off answer to `remote.hello` did the same: it replied on whichever socket
+the message arrived from, as long as the phone was current. A replaced socket
+could still drive the held phone's link, or get the off reply.
+
+## What changed
+
+`shared/perphone.js`:
+
+- Both `t:` forwards in `anyPhone` (from `unit()` and from `link.on()`) now go
+  through one `forward(u, fn)` that takes `(m, ctx, ws)`:
+  - forwards only while `held === u`;
+  - drops a present `ctx` that is not `u.link.current`;
+  - drops a carried `ws` unless it is `u.link.current.ws` (`ws !== (live && live.ws)`,
+    so a carried ws is dropped when `live` is null);
+  - a missing `ws` still forwards when held, and `ctx` is passed to `fn` as before.
+- `phoneRemote`'s `remote.hello` listener takes `(m, ctx, ws)` and sends the same
+  off reply only when the phone is current and not made, a carried `ctx` is absent
+  or current, and a carried `ws` is absent or the current socket. The reply body is
+  unchanged.
+
+`shared/test/perphone-socket.test.js` (new, no Electron): the held phone's live
+socket and a missing ws forward; a different ws does not; the same for the
+Remote-off reply; a carried ws with no live phone is dropped.
+
+## Tests
+
+| Suite | Command (repo root) | Result |
+|---|---|---|
+| perphone | `node shared/test/perphone.js` | exit 0 |
+| perphone-socket | `node shared/test/perphone-socket.test.js` | exit 0 |
+| mutation | ws check removed from `shared/perphone.js` | `perphone-socket` exits 1 |
+
+`docs/tests.md` is unchanged: no row names this behavior.
+
+## Push
+
+- Not pushed. One commit on `t3/842-perphone`.
