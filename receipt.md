@@ -22883,6 +22883,14 @@ carried `ws` too). A missing `ws` still calls `f(m, from, source, ws)` as before
 `closed`, `transport`, `create()` and the direct Mac path are untouched. `docs/tests.md` has no row
 naming the mesh Drive adapter, so no row was added.
 
+# Receipt: term.names only from the live socket
+
+- When: 2026-12-16.
+- Base: `5f2aad93de73893946c369b764ba1b76dba0613b` (branch `t3/837-term-names`).
+- `shared/term-names.js`: the `term.names` listener now reads `live = this.bus.replySocket(from)` when the bus has one, and returns for a carried socket that is not live (`if (ws && ws !== live) return`). No carried socket is still heard, and a missing or null `replySocket` drops a carried one. `welcome`, `_heard` and `_publish` are unchanged; no sessions map or extra argument was added.
+- `shared/test/term-names-socket.test.js` (new, no Electron): covers the live socket, no socket, a different socket, a null `replySocket`, and a bus without `replySocket`.
+- `docs/tests.md`: the existing Terminal nicknames row now names the socket guard and the new test.
+
 ## Tests (exit read from the log)
 
 Pinned Node 22.24.0 (`~/orca/tmp/node-22.24.0/bin/node`), `NODE_PATH=<mac node_modules>`:
@@ -23912,3 +23920,11 @@ Pinned Node 22.24.0 (`~/orca/tmp/node-22.24.0/bin/node`), `NODE_PATH=<mac node_m
 
 - No Electron launch and no device: the hub bus is an EventEmitter and the mesh is a stub.
 - `docs/tests.md` was not changed: no row names this socket guard.
+
+| Existing nicknames test | `node shared/test/term-names.js` | 0 (`term-names: passed`) |
+| New socket test | `node shared/test/term-names-socket.test.js` | 0 (`term-names-socket: passed`) |
+| New socket test with the guard removed | same, `shared/term-names.js` stashed | 1 (fails at `a different socket is dropped`) |
+
+## What was not checked
+
+- No Electron launch and no device: the bus is an EventEmitter and the mesh is a stub.
