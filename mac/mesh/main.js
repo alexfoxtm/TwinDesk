@@ -926,7 +926,7 @@ app.whenReady().then(() => {
     if (!taskAlerts) taskAlerts = new (require('../../shared/task-alerts.js').TaskAlerts)(server); // the phones' server is up by now
     localApi = new LocalApi({ dir: app.getPath('userData'), actions: {
       status: () => { const x = hub.selectedId && hub.sessions.get(hub.selectedId); return { connected: !!(x && x.connected), device: x && x.connected ? x.displayName() : '' }; },
-      send: () => null, // Send files of the selected device is the window's; not here yet
+      send: (paths) => svc.fileSend.send(paths), // the selected device, or kept for the last one connected (sendset.js)
       clipboard: (text) => require('electron').clipboard.writeText(text), // then Clipboard shares it by its rules
       debug: dbg.api,
       taskAlerts, // terminal task alerts to the phones (shared/task-alerts.js, bin/twindesk-notify)
