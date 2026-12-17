@@ -23867,3 +23867,8 @@ The scratch copy was discarded (`~/orca/tmp/camshare-791-scratch` no longer exis
 - The full suite was not run; only the test above and the syntax check.
 - The welcome branch, `shared/camshare.js`, `shared/vcam` and the other `mac/main.js` listeners (Drive, ReZume, RZ_POLICY, REMOTE_HELLO, SCREEN_CTL) were not changed or exercised.
 - Nothing was pushed: the branch is local, as the task asked.
+
+
+# Receipt: stage fork build 177
+
+`ios/ForkBuild.xcconfig` CURRENT_PROJECT_VERSION is 177. macOS and iOS use it as CFBundleVersion. Android versionCode is 100177. Marketing version stays 3.3.4. This is the build for the landed socket batch once the shared suite is green. Nothing is pushed from this note.
