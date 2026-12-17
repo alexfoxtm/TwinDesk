@@ -22123,3 +22123,46 @@ nothing).
 - 749 `b78f9459408a234e1921d717d45175adca2135cf` stays off this tip while td-rev-749d-fable is still running. 753 `4bce9a6fa63731090d7f01733ae2a553be3e99f9` stays off until its Fable review.
 - The shared suite was not re-run on this combined tip.
 - Push is a strict fast-forward of origin `HEAD:main`. No force, no upstream, no tag move.
+
+# Receipt: ReZume solo socket guard (#829)
+
+- Branch: `t3/829-rezume-solo`, from `5f2aad93de73893946c369b764ba1b76dba0613b`.
+- Owns two registrations only; `mac/mesh/main.js` and handler bodies are unchanged.
+
+## Why
+
+`shared/rezume-solo.js` received `(m, from)` and trusted `from` alone. A message replayed or carried on a
+socket that is no longer the peer's live outbound one could still move `rz.partner` or reach a
+`link.on` handler. The hub already passes the carried socket as the fourth argument (`source`, `ws`).
+
+## What changed
+
+`shared/rezume-solo.js`:
+
+- `const { outboundOf } = require('./hub-route.js')`.
+- `bus.on(T.RZ_PARTNER, (m, from, source, ws) => ...)` and the `link.on` wrapper take the carried `ws`.
+- Each returns first when `ws` is present and `ws !== outboundOf(sessions.get(from))`.
+- A missing `ws` keeps the old behavior, including the `from === id()` check in the wrapper.
+
+`shared/test/rezume-solo-socket.test.js` (new): a live outbound socket and a missing `ws` still run;
+a different carried `ws` does not, once for `rz.partner` and once for a type registered through `on()`.
+No Electron: fake bus, sessions map and sockets only.
+
+## Tests (exit read from the log)
+
+Pinned Node 22.24.0 (`~/orca/tmp/node-22.24.0/bin/node`), `NODE_PATH=<mac node_modules>`:
+
+| Check | Command | Exit |
+|---|---|---|
+| New socket guard | `node shared/test/rezume-solo-socket.test.js` | 0 (`rezume-solo-socket: ok`) |
+| Existing solo link | `node shared/test/rezume-solo.js` | 0 (`rezume-solo: ok`) |
+| Existing ReZume key | `node shared/test/rezume-key.js` | 0 (`rezume key: ok`) |
+| Mutation: `rz.partner` check removed | `node shared/test/rezume-solo-socket.test.js` | 1 |
+| Mutation: `on()` check removed | `node shared/test/rezume-solo-socket.test.js` | 1 |
+
+`docs/tests.md` is unchanged: its ReZume rows do not cover the solo link's socket guard.
+
+## What was not checked
+
+- No Electron launch and no real mesh session; `outboundOf` runs against fake session objects.
+- No push, fetch, merge, rebase or PR, per the brief.

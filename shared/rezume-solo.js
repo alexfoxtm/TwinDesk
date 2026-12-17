@@ -21,6 +21,7 @@
 'use strict';
 
 const P = require('./protocol.js');
+const { outboundOf } = require('./hub-route.js');
 
 function soloLink({ bus, sessions, partner = null }) {
   const T = P.T;
@@ -69,7 +70,8 @@ function soloLink({ bus, sessions, partner = null }) {
   }
 
   if (partner) {
-    bus.on(T.RZ_PARTNER, (m, from) => {
+    bus.on(T.RZ_PARTNER, (m, from, source, ws) => {
+      if (ws && ws !== outboundOf(sessions.get(from))) return;
       if (!from || isPhone(from)) return;
       const cur = picked();
       if (m && m.on === true) {
@@ -101,7 +103,10 @@ function soloLink({ bus, sessions, partner = null }) {
     choose,
     view,
     link: {
-      on: (t, fn) => bus.on(t, (m, from) => { if (from && from === id()) fn(m); }),
+      on: (t, fn) => bus.on(t, (m, from, source, ws) => {
+        if (ws && ws !== outboundOf(sessions.get(from))) return;
+        if (from && from === id()) fn(m);
+      }),
       send: (m) => { const to = id(); if (to) bus.send(to, m); },
       peer: () => { const d = id(); return d ? { os: osOf(d), name: nameOf(d) || (isPhone(d) ? 'the phone' : 'the other computer') } : null; },
       welcome: (fn) => welcomes.push(fn),
