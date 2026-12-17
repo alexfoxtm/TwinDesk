@@ -139,6 +139,9 @@ class Stream extends EventEmitter {
     });
     server.on(`t:${P.T.SCREEN_POLICY}`, (msg, ctx) => {
       const c = this.server.current;
+      // A message from a socket the session has replaced changes no viewer state. No socket at all
+      // is not that: it keeps the old rule below.
+      if (ctx?.conn != null && ctx.conn !== c?.conn) return;
       if ((c?.os === P.OS.IOS || msg.displayPicker === true) && !this._currentViewerMessage(ctx)) return;
       const on = !!msg.accept;
       const moved = on && this.viewerSocket !== c?.conn;
@@ -218,6 +221,8 @@ class Stream extends EventEmitter {
     });
     for (const type of [P.T.RTC_ANSWER, P.T.RTC_ICE]) {
       server.on(`t:${type}`, (msg, ctx) => {
+        // Never relay a replaced socket's RTP. No socket at all keeps the old rule.
+        if (ctx?.conn != null && ctx.conn !== server.current?.conn) return;
         if (server.current?.os === P.OS.IOS &&
             (!this._currentViewerMessage(ctx) || msg.session !== this.active?.session)) return;
         this._toWindow('remote', msg);
