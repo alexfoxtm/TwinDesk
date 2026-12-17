@@ -24,7 +24,7 @@ class Fx2ResumeTest {
 
     @Test fun aMatchingProposalResumesAtTheNextBoundary() {
         val proposed = hashesOf(data, count = 2)
-        assertEquals(plan[2].off, Fx2.resumeOffset(size, proposed, hashesOf(data, count = 2)))
+        assertEquals(plan[2].off, Fx2.resumeOffset(size, size, proposed, hashesOf(data, count = 2)))
     }
 
     @Test fun aFlippedByteStartsAtZero() {
@@ -33,28 +33,40 @@ class Fx2ResumeTest {
             val i = plan[1].off.toInt() + 5
             a[i] = (a[i] + 1).toByte()
         }
-        assertEquals(0L, Fx2.resumeOffset(size, proposed, hashesOf(changed, count = 2)))
+        assertEquals(0L, Fx2.resumeOffset(size, size, proposed, hashesOf(changed, count = 2)))
     }
 
     @Test fun anotherSizeStartsAtZero() {
         val other = 30L * 1024 * 1024 // another plan entirely: its first range is not ours
         val proposed = hashesOf(data, at = other, count = 2)
-        assertEquals(0L, Fx2.resumeOffset(size, proposed, hashesOf(data, count = 2)))
+        assertEquals(0L, Fx2.resumeOffset(size, size, proposed, hashesOf(data, count = 2)))
+    }
+
+    // The computer's verify returns 0 when its file is not the offered size, even when the first
+    // range hash matches: both plans share the same 3145728-byte first range.
+    @Test fun aDifferentLocalLengthStartsAtZero() {
+        val offered = 10_485_766L
+        val local = offered - 1
+        assertEquals(Fx2.plan(offered)[0].len, Fx2.plan(local)[0].len)
+        val proposed = hashesOf(data, at = offered, count = 1)
+        assertEquals(proposed, hashesOf(data, at = local, count = 1))
+        assertEquals(0L, Fx2.resumeOffset(offered, local, proposed, hashesOf(data, at = local, count = 1)))
+        assertEquals(Fx2.plan(offered)[1].off, Fx2.resumeOffset(offered, offered, proposed, hashesOf(data, at = offered, count = 1)))
     }
 
     @Test fun anotherTransfersHashesStartAtZero() {
         val proposed = hashesOf(ByteArray(size.toInt()) { (it % 97).toByte() }, count = 2)
-        assertEquals(0L, Fx2.resumeOffset(size, proposed, hashesOf(data, count = 2)))
+        assertEquals(0L, Fx2.resumeOffset(size, size, proposed, hashesOf(data, count = 2)))
     }
 
     @Test fun aProposalCoveringTheWholeFileStartsAtZero() {
         val proposed = hashesOf(data, count = plan.size)
-        assertEquals(0L, Fx2.resumeOffset(size, proposed, hashesOf(data, count = plan.size)))
+        assertEquals(0L, Fx2.resumeOffset(size, size, proposed, hashesOf(data, count = plan.size)))
     }
 
     @Test fun noProposalStartsAtZero() {
-        assertEquals(0L, Fx2.resumeOffset(size, null, hashesOf(data, count = 2)))
-        assertEquals(0L, Fx2.resumeOffset(size, emptyList(), hashesOf(data, count = 2)))
+        assertEquals(0L, Fx2.resumeOffset(size, size, null, hashesOf(data, count = 2)))
+        assertEquals(0L, Fx2.resumeOffset(size, size, emptyList(), hashesOf(data, count = 2)))
     }
 
     @Test fun onlyCompleteLeadingRangesAreProposed() {

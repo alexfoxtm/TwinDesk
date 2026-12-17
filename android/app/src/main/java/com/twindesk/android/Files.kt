@@ -1521,18 +1521,42 @@ class Files(core: Core) : Feature(core) {
     private class NotSeekable(message: String) : IOException(message)
 
     // The computer's proposal for a file we send, checked against our own ranges: the offset to
-    // resume at (a boundary) and our hashes before it. One mismatch, another transfer's hashes, or
-    // a file we can't read at offsets is 0.
+    // resume at (a boundary) and our hashes before it. The readable local length must be the offered
+    // size (shared/file-resume.js verify), or the answer is 0: one mismatch, another transfer's
+    // hashes, or a file we can't read at offsets is 0 too.
     private fun resumeFor(f: Outgoing): Pair<Long, List<String>> {
         val proposed = f.resume ?: return 0L to emptyList()
         f.resume = null
-        val ours = hashesAt(f.size, proposed.size) { readerOf(f.uri, null) }
-        val off = Fx2.resumeOffset(size = f.size, proposed = proposed, ours = ours)
+        var local = -1L
+        var ours: List<String> = emptyList()
+        val open = readerOf(f.uri, null)
+        if (open != null) {
+            val (close, ch) = open
+            try {
+                local = runCatching { ch.size() }.getOrDefault(-1L)
+                if (local == f.size) {
+                    ours = Fx2.hashes(f.size, proposed.size) { off, b, len ->
+                        val bb = java.nio.ByteBuffer.wrap(b, 0, len)
+                        var done = 0
+                        while (bb.hasRemaining()) {
+                            val n = ch.read(bb, off + done)
+                            if (n < 0) break
+                            done += n
+                        }
+                        done
+                    }
+                }
+            } finally {
+                runCatching { close.close() }
+            }
+        }
+        val off = Fx2.resumeOffset(size = f.size, local = local, proposed = proposed, ours = ours)
         f.off = off
         if (off > 0) {
             f.sent += off
             outBatches[f.batch]?.let { it.sent += off }
         }
+        // The computer waits for this answer: a length we cannot use is still answered, with 0.
         sendOutgoing(f, msg("file.resume", "id" to f.id, "off" to off))
         return off to if (off > 0) ours else emptyList()
     }

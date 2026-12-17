@@ -65,10 +65,12 @@ object Fx2 {
         return out.ifEmpty { null }
     }
 
-    // A sender's answer to a proposal: where to resume (a range boundary), or 0. Every proposed
-    // hash must match ours, in order: a flipped byte, a hash of another transfer, or a proposal
-    // covering the whole file starts the file at 0.
-    fun resumeOffset(size: Long, proposed: List<String>?, ours: List<String>): Long {
+    // A sender's answer to a proposal: where to resume (a range boundary), or 0. The local file must
+    // be exactly the offered size first: a matching prefix hash must not win over a different length
+    // (local < 0: no readable length). Then every proposed hash must match ours, in order: a flipped
+    // byte, a hash of another transfer, or a proposal covering the whole file starts the file at 0.
+    fun resumeOffset(size: Long, local: Long, proposed: List<String>?, ours: List<String>): Long {
+        if (local != size) return 0
         val ranges = plan(size)
         if (proposed.isNullOrEmpty() || proposed.size >= ranges.size) return 0
         if (ours.size < proposed.size) return 0
