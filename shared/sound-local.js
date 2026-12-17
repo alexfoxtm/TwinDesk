@@ -9,7 +9,7 @@ let sys = null;
 // level: 0–1 to set it, else only read. → {volume, muted} (volume null when it can't be read)
 async function volume(platform, helper, level) {
   if (!sys) sys = require('./deck-sys.js').sys(platform, { helper, press: () => {} });
-  if (typeof level === 'number' && Number.isFinite(level)) await sys.volume({ input: false, level: Math.max(0, Math.min(1, level)) });
+  if (helper && typeof level === 'number' && Number.isFinite(level)) await sys.volume({ input: false, level: Math.max(0, Math.min(1, level)) });
   const a = await sys.audio().catch(() => ({}));
   return { volume: typeof a.volume === 'number' ? a.volume : null, muted: !!a.muted };
 }
