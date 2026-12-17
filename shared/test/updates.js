@@ -187,30 +187,52 @@ const u = new Updates({
   } finally { clearTimeout(keepAlive); }
 
   // The fork's update source, answered synthetically: alexfoxtm/TwinDesk and its v-prefixed
-  // build tags. A marketing version without a known installed build is not sufficient to offer an update.
+  // build tags. Every fork build is published as a prerelease, so the check reads the recent
+  // releases and takes the highest canonical build above the installed one.
   const forkSettings = () => ({ updates: { auto: true, notified: '', skipped: '' } });
-  const forkUpdate = (tag, extra = {}, current = '3.3.4') => {
+  const forkDmg = 'TwinDesk-3.3.4-arm64.dmg';
+  const forkAsset = (tag) => [{ name: forkDmg, browser_download_url: `https://github.com/alexfoxtm/TwinDesk/releases/download/${tag}/${forkDmg}`, size: 1 }];
+  const forkRelease = (tag, extra = {}) => ({ tag_name: tag, prerelease: true, draft: false, assets: forkAsset(tag), ...extra });
+  const forkUpdate = (releases, current = '3.3.4-172') => {
     const requests = [];
     const f = new Updates({
-      current, platform: 'mac', repo: 'alexfoxtm/TwinDesk',
+      current, platform: 'mac', arch: 'arm64', repo: 'alexfoxtm/TwinDesk',
       getSettings: forkSettings, save: () => {}, notify: () => {},
       fetch: async (url) => {
         requests.push(url);
-        return { ok: true, status: 200, json: async () => ({ tag_name: tag, ...extra }) };
+        return { ok: true, status: 200, json: async () => releases };
       },
     });
+    // The upstream endpoint stays Latest even on this object; the Mac fork check reads the list.
     assert.strictEqual(f.api, 'https://api.github.com/repos/alexfoxtm/TwinDesk/releases/latest');
+    assert.strictEqual(f.forkApi, 'https://api.github.com/repos/alexfoxtm/TwinDesk/releases?per_page=30');
     assert.strictEqual(f.releasesPage, 'https://github.com/alexfoxtm/TwinDesk/releases');
     return { f, requests };
   };
-  for (const [tag, available] of [['v3.3.4-172', false], ['v3.3.5-1', false], ['v3.3.3-200', false], ['v3.3.4', false]]) {
-    const { f, requests } = forkUpdate(tag);
+
+  // The newest canonical build wins, prerelease or not. A draft, a lower build and a tag that is
+  // not a strict fork build are skipped even when their tag sorts higher as text.
+  {
+    const { f, requests } = forkUpdate([
+      forkRelease('v3.3.4-186'),
+      forkRelease('v3.3.4-185', { prerelease: false }),
+      forkRelease('v3.3.4-9999', { draft: true }),
+      forkRelease('v3.3.4'),
+      forkRelease('v3.3.4-0173'),
+      forkRelease('v3.3.4-10000'),
+      forkRelease('3.3.4-5000'),
+      forkRelease('v3.3.5-173\n'),
+      forkRelease('v3.3.4-171'),
+    ]);
     await f.check(true);
-    assert.strictEqual(f.status.available, available, tag);
-    assert.strictEqual(f.status.latest, tag.slice(1), tag);
-    assert.strictEqual(requests.length, 1, tag);
-    assert(requests[0].startsWith('https://api.github.com/repos/alexfoxtm/TwinDesk/releases/latest?'), requests[0]);
+    assert.strictEqual(f.status.latest, '3.3.4-186');
+    assert.strictEqual(f.status.available, true);
+    assert.strictEqual(f.status.download && f.status.download.url,
+      `https://github.com/alexfoxtm/TwinDesk/releases/download/v3.3.4-186/${forkDmg}`);
+    assert.strictEqual(requests.length, 1);
+    assert(requests[0].startsWith('https://api.github.com/repos/alexfoxtm/TwinDesk/releases?per_page=30&'), requests[0]);
   }
+
   // The installed side carries the fork build too, so an older build is not offered over it:
   // installed 3.3.4-172 sees 3.3.4-171 (not offered), 3.3.4-172 (not offered), 3.3.4-173 (offered),
   // 3.3.5-1 (not offered: the global build decides, 1 is not above 172) and 3.3.3-500 (offered: the
@@ -225,69 +247,83 @@ const u = new Updates({
     ['v3.3.5-999999999999999', false], ['v9999999999.3.5-173', false],
     ['v3.3.5-173\n', false], ['3.3.5-173', false],
   ]) {
-    const { f } = forkUpdate(tag, {}, installedVersion('3.3.4', '172'));
+    const { f } = forkUpdate([forkRelease(tag)]);
     await f.check(true);
     assert.strictEqual(f.status.available, available, `installed 3.3.4-172 sees ${tag}`);
+    assert.strictEqual(f.status.latest, available ? tag.slice(1) : null, `installed 3.3.4-172 sees ${tag}`);
+    assert.strictEqual(!!f.status.download, available, `installed 3.3.4-172 sees ${tag}`);
   }
+  // A marketing version without a known installed build is not sufficient to offer an update.
+  for (const current of ['3.3.4', '3.3.4-0']) {
+    const { f } = forkUpdate([forkRelease('v3.3.4-173')], current);
+    await f.check(true);
+    assert.strictEqual(f.status.available, false, current);
+    assert.strictEqual(f.status.latest, null, current);
+    assert.match(f.status.error, /Couldn’t verify/, current);
+  }
+
   // The release's file must be on the fork's own download path for that exact tag: another tag,
   // another repository or another host is ignored rather than offered.
-  const dmg = 'TwinDesk-3.3.4-arm64.dmg';
-  const assetFrom = (url) => [{ name: dmg, browser_download_url: url, size: 1 }];
+  const assetFrom = (url) => [{ name: forkDmg, browser_download_url: url, size: 1 }];
   const assetCases = [
-    [`https://github.com/alexfoxtm/TwinDesk/releases/download/v3.3.4-173/${dmg}`, true],
-    [`https://github.com/alexfoxtm/TwinDesk/releases/download/v3.3.4-171/${dmg}`, false],
-    [`https://github.com/InukaAsith/TwinDesk/releases/download/v3.3.4-173/${dmg}`, false],
-    [`https://example.invalid/alexfoxtm/TwinDesk/releases/download/v3.3.4-173/${dmg}`, false],
+    [`https://github.com/alexfoxtm/TwinDesk/releases/download/v3.3.4-173/${forkDmg}`, true],
+    [`https://github.com/alexfoxtm/TwinDesk/releases/download/v3.3.4-171/${forkDmg}`, false],
+    [`https://github.com/InukaAsith/TwinDesk/releases/download/v3.3.4-173/${forkDmg}`, false],
+    [`https://example.invalid/alexfoxtm/TwinDesk/releases/download/v3.3.4-173/${forkDmg}`, false],
   ];
   for (const [url, kept] of assetCases) {
-    const f = new Updates({
-      current: '3.3.4-172', platform: 'mac', arch: 'arm64', repo: 'alexfoxtm/TwinDesk',
-      getSettings: forkSettings, save: () => {}, notify: () => {},
-      fetch: async () => ({ ok: true, status: 200, json: async () => ({ tag_name: 'v3.3.4-173', assets: assetFrom(url) }) }),
-    });
+    const { f } = forkUpdate([forkRelease('v3.3.4-173', { assets: assetFrom(url) })]);
     await f.check(true);
     assert.strictEqual(!!f.status.download, kept, url);
   }
   // A release page that is not the fork's releases is not opened; the fork's own page is used.
-  const elsewhere = new Updates({
-    current: '3.3.4-172', platform: 'mac', repo: 'alexfoxtm/TwinDesk', getSettings: forkSettings,
-    fetch: async () => ({ ok: true, status: 200, json: async () => ({ tag_name: 'v3.3.4-173', html_url: 'https://example.invalid/release' }) }),
-  });
-  await elsewhere.check(true);
-  assert.strictEqual(elsewhere.status.releaseUrl, elsewhere.releasesPage);
-
-  // Only the Mac fork gets the strict comparable-build rule. An unknown build can still open
-  // the official release page manually, without an in-app download or install offer.
   {
-    const page = 'https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-173';
-    const { f } = forkUpdate('v3.3.4-173', { html_url: page, assets: assetFrom(
-      `https://github.com/alexfoxtm/TwinDesk/releases/download/v3.3.4-173/${dmg}`) });
+    const { f } = forkUpdate([forkRelease('v3.3.4-173', { html_url: 'https://example.invalid/release' })]);
+    await f.check(true);
+    assert.strictEqual(f.status.releaseUrl, f.releasesPage);
+  }
+
+  // Only the Mac fork gets the strict comparable-build rule. Without a comparable installed
+  // build nothing is offered, but Open still reaches the releases page rather than a bad URL.
+  {
+    const { f } = forkUpdate([forkRelease('v3.3.4-173', { html_url: 'https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-173' })], '3.3.4');
     const opened = [];
     f.openUrl = (url) => opened.push(url);
     await f.check(true);
     assert.strictEqual(f.status.download, null);
     assert.strictEqual(f.status.promptUpdate, false);
     f.open();
-    assert.deepStrictEqual(opened, [page]);
+    assert.deepStrictEqual(opened, [f.releasesPage]);
   }
   for (const [platform, repo] of [['mac', 'InukaAsith/TwinDesk'], ['win', 'alexfoxtm/TwinDesk'], ['linux', 'alexfoxtm/TwinDesk']]) {
+    const requests = [];
     const f = new Updates({ current: '3.3.4', platform, repo, getSettings: forkSettings, selfUpdate: null,
-      fetch: async () => ({ ok: true, status: 200, json: async () => ({ tag_name: 'v3.3.5' }) }) });
+      fetch: async (url) => { requests.push(url); return { ok: true, status: 200, json: async () => ({ tag_name: 'v3.3.5' }) }; } });
+    assert.strictEqual(f.api, `https://api.github.com/repos/${repo}/releases/latest`);
     await f.check(true);
     assert.strictEqual(f.status.available, true, `${platform} ${repo}`);
+    assert(requests[0].startsWith(`https://api.github.com/repos/${repo}/releases/latest?`), requests[0]);
   }
 
   // Another repository's tag spelling, and a short answer, are ignored rather than taken as an update.
-  for (const answer of ['duodesk-v3.3.4-172', '']) {
+  for (const answer of [{ tag_name: 'duodesk-v3.3.4-172' }, {}]) {
     const ignored = new Updates({
-      current: '3.3.4', platform: 'mac', repo: 'alexfoxtm/TwinDesk',
+      current: '3.3.4-172', platform: 'mac', repo: 'alexfoxtm/TwinDesk',
       getSettings: forkSettings,
-      fetch: async () => ({ ok: true, status: 200, json: async () => (answer ? { tag_name: answer } : {}) }),
+      fetch: async () => ({ ok: true, status: 200, json: async () => answer }),
     });
     await ignored.check(true);
-    assert.strictEqual(ignored.status.available, false, answer);
-    assert.strictEqual(ignored.status.latest, null, answer);
-    assert.match(ignored.status.error, /no version number/, answer);
+    assert.strictEqual(ignored.status.available, false, JSON.stringify(answer));
+    assert.strictEqual(ignored.status.latest, null, JSON.stringify(answer));
+    assert.strictEqual(ignored.status.error, '', JSON.stringify(answer));
+  }
+  // A releases list of tags that are not fork builds is ignored too, without an error.
+  {
+    const { f } = forkUpdate([forkRelease('duodesk-v3.3.4-172'), forkRelease('v3.3.4-beta.1')]);
+    await f.check(true);
+    assert.strictEqual(f.status.available, false);
+    assert.strictEqual(f.status.latest, null);
+    assert.strictEqual(f.status.error, '');
   }
 
   // Moved from mac/test/updates-fork-build.js when the build-precedence fix landed.
