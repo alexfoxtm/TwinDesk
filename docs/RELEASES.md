@@ -172,8 +172,8 @@ Keyboard presets for one-to-one sharing on the Mac. A preset can send another ke
 
 ## [3.3.4 (190)](https://github.com/alexfoxtm/TwinDesk/milestone/14)
 
-Bug fixes and stability only. No new features. The marketing version stays 3.3.4. The build number stays 189 until this cut. The cut does not wait for a separate approval once [#53](https://github.com/alexfoxtm/TwinDesk/issues/53) has landed and the suite is green. [#53](https://github.com/alexfoxtm/TwinDesk/issues/53) is the open bug: an interrupted file on iPhone starts over at byte 0.
+Bug fixes and stability only. No new features. The marketing version stays 3.3.4. Fork build 190. The product suite on `29b37953` passed with pass=493, fail=0, check_bad=0. [#53](https://github.com/alexfoxtm/TwinDesk/issues/53) landed: an interrupted file on iPhone resumes instead of starting over at byte 0.
 
 | Issue | What | Status |
 | --- | --- | --- |
-| [#53](https://github.com/alexfoxtm/TwinDesk/issues/53) | iPhone resumes an interrupted file | open |
+| [#53](https://github.com/alexfoxtm/TwinDesk/issues/53) | iPhone resumes an interrupted file | done |

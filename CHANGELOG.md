@@ -1,5 +1,15 @@
 # Changelog
 
+## [TwinDesk fork 3.3.4 (190)](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-190)
+
+### Fixed
+
+- #53 An interrupted file on iPhone resumes. Bytes that already match are not sent again, and a pause or a dropped session keeps the prefix that was offered.
+
+### Changed
+
+- This cut is fork build 190. The marketing version stays 3.3.4. The Android phone versionCode is 100190.
+
 ## [TwinDesk fork 3.3.4 (189)](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-189)
 
 ### Added
