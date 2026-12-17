@@ -1175,7 +1175,10 @@ app.whenReady().then(() => {
     const local = new MacSilence({ cfg: () => settings.silence, save: () => store.saveSettings(settings) });
     svc.silence = new SilenceSync({
       link: {
-        on: (ev, fn) => (ev === 'welcome' ? peer.on('client', fn) : ev === 'closed' ? peer.on('closed', fn) : peer.on('t:' + ev, fn)),
+        on: (ev, fn) => (ev === 'welcome' ? peer.on('client', fn) : ev === 'closed' ? peer.on('closed', fn) : peer.on('t:' + ev, (m, ctx, ws) => {
+          const c = peer.current;
+          if (c ? !!ctx && ctx.ws === c.ws && (ws == null || ws === c.ws) : !ctx?.released) fn(m, ctx);
+        })),
         send: (m) => peer.sendToClient(m),
         get current() { return peer.current; },
       },
