@@ -1,5 +1,15 @@
 # Changelog
 
+## [TwinDesk fork 3.3.4 (185)](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-185)
+
+### Fixed
+
+- A one-to-one activity copy drops a quiet one-time code before it writes the clipboard.
+
+### Changed
+
+- This cut is fork build 185. The marketing version stays 3.3.4. The Android phone versionCode is 100185.
+
 ## [TwinDesk fork 3.3.4 (184)](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-184)
 
 ### Fixed
