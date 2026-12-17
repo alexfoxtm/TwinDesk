@@ -6,6 +6,8 @@ Marketing version stays 3.3.4. The version number is the fork build in `ios/Fork
 
 From fork build 189 on (Aleksandr, 2026-12-17 9:05 AM ET), the prerelease notes name each feature and fix with its issue number, plus known issues and install notes. Landed issues are closed with `status:done`. Leftovers move to the next milestone before this milestone closes. `CHANGELOG.md` is updated in the same cut. Aleksandr mirrors the release to Notion after it.
 
+From 2026-12-17, after the 189 cut, Aleksandr limited TwinDesk to bug fixes and stability releases. No new feature development. The current milestone is [3.3.4 (190)](https://github.com/alexfoxtm/TwinDesk/milestone/14). Its open bug is [#53](https://github.com/alexfoxtm/TwinDesk/issues/53): an interrupted file on iPhone starts over at byte 0.
+
 ## [3.3.4 (177)](https://github.com/alexfoxtm/TwinDesk/milestone/1)
 
 The shared suite on the fork tip is green, and the local lanes that had already passed ship as one prerelease.
@@ -165,3 +167,11 @@ Keyboard presets for one-to-one sharing on the Mac. A preset can send another ke
 | [#79](https://github.com/alexfoxtm/TwinDesk/issues/79) | Contract test for `shared/look-early.js` | done |
 | [#80](https://github.com/alexfoxtm/TwinDesk/issues/80) | Contract test for `shared/player-i18n.js` | done |
 | [#81](https://github.com/alexfoxtm/TwinDesk/issues/81) | Contract test for `shared/ui-relay.js` | done |
+
+## [3.3.4 (190)](https://github.com/alexfoxtm/TwinDesk/milestone/14)
+
+Bug fixes and stability only. No new features. The marketing version stays 3.3.4. The build number stays 189 until a stability cut. [#53](https://github.com/alexfoxtm/TwinDesk/issues/53) is the open bug: an interrupted file on iPhone starts over at byte 0.
+
+| Issue | What | Status |
+| --- | --- | --- |
+| [#53](https://github.com/alexfoxtm/TwinDesk/issues/53) | iPhone resumes an interrupted file | open |

@@ -33,7 +33,8 @@ Installed packs this file routes to: `agent-instructions`, `shipping-artifacts`,
 - **On the owner's build Mac, heavy local candidate builds share one compile slot.** Use `tools/build/local-build.sh <platform> <full-commit>`. It waits a bounded time for `~/orca/tmp/twindesk-compile-slot` and releases its own lock after exit. Inspect before clearing a stale-looking lock; do not nest this wrapper inside an adapter that already holds the slot.
 - **Screen state never blocks a device install.** Never send screen input or taps. Never message real contacts.
 - Get the owner's clear go before anything irreversible or outward-facing: a push, a release, a public delete, or spend.
-- **Every release, from fork build 189 on, ships notes, a closed board, and updated docs.** Aleksandr, 2026-12-17 9:05 AM ET. The GitHub prerelease notes name the features and fixes with issue numbers, the known issues, and the install notes. Landed issues are already closed with `status:done`. Close the milestone only after that prerelease exists. Move leftovers to the next milestone. Update `docs/RELEASES.md` and `CHANGELOG.md` in the same cut. Aleksandr mirrors the release to Notion after it. This does not change the writer cap or the scope.
+- **Every release, from fork build 189 on, ships notes, a closed board, and updated docs.** Aleksandr, 2026-12-17 9:05 AM ET. The GitHub prerelease notes name the features and fixes with issue numbers, the known issues, and the install notes. Landed issues are already closed with `status:done`. Close the milestone only after that prerelease exists. Move leftovers to the next milestone. Update `docs/RELEASES.md` and `CHANGELOG.md` in the same cut. Aleksandr mirrors the release to Notion after it. That release rule does not change the writer cap.
+- **TwinDesk is bug fixes and stability releases only.** Aleksandr, 2026-12-17, after 9:05 AM ET. No new feature development. Do not drive AppShare from this repo. The open bug is an interrupted file on iPhone that starts over at byte 0 ([#53](https://github.com/alexfoxtm/TwinDesk/issues/53)). Staff that bug. Do not open other product work.
 
 ## 1.3 Stack
 
@@ -85,6 +86,7 @@ At the start of every new task, find the moment you are in — several can hold 
 | reviewing a diff you did not write, or de-slopping | The session that wrote the code never reviews it. Use the reviewers in § 1.1. | the `code-review` skill · the `independent-review` skill |
 | **pushing or merging** — "just push it" is this row | Fast-forward only to `github.com/alexfoxtm/TwinDesk`. Never push to `upstream`. Never force-push. A clean review covers everything the push adds. Losing a fork feature is High. Name any precondition still open. | the `release-gate` skill · the `independent-review` skill |
 | cutting a release | Prerelease notes name features and fixes with issue numbers, known issues, and install notes. Landed issues are closed with `status:done`. Close the milestone only after the prerelease exists, and move leftovers to the next milestone. Update `docs/RELEASES.md` and `CHANGELOG.md`. | `docs/RELEASES.md` · `CHANGELOG.md` |
+| choosing the next TwinDesk task | Bug fixes and stability releases only. No new features. The open bug is an interrupted iPhone file that starts over at byte 0. | `docs/RELEASES.md` |
 | **signing or packaging a Mac or iOS build** | The `Apple Development` certificate `86RNYWFF97`, team `5H4D7574Z4`. Ad-hoc is refused. Bump `ios/ForkBuild.xcconfig` once, when staging a distributed build, and not otherwise. | `mac/build-app.sh` · `ios/ForkBuild.xcconfig` · `mac/scripts/local-signing-identity.js` |
 | installing on a device, or driving a screen | Screen state never blocks the install. Never send screen input or taps. Never message real contacts. Heavy builds take the compile slot in § 1.2. | `docs/permissions.md` |
 | delegating a build or a review | If the brief would be nearly as long as the diff, write the diff. | the `delegation` skill |
@@ -119,7 +121,7 @@ Aleksandr, 2026-12-17 about 9:00 AM ET. A helper deleted a main checkout, and a 
 
 ## 1.8 Helper models
 
-Aleksandr, 2026-12-17 about 9:00 AM ET. This does not change the current writer cap or which work is in scope.
+Aleksandr, 2026-12-17 about 9:00 AM ET. This model rule does not change the writer cap. Which work is in scope is the bug-fix rule in § 1.2.
 
 - **Before choosing a model for any helper,** read `~/.t3/MODEL_LEDGER.md`. Prefer a free model. Never use a banned or paid route without Aleksandr's OK.
 - **When a limit, quota, or billing error appears,** update that model's ledger row: Status, Notes, and Last checked as the time in ET.
