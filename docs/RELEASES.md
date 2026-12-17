@@ -132,7 +132,7 @@ A computer's monitors stay where they were placed when one of its displays appea
 | Issue | What | Status |
 | --- | --- | --- |
 | [#53](https://github.com/alexfoxtm/TwinDesk/issues/53) | iPhone resumes an interrupted file | parked |
-| [#58](https://github.com/alexfoxtm/TwinDesk/issues/58) | Multi-device map keeps a computer's monitors put when a display comes or goes | in progress |
+| [#58](https://github.com/alexfoxtm/TwinDesk/issues/58) | Multi-device map keeps a computer's monitors put when a display comes or goes | in review |
 | [#59](https://github.com/alexfoxtm/TwinDesk/issues/59) | A pointer crossing a middle computer does not wait on every edge | in review |
 | [#60](https://github.com/alexfoxtm/TwinDesk/issues/60) | A live microphone can follow the computer in use | in progress |
 | [#61](https://github.com/alexfoxtm/TwinDesk/issues/61) | Punjabi on Mac, iPhone, Android, and web | in progress |
