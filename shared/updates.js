@@ -18,6 +18,9 @@ const REPO = 'InukaAsith/TwinDesk';
 const MAC_FORK_REPO = 'alexfoxtm/twindesk';
 const API = `https://api.github.com/repos/${REPO}/releases/latest`;
 const RELEASES = `https://github.com/${REPO}/releases`;
+// The fork publishes every build as a prerelease, so GitHub's Latest is never the newest one:
+// its recent releases are read instead (newest first) and the highest build is taken.
+const FORK_PER_PAGE = 30;
 const FIRST_DELAY = 15 * 1000;
 const EVERY = 6 * 60 * 60 * 1000;
 const CHECK_MS = 15000;
@@ -252,7 +255,10 @@ class Updates {
     const repo = typeof opts.repo === 'string' && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(opts.repo) ? opts.repo : REPO;
     this.repo = repo;
     this.strictMacFork = this.platform === 'mac' && repo.toLowerCase() === MAC_FORK_REPO;
+    // The upstream path keeps asking for Latest; the Mac fork reads the recent releases, where
+    // its newest build is a prerelease.
     this.api = `https://api.github.com/repos/${repo}/releases/latest`;
+    this.forkApi = `https://api.github.com/repos/${repo}/releases?per_page=${FORK_PER_PAGE}`;
     this.releasesPage = `https://github.com/${repo}/releases`;
     this.full = !!opts.full;
     this.getSettings = opts.getSettings;
@@ -348,7 +354,8 @@ class Updates {
     if (this.store || this.status.checking) return;
     this._set({ checking: true, error: '', promptUpdate: false });
     try {
-      const url = `${this.api}?_=${Date.now()}`;
+      const base = this.strictMacFork ? this.forkApi : this.api;
+      const url = `${base}${base.includes('?') ? '&' : '?'}_=${Date.now()}`;
       const res = await this.fetch(url, {
         headers: { Accept: 'application/vnd.github+json', 'User-Agent': `TwinDesk/${this.current}` },
         cache: 'no-store',
@@ -363,7 +370,18 @@ class Updates {
         });
       }
       if (!res.ok) throw new Error(res.status === 403 ? 'GitHub is busy, try again later' : `GitHub answered ${res.status}`);
-      const r = await res.json();
+      const answer = await res.json();
+      const r = this.strictMacFork ? this._forkRelease(answer) : answer;
+      if (this.strictMacFork && r === null) {
+        // Nothing recent is a canonical fork build above this one: no offer, not even a download.
+        this._forgetStaleReady(null, '');
+        return this._set({
+          checking: false, latest: null, name: '', available: false, download: null,
+          releaseUrl: this.releasesPage, releaseNotes: '', publishedAt: '', noReleases: false,
+          checkedAt: Date.now(), skipped: false, promptUpdate: false,
+          error: manual && forkBuildVersion(this.current) === null ? 'Couldn’t verify the installed and release build numbers' : '',
+        });
+      }
       // The exact tag the release really has (the v stays for the asset path), and its display form.
       const rawTag = typeof r.tag_name === 'string' ? r.tag_name : '';
       const tag = rawTag.trim();
@@ -425,6 +443,29 @@ class Updates {
         promptUpdate: false,
       });
     }
+  }
+
+  // The newest canonical fork build above the installed one, from the fork's recent releases
+  // (a single release answer is read as a one-entry list). null when none qualifies. A draft, a
+  // tag that is not a strict fork build (v<marketing>-<build>, build 1..9999) and a build at or
+  // below the installed one are never offered. Prereleases are the fork's normal releases, so
+  // they count.
+  _forkRelease(answer) {
+    const list = Array.isArray(answer) ? answer : answer && typeof answer === 'object' ? [answer] : [];
+    const installed = forkBuildVersion(this.current);
+    if (installed === null) return null;
+    let best = null;
+    let bestBuild = installed;
+    for (const r of list) {
+      if (!r || typeof r !== 'object' || r.draft === true) continue;
+      const raw = typeof r.tag_name === 'string' ? r.tag_name : '';
+      if (raw[0] !== 'v') continue;
+      const build = forkBuildVersion(raw.slice(1));
+      if (build === null || build <= bestBuild) continue;
+      best = r;
+      bestBuild = build;
+    }
+    return best;
   }
 
   // The fork's release page, else its releases list: a release URL from elsewhere is never opened.
