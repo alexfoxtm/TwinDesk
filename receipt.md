@@ -22952,6 +22952,27 @@ carried `ws` when the live context names none, and a carried `ws` with no live s
   `replySocket` is missing or returns null, so an old socket after a reconnect or resume changes nothing.
 - No sessions map was added, and the `closed` handler is as it was.
 
+# Receipt: lane 845, terminal mesh keys only from the live socket
+
+- Branch: `t3/845-terminal-mesh` (base `5f2aad93`)
+- Code files: `mac/terminal.js`, `mac/test/terminal-mesh-socket.test.js`
+
+## What was wrong
+
+In Multi-device the hub delivers `ssh.key` and `ssh.forget` to the bus listeners with the
+socket the message arrived on, but the listeners ignored it. A connection that a newer
+session already replaced could still install its key into `~/.ssh/authorized_keys`, or
+forget the device's key while its live session was still up.
+
+## What changed
+
+- Both bus listeners read `this.bus.replySocket(from)`. When the message carries a ws and
+  that ws is not the device's live socket, they return before `_onKey` or `forget`.
+- A message with no ws still runs the old body (the app's own injection).
+- When `replySocket` is missing, or returns null for that device, a carried ws is dropped
+  rather than trusted.
+- Direct mode's `server.on` path is unchanged. No sessions map was added.
+
 ## Tests (exit read from the log)
 
 Pinned Node 22.24.0 (`~/orca/tmp/node-22.24.0/bin/node`), `NODE_PATH=<mac node_modules>`:
@@ -24148,3 +24169,17 @@ dropped when `replySocket` returns null or is missing.
 ## What was not checked
 
 - No Electron launch and no device: the bus and helper are stubs and the display is synthetic.
+
+| New mesh socket test | `node mac/test/terminal-mesh-socket.test.js` | 0 (`terminal mesh socket: ok`) |
+| Same, `ssh.key` guard removed | `node mac/test/terminal-mesh-socket.test.js` | 1 (`a replaced socket installs nothing`) |
+| Same, `ssh.forget` guard removed | `node mac/test/terminal-mesh-socket.test.js` | 1 (`a replaced socket forgets nothing`) |
+| Both guards restored | `node mac/test/terminal-mesh-socket.test.js` | 0 |
+| Existing revoke test | `node shared/test/terminal-revoke.js` | 0 (`terminal-revoke: ok`) |
+
+The new test covers both message types: the live socket acts, a missing ws acts, a different
+ws does not, and a null or missing `replySocket` drops a carried ws.
+
+## What was not checked
+
+- No Electron and no real mesh hub: the bus is an EventEmitter fake and HOME is a temp folder.
+- The hub's own `replySocket` (`mac/mesh/hub.js`) is not driven; only the listener contract is.

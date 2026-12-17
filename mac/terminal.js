@@ -82,8 +82,16 @@ class Terminal extends EventEmitter {
       this._remove(id);
     };
     if (this.bus) {
-      this.bus.on(P.T.SSH_KEY, (m, from) => this._onKey(m, { deviceId: from }));
-      this.bus.on(P.T.SSH_FORGET, (_m, from) => forget(from));
+      this.bus.on(P.T.SSH_KEY, (m, from, _source, ws) => {
+        const live = typeof this.bus.replySocket === 'function' ? this.bus.replySocket(from) : null;
+        if (ws && ws !== live) return;
+        return this._onKey(m, { deviceId: from });
+      });
+      this.bus.on(P.T.SSH_FORGET, (_m, from, _source, ws) => {
+        const live = typeof this.bus.replySocket === 'function' ? this.bus.replySocket(from) : null;
+        if (ws && ws !== live) return;
+        forget(from);
+      });
     } else {
       server.on(`t:${P.T.SSH_KEY}`, (m, ctx, ws) => { if (this._live(ctx, ws)) this._onKey(m, ctx); });
       server.on(`t:${P.T.SSH_FORGET}`, (_m, ctx, ws) => { if (this._live(ctx, ws)) forget(ctx.deviceId); });
