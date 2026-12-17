@@ -172,9 +172,20 @@ class PhoneBridge extends EventEmitter {
         this._stopAll('');
       }
     });
+    // The five phone messages below belong to the phone this bridge drives. A mesh view is a new
+    // object for every message, so the match is the live device id (drives()), never object
+    // identity. drives() counts an Android phone; an iPhone's current view is matched by id too,
+    // so its mirror state and microphone keep working.
+    const mine = (ctx) => {
+      if (!ctx) return false;
+      if (ctx.os === P.OS.IOS) {
+        return server.current?.os === P.OS.IOS && !!ctx.deviceId && ctx.deviceId === server.current.deviceId;
+      }
+      return this.drives(ctx.deviceId);
+    };
     // The phone's own screen capture (Mirroring › Native): to its window.
     server.on(`t:${T.PHONE_MIRROR_STATE}`, (m, ctx) => {
-      if (ctx && P.isPhoneOs(ctx.os) && m && (ctx.os !== P.OS.IOS || (ctx.conn && ctx.deviceId === server.current?.deviceId))) {
+      if (mine(ctx) && P.isPhoneOs(ctx.os) && m && (ctx.os !== P.OS.IOS || ctx.conn)) {
         NativeScreen.state(m, server);
       }
     });
@@ -183,16 +194,16 @@ class PhoneBridge extends EventEmitter {
     this.netSound = { asked: false, on: false, waiting: false, error: '' };
     const soundReset = () => Object.assign(this.netSound, { asked: false, on: false, waiting: false, error: '' });
     server.on(`t:${T.PHONE_SOUND_STATE}`, (m, ctx) => {
-      if (!isPhone(ctx)) return;
+      if (!isPhone(ctx) || !this.drives(ctx.deviceId)) return;
       Object.assign(this.netSound, { on: m.on === true, waiting: m.waiting === true, error: typeof m.error === 'string' ? m.error.slice(0, 200) : '' });
       this.emit('change');
     });
-    server.on(`t:${T.PHONE_SOUND}`, (m, ctx) => isPhone(ctx) && this.netSound.asked && this.views && this.views.netAudio(m));
+    server.on(`t:${T.PHONE_SOUND}`, (m, ctx) => isPhone(ctx) && this.drives(ctx.deviceId) && this.netSound.asked && this.views && this.views.netAudio(m));
     // An iPhone's microphone (its app captures it, phone.mic.want): into the same window kind as Android's.
     this.iosMic = { asked: false, on: false, error: '' };
-    server.on(`t:${T.PHONE_MIC}`, (m, ctx) => ctx && ctx.os === P.OS.IOS && this.views && this.views.netMicAudio(m));
+    server.on(`t:${T.PHONE_MIC}`, (m, ctx) => ctx && ctx.os === P.OS.IOS && mine(ctx) && this.views && this.views.netMicAudio(m));
     server.on(`t:${T.PHONE_MIC_STATE}`, (m, ctx) => {
-      if (!ctx || ctx.os !== P.OS.IOS) return;
+      if (!ctx || ctx.os !== P.OS.IOS || !mine(ctx)) return;
       Object.assign(this.iosMic, { on: m.on === true, error: typeof m.error === 'string' ? m.error.slice(0, 200) : '' });
       this.emit('change');
     });
