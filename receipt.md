@@ -22123,3 +22123,29 @@ nothing).
 - 749 `b78f9459408a234e1921d717d45175adca2135cf` stays off this tip while td-rev-749d-fable is still running. 753 `4bce9a6fa63731090d7f01733ae2a553be3e99f9` stays off until its Fable review.
 - The shared suite was not re-run on this combined tip.
 - Push is a strict fast-forward of origin `HEAD:main`. No force, no upstream, no tag move.
+
+# Receipt: mesh file clip paste and key socket guard
+
+- When: 2026-12-16.
+- Branch: `t3/822-fclip-paste` from `5f2aad93de73893946c369b764ba1b76dba0613b`.
+- `shared/fclip-mesh.js`: the `FCLIP_PASTE` listener and the `FCLIP_KEY` branch of `_listen` now take
+  the carried `ws`. When a `ws` is present and it is not `outboundOf(hub.sessions.get(from))`, the
+  message is dropped before `_sendTo` or `fn`. A missing `ws` keeps the old behavior, and so does a
+  session with no live outbound socket; the `FCLIP_KEY` KVM partner check is unchanged.
+- Added `shared/test/fclip-mesh-socket.js`: a live outbound socket and a missing `ws` still paste and
+  still deliver a key from the driving partner; a different carried `ws` does neither.
+- Not changed: `FCLIP_OFFER`, `FCLIP_GONE`, `_route`, `_sendTo`'s body, `_closed`, `mac/fclip.js`.
+- `docs/tests.md` has no row for mesh file clip, so it is unchanged.
+
+## Tests (exit read from the log)
+
+Pinned Node 22.24.0 (`~/orca/tmp/node-22.24.0/bin/node`), `NODE_PATH=<mac node_modules>`:
+
+| Check | Command | Exit |
+|---|---|---|
+| Mesh file clip (existing) | `node shared/test/fclip-mesh.js` | 0 (`fclip-mesh: ok`) |
+| Mesh file clip socket guard (new) | `node shared/test/fclip-mesh-socket.js` | 0 (`fclip-mesh-socket: ok`) |
+| New test, paste guard removed | same, on a temp copy | 1 (assertion) |
+| New test, key guard removed | same, on a temp copy | 1 (assertion) |
+
+No Electron and no device: the FileClip, hub and sockets are stubs.

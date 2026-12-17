@@ -16,6 +16,7 @@
 
 const fs = require('fs');
 const P = require('./protocol.js');
+const { outboundOf } = require('./hub-route.js');
 
 const T = P.T;
 
@@ -69,7 +70,11 @@ function meshFileClip(FileClip, { mac = false } = {}) {
       this.makeSender = o.makeSender; // the Mac's FileClip keeps only the options it knows
       this.senders = new Map(); // device id → its FileDrop, for the pastes it asks for
       const bus = hub.bus;
-      bus.on(T.FCLIP_PASTE, (m, from) => this._sendTo(from, m && m.id));
+      bus.on(T.FCLIP_PASTE, (m, from, source, ws) => {
+        const out = outboundOf(this.hub.sessions && this.hub.sessions.get(from));
+        if (ws && out && ws !== out) return;
+        this._sendTo(from, m && m.id);
+      });
       bus.onPeer('closed', (id) => this._closed(id));
       for (const [type, fn] of me.pending) this._listen(type, fn);
       me.on = (type, fn) => this._listen(type, fn);
@@ -89,7 +94,11 @@ function meshFileClip(FileClip, { mac = false } = {}) {
         bus.on(type, (m, from) => { if (!this.incoming || this.incoming.from === from || this.pasting?.from === from) fn(m, from); });
       } else if (type === T.FCLIP_KEY) {
         // The copy or paste shortcut of the device driving us: done here, where its pointer is.
-        bus.on(type, (m, from) => { const k = this.kvm; if (!k || (k.mode === 'driven' && k.partner === from)) fn(m); });
+        bus.on(type, (m, from, source, ws) => {
+          const out = outboundOf(this.hub.sessions && this.hub.sessions.get(from));
+          if (ws && out && ws !== out) return;
+          const k = this.kvm; if (!k || (k.mode === 'driven' && k.partner === from)) fn(m);
+        });
       }
     }
 
