@@ -52,6 +52,18 @@ function screenDesktopsListen(meshHub) {
   });
 }
 
+// The screen.space ask reaches SpaceSwitch only from the socket its session is sending on now,
+// for the same reason as screen.desktops: hub.js passes the arrived socket as ws, so a replaced
+// socket can still arrive. A message that carries no socket still asks.
+function screenSpaceListen(meshHub) {
+  return (fn) => meshHub.bus.on(P.T.SCREEN_SPACE, (msg, id, source, ws) => {
+    const session = meshHub.sessions && meshHub.sessions.get(id);
+    const live = session && typeof session.outbound === 'function' ? session.outbound() : null;
+    if (ws && ws !== live) return;
+    fn(msg, { id, source, ws, request: msg });
+  });
+}
+
 // hub: the mesh hub (hub.js) for the pooled features; mesh: the shared/mesh.js registry; selfName():
 // this Mac's name, sent with its notifications; consent: shared/consent.js, each device's own two-way switches.
 function startServices({ server, getSettings, pushState, onHelperReady, onSpaceInvalidated, hub: meshHub, mesh, layoutSync, selfName = () => '', consent = null }) {
@@ -81,7 +93,7 @@ function startServices({ server, getSettings, pushState, onHelperReady, onSpaceI
   const desktopReply = (ctx, msg) => meshHub.bus.send(ctx.id,
     ctx.source?.embeddedScreenInput ? screenReply(ctx.request, msg) : msg);
   const spaces = new SpaceSwitch({
-    listen: (fn) => meshHub.bus.on(P.T.SCREEN_SPACE, (msg, id, source, ws) => fn(msg, { id, source, ws, request: msg })),
+    listen: screenSpaceListen(meshHub),
     helper,
     enabled: () => s().streamInput !== false && (!kvm || kvm.mode === 'home'),
     authorize: (ctx) => ctx.web ? ctx.still : stream.desktopSwitchGate(ctx),
@@ -386,4 +398,4 @@ function startServices({ server, getSettings, pushState, onHelperReady, onSpaceI
   };
 }
 
-module.exports = { startServices, screenDesktopsListen };
+module.exports = { startServices, screenDesktopsListen, screenSpaceListen };
