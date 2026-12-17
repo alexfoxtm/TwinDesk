@@ -311,13 +311,16 @@
 
   const overlap = (a, b) => Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x) > 0.5 && Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y) > 0.5;
 
-  // A person dropped device id with its top-left at (x, y): where it goes. Never on top of another
+  // A person dropped device id with its anchor at (x, y): where it goes. Never on top of another
   // device (pushed out the shortest way), always touching one by an edge (the gap closed the
   // shortest way), and pulled onto aligned edges or centres within `snap` points. The others don't move.
+  // The device keeps its stored origin while it is moved: the fit sees the monitors where the map has
+  // them, not the box's current corner (#58).
   function drop(world, displays, ids, id, x, y, snap = 60, phone = () => false) {
     const rest = ids.filter((k) => k !== id && world[k]);
-    if (phone(id)) { const sub = {}; for (const k of rest) sub[k] = world[k]; return leaf(sub, displays, id, { x, y }, phone); }
-    return fit(placed(world, displays, rest, phone), (p) => placed({ [id]: p }, displays, [id], phone), { x, y }, snap);
+    const o = originOf(world[id]);
+    if (phone(id)) { const sub = {}; for (const k of rest) sub[k] = world[k]; return leaf(sub, displays, id, { x, y, ...o }, phone); }
+    return fit(placed(world, displays, rest, phone), (p) => placed({ [id]: { ...p, ...o } }, displays, [id], phone), { x, y }, snap);
   }
 
   // Where a group of monitors may go, among `others`: mineAt(p) gives the group's monitors with its
@@ -459,8 +462,9 @@
     const others = placed(world, displays, Object.keys(world), phone);
     const pcs = others.filter((m) => !phone(m.dev));
     const at = { x: Math.round(want.x), y: Math.round(want.y) };
-    if (!pcs.length) return at;
-    const mineAt = (p) => placed({ [id]: p }, displays, [id], phone);
+    const o = originOf(want);
+    if (!pcs.length) return { ...at, ...o };
+    const mineAt = (p) => placed({ [id]: { ...p, ...o } }, displays, [id], phone);
     const mb = bounds(mineAt({ x: 0, y: 0 }));
     let best = null;
     for (const m of pcs) {
@@ -484,7 +488,7 @@
         }
       }
     }
-    return best ? best.p : at;
+    return best ? { ...best.p, ...o } : { ...at, ...o };
   }
 
   // The world in one piece, with no monitor over another: a device whose monitors changed size (or
