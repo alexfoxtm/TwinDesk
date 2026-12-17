@@ -4,6 +4,8 @@ GitHub milestones and issues on [alexfoxtm/TwinDesk](https://github.com/alexfoxt
 
 Marketing version stays 3.3.4. The version number is the fork build in `ios/ForkBuild.xcconfig`. A version ships when its issues are done and the shared suite on that commit is green (`fail=0` and `check_bad=0`). Then tag `v3.3.4-<build>`, publish the prerelease, and close the milestone with the release linked. A critical fix may ship as the next build with only that fix. Writers take items only from the current milestone. A landing commit on fork main includes `Fixes #N`.
 
+From fork build 189 on (Aleksandr, 2026-12-17 9:05 AM ET), the prerelease notes name each feature and fix with its issue number, plus known issues and install notes. Landed issues are closed with `status:done`. Leftovers move to the next milestone before this milestone closes. `CHANGELOG.md` is updated in the same cut. Aleksandr mirrors the release to Notion after it.
+
 ## [3.3.4 (177)](https://github.com/alexfoxtm/TwinDesk/milestone/1)
 
 The shared suite on the fork tip is green, and the local lanes that had already passed ship as one prerelease.
