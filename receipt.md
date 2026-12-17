@@ -23180,3 +23180,27 @@ The temporary copy was deleted; `git diff` showed only the intended edits afterw
 - Not checked: no Electron launch and no device; the Mesh entry is a plain object and the
   bus is an EventEmitter.
 - Not pushed.
+
+# Receipt: mesh KVM acts only on a device's live socket (812)
+
+- Worktree: `~/.t3/worktrees/twindesk/t3-78def0e1-0412b908c20566b1`
+- Branch: `t3/812-mesh-kvm`, base `5f2aad93` (prepared worktree). No push, no fetch, no merge, no PR, no device.
+- Files: `mac/mesh/kvm.js`, `mac/mesh/test/kvm-bus-socket.test.js`, this receipt. `docs/tests.md` unchanged: it has no row for this check.
+
+## Change
+
+The bus registration in `mac/mesh/kvm.js` passed only `(m, from)` to each handler, dropping the socket the message arrived on. A reconnect replaces a device's socket but keeps its session, so a message from the replaced socket still ran `kvm.take` and every other handler as that device.
+
+The registration now takes `(m, from, source, ws)` and, when `ws` is present, runs the handler only while `ws === outboundOf(this._session(from))` (the device's current outbound connection, `shared/hub-route.js`; the same idea as `CLIP_QUEUE` in `mac/mesh/clipboard.js`). A message this app injects has no `ws` and still runs its handler. The socket is compared by identity; no session or mesh view object is compared. Handler bodies, welcome/closed/transport and `mac/kvm.js` are untouched.
+
+## Tests (exit read from the log)
+
+Pinned interpreter `~/orca/tmp/node-22.24.0/bin/node` (Node 22.24.0); `NODE_PATH` at a Mac checkout's `mac/node_modules`.
+
+| Check | Command | Exit |
+|---|---|---|
+| New test | `node mac/mesh/test/kvm-bus-socket.test.js` | 0 (4 passed: live ws reaches, replaced ws does not, missing ws still does, after reconnect the new ws passes and the old does not) |
+| Mutant: the `ws` check removed from a temporary copy of `kvm.js` | the same test against the copy | 1 (2 failed: replaced socket, reconnect) |
+| Adjacent | `node mac/mesh/test/kvm-idle-tick.test.js` | 0 |
+
+The temporary `kvm.js` copy and its test copy were deleted after the mutant run.

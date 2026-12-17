@@ -23,6 +23,7 @@ const { LaneMesh, LANE_TYPES, meshNative } = require('../../shared/inputlane.js'
 const { KeyLayout } = require('../../shared/keylayout.js');
 const CL = require('../../shared/cursorlock.js');
 const store = require('./store');
+const { outboundOf } = require('../../shared/hub-route.js');
 // Hold a key to cross (#230; in Multi-device, only this Mac's own mouse and trackpad at its edges)
 // and the emergency return (#178).
 const Crossing = require('../../shared/crossing.js');
@@ -161,7 +162,12 @@ class Kvm extends EventEmitter {
       this.handlers[t] = (m, from) => { const r = h(m, from); if (this.mode === mode) this.caps.expect(); return r; };
     }
     this.handlers[P.T.KVM_CAPS] = (m, from) => { if (this.mode === 'home' || from === this.partner) this.caps.onPeer(m); };
-    for (const t of Object.keys(this.handlers)) this.hub.bus.on(t, (m, from) => this.handlers[t](m, from));
+    for (const t of Object.keys(this.handlers)) this.hub.bus.on(t, (m, from, source, ws) => {
+      // A reconnect replaces the socket: only the device's current outbound connection may act for it.
+      // A message this app injects has no ws, and still runs its handler.
+      if (ws && ws !== outboundOf(this._session(from))) return;
+      this.handlers[t](m, from);
+    });
 
     this.hub.bus.onPeer('welcome', (id) => { this.lanes.attach(id); this._onPeerUp(id); });
     this.hub.bus.onPeer('closed', (id) => this._onPeerDown(id));
