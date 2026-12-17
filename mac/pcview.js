@@ -51,7 +51,8 @@ class PcView extends EventEmitter {
     const live = (ctx, ws) => {
       const c = server.current;
       if (!c) return !ctx?.released; // a test's stub server tracks no session
-      return !!ctx && ctx.ws === c.ws && (ws == null || ws === c.ws);
+      if (ws == null) return ctx === undefined || (!!ctx && ctx.ws === c.ws); // no socket: the old body
+      return !!ctx && ctx.ws === c.ws && ws === c.ws;
     };
     server.on('client', () => {
       this.remote = null;

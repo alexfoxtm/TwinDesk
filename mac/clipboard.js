@@ -483,7 +483,9 @@ class Clipboard extends EventEmitter {
   // replaced. An injected message has no socket and belongs to the live session. A replaced
   // socket must not start a picture, add a piece, or change what the peer accepts.
   _live(ctx, ws) {
-    return ctx === this.server.current && (!ws || (!ws.detached && !!connectionOf(ctx, ws)));
+    const current = this.server.current;
+    if (ctx !== current) return false;
+    return !ws || (ws === current.ws && !ws.detached);
   }
 
   _outboundIs(ctx, ws) {

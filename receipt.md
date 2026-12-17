@@ -22737,3 +22737,76 @@ Both scratch copies were discarded. No `docs/tests.md` row names this check, so 
 
 - No Electron launch and no device: Electron, adb, scrcpy and the phone hub are stubbed,
   and `views` is a plain object that records `netMicAudio`.
+
+# Receipt: lane 838, the six shared-suite failures on 78be3611
+
+- Branch: `t3/838-suite-red`, switched from unpushed tip `78be3611` (merge of `t3/797-phone-mic-live` and `t3/796-wired-live` into `t3/ff-batch-1755`).
+- Base for the regression check: `5f2aad93` (fork main). It is an ancestor of the tip.
+- Code files changed: `mac/pcview.js`, `mac/clipboard.js` only.
+- Pinned interpreter: `/Users/AleksandrSlobodanyuk/orca/tmp/node-22.24.0/bin/node` (Node v22.24.0);
+  `NODE_PATH=/Users/AleksandrSlobodanyuk/Projects/mj/bobo-audio/twindesk/mac/node_modules`.
+- The base was run from `git archive 5f2aad93 | tar -x` in a scratch dir (no worktree was added, no branch was reset).
+  Every test was re-run on the tip before any code changed.
+
+## The six tests
+
+| # | Test | Base `5f2aad93` | Tip before | Tip after | Class |
+|---|---|---|---|---|---|
+| 1 | `shared/test/crossing-modifier-settings.js` | fail: `armReturn` command missing (`.at(-1)` undefined at :54) | same | same | pre-existing |
+| 2 | `shared/test/cursor-portals-kvm.js` | fail: `'home' !== 'driven'` at :97 (B never driven) | same | same | pre-existing |
+| 3 | `shared/test/cursor-portals-process.js` | fail: timed out after 2000 ms waiting for B to be driven at :81 | same | same | pre-existing |
+| 4 | `shared/test/i18n-player-owners.js` | pass | fail: `messages[0]` undefined at :177 | pass | regression, fixed |
+| 5 | `shared/test/inputlane-kvm.js` | fail: `until()` timed out at :113 | same | same | pre-existing |
+| 6 | `shared/test/mac-clipboard-queue.js` | pass | fail: original pair got `[]`, expected `[['a','sample copy']]` at :55 | pass | regression, fixed |
+
+Exit codes were read from the logs, not from a notification.
+
+## 4 and 6, the regressions, and their fixes
+
+**4. `i18n-player-owners.js`.** Cause: the new live-session guard in `mac/pcview.js`
+required a context for every `rtc2.stop`, but this legacy test emits on a plain
+`EventEmitter` with neither a context nor a socket, so the stop was dropped and no
+window message was sent. Fix in `mac/pcview.js`: a carried socket must still be the
+session's primary socket (`ctx.ws === server.current.ws && ws === server.current.ws`);
+a message with no socket from the live context still runs the old body; and a message
+with no context and no socket at all (a plain emitter) keeps the old body too. A stale
+context with no socket is still dropped.
+
+**6. `mac-clipboard-queue.js`.** Cause: the new `_live()` guard in `mac/clipboard.js`
+used `connectionOf(ctx, ws)`, which requires `ctx.authed === true` and a tracked
+connection. The test's stub context is the live `server.current` and carries its own
+`ws`, but is not a tracked authenticated connection, so `clip.policy` was dropped and
+the queued copy was never flushed. Fix in `mac/clipboard.js`: `_live()` now requires
+`ctx === server.current`, and a carried socket must be exactly `server.current.ws`
+and not `detached`. A missing socket still runs the old body. This is stricter than
+the old `connectionOf` check for the resumed session's fallback socket, per the rule
+that only the live socket counts.
+
+## 1, 2, 3, 5: pre-existing, guards left in place
+
+All four fail identically on the base, so they are pre-existing, not caused by this tip.
+Each is a stub harness that emits a peer message with no context (or drives two Kvm
+objects through a plain emitter), while the product guard correctly requires the live
+session context:
+
+- 1: `mac/kvm.js:144` `on(KVM_TAKE, (m, ctx) => { if (ctx === server.current) ... })`; the test emits `t:kvm.take` with no `ctx`, so no `armReturn` is sent.
+- 2 and 3: the same `KVM_TAKE` guard; `server.sendToClient` re-emits on the other node's emitter with no `ctx`, so B stays `home`.
+- 5: the same live-context gate on the lane-delivered take; the `until()` for B driven times out.
+
+No guard was weakened and no product code was changed for these four. None of them
+passes when run alone, so this is not suite load either.
+
+## Other checks
+
+| Check | Exit |
+|---|---|
+| `mac/test/pcview-replaced-socket.js` (the guard's own spec) | 0 |
+| `mac/test/clipboard-image-replaced-socket.js` (the guard's own spec) | 0 |
+| `shared/test/mac-clipboard-formats.js` | 0 |
+| `shared/test/mac-clipboard-repeat.js` | 0 |
+| `shared/test/mac-clipboard-tenure.js` | 0 |
+| `shared/test/mac-mesh-clipboard.js` | 0 |
+| `mac/test/clipboard-history.test.js` | 0 |
+| `mac/test/clipboard-page-feed.js` | 0 |
+
+No full suite was run. Nothing was pushed, fetched, merged, rebased or opened as a PR.
