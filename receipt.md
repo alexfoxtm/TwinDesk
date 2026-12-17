@@ -22872,3 +22872,11 @@ Re-ran on this tip with Node 22.24.0: crossing-modifier-settings, cursor-portals
 - Test: `mac/test/pad-share-replaced-socket.js` slices only that `on` arm from `mac/main.js` with `fs` and `vm.runInNewContext`, as `mac/test/control-visible.js` does. It does not require `mac/main.js` and does not boot Electron.
 - Command: `NODE_PATH=<mac node_modules> node mac/test/pad-share-replaced-socket.js`.
 - Exit 0 on this change. Exit 1 when the `t:` arm is restored to `peer.on('t:' + ev, fn)` (checked: the replaced-socket case fails with all three messages applied).
+
+# Receipt: 801 unlock from the live socket
+
+- When: 2026-12-16.
+- Base: `5f2aad93de73893946c369b764ba1b76dba0613b` on `t3/801-unlock-live`.
+- mac/main.js: the biometric-unlock link's `t:` arm applies a message only from the live session's primary socket. `welcome` and `closed` keep their arms. shared/unlock-client.js is unchanged.
+- mac/test/unlock-replaced-socket.js slices only that `link.on` from mac/main.js and runs it against a fake peer: no Electron, no main.js require. NODE_PATH=... node mac/test/unlock-replaced-socket.js exited 0. With the `t:` arm restored to `peer.on('t:' + ev, fn)` it exited 1 at "a replaced session does not".
+- docs/tests.md: no matching row, so none was added.
