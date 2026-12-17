@@ -25,13 +25,21 @@ The replaced-socket listeners that missed 177 ignore a carried socket that is no
 
 ## [3.3.4 (179)](https://github.com/alexfoxtm/TwinDesk/milestone/3)
 
-The mesh listeners still registered in `mac/mesh/main.js` ignore a carried socket that is not the live one. One writer owns that file.
+The mesh listeners still registered in `mac/mesh/main.js` ignore a carried socket that is not the live one. The shared suite on `aced6b75` is green (`pass=452`, `fail=0`, `check_bad=0`). [#23](https://github.com/alexfoxtm/TwinDesk/issues/23) through [#26](https://github.com/alexfoxtm/TwinDesk/issues/26) are closed on fork main.
 
 | Issue | What | Status |
 | --- | --- | --- |
-| [#23](https://github.com/alexfoxtm/TwinDesk/issues/23) | Drive wake | planned |
-| [#24](https://github.com/alexfoxtm/TwinDesk/issues/24) | Controller share | planned |
-| [#25](https://github.com/alexfoxtm/TwinDesk/issues/25) | ReZume policy | planned |
-| [#26](https://github.com/alexfoxtm/TwinDesk/issues/26) | Network caps | planned |
+| [#23](https://github.com/alexfoxtm/TwinDesk/issues/23) | Drive wake | done |
+| [#24](https://github.com/alexfoxtm/TwinDesk/issues/24) | Controller share | done |
+| [#25](https://github.com/alexfoxtm/TwinDesk/issues/25) | ReZume policy | done |
+| [#26](https://github.com/alexfoxtm/TwinDesk/issues/26) | Network caps | done |
+
+## [3.3.4 (180)](https://github.com/alexfoxtm/TwinDesk/milestone/4)
+
+The mesh screen-control listener in `mac/mesh/main.js` ignores a carried socket that is not the live one.
+
+| Issue | What | Status |
+| --- | --- | --- |
+| [#27](https://github.com/alexfoxtm/TwinDesk/issues/27) | Screen control | planned |
 
 The photo hub, Keychain, the updater, and the other held items have no issues yet.

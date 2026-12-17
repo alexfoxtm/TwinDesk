@@ -1,5 +1,15 @@
 # Changelog
 
+## [TwinDesk fork 3.3.4 (179)](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-179)
+
+### Fixed
+
+- The mesh listeners in `mac/mesh/main.js` now ignore a socket that is no longer the live one. A message with no socket still does what it did before. This covers Drive wake, controller share, the ReZume policy, and network caps (`aced6b75`).
+
+### Changed
+
+- This cut is fork build 179. The marketing version stays 3.3.4. The Android phone versionCode is 100179.
+
 ## [TwinDesk fork 3.3.4 (178)](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-178)
 
 ### Fixed
