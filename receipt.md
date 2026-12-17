@@ -22123,3 +22123,27 @@ nothing).
 - 749 `b78f9459408a234e1921d717d45175adca2135cf` stays off this tip while td-rev-749d-fable is still running. 753 `4bce9a6fa63731090d7f01733ae2a553be3e99f9` stays off until its Fable review.
 - The shared suite was not re-run on this combined tip.
 - Push is a strict fast-forward of origin `HEAD:main`. No force, no upstream, no tag move.
+
+# Receipt: multi-device camera socket guard
+
+- When: 2026-12-16 19:10 EST.
+- Branch: `t3/823-cam-multi`, from `5f2aad93de73893946c369b764ba1b76dba0613b`.
+- `shared/cam-multi.js`: the `TYPES` loop takes `(m, from, source, ws)` and returns before `_deliver`
+  when `ws` is present and is not `outboundOf(this.hub.sessions.get(from))` (from `shared/hub-route.js`).
+  A missing `ws` (inject) still delivers. Nothing else in the file changed: not welcome, closed,
+  `_deliver`, or the local camera.
+- Added `shared/test/cam-multi-socket.test.js` (fake hub and bus, stand-in CamShare): every type
+  delivers from the live outbound socket and with no ws, and not from a different carried ws.
+
+## Tests (exit read from the log)
+
+Pinned Node 22.24.0 (`~/orca/tmp/node-22.24.0/bin/node`),
+`NODE_PATH=<.../bobo-audio/twindesk/mac/node_modules>`:
+
+| Check | Command | Exit |
+|---|---|---|
+| New socket guard | `node shared/test/cam-multi-socket.test.js` | 0 |
+| Existing multi-device camera | `node shared/test/cam-multi.test.js` | 0 |
+| New test with the guard removed | `node shared/test/cam-multi-socket.test.js` | 1 (3 !== 2: the different ws delivered) |
+
+`docs/tests.md` was left unchanged: it has no row for the multi-device camera.

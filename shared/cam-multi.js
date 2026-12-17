@@ -14,6 +14,7 @@
 'use strict';
 
 const P = require('./protocol.js');
+const { outboundOf } = require('./hub-route.js');
 
 const T = P.T;
 const TYPES = [T.CAM_POLICY, T.CAM_OPEN, T.CAM_CLOSE, T.CAM_ANSWER, T.CAM_OFFER, T.CAM_ICE, T.CAM_STATE];
@@ -25,7 +26,10 @@ class CamMulti {
     try { require('electron').ipcMain.setMaxListeners(64); } catch (_) { /* not in Electron (tests) */ } // a CamShare per device, each listening
     // Not tied to a device: lists this computer's cameras (its sender window does) and holds the switch.
     this.local = this._make('', { on: () => {}, send: () => false, connected: () => false, ble: () => false, closed: () => {} });
-    for (const t of TYPES) hub.bus.on(t, (m, from) => this._deliver(from, t, m));
+    for (const t of TYPES) hub.bus.on(t, (m, from, source, ws) => {
+      if (ws && ws !== outboundOf(this.hub.sessions.get(from))) return; // not the socket send() writes
+      this._deliver(from, t, m);
+    });
     hub.bus.onPeer('welcome', (id) => this._deliver(id, 'welcome', {}));
     hub.bus.onPeer('closed', (id) => {
       const e = this.shares.get(id);
