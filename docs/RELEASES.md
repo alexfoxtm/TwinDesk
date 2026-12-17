@@ -90,3 +90,11 @@ A Direct guest does not save a host id that is not a device id. A host does not 
 | [#44](https://github.com/alexfoxtm/TwinDesk/issues/44) | Pairing id shape | done |
 | [#45](https://github.com/alexfoxtm/TwinDesk/issues/45) | Quiet code after a copy | done |
 | [#46](https://github.com/alexfoxtm/TwinDesk/issues/46) | Mesh stream test bindings | done |
+
+## [3.3.4 (185)](https://github.com/alexfoxtm/TwinDesk/milestone/9)
+
+A Direct activity copy invalidates a quiet one-time code before it writes the clipboard. The mesh path already does this. Upstream `3f167159` and DuoDesk `50125ca0` are unchanged since build 184. Open issues, the 184 review notes, and the 184 suite (`fail=0`) added nothing else that is still open and not on hold.
+
+| Issue | What | Status |
+| --- | --- | --- |
+| [#47](https://github.com/alexfoxtm/TwinDesk/issues/47) | Direct quiet code after a copy | planned |
