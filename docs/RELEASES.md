@@ -68,4 +68,14 @@ A mesh screen.space ask from a replaced socket changes no desktop. A message wit
 
 The photo hub, Keychain, the updater, and the other held items still have no issues.
 
-183 is not opened. Upstream `3f167159` and DuoDesk `50125ca0` are unchanged since this build was scoped, and the fork has no open issue.
+## [3.3.4 (183)](https://github.com/alexfoxtm/TwinDesk/milestone/7)
+
+A mesh guest does not save a host id that is not a device id. A null `multi.json` does not throw. A replaced web pairing does not keep the old push subscription or download the old files. A relayed notification clears on the peers it was forwarded to. Removing a virtual display ends the additional screen stream that was mirroring it. Upstream `3f167159` and DuoDesk `50125ca0` are unchanged since build 182 was scoped. The installed build stays 182.
+
+| Issue | What | Status |
+| --- | --- | --- |
+| [#38](https://github.com/alexfoxtm/TwinDesk/issues/38) | Mesh guest host id | planned |
+| [#39](https://github.com/alexfoxtm/TwinDesk/issues/39) | Null multi.json | planned |
+| [#40](https://github.com/alexfoxtm/TwinDesk/issues/40) | Replaced web pairing | planned |
+| [#41](https://github.com/alexfoxtm/TwinDesk/issues/41) | Relayed notification dismiss | planned |
+| [#42](https://github.com/alexfoxtm/TwinDesk/issues/42) | Virtual display extra stream | planned |
