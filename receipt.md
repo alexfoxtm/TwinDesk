@@ -22792,6 +22792,20 @@ release. `mac/input.js` already refuses that for Direct input.
 - Not changed: `FCLIP_OFFER`, `FCLIP_GONE`, `_route`, `_sendTo`'s body, `_closed`, `mac/fclip.js`.
 - `docs/tests.md` has no row for mesh file clip, so it is unchanged.
 
+# Receipt: phone relay socket guard
+
+- When: 2026-12-16.
+- Base: `5f2aad93de73893946c369b764ba1b76dba0613b`, branch `t3/825-phone-relay`.
+- Changed: `shared/phone-relay.js` only, the two `ScreenHost` bus listeners for `ios.screen.want`
+  and `ios.input`. They now receive `(m, from, _source, ws)`; when `ws` is present and is not
+  `outboundOf(this.hub.sessions.get(from))` they return before `_want` / `_input`. A missing `ws`
+  (an injected message) still reaches the handler. `IOS_SCREEN_STATE`, `_want`, `_input`,
+  `dropFrom` and every other file are unchanged.
+- New test: `shared/test/phone-relay-socket.test.js`. It pins that a live outbound socket and a
+  missing `ws` still open a view and deliver input, while a different carried socket does
+  neither, including after the session's outbound socket is replaced, and that its off does not
+  close the view. No Electron.
+
 ## Tests (exit read from the log)
 
 Pinned Node 22.24.0 (`~/orca/tmp/node-22.24.0/bin/node`), `NODE_PATH=<mac node_modules>`:
@@ -23514,3 +23528,15 @@ Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (Node v22.24.0); `NODE_PA
 ## Unresolved
 
 - `docs/tests.md` has no row for the iOS developer disk image, so it is unchanged.
+
+| New socket guard | `node --test shared/test/phone-relay-socket.test.js` | 0 (2 pass, 0 fail) |
+| Phone relay | `node --test shared/test/phone-relay.test.js` | 0 (6 pass, 0 fail) |
+| Earlier build's wire | `node --test shared/test/phone-relay-compat.test.js` | 0 (6 pass, 0 fail) |
+| New test with the `outboundOf` check removed | `node --test shared/test/phone-relay-socket.test.js` | 1 (1 pass, 1 fail) |
+
+## What was not checked
+
+- No Electron launch and no device: the sockets, sessions and phone sources are plain objects,
+  and the picture sink is a fake stream.
+- `docs/tests.md` is unchanged: it has no row for the phone screen relay (its phone rows are
+  input and bridge ones).
