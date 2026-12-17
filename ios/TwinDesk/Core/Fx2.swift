@@ -23,6 +23,55 @@ enum Fx2 {
     struct To { let host: String; let port: UInt16; let fp: String; let token: String }
     struct Failure: Error { let early: Bool; let why: String }
     typealias Done = (Result<[String], Failure>) -> Void
+    typealias RangeDone = (Int, String) -> Void
+
+    // The ranges a fetch finished, in whatever order they arrive. The job's queue writes them
+    // and a main-queue keep() reads them, so one lock covers both. An attempt is the live fetch:
+    // a range from an older one (the computer went another way) is not recorded.
+    final class Finished {
+        private let lock = NSLock()
+        private var hashes: [Int: String] = [:]
+        private var attempt = 0
+        private var live = false
+
+        func start(_ attempt: Int) {
+            lock.lock()
+            self.attempt = attempt
+            live = true
+            lock.unlock()
+        }
+
+        // The bytes are gone (truncated back to the resume prefix): forget them.
+        func stop() {
+            lock.lock()
+            live = false
+            hashes.removeAll()
+            lock.unlock()
+        }
+
+        @discardableResult
+        func record(_ i: Int, _ h: String, _ attempt: Int) -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            guard live, self.attempt == attempt else { return false }
+            hashes[i] = h
+            return true
+        }
+
+        func snapshot() -> [Int: String] {
+            lock.lock()
+            defer { lock.unlock() }
+            return hashes
+        }
+    }
+
+    // One range finished on the job's queue: recorded before this returns, so a main-queue
+    // keep() that runs after this block sees it; the main-queue notice (UI, progress) after.
+    // The notice is never the first or only record of the hash.
+    static func rangeFinished(_ i: Int, _ h: String, record: RangeDone?, notice: (() -> Void)?) {
+        record?(i, h)
+        if let notice = notice { DispatchQueue.main.async(execute: notice) }
+    }
 
     // The same plan as the engine's: the computer refuses a range that isn't one of it.
     static func plan(_ size: Int64) -> [Range] {
@@ -129,21 +178,24 @@ enum Fx2 {
     }
 
     // Our file, PUT in its ranges at once. have: the leading ranges the computer already has
-    // (a resume); their bytes are not read again. progress and done come on the main queue.
+    // (a resume); their bytes are not read again. record comes on the job's queue as each range
+    // finishes (a pause or a drop may keep the file); range and progress on the main queue.
     // Returns its stop (Cancel on the Files page): done then fails with "cancelled".
     @discardableResult
-    static func put(_ to: To, id: String, url: URL, size: Int64, have: [String] = [], range: ((Int, String) -> Void)? = nil, progress: @escaping (Int64) -> Void, done: @escaping Done) -> () -> Void {
-        let j = Job(to, id: id, url: url, size: size, put: true, have: have, range: range, progress: progress, done: done)
+    static func put(_ to: To, id: String, url: URL, size: Int64, have: [String] = [], record: RangeDone? = nil, range: RangeDone? = nil, progress: @escaping (Int64) -> Void, done: @escaping Done) -> () -> Void {
+        let j = Job(to, id: id, url: url, size: size, put: true, have: have, record: record, range: range, progress: progress, done: done)
         j.start()
         return { j.cancel() }
     }
 
     // The computer's file, its ranges fetched at once into `url` (truncated to `size` first).
     // have: the leading ranges already in `url` (a resume); they are not asked for again.
+    // record comes on the job's queue as each range finishes (a pause or a drop may keep the
+    // file); range and progress on the main queue.
     // Returns its stop (the computer went another way): done then fails with "cancelled".
     @discardableResult
-    static func get(_ to: To, id: String, url: URL, size: Int64, have: [String] = [], range: ((Int, String) -> Void)? = nil, progress: @escaping (Int64) -> Void, done: @escaping Done) -> () -> Void {
-        let j = Job(to, id: id, url: url, size: size, put: false, have: have, range: range, progress: progress, done: done)
+    static func get(_ to: To, id: String, url: URL, size: Int64, have: [String] = [], record: RangeDone? = nil, range: RangeDone? = nil, progress: @escaping (Int64) -> Void, done: @escaping Done) -> () -> Void {
+        let j = Job(to, id: id, url: url, size: size, put: false, have: have, record: record, range: range, progress: progress, done: done)
         j.start()
         return { j.cancel() }
     }
@@ -157,7 +209,8 @@ enum Fx2 {
         let to: To, id: String, url: URL, size: Int64, put: Bool
         let have: [String]
         let progress: (Int64) -> Void
-        let onRange: ((Int, String) -> Void)? // each range finished, on the main queue
+        let onRecord: RangeDone? // each range finished, on the job's queue (before keep() may read it)
+        let onRange: RangeDone? // each range finished, on the main queue (UI, progress)
         let done: Done
         private let q = DispatchQueue(label: "td.fx2.job")
         private var hashes: [String?] = []
@@ -168,8 +221,8 @@ enum Fx2 {
         private var ended = false
         private var conns: [NWConnection] = []
 
-        init(_ to: To, id: String, url: URL, size: Int64, put: Bool, have: [String], range: ((Int, String) -> Void)?, progress: @escaping (Int64) -> Void, done: @escaping Done) {
-            self.to = to; self.id = id; self.url = url; self.size = size; self.put = put; self.have = have; self.onRange = range; self.progress = progress; self.done = done
+        init(_ to: To, id: String, url: URL, size: Int64, put: Bool, have: [String], record: RangeDone?, range: RangeDone?, progress: @escaping (Int64) -> Void, done: @escaping Done) {
+            self.to = to; self.id = id; self.url = url; self.size = size; self.put = put; self.have = have; self.onRecord = record; self.onRange = range; self.progress = progress; self.done = done
         }
 
         func start() {
@@ -208,7 +261,9 @@ enum Fx2 {
                 guard !self.ended else { return }
                 self.hashes[i] = h
                 self.left -= 1
-                if let onRange = self.onRange { DispatchQueue.main.async { onRange(i, h) } }
+                // Recorded here, on this queue, before the block returns: a keep() on the main
+                // queue (a pause or a dropped session) may run before the notice below.
+                Fx2.rangeFinished(i, h, record: self.onRecord, notice: self.onRange.map { r in { r(i, h) } })
                 guard self.left == 0 else { return }
                 self.ended = true
                 self.conns.forEach { $0.cancel() }
