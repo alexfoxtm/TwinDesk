@@ -19,6 +19,7 @@ those in `../android` only.
 | `Discovery.kt` | beacons with `tv: 1`, the computers nearby |
 | `Web.kt` | the WebView pages and the screen and sound |
 | `Files.kt` | files both ways (Downloads › TwinDesk; Android 7 to 9 write the folder directly) |
+| `FileResume.kt` | an interrupted file goes on: the range plan, the ranges a receiver proposes, the sender's check |
 | `InputService.kt` | the computer's cursor and keyboard (Accessibility) |
 | `MainActivity.kt`, `ViewerActivity.kt` | the screens, for the remote's D-pad |
 | `TvService.kt` | keeps the session while connected, and only then |
