@@ -53,7 +53,7 @@ A carried socket that is not the live primary changes nothing. A message with no
 
 | Issue | What | Status |
 | --- | --- | --- |
-| [#33](https://github.com/alexfoxtm/TwinDesk/issues/33) | Developer disk image cancel | planned |
+| [#33](https://github.com/alexfoxtm/TwinDesk/issues/33) | Developer disk image cancel | done |
 | [#34](https://github.com/alexfoxtm/TwinDesk/issues/34) | Mesh chat conversations | planned |
 | [#35](https://github.com/alexfoxtm/TwinDesk/issues/35) | Direct desktop switch and refresh | planned |
 | [#36](https://github.com/alexfoxtm/TwinDesk/issues/36) | Relayed phone screen state | planned |
