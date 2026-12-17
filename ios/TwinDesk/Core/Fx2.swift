@@ -25,19 +25,31 @@ enum Fx2 {
     typealias Done = (Result<[String], Failure>) -> Void
     typealias RangeDone = (Int, String) -> Void
 
-    // The ranges a fetch finished, in whatever order they arrive. The job's queue writes them
-    // and a main-queue keep() reads them, so one lock covers both. An attempt is the live fetch:
-    // a range from an older one (the computer went another way) is not recorded.
+    // The ranges a fetch finished, in whatever order they arrive. The connection queue writes
+    // them and a main-queue keep() reads them, so one lock covers both. An attempt is the live
+    // fetch: a range from an older one (the computer went another way) is not recorded. ended
+    // is the job's own end, under the same lock, so a range the job has given up on is not
+    // stored after the check.
     final class Finished {
         private let lock = NSLock()
         private var hashes: [Int: String] = [:]
         private var attempt = 0
         private var live = false
+        private var ended = false
 
         func start(_ attempt: Int) {
             lock.lock()
             self.attempt = attempt
             live = true
+            ended = false
+            lock.unlock()
+        }
+
+        // The job ended (all ranges in, or failed): a later range is not stored. Only the
+        // current attempt can end it: an older job's end arriving after a new start is ignored.
+        func end(_ attempt: Int) {
+            lock.lock()
+            if self.attempt == attempt { ended = true }
             lock.unlock()
         }
 
@@ -53,7 +65,7 @@ enum Fx2 {
         func record(_ i: Int, _ h: String, _ attempt: Int) -> Bool {
             lock.lock()
             defer { lock.unlock() }
-            guard live, self.attempt == attempt else { return false }
+            guard live, !ended, self.attempt == attempt else { return false }
             hashes[i] = h
             return true
         }
@@ -120,6 +132,20 @@ enum Fx2 {
         return min(max(byBytes, byRanges), ranges.count - 1)
     }
 
+    // The leading ranges of a receive worth keeping, and their hashes read from the file's
+    // start. A range the store names past the shortened file is forgotten: the prefix the file
+    // still holds is kept. nil only when less than one complete leading range remains.
+    static func keepable(_ url: URL, size: Int64, off: Int64, got: Int64, fx2: [Int: String], have: [String]) -> (k: Int, hashes: [String])? {
+        let ranges = plan(size)
+        guard ranges.count > 1 else { return nil }
+        var k = leading(of: size, off: off, got: got, fx2: fx2, have: have)
+        while k > 0 {
+            if let d = hashRanges(url, ranges, k) { return (k, d.hashes) }
+            k -= 1 // a named range whose bytes are not in the file (a truncation): forget it
+        }
+        return nil
+    }
+
     // One file.chunk's fields. The first chunk of a resumed send repeats where it starts: the
     // receiver restarts unless it sees off. Later chunks stay as they are.
     static func chunkFields(id: String, seq: Int, data: Data, off: Int64) -> JSON {
@@ -182,8 +208,8 @@ enum Fx2 {
     // finishes (a pause or a drop may keep the file); range and progress on the main queue.
     // Returns its stop (Cancel on the Files page): done then fails with "cancelled".
     @discardableResult
-    static func put(_ to: To, id: String, url: URL, size: Int64, have: [String] = [], record: RangeDone? = nil, range: RangeDone? = nil, progress: @escaping (Int64) -> Void, done: @escaping Done) -> () -> Void {
-        let j = Job(to, id: id, url: url, size: size, put: true, have: have, record: record, range: range, progress: progress, done: done)
+    static func put(_ to: To, id: String, url: URL, size: Int64, have: [String] = [], record: RangeDone? = nil, range: RangeDone? = nil, onEnd: (() -> Void)? = nil, progress: @escaping (Int64) -> Void, done: @escaping Done) -> () -> Void {
+        let j = Job(to, id: id, url: url, size: size, put: true, have: have, record: record, range: range, onEnd: onEnd, progress: progress, done: done)
         j.start()
         return { j.cancel() }
     }
@@ -194,8 +220,8 @@ enum Fx2 {
     // file); range and progress on the main queue.
     // Returns its stop (the computer went another way): done then fails with "cancelled".
     @discardableResult
-    static func get(_ to: To, id: String, url: URL, size: Int64, have: [String] = [], record: RangeDone? = nil, range: RangeDone? = nil, progress: @escaping (Int64) -> Void, done: @escaping Done) -> () -> Void {
-        let j = Job(to, id: id, url: url, size: size, put: false, have: have, record: record, range: range, progress: progress, done: done)
+    static func get(_ to: To, id: String, url: URL, size: Int64, have: [String] = [], record: RangeDone? = nil, range: RangeDone? = nil, onEnd: (() -> Void)? = nil, progress: @escaping (Int64) -> Void, done: @escaping Done) -> () -> Void {
+        let j = Job(to, id: id, url: url, size: size, put: false, have: have, record: record, range: range, onEnd: onEnd, progress: progress, done: done)
         j.start()
         return { j.cancel() }
     }
@@ -209,8 +235,9 @@ enum Fx2 {
         let to: To, id: String, url: URL, size: Int64, put: Bool
         let have: [String]
         let progress: (Int64) -> Void
-        let onRecord: RangeDone? // each range finished, on the job's queue (before keep() may read it)
+        let onRecord: RangeDone? // each range finished, on the connection queue (before keep() may read it)
         let onRange: RangeDone? // each range finished, on the main queue (UI, progress)
+        let onEnd: (() -> Void)? // the job ended: a later range is not accepted
         let done: Done
         private let q = DispatchQueue(label: "td.fx2.job")
         private var hashes: [String?] = []
@@ -221,8 +248,8 @@ enum Fx2 {
         private var ended = false
         private var conns: [NWConnection] = []
 
-        init(_ to: To, id: String, url: URL, size: Int64, put: Bool, have: [String], record: RangeDone?, range: RangeDone?, progress: @escaping (Int64) -> Void, done: @escaping Done) {
-            self.to = to; self.id = id; self.url = url; self.size = size; self.put = put; self.have = have; self.onRecord = record; self.onRange = range; self.progress = progress; self.done = done
+        init(_ to: To, id: String, url: URL, size: Int64, put: Bool, have: [String], record: RangeDone?, range: RangeDone?, onEnd: (() -> Void)?, progress: @escaping (Int64) -> Void, done: @escaping Done) {
+            self.to = to; self.id = id; self.url = url; self.size = size; self.put = put; self.have = have; self.onRecord = record; self.onRange = range; self.onEnd = onEnd; self.progress = progress; self.done = done
         }
 
         func start() {
@@ -250,6 +277,7 @@ enum Fx2 {
             q.async {
                 guard !self.ended else { return }
                 self.ended = true
+                self.onEnd?() // under the store's lock: a range after this is not recorded
                 self.conns.forEach { $0.cancel() }
                 let f = Failure(early: self.moved == 0, why: why)
                 DispatchQueue.main.async { self.done(.failure(f)) }
@@ -266,6 +294,7 @@ enum Fx2 {
                 if let onRange = self.onRange { DispatchQueue.main.async { onRange(i, h) } }
                 guard self.left == 0 else { return }
                 self.ended = true
+                self.onEnd?()
                 self.conns.forEach { $0.cancel() }
                 let n = self.unreported
                 self.unreported = 0

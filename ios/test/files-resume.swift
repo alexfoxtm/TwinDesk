@@ -82,6 +82,25 @@ struct FilesResumeTests {
         jobQ.resume()
         jobQ.sync {}
         precondition(hopped.value, "the hop runs after the record")
+
+        // The job ended (an early failure: moved is still 0) before a sibling range's record:
+        // the hash is not stored, so keep() cannot count a range whose bytes were cut off.
+        let ended = Fx2.Finished()
+        ended.start(2)
+        ended.end(2)
+        precondition(!ended.record(2, proposal[0], 2), "a range the ended job rejects is not stored")
+        precondition(ended.snapshot().isEmpty, "nothing is stored after the job ended")
+
+        // A file truncated to the resume prefix, with a stale hash of a later range still named,
+        // keeps the prefix it still holds: the result is the prefix count, not the delete path.
+        let truncated = dir.appendingPathComponent("truncated.bin")
+        try! Data(try! Data(contentsOf: url).prefix(Int(ranges[2].off))).write(to: truncated)
+        let keptPrefix = Fx2.keepable(truncated, size: size, off: ranges[2].off, got: 0, fx2: [2: "stale"], have: proposal)
+        precondition(keptPrefix?.k == 2, "a stale range past the shortened file is forgotten")
+        precondition(keptPrefix?.hashes == proposal, "the prefix inside off is kept, with its hashes")
+        try! Data().write(to: truncated)
+        precondition(Fx2.keepable(truncated, size: size, off: ranges[2].off, got: 0, fx2: [2: "stale"], have: proposal) == nil, "less than one complete range is not kept")
+
         // The computer went another way: the ranges went with the truncation back to the prefix.
         finished.stop()
         precondition(finished.snapshot().isEmpty, "a stopped fetch forgets its ranges")

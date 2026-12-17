@@ -205,17 +205,16 @@ final class Files: Feature {
     // whole range, or a whole file, is not worth a continuation: the file goes.
     private func keep(_ f: Incoming) {
         try? f.handle.close()
-        let ranges = Fx2.plan(f.size)
         // fx2 finishes ranges out of order and pre-sizes the file, so the prefix is what finished
-        // in order, not the file's length or a byte count.
-        let k = Fx2.leading(of: f.size, off: f.off, got: f.got, fx2: f.fx2Done.snapshot(), have: f.have)
+        // in order, not the file's length or a byte count. A range named past a file shortened by
+        // an early failure is forgotten: the prefix still in the file is kept.
         let key = Self.keptKey(f.from, f.rel, f.size)
         if let old = kept.removeValue(forKey: key), old.url != f.url { try? FileManager.default.removeItem(at: old.url) }
-        guard k > 0, k < ranges.count, let hashes = Fx2.hashRanges(f.url, ranges, k)?.hashes else {
+        guard let prefix = Fx2.keepable(f.url, size: f.size, off: f.off, got: f.got, fx2: f.fx2Done.snapshot(), have: f.have) else {
             try? FileManager.default.removeItem(at: f.url)
             return
         }
-        kept[key] = Kept(from: f.from, rel: f.rel, size: f.size, url: f.url, hashes: hashes, at: Date())
+        kept[key] = Kept(from: f.from, rel: f.rel, size: f.size, url: f.url, hashes: prefix.hashes, at: Date())
         while kept.count > Self.keptMax, let oldest = kept.min(by: { $0.value.at < $1.value.at }) {
             kept.removeValue(forKey: oldest.key)
             try? FileManager.default.removeItem(at: oldest.value.url)
@@ -654,10 +653,10 @@ final class Files: Feature {
         let attempt = f.tries
         f.fx2Done.start(attempt)
         f.stop2 = Fx2.get(to, id: id, url: f.url, size: f.size, have: f.have, record: { i, h in
-            // On the fx2 queue, before its block returns: a pause or a dropped session may call
-            // keep() on the main queue before the notice below, and the prefix must be there.
+            // On the connection queue, before the hop: a pause or a dropped session may call
+            // keep() on the main queue before the job block runs, and the prefix must be there.
             f.fx2Done.record(i, h, attempt) // kept even if the fetch fails: the prefix is what finished in order
-        }, progress: { [weak self] n in
+        }, onEnd: { f.fx2Done.end(attempt) }, progress: { [weak self] n in
             guard let self = self, self.incoming[f.id] === f, f.tries == attempt else { return }
             self.addGot(f.batch, n)
         }) { [weak self] r in
@@ -674,7 +673,10 @@ final class Files: Feature {
             case .failure(let e) where e.early:
                 NSLog("TwinDesk: fast file (fx2) %@: %@: the fx way for this session", f.name, e.why)
                 self.fx2Broken = true
-                // Back to the prefix a resume started from: the rest comes as chunks at its offset.
+                // Back to the prefix a resume started from: the rest comes as chunks at its
+                // offset. Forget the ranges first: their bytes are cut off, and a later record
+                // must not bring them back.
+                f.fx2Done.stop()
                 try? f.handle.truncate(atOffset: UInt64(f.off))
                 try? f.handle.seek(toOffset: UInt64(f.off))
                 self.core.send(msg(Proto.T.filePull, ["id": f.id, "failed": true, "fx2": 1]))
