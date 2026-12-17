@@ -22532,6 +22532,25 @@ The ReZume link listener forwarded every `t:<type>` message that reached it, who
 
 `mac/test/rezume-link-replaced-socket.js` (new) slices that callback out of `mac/main.js` with `fs` and runs it in `vm.runInNewContext` against a fake `peer` (an `on` registry, `current`, and a deliver function). It never requires `mac/main.js` and never boots Electron. `REZUME_MAIN` can point it at a scratch copy.
 
+# Receipt: lane 799, a replaced socket cannot lock this Mac (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-07862122-6ae701ef4154044e`, branch `t3/799-lock-now`, switched from `5f2aad93de73893946c369b764ba1b76dba0613b`. No push, no fetch, no merge, no rebase, no PR.
+- Edits: `mac/main.js` (only the `t:lock.now` listener), new `mac/test/lock-now-replaced-socket.js`, this section. `docs/tests.md` unchanged: no row covers `lock.now` or Lock together, so there was no existing row to add a sentence to.
+
+## Why
+
+The Direct listener locked this Mac for any `lock.now` that reached it, whoever sent it. A phone must never lock a Mac. A resume keeps the session's old socket as the fallback (`ctx.alt`, `mac/server.js _resume`), and a newer authenticated client replaces the old context; either can still deliver a message. Only the live session's primary socket may lock this Mac.
+
+## What changed
+
+`mac/main.js`, the `t:lock.now` listener:
+
+- The phone exclusion stays first: `ctx && P.isPhoneOs(ctx.os)` returns.
+- With a live session (`peer.current`): `!ctx || ctx.ws !== live.ws || (ws && ws !== live.ws)` returns. A replaced context, the resume fallback, and any other socket are refused; the live context applies, and so does an injected message with no `ws`.
+- With no live session: a context with `released === true` returns; an unreleased, non-phone context still applies (as before).
+
+`mac/test/lock-now-replaced-socket.js` (new): slices only that listener out of `mac/main.js` with `fs` + `vm.runInNewContext` (the `mac/test/control-visible.js` way), over a fake `peer` EventEmitter, the real `shared/protocol.js`, and a `lockSync` that records each `onMessage`. No Electron, no socket. It covers a live phone, a phone with no live session, the live computer with and without `ws`, a replaced context, the resume fallback (then the primary), no context while live, and an unreleased versus a released context with no live session. The default source is `../main.js`; `LOCK_NOW_MAIN` points it at a copy for the mutant run.
+
 ## Tests and exits (read from the logs)
 
 | Check | Command | Exit |
@@ -22830,3 +22849,16 @@ Re-ran on this tip with Node 22.24.0: crossing-modifier-settings, cursor-portals
 - `DropTest.receivedFileNameDropsBidiAndInvisibleMarksAndMapsControls`: a received `invoice\u202Efdp\u200B.txt\u007F` is stored as `invoicefdp.txt_` and its bytes read back intact.
 - Test (from `android/`): `./gradlew :app:testFullDebugUnitTest --tests 'com.twindesk.android.DropTest.receivedFileNameDropsBidiAndInvisibleMarksAndMapsControls' --offline`. With the old regex the same test failed (`org.junit.ComparisonFailure`, exit 1); after the fix it exits 0.
 - No push, fetch, merge, rebase or PR.
+
+| The new guard test | `NODE_PATH=/Users/AleksandrSlobodanyuk/Projects/mj/bobo-audio/twindesk/mac/node_modules /Users/AleksandrSlobodanyuk/orca/tmp/node-22.24.0/bin/node mac/test/lock-now-replaced-socket.js` | 0 (`lock.now replaced socket: ok`) |
+| Syntax | `node --check mac/main.js`, `node --check mac/test/lock-now-replaced-socket.js` | 0 each |
+
+## Mutation (the socket guard removed in a copy of `mac/main.js`, the test run, the copy deleted)
+
+| Copy | Test | Exit |
+|---|---|---|
+| `~/orca/tmp/main-noguard.js`, guard line removed, `LOCK_NOW_MAIN` pointed at it | `mac/test/lock-now-replaced-socket.js` | 1 (`a replaced socket locks nothing`, actual `[ 'Old' ]`, expected `[]`) |
+
+## What was not checked
+
+- No Electron launch and no device: the listener is sliced text in a vm, and `lockSync.onMessage` is a recorder, so no real lock happens.

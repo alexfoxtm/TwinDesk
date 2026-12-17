@@ -1045,7 +1045,14 @@ app.whenReady().then(() => {
     platform: 'mac', helper: svc.helper, enabled: () => settings.app.lockTogether === true,
     send: (m) => { const c = peer.current; if (c && !P.isPhoneOs(c.os)) peer.sendToClient(m); },
   }).start();
-  peer.on('t:lock.now', (m, ctx) => !(ctx && P.isPhoneOs(ctx.os)) && lockSync.onMessage((ctx && ctx.name) || ''));
+  peer.on('t:lock.now', (m, ctx, ws) => {
+    if (ctx && P.isPhoneOs(ctx.os)) return; // a phone never locks this Mac
+    const live = peer.current;
+    if (!live) {
+      if (ctx && ctx.released === true) return;
+    } else if (!ctx || ctx.ws !== live.ws || (ws && ws !== live.ws)) return; // only the live session's primary socket
+    lockSync.onMessage((ctx && ctx.name) || '');
+  });
   svc.kvm.onMoveWindow = (m) => {
     const wid = Number(m.moving);
     if (!wid || svc.pcApps.returnWindow(wid)) return;
