@@ -22123,3 +22123,13 @@ nothing).
 - 749 `b78f9459408a234e1921d717d45175adca2135cf` stays off this tip while td-rev-749d-fable is still running. 753 `4bce9a6fa63731090d7f01733ae2a553be3e99f9` stays off until its Fable review.
 - The shared suite was not re-run on this combined tip.
 - Push is a strict fast-forward of origin `HEAD:main`. No force, no upstream, no tag move.
+
+# Receipt: 826 Android relay socket guard
+
+- When: 2026-12-16.
+- Branch: `t3/826-android-relay`, from `5f2aad93de73893946c369b764ba1b76dba0613b`.
+- `shared/android-relay.js`: the `phone.screens` listener takes the carried socket (`ws`, the fourth bus argument) and ignores a list on any socket but the computer's live outbound one (`outboundOf(hub.sessions.get(from))`). A message with no carried socket still records the list. The filter, welcome, closed and session helpers are unchanged.
+- `shared/test/android-relay-socket.test.js` added: a missing ws records the list, the live outbound ws records it, and a different carried ws neither stores nor clears it.
+- Tests, with node 22.24.0 and the given NODE_PATH: `shared/test/android-relay.test.js`, `shared/test/android-relay-routes.test.js` and `shared/test/android-relay-socket.test.js` exit 0 (20 passed, 0 failed).
+- Without the guard the new test exits 1; the guard was restored after that check.
+- `docs/tests.md` unchanged: it has no row for Android screen relay.

@@ -13,6 +13,7 @@ const { EventEmitter } = require('events');
 const P = require('./protocol.js');
 const { ScreenHost, RelayScreen, ACTION, PANELS } = require('./phone-relay.js');
 const { isTailnet } = require('./tailnet.js');
+const { outboundOf } = require('./hub-route.js');
 
 const T = P.T;
 const ID = /^[0-9A-Za-z_-]{8,128}$/;
@@ -183,7 +184,10 @@ function androidRelay({ hub, phones, Session, KeyState, onChange = () => {} }) {
 
   hub.bus.onPeer('welcome', (id) => { if (computer(id)) tell(id, JSON.parse(mine)); });
   hub.bus.onPeer('closed', (id) => { told.delete(id); if (theirs.delete(id)) onChange(); });
-  hub.bus.on(T.PHONE_SCREENS, (m, from) => {
+  hub.bus.on(T.PHONE_SCREENS, (m, from, source, ws) => {
+    // A message on a socket that isn't this computer's live outbound one is not taken (a reconnect
+    // replaces link.ws). Without a carried socket (older bus), the list is recorded as before.
+    if (ws && ws !== outboundOf(hub.sessions.get(from))) return;
     const l = (Array.isArray(m && m.phones) ? m.phones : []).slice(0, 20)
       .filter((p) => p && ID.test(String(p.id || '')))
       .map((p) => ({ id: p.id, name: String(p.name || '').slice(0, 80) }));
