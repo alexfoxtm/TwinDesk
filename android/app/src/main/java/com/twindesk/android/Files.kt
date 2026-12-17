@@ -31,6 +31,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody
 import okio.BufferedSink
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
@@ -78,6 +79,16 @@ class Files(core: Core) : Feature(core) {
         @Volatile var stop: (() -> Unit)? = null // cancels the GET
         // fx2: the ranges' hashes once every one is in (file.end {fx2} must match them).
         @Volatile var fx2Hashes: List<String>? = null
+        // Resume (shared/file-resume.js): the leading ranges we proposed, the offset the computer
+        // answered with, and the ranges already on disk by index (fx2). A kept file reuses the
+        // stream the cut-off transfer opened, and writes through its own descriptor.
+        var proposed: List<String>? = null
+        @Volatile var resumeOff = 0L
+        var kept = false
+        var host = ""
+        var channel: java.nio.channels.FileChannel? = null
+        var writer: java.io.Closeable? = null
+        val rangeHashes = ConcurrentHashMap<Int, String>()
     }
 
     class Batch(val id: String, val kind: String, val count: Int, val bytes: Long, val target: Target) {
@@ -97,6 +108,9 @@ class Files(core: Core) : Feature(core) {
         val photoSocket = photoBatch?.photoSocket
         @Volatile var state = "offered" // offered | accepted | sending | ended (a folder-sync file waiting for file.done)
         var sent = 0L
+        // The computer's leading range hashes (file.accept {resume}), until we answer file.resume.
+        var resume: List<String>? = null
+        var off = 0L // the offset we answered file.resume with
     }
 
     // owner: the computer this batch was made for, and its pairing lifetime then. A close keeps the
@@ -135,6 +149,11 @@ class Files(core: Core) : Feature(core) {
     private val progress = Any() // sentBytes from the ranges' threads
     private val incoming = ConcurrentHashMap<String, Incoming>()
     private val batches = ConcurrentHashMap<String, Batch>()
+    // A file a dropped connection cut off, kept for the same computer, relative path and size: its
+    // stream stays open and its complete leading ranges are proposed when it is offered again.
+    private class Kept(val host: String, val rel: String, val size: Long, val out: OutputStream, val uri: Uri?, val file: File?, val complete: Int, val at: Long)
+    private val kept = ConcurrentHashMap<String, Kept>()
+    private fun keptKey(host: String, rel: String, size: Long) = "$host\n$rel\n$size"
     private val expected = ConcurrentHashMap<String, Target>() // batch (fclip id) -> where a paste we asked for goes
     private val outgoing = java.util.concurrent.ConcurrentLinkedQueue<Outgoing>()
     private val outBatches = ConcurrentHashMap<String, OutBatch>()
@@ -326,6 +345,7 @@ class Files(core: Core) : Feature(core) {
             }
             if (changed) saveWaiting()
         }
+        for ((k, v) in kept) if (v.host == id && kept.remove(k, v)) closeKept(v)
         for (b in retired) Notify.cancelFiles(core.ctx, b.key)
         core.changed()
     }
@@ -505,12 +525,15 @@ class Files(core: Core) : Feature(core) {
             Proto.T.FILE_CHUNK -> io.execute { chunk(m) }
             Proto.T.FILE_END -> io.execute { end(m) }
             Proto.T.FILE_PULL -> io.execute { pull(m) }
+            "file.resume" -> io.execute { resumed(m) }
             Proto.T.FILE_CANCEL -> io.execute {
                 if (m.optBoolean("pause")) incoming[m.optString("id")]?.let { f -> pauseIncoming(f.batch) }
                 abort(m.optString("id"), "cancelled", false); cancelOut(m.optString("id"))
             }
             Proto.T.FILE_ACCEPT -> {
                 outgoing.find { it.photoSocket == null && it.id == m.optString("id") }?.let { f ->
+                    // The computer kept some leading ranges of this file: check them before skipping.
+                    if (!f.folderSync) Fx2.strings(m.optJSONArray("resume"))?.let { f.resume = it }
                     // A late acceptance of a cancelled sync file must not queue an upload.
                     if (f.folderSync) synchronized(syncLock) { if (outgoing.contains(f) && f.state == "offered") f.state = "accepted" }
                     else if (f.state == "offered") f.state = "accepted"
@@ -572,7 +595,9 @@ class Files(core: Core) : Feature(core) {
     override fun onClosed() {
         shareTargets = emptyList()
         io.execute {
-            for (id in incoming.keys.toList()) abort(id, "disconnected", false)
+            for (f in incoming.values.toList()) {
+                if (keepForResume(f)) keep(f) else abort(f.id, "disconnected", false)
+            }
             for (b in batches.values) Notify.cancelFiles(core.ctx, b.key)
             batches.clear()
             expected.clear()
@@ -632,8 +657,18 @@ class Files(core: Core) : Feature(core) {
         if (batch.kind != drop || !batch.offeredIds.add(id)) return refuse(id, "bad_message")
         batch.tops.add(rel[0])
         val name = rel.last()
+        val relText = rel.joinToString("/")
+        val hostId = core.host?.id.orEmpty()
+        // The same file, cut off earlier: its bytes are still here, so propose what it has and
+        // reuse the file instead of making another.
+        val prior = if (hostId.isNotEmpty() && batch.target.toDownloads) {
+            pruneKept()
+            kept.remove(keptKey(hostId, relText, size))
+        } else null
         try {
-            val inc = if (batch.target.toDownloads) {
+            val inc = if (prior != null) {
+                Incoming(id, batchId, name, relText, size, prior.out, prior.uri, prior.file).also { it.kept = true }
+            } else if (batch.target.toDownloads) {
                 val dir = (listOf("Download", "TwinDesk") + rel.dropLast(1)).joinToString("/") + "/"
                 val mime = mimeOf(name)
                 val values = ContentValues().apply {
@@ -643,9 +678,9 @@ class Files(core: Core) : Feature(core) {
                     put(MediaStore.Downloads.IS_PENDING, 1)
                 }
                 val uri = core.ctx.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: throw IllegalStateException("no space")
-                Incoming(id, batchId, name, rel.joinToString("/"), size, core.ctx.contentResolver.openOutputStream(uri)!!, uri, null)
+                Incoming(id, batchId, name, relText, size, core.ctx.contentResolver.openOutputStream(uri)!!, uri, null)
             } else {
-                var f = File(batch.target.dir!!, rel.joinToString("/"))
+                var f = File(batch.target.dir!!, relText)
                 if (batch.target.keepBoth && rel.size == 1) {
                     var i = 2
                     val dot = name.lastIndexOf('.')
@@ -653,15 +688,52 @@ class Files(core: Core) : Feature(core) {
                     while (f.exists()) f = File(batch.target.dir, "$base ${i++}$ext")
                 }
                 f.parentFile?.mkdirs()
-                Incoming(id, batchId, name, rel.joinToString("/"), size, f.outputStream(), null, f)
+                Incoming(id, batchId, name, relText, size, f.outputStream(), null, f)
             }
+            inc.host = hostId
+            if (prior != null) inc.proposed = Fx2.propose(size, hashesAt(size, prior.complete) { readerOf(prior.uri, prior.file) })
             incoming[id] = inc
-            core.send(msg(Proto.T.FILE_ACCEPT, "id" to id))
+            val resume = inc.proposed
+            val extra: Array<Pair<String, Any?>> = if (resume != null) arrayOf("resume" to JSONArray(resume)) else emptyArray()
+            core.send(msg(Proto.T.FILE_ACCEPT, "id" to id, *extra))
             note(batch, true)
         } catch (e: Exception) {
             Log.w("TwinDesk", "offer $name: ${e.message}")
             refuse(id, "not_allowed")
             fileFinished(batch, false)
+        }
+    }
+
+    // Reads a file of ours at offsets: (the thing to close, its channel).
+    private fun readerOf(uri: Uri?, file: File?): Pair<java.io.Closeable, java.nio.channels.FileChannel>? = try {
+        if (uri != null) {
+            val pfd = core.ctx.contentResolver.openFileDescriptor(uri, "r") ?: return null
+            pfd to java.io.FileInputStream(pfd.fileDescriptor).channel
+        } else {
+            val raf = java.io.RandomAccessFile(file!!, "r")
+            raf to raf.channel
+        }
+    } catch (e: Exception) { null }
+
+    // The hashes of `count` leading ranges, read at their offsets from an open file.
+    private fun hashesAt(size: Long, count: Int, open: () -> Pair<java.io.Closeable, java.nio.channels.FileChannel>?): List<String> {
+        if (count <= 0) return emptyList()
+        val (close, ch) = open() ?: return emptyList()
+        try {
+            return Fx2.hashes(size, count) { off, b, len ->
+                val bb = java.nio.ByteBuffer.wrap(b, 0, len)
+                var done = 0
+                while (bb.hasRemaining()) {
+                    val n = ch.read(bb, off + done)
+                    if (n < 0) break
+                    done += n
+                }
+                done
+            }
+        } catch (e: Exception) {
+            return emptyList()
+        } finally {
+            runCatching { close.close() }
         }
     }
 
@@ -671,13 +743,65 @@ class Files(core: Core) : Feature(core) {
         try {
             val data = Base64.getDecoder().decode(m.optString("data"))
             if (m.optInt("seq") != f.seq++ || f.got + data.size > f.size) return abort(f.id, "out of order", true)
-            f.out.write(data)
+            // A proposal the computer did not confirm starts over: its first byte repeats from 0.
+            if (f.proposed != null && f.resumeOff == 0L) f.proposed = null
+            writeAt(f, data, data.size)
             f.hash.update(data)
             f.got += data.size
             awake.touch()
             batches[f.batch]?.let { it.got += data.size; note(it, false) }
         } catch (e: Exception) {
             abort(f.id, e.message ?: "write failed", true)
+        }
+    }
+
+    // Writes at the file's current position: the offer's stream, or our own descriptor for a kept
+    // file (the stream it opened is left where the cut-off transfer stopped).
+    private fun writeAt(f: Incoming, buf: ByteArray, n: Int) {
+        if (!f.kept) { f.out.write(buf, 0, n); return }
+        val ch = f.channel ?: positional(f).also { f.channel = it.first; f.writer = it.second }.first
+        val bb = java.nio.ByteBuffer.wrap(buf, 0, n)
+        var pos = f.got
+        while (bb.hasRemaining()) pos += ch.write(bb, pos)
+    }
+
+    // file.resume {id, off}: the computer checked the ranges we proposed and starts at off. Off is a
+    // range boundary; anything else (another offset, or no answer before the first byte) is from 0.
+    private fun resumed(m: JSONObject) {
+        val f = incoming[m.optString("id")] ?: return
+        val proposed = f.proposed ?: return
+        val off = m.optLong("off", -1)
+        val ranges = Fx2.plan(f.size)
+        val k = ranges.indexOfFirst { it.off >= off }
+        if (off <= 0 || k < 1 || k > proposed.size || ranges.getOrNull(k)?.off != off) { f.proposed = null; return }
+        // The kept prefix goes into the whole-file digest too (file.end's sha256 is of the whole file).
+        if (!hashPrefix(f, off)) { f.hash.reset(); f.proposed = null; return }
+        f.resumeOff = off
+        f.got = off
+    }
+
+    // Feeds the bytes before `off` into the whole-file digest; false when the file is short.
+    private fun hashPrefix(f: Incoming, off: Long): Boolean {
+        val (close, ch) = readerOf(f.uri, f.file) ?: return false
+        try {
+            val buf = ByteArray(256 * 1024)
+            var pos = 0L
+            while (pos < off) {
+                val bb = java.nio.ByteBuffer.wrap(buf, 0, minOf(buf.size.toLong(), off - pos).toInt())
+                var n = 0
+                while (bb.hasRemaining()) {
+                    val r = ch.read(bb, pos + n)
+                    if (r < 0) return false
+                    n += r
+                }
+                f.hash.update(buf, 0, n)
+                pos += n
+            }
+            return true
+        } catch (e: Exception) {
+            return false
+        } finally {
+            runCatching { close.close() }
         }
     }
 
@@ -688,6 +812,7 @@ class Files(core: Core) : Feature(core) {
         val batch = batches[f.batch]
         val h2 = f.fx2Hashes
         val ok = f.got == f.size && if (h2 != null) Fx2.same(m.optJSONArray("fx2"), h2) else f.hash.digest().hex() == m.optString("sha256")
+        runCatching { f.writer?.close() }
         runCatching { f.out.close() }
         if (!ok) {
             f.uri?.let { runCatching { core.ctx.contentResolver.delete(it, null, null) } }
@@ -754,12 +879,55 @@ class Files(core: Core) : Feature(core) {
     private fun abort(id: String, why: String, tell: Boolean) {
         val f = incoming.remove(id) ?: return
         f.stop?.invoke()
+        runCatching { f.writer?.close() }
         runCatching { f.out.close() }
         f.uri?.let { runCatching { core.ctx.contentResolver.delete(it, null, null) } }
         f.file?.delete()
         if (tell) core.send(msg(Proto.T.FILE_CANCEL, "id" to id))
         Log.w("TwinDesk", "file ${f.name}: $why")
         batches[f.batch]?.let { fileFinished(it, false) }
+    }
+
+    // Keeping a cut-off receive: only a Send (or a drag into Downloads) that has a complete leading
+    // range to propose, for a computer we know.
+    private fun keepForResume(f: Incoming): Boolean {
+        if (f.host.isEmpty()) return false
+        val b = batches[f.batch] ?: return false
+        if (b.cancelled || !b.target.toDownloads || (b.kind != "send" && b.kind != "drag")) return false
+        return completeOf(f) > 0
+    }
+
+    private fun completeOf(f: Incoming): Int {
+        if (f.rangeHashes.isNotEmpty()) {
+            var k = 0
+            while (f.rangeHashes.containsKey(k)) k++
+            return k
+        }
+        return Fx2.complete(f.size, f.got)
+    }
+
+    // The file stays open for the same computer, relative path and size.
+    private fun keep(f: Incoming) {
+        incoming.remove(f.id)
+        val key = keptKey(f.host, f.rel, f.size)
+        val old = kept.put(key, Kept(f.host, f.rel, f.size, f.out, f.uri, f.file, completeOf(f), System.currentTimeMillis()))
+        if (old != null) closeKept(old)
+        pruneKept()
+    }
+
+    private fun closeKept(k: Kept) {
+        runCatching { k.out.close() }
+        k.uri?.let { runCatching { core.ctx.contentResolver.delete(it, null, null) } }
+        k.file?.delete()
+    }
+
+    private fun pruneKept() {
+        val cutoff = System.currentTimeMillis() - KEPT_MS
+        for ((key, v) in kept) if (v.at < cutoff && kept.remove(key, v)) closeKept(v)
+        while (kept.size > KEPT_MAX) {
+            val oldest = kept.entries.minByOrNull { it.value.at } ?: break
+            if (kept.remove(oldest.key, oldest.value)) closeKept(oldest.value)
+        }
     }
 
     // file.pull from the computer (fast files): GET the bytes of a file we accepted. Answered
@@ -769,12 +937,15 @@ class Files(core: Core) : Feature(core) {
         if (m.has("fx2")) return pull2(id, m.optLong("size", -1))
         val f = incoming[id]
         val fx = if (fxBroken) null else core.link.fx()
-        if (f == null || fx == null || f.pulling || f.got > 0 || f.seq > 0) { core.send(msg(Proto.T.FILE_PULL, "id" to id, "failed" to true)); return }
+        // A resumed file already has bytes: the plain fx path always starts at 0, so it restarts.
+        if (f == null || fx == null || f.pulling || (f.got > 0 && f.proposed == null) || f.seq > 0) { core.send(msg(Proto.T.FILE_PULL, "id" to id, "failed" to true)); return }
         f.pulling = true
         pulls.execute { download(f, fx) }
     }
 
     private fun download(f: Incoming, fx: Link.Fx) {
+        // The plain fx stream starts at 0: a resume it cannot honour starts over (the kept bytes go).
+        if (f.proposed != null) { f.proposed = null; f.resumeOff = 0; f.got = 0; f.hash.reset(); f.seq = 0 }
         var error: String? = null
         var wrote = false
         var unsent = 0L
@@ -803,7 +974,7 @@ class Files(core: Core) : Feature(core) {
                         if (incoming[f.id] !== f) throw IOException("cancelled")
                         if (f.got + n > f.size) throw IOException("more than offered")
                         wrote = true
-                        f.out.write(buf, 0, n)
+                        writeAt(f, buf, n)
                         f.hash.update(buf, 0, n)
                         f.got += n
                         unsent += n
@@ -829,7 +1000,7 @@ class Files(core: Core) : Feature(core) {
         val f = incoming[id]
         val fx = if (fxBroken || fx2Broken) null else core.link.fx()
         val port = fx?.let { if (it.plain != null && it.plain.fx2Port > 0) it.plain.fx2Port else it.fx2Port } ?: 0
-        if (f == null || fx == null || port == 0 || f.pulling || f.got > 0 || f.seq > 0 || size != f.size) {
+        if (f == null || fx == null || port == 0 || f.pulling || (f.got > 0 && f.proposed == null) || f.seq > 0 || size != f.size) {
             core.send(msg(Proto.T.FILE_PULL, "id" to id, "failed" to true, "fx2" to 1))
             return
         }
@@ -850,6 +1021,9 @@ class Files(core: Core) : Feature(core) {
 
     private fun download2(f: Incoming, fx: Link.Fx, port: Int) {
         val plan = Fx2.plan(f.size)
+        // The ranges before the answered offset are already here: they are not asked for or written again.
+        val off = f.resumeOff
+        val keptCount = if (off > 0) plan.indexOfFirst { it.off >= off }.let { if (it < 0) plan.size else it } else 0
         val got = java.util.concurrent.atomic.AtomicLong(0)
         val dead = java.util.concurrent.atomic.AtomicBoolean(false)
         val stops = java.util.concurrent.CopyOnWriteArrayList<() -> Unit>()
@@ -859,10 +1033,12 @@ class Files(core: Core) : Feature(core) {
         f.stop = stopAll
         var error: String? = null
         val hashes = arrayOfNulls<String>(plan.size)
+        if (keptCount > 0) f.proposed?.let { p -> for (i in 0 until minOf(keptCount, p.size)) { hashes[i] = p[i]; f.rangeHashes[i] = p[i] } }
         var opened: Pair<java.nio.channels.FileChannel, java.io.Closeable>? = null
         try {
             val (ch, _) = positional(f).also { opened = it }
-            val jobs = plan.map { r ->
+            val todo = Fx2.from(f.size, off)
+            val jobs = todo.map { r ->
                 ranges.submit<String> {
                     val md = MessageDigest.getInstance("SHA-256")
                     var pos = r.off
@@ -902,12 +1078,12 @@ class Files(core: Core) : Feature(core) {
                         if (unsent > 0) { val d = unsent; io.execute { gotBytes(f, d) } }
                     }
                     if (left != 0L) throw IOException("the transfer stopped")
-                    md.digest().hex()
+                    md.digest().hex().also { f.rangeHashes[r.i] = it }
                 }
             }
             for ((i, j) in jobs.withIndex()) {
                 try {
-                    hashes[i] = j.get()
+                    hashes[todo[i].i] = j.get()
                 } catch (e: java.util.concurrent.ExecutionException) {
                     stopAll() // the other ranges stop too
                     for (k in jobs) runCatching { k.get() } // … and write nothing more (the fx way may follow)
@@ -1236,9 +1412,12 @@ class Files(core: Core) : Feature(core) {
             // Save As uses only chunks on the socket that requested it.
             val fx = if (fxBroken || f.photoSocket != null || f.route != null) null else core.link.fx()
             val port2 = fx?.let { if (it.plain != null && it.plain.fx2Port > 0) it.plain.fx2Port else it.fx2Port } ?: 0
+            var resumedOff = 0L
             if (fx != null && port2 > 0 && !fx2Broken) {
+                val r = resumeFor(f)
+                resumedOff = r.first
                 val hashes = try {
-                    upload2(f, fx, port2)
+                    upload2(f, fx, port2, resumedOff, r.second)
                 } catch (e: NotSeekable) {
                     null // this file can't be read at offsets: the fx way, this file only
                 } catch (e: Early) {
@@ -1257,7 +1436,9 @@ class Files(core: Core) : Feature(core) {
                     continue
                 }
             }
-            if (fx != null) {
+            if (fx != null && resumedOff == 0L) {
+                // The plain fx path always starts at 0: a proposal is answered with a restart.
+                if (f.resume != null) { f.resume = null; sendOutgoing(f, msg("file.resume", "id" to f.id, "off" to 0)) }
                 val sha = try {
                     upload(f, fx)
                 } catch (e: Early) {
@@ -1277,8 +1458,20 @@ class Files(core: Core) : Feature(core) {
             }
             val md = MessageDigest.getInstance("SHA-256")
             var seq = 0
+            // The computer checked the ranges it kept: start after them, with the first chunk saying
+            // where (its receiver repeats the offset before it writes). The skipped bytes are hashed
+            // too: file.end's sha256 is of the whole file.
+            val start = resumeForChunks(f)
             try {
                 core.ctx.contentResolver.openInputStream(f.uri)!!.use { s ->
+                    var skip = start
+                    val skipBuf = ByteArray(Proto.FILE_CHUNK_BYTES)
+                    while (skip > 0) {
+                        val n = s.read(skipBuf, 0, minOf(skipBuf.size.toLong(), skip).toInt())
+                        if (n <= 0) throw IOException("the file shrank")
+                        md.update(skipBuf, 0, n)
+                        skip -= n
+                    }
                     val buf = ByteArray(Proto.FILE_CHUNK_BYTES)
                     while (true) {
                         if (!outgoing.contains(f) || !core.link.connected || (f.route != null && !core.link.accepts(f.route))) {
@@ -1293,7 +1486,8 @@ class Files(core: Core) : Feature(core) {
                         val n = s.readNBytesCompat(buf)
                         if (n <= 0) break
                         md.update(buf, 0, n)
-                        val sent = sendOutgoing(f, msg(Proto.T.FILE_CHUNK, "id" to f.id, "seq" to seq++, "data" to Base64.getEncoder().encodeToString(buf.copyOf(n))))
+                        val extra: Array<Pair<String, Any?>> = if (seq == 0 && start > 0) arrayOf("off" to start) else emptyArray()
+                        val sent = sendOutgoing(f, msg(Proto.T.FILE_CHUNK, "id" to f.id, "seq" to seq++, "data" to Base64.getEncoder().encodeToString(buf.copyOf(n)), *extra))
                         if (!sent && (f.photoSocket != null || f.route != null)) throw IOException("disconnected")
                         if (f.photoSocket == null) sentBytes(f, n)
                         else synchronized(photoOut) { if (outgoing.contains(f)) sentBytes(f, n) }
@@ -1326,9 +1520,33 @@ class Files(core: Core) : Feature(core) {
     private class Early(message: String) : IOException(message)
     private class NotSeekable(message: String) : IOException(message)
 
+    // The computer's proposal for a file we send, checked against our own ranges: the offset to
+    // resume at (a boundary) and our hashes before it. One mismatch, another transfer's hashes, or
+    // a file we can't read at offsets is 0.
+    private fun resumeFor(f: Outgoing): Pair<Long, List<String>> {
+        val proposed = f.resume ?: return 0L to emptyList()
+        f.resume = null
+        val ours = hashesAt(f.size, proposed.size) { readerOf(f.uri, null) }
+        val off = Fx2.resumeOffset(size = f.size, proposed = proposed, ours = ours)
+        f.off = off
+        if (off > 0) {
+            f.sent += off
+            outBatches[f.batch]?.let { it.sent += off }
+        }
+        sendOutgoing(f, msg("file.resume", "id" to f.id, "off" to off))
+        return off to if (off > 0) ours else emptyList()
+    }
+
+    private fun resumeForChunks(f: Outgoing): Long {
+        if (f.resume != null) return resumeFor(f).first
+        return f.off // already answered for an fx2 try that fell back
+    }
+
     // fx2: PUT its ranges at once, each read at its offset; the ranges' hashes for file.end.
     // Early: nothing went. NotSeekable: this file can't be read at offsets (a stream, not a file).
-    private fun upload2(f: Outgoing, fx: Link.Fx, port: Int): List<String> {
+    // off (with kept, the hashes before it) is what the computer verified it already has: those
+    // ranges are neither read nor sent.
+    private fun upload2(f: Outgoing, fx: Link.Fx, port: Int, off: Long, before: List<String>): List<String> {
         val pfd = runCatching { core.ctx.contentResolver.openFileDescriptor(f.uri, "r") }.getOrNull() ?: throw NotSeekable("no descriptor")
         pfd.use {
             val ch = java.io.FileInputStream(pfd.fileDescriptor).channel
@@ -1339,7 +1557,8 @@ class Files(core: Core) : Feature(core) {
             val dead = java.util.concurrent.atomic.AtomicBoolean(false)
             val stops = java.util.concurrent.CopyOnWriteArrayList<() -> Unit>()
             val stopWith: (() -> Unit) -> Unit = { s -> stops.add(s); if (dead.get()) runCatching { s() } }
-            val jobs = plan.map { r ->
+            val todo = Fx2.from(f.size, off)
+            val jobs = todo.map { r ->
                 ranges.submit<String> {
                     val md = MessageDigest.getInstance("SHA-256")
                     val pumpTo: (java.io.OutputStream) -> Unit = { out ->
@@ -1381,9 +1600,10 @@ class Files(core: Core) : Feature(core) {
                 }
             }
             val out = arrayOfNulls<String>(plan.size)
+            for (i in before.indices) out[i] = before[i]
             for ((i, j) in jobs.withIndex()) {
                 try {
-                    out[i] = j.get()
+                    out[todo[i].i] = j.get()
                 } catch (e: java.util.concurrent.ExecutionException) {
                     dead.set(true)
                     for (s in stops) runCatching { s() } // the other ranges stop too
@@ -1530,6 +1750,10 @@ class Files(core: Core) : Feature(core) {
     val receiving: List<Batch> get() = batches.values.toList()
 
     companion object {
+        // A cut-off receive kept for a resume: a day, and at most this many.
+        private const val KEPT_MS = 24 * 3600_000L
+        private const val KEPT_MAX = 8
+
         fun mimeOf(name: String): String =
             MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase()) ?: "application/octet-stream"
 
