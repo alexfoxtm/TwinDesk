@@ -22917,6 +22917,25 @@ carried `ws` when the live context names none, and a carried `ws` with no live s
 
 ## Tests (exit read from the log)
 
+
+# Receipt: lane 841, chat.picd only from the live session socket
+
+- Branch: `t3/841-chats-picd`, from `5f2aad93de73893946c369b764ba1b76dba0613b`.
+- Code files: `shared/chats.js`, `shared/test/chats-picd-socket.test.js`.
+
+## What was wrong
+
+`chat.picd` (how a picture went) was recorded from any socket: the mesh listener ignored the arrival source and socket, and the Direct listener took no socket at all. A replaced or carried socket could still change the picture state.
+
+## What changed
+
+- Mesh: `bus.on(T.PICD, (m, id, source, ws))`. It returns unless `isPhone(id)`. When `ws` or `arrivalSocket(source)` is present, it requires the existing `exact(id, source, ws)`. With neither, a phone's message is still recorded.
+- Direct: `link.on(T.PICD, (m, ws))` uses the existing `exact(ws)` helper (the same one as GONE and MATCH). A missing `ws` is still recorded; a carried `ws` that fails `exact` is not.
+- No second `exact` helper; CONV, GONE, MATCH, welcome and closed are unchanged.
+- `docs/tests.md` is unchanged: no row names this behavior (the one chats row is note expiry).
+
+## Tests
+
 Pinned Node 22.24.0 (`~/orca/tmp/node-22.24.0/bin/node`), `NODE_PATH=<mac node_modules>`:
 
 | Check | Command | Exit |
@@ -23995,3 +24014,13 @@ None.
 - No Electron launch, helper, device, Apple call or signing: the link is an EventEmitter and the
   feature is off in the fixture.
 - No docs row names this behaviour, so `docs/tests.md` is unchanged.
+
+| Existing chats suite | `node shared/test/chats.js` | 0 (`chats ok`) |
+| New PICD socket suite | `node shared/test/chats-picd-socket.test.js` | 0 (`chats picd socket ok`) |
+| New suite with the PICD guards reverted | `node shared/test/chats-picd-socket.test.js` | 1 (`another socket cannot record the picture`: 'sent' !== 'sending') |
+
+The new test covers Direct mode and Multi-device: a missing ws records, the live socket records, another carried socket does not, and a carried ws does not when there is no live socket.
+
+## What was not checked
+
+No Electron launch and no device: the test builds plain link and bus objects.

@@ -85,7 +85,11 @@ class Chats {
       bus.on(T.CONV, (m, id, source, ws) => {
         if (isPhone(id) && m && (!MESSAGING.test(m.app) || exact(id, source, ws))) this._conv(m, id);
       });
-      bus.on(T.PICD, (m, id) => { if (isPhone(id)) this._picd(m || {}, id); });
+      bus.on(T.PICD, (m, id, source, ws) => {
+        if (!isPhone(id)) return;
+        if ((ws || require('./peerstate.js').arrivalSocket(source)) && !exact(id, source, ws)) return;
+        this._picd(m || {}, id);
+      });
       bus.on(T.GONE, (m, id, source, ws) => {
         if (exact(id, source, ws) && m && this.messageReplies.delete(m.id)) this.onChange();
       });
@@ -119,7 +123,7 @@ class Chats {
       link.on(T.MATCH, (m, ws) => { if (exact(ws)) this._matches(m || {}); });
       link.on('hub.state', (m, ws) => { if (exact(ws)) this._requestMatches(true); });
     }
-    link.on(T.PICD, (m) => this._picd(m || {}));
+    link.on(T.PICD, (m, ws) => { if (!ws || exact(ws)) this._picd(m || {}); });
   }
 
   // The phone shown (who()) is connected now.
