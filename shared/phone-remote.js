@@ -58,7 +58,15 @@ class PhoneRemote {
     this.lastInput = 0;
     this.opened = false; // the phone's Remote page is open (it said hello)
     this.canType = false; // the helper types text as it is (its keyLayout says type: true): remote.text
-    const on = (t, fn) => server.on(`t:${t}`, (m) => isPhone(server.current) && fn(m || {}));
+    // Only the live session's primary socket drives the phone remote. A newer client replaces
+    // the old session (server.authenticate), and a resumed session keeps its old socket as a
+    // fallback (server._resume): neither may move, click, type or drive the pad.
+    const live = (ctx, ws) => {
+      const c = server.current;
+      if (!c) return !ctx?.released; // the stub server in tests tracks no session
+      return !!ctx && ctx.ws === c.ws && (ws == null || ws === c.ws);
+    };
+    const on = (t, fn) => server.on(`t:${t}`, (m, ctx, ws) => isPhone(ctx) && live(ctx, ws) && fn(m || {}));
     on(T.REMOTE_HELLO, () => {
       this.opened = true;
       if (this.padOn) this._padStart();

@@ -22123,3 +22123,47 @@ nothing).
 - 749 `b78f9459408a234e1921d717d45175adca2135cf` stays off this tip while td-rev-749d-fable is still running. 753 `4bce9a6fa63731090d7f01733ae2a553be3e99f9` stays off until its Fable review.
 - The shared suite was not re-run on this combined tip.
 - Push is a strict fast-forward of origin `HEAD:main`. No force, no upstream, no tag move.
+
+# Receipt: phone remote only from the live primary socket
+
+- Branch: `t3/820-phone-remote`, from `5f2aad93de73893946c369b764ba1b76dba0613b`.
+- Code: `shared/phone-remote.js`; tests: `shared/test/phone-remote-pad.js` and new
+  `shared/test/phone-remote-replaced-socket.js`.
+
+## Why
+
+The phone remote's `t:` wrapper gated only on `isPhone(server.current)`. After a newer client
+replaced the session (`server.authenticate`), or a resumed session kept its old socket as a
+fallback (`server._resume`), the old socket could still move, click, type, drive the pad or
+release. `mac/input.js` already refuses that for Direct input.
+
+## What changed
+
+- The server callback is `(m, ctx, ws)` and a handler runs only when `isPhone(ctx)` and
+  `live(ctx, ws)`. `live` is the `mac/input.js` rule unchanged: with no current session,
+  `!ctx?.released` (the stub servers in tests track none); otherwise `ctx.ws === server.current.ws`
+  and either no `ws` or `ws === server.current.ws`.
+- A missing ws still moves, clicks and types when ctx is current; a carried ws that is not
+  `server.current.ws` does not.
+- The handler bodies (hello, move, keys, pad, laser, release) and the `closed` handler are
+  untouched. `mac/input.js` was read, not edited.
+- `shared/test/phone-remote-pad.js`: its stub emits no socket, so it now passes `server.current`
+  as the ctx of each `t:` event. Assertions unchanged.
+
+## Tests (exit read from the log)
+
+Pinned Node 22.24.0 (`~/orca/tmp/node-22.24.0/bin/node`), `NODE_PATH=<mac node_modules>`:
+
+| Check | Command | Exit |
+|---|---|---|
+| Phone remote pad | `node shared/test/phone-remote-pad.js` | 0 (`phone-remote-pad: passed`) |
+| Phone remote replaced socket | `node shared/test/phone-remote-replaced-socket.js` | 0 (`phone-remote replaced-socket ok`) |
+| Same new test with the live check removed | `node shared/test/phone-remote-replaced-socket.js` (temp copy) | 1 (assertion: a foreign socket moves nothing) |
+
+The new test covers a foreign socket, the live context carrying its old fallback ws, the live
+socket, and a message with no ws from the live context.
+
+## What was not checked
+
+- No Electron launch and no device: the server is an `EventEmitter` and the helper is a stub.
+- `docs/tests.md` has no phone remote row, so it is unchanged.
