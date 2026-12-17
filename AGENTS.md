@@ -86,7 +86,8 @@ At the start of every new task, find the moment you are in — several can hold 
 | **signing or packaging a Mac or iOS build** | The `Apple Development` certificate `86RNYWFF97`, team `5H4D7574Z4`. Ad-hoc is refused. Bump `ios/ForkBuild.xcconfig` once, when staging a distributed build, and not otherwise. | `mac/build-app.sh` · `ios/ForkBuild.xcconfig` · `mac/scripts/local-signing-identity.js` |
 | installing on a device, or driving a screen | Screen state never blocks the install. Never send screen input or taps. Never message real contacts. Heavy builds take the compile slot in § 1.2. | `docs/permissions.md` |
 | delegating a build or a review | If the brief would be nearly as long as the diff, write the diff. | the `delegation` skill |
-| starting, restarting, or cleaning up a lane | One worktree per writing lane. A read-only helper gets none. A retry reuses that worktree. Remove only that lane's worktree, with no `--force`, once it is clean and pushed. | § 1.7 |
+| starting, restarting, or cleaning up a lane | One worktree per writing lane. Before removing any worktree or checkout, follow `~/.t3/SAFE_WORKTREE_REMOVAL.md` for that tree. Never use force. A helper brief that might remove one includes that line. | § 1.7 |
+| choosing a model for a helper | Read `~/.t3/MODEL_LEDGER.md` first. Prefer a free model. Never use a banned or paid route without Aleksandr's OK. On a limit, quota, or billing error, update that row with the time in ET. | § 1.8 |
 | reading a doc that disagrees with the code | Say so in the summary. The owner decides which side moves. Check mode writes nothing. | the `document-app` skill · the `derive-tests` skill |
 | adding a doc under `docs/` | Link it from the file a session has open at that moment (a router row, or Related Documents in `docs/architecture.md`), then run `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py` on this repo. | the `agent-instructions` skill · `docs/architecture.md` |
 | editing this file, or after a mistake this file should have prevented | Fix it in the moment with the receipt. Route, don't summarize. A rule that depends on memory at the decisive moment becomes a test or a script. | the `agent-instructions` skill |
@@ -108,6 +109,18 @@ Aleksandr, 2026-12-16. Retries and read-only helpers were getting extra worktree
 - **Read-only helpers get no worktree.** Review, the tracker, research, and design read the lane's worktree or the main checkout.
 - **A restarted or retried helper reuses the lane's existing worktree** and picks up its partial work. Never create a second worktree for the same lane, branch, or issue.
 - **When a lane lands or is abandoned,** remove its own worktree with `git worktree remove` and no `--force`, once it is clean and pushed. Keep the branch. Delete that lane's build output and scratch. Bulk cleanup goes only to Mac Studio Tooling, with Aleksandr's approval.
+
+Aleksandr, 2026-12-17 about 9:00 AM ET. A helper deleted a main checkout, and a cleanup script removed keep-listed worktrees.
+
+- **Before removing any worktree or checkout,** follow `~/.t3/SAFE_WORKTREE_REMOVAL.md` for that one tree. Never use `--force`, `-f`, `rm -rf` on a worktree path, or `git worktree prune` with an expiry override. If a check fails or is unclear, skip the tree and report it.
+- **Every helper brief that might remove a worktree or checkout** includes this line: "Before removing any worktree or checkout, follow ~/.t3/SAFE_WORKTREE_REMOVAL.md for each tree; never use force."
+
+## 1.8 Helper models
+
+Aleksandr, 2026-12-17 about 9:00 AM ET. This does not change the current writer cap or which work is in scope.
+
+- **Before choosing a model for any helper,** read `~/.t3/MODEL_LEDGER.md`. Prefer a free model. Never use a banned or paid route without Aleksandr's OK.
+- **When a limit, quota, or billing error appears,** update that model's ledger row: Status, Notes, and Last checked as the time in ET.
 
 ---
 
