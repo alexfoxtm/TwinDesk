@@ -67,3 +67,5 @@ A mesh screen.space ask from a replaced socket changes no desktop. A message wit
 | [#37](https://github.com/alexfoxtm/TwinDesk/issues/37) | Mesh desktop switch | done |
 
 The photo hub, Keychain, the updater, and the other held items still have no issues.
+
+183 is not opened. Upstream `3f167159` and DuoDesk `50125ca0` are unchanged since this build was scoped, and the fork has no open issue.
