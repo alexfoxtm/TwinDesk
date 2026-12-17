@@ -62,21 +62,26 @@ struct FilesResumeTests {
         precondition(Fx2.leading(of: size, off: answer, got: ranges[2].len, fx2: [:], have: proposal) == 3, "the chunk path counts the bytes it wrote")
         precondition(Fx2.leading(of: size, off: 0, got: 0, fx2: [0: "a", 1: "b", 2: "c", 3: "d"], have: []) == ranges.count - 1, "the whole file is not kept")
 
-        // A finished leading range is visible to leading (got == 0) before any main callback:
-        // the record runs on the fx2 job's queue, inside the block that finished the range, not
-        // on a later main turn. A pause or a dropped session calls keep() on main, possibly
-        // before that notice, and it must still see the prefix.
+        // A finished leading range is visible to leading (got == 0) as soon as the range's
+        // completion calls rangeDone on its connection queue: the hash is recorded on that
+        // caller queue, before the hop to the job's queue and before any main callback. A pause
+        // or a dropped session calls keep() on main in that gap and must still see the prefix.
         let finished = Fx2.Finished()
         finished.start(1)
-        let noticed = Flag()
-        let q = DispatchQueue(label: "td.fx2.test")
-        q.async {
-            Fx2.rangeFinished(0, proposal[0], record: { i, h in finished.record(i, h, 1) }, notice: { noticed.value = true })
+        let hopped = Flag()
+        let jobQ = DispatchQueue(label: "td.fx2.job.test")
+        jobQ.suspend() // the hop cannot run: a record made only inside it would be missing
+        let connQ = DispatchQueue(label: "td.fx2.conn.test")
+        connQ.async {
+            Fx2.rangeFinished(0, proposal[0], record: { i, h in finished.record(i, h, 1) }, hop: jobQ, job: { hopped.value = true })
         }
-        q.sync {} // the range block has returned
-        precondition(finished.snapshot()[0] == proposal[0], "the range is recorded before the job block returns")
+        connQ.sync {} // the connection-queue call has returned; the job queue is not synced
+        precondition(finished.snapshot()[0] == proposal[0], "the range is recorded on the caller queue, before the hop")
         precondition(Fx2.leading(of: size, off: 0, got: 0, fx2: finished.snapshot(), have: []) == 1, "a finished leading range is kept before any main callback")
-        precondition(!noticed.value, "the main callback has not run")
+        precondition(!hopped.value, "the job hop has not run")
+        jobQ.resume()
+        jobQ.sync {}
+        precondition(hopped.value, "the hop runs after the record")
         // The computer went another way: the ranges went with the truncation back to the prefix.
         finished.stop()
         precondition(finished.snapshot().isEmpty, "a stopped fetch forgets its ranges")

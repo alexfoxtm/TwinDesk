@@ -65,12 +65,12 @@ enum Fx2 {
         }
     }
 
-    // One range finished on the job's queue: recorded before this returns, so a main-queue
-    // keep() that runs after this block sees it; the main-queue notice (UI, progress) after.
-    // The notice is never the first or only record of the hash.
-    static func rangeFinished(_ i: Int, _ h: String, record: RangeDone?, notice: (() -> Void)?) {
+    // One range finished on the connection queue: the hash is recorded here, before the hop
+    // to the job's queue, so a main-queue keep() that runs while the hop is still queued sees
+    // it. The hop updates the job and the main notice updates UI: neither is the only record.
+    static func rangeFinished(_ i: Int, _ h: String, record: RangeDone?, hop: DispatchQueue, job: @escaping () -> Void) {
         record?(i, h)
-        if let notice = notice { DispatchQueue.main.async(execute: notice) }
+        hop.async(execute: job)
     }
 
     // The same plan as the engine's: the computer refuses a range that isn't one of it.
@@ -257,13 +257,13 @@ enum Fx2 {
         }
 
         private func rangeDone(_ i: Int, _ h: String) {
-            q.async {
+            // Recorded on the connection queue, before the hop: a keep() on main (a pause or a
+            // dropped session) may run while the job block is still queued, and must see it.
+            Fx2.rangeFinished(i, h, record: onRecord, hop: q) {
                 guard !self.ended else { return }
                 self.hashes[i] = h
                 self.left -= 1
-                // Recorded here, on this queue, before the block returns: a keep() on the main
-                // queue (a pause or a dropped session) may run before the notice below.
-                Fx2.rangeFinished(i, h, record: self.onRecord, notice: self.onRange.map { r in { r(i, h) } })
+                if let onRange = self.onRange { DispatchQueue.main.async { onRange(i, h) } }
                 guard self.left == 0 else { return }
                 self.ended = true
                 self.conns.forEach { $0.cancel() }
