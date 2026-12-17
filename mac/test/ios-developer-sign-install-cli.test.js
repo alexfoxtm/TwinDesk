@@ -17,13 +17,17 @@ const device = {
   usb: true, wifi: false, connection: 'usb', developerMode: 'on',
 };
 
-// The signer is replaced whole: the device list and install() are stubs, so no device tool
-// runs, no bundle is signed, and nothing touches the network.
+// The signer is replaced whole: the device list, lock state and install() are stubs, so no
+// device tool runs, no bundle is signed, and nothing touches the network.
 function stubSigner(devices, calls, { locked = false } = {}) {
   return () => ({
     list: async () => {
       calls.push('list');
-      return devices.map((d) => (d.udid === IPAD && locked ? { ...d, locked: true } : d));
+      return devices;
+    },
+    lockState: async (d) => {
+      calls.push(`lock ${d.udid}`);
+      return { passcodeRequired: locked };
     },
     install: async (d) => {
       calls.push(`install ${d.udid}`);
@@ -37,7 +41,7 @@ test('--install resolves one listed device and calls install once', async () => 
   const receipt = await installCommand(['--device', IPAD.toLowerCase()], {
     signerFor: stubSigner([device], calls), log: () => {},
   });
-  assert.deepEqual(calls, ['list', `install ${IPAD}`]);
+  assert.deepEqual(calls, ['list', `lock ${IPAD}`, `install ${IPAD}`]);
   assert.equal(receipt.udid, IPAD);
 });
 
@@ -50,8 +54,9 @@ for (const [label, devices, locked] of [
     const calls = [];
     await assert.rejects(installCommand(['--device', IPAD], {
       signerFor: stubSigner(devices, calls, { locked }), log: () => {},
-    }));
+    }), locked ? /Connect or unlock/ : undefined);
     assert.equal(calls.includes('list'), true);
+    if (locked) assert.ok(calls.includes(`lock ${IPAD}`), 'the lock state was checked');
     assert.ok(!calls.some((call) => call.startsWith('install')), 'install() was not called');
   });
 }

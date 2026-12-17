@@ -225,14 +225,11 @@ function pairedDevices(devices) {
     const variants = typeof status === 'string' ? [status] : Object.keys(status || {});
     const mode = variants.length === 1 ? variants[0] : '';
     const dm = available && (usb || wifi) ? (mode === 'enabled' ? 'on' : mode === 'disabled' ? 'off' : 'unknown') : 'unknown';
-    // The list can say a device is locked. install() still asks lockState before signing.
-    const locked = !!(prior?.locked || state?.isLocked === true);
     paired.set(udid, {
       udid, coreId, klass,
       name: [prior?.name, String(state?.name || '').slice(0, 80)].filter(Boolean).sort()[0] || '',
       developerMode: prior && prior.developerMode !== dm ? 'unknown' : dm,
       usb, wifi, connection: usb ? 'usb' : wifi ? 'wifi' : tunnel === 'unavailable' ? 'offline' : 'unknown',
-      ...(locked ? { locked: true } : {}),
     });
   }
   return [...paired.values()].filter((d) => !ambiguous.has(d.udid));
@@ -247,6 +244,10 @@ function pinnedIdentity(list) {
 
 function connectError(klass) {
   return Object.assign(new Error(klass === 'iPad' ? 'Connect or unlock the iPad' : 'Connect or unlock the iPhone'), { kind: 'device' });
+}
+
+function requireUnlocked(target, lock) {
+  if (lock?.passcodeRequired !== false) throw connectError(target.klass);
 }
 
 function create({
@@ -288,6 +289,11 @@ function create({
     return pairedDevices(devices);
   }
 
+  // passcodeRequired is false only when the device is unlocked.
+  async function lockState(target, signal) {
+    return core(signal, ['device', 'info', 'lockState', '--device', target.coreId]);
+  }
+
   async function apps(target, signal, { requireUnique = false } = {}) {
     const result = await core(signal, ['device', 'info', 'apps', '--device', target.coreId,
       '--filter', `bundleIdentifier == "${APP}"`]);
@@ -308,8 +314,7 @@ function create({
     if (!target.usb && !target.wifi) throw connectError(target.klass);
     if (target.developerMode === 'off') throw new Error('Turn on Developer Mode on the selected device');
     try {
-      const lock = await core(signal, ['device', 'info', 'lockState', '--device', target.coreId]);
-      if (lock?.passcodeRequired !== false) throw connectError(target.klass);
+      requireUnlocked(target, await lockState(target, signal));
     } catch {
       signal.throwIfAborted();
       throw connectError(target.klass);
@@ -704,7 +709,7 @@ function create({
   }
 
   // bundled(): an IPA is there to install (stored, or the legacy copy in the app).
-  return { bundled: () => !!source(), source, stored, storedInfo: () => known?.info || null, list, apps, profileExpiry,
+  return { bundled: () => !!source(), source, stored, storedInfo: () => known?.info || null, list, lockState, apps, profileExpiry,
     forget: (udid) => {
       const exact = udid.toUpperCase();
       expiryKnown.delete(exact);
@@ -764,7 +769,12 @@ async function installCommand(argv, { signerFor = (ipa) => create(ipa ? { ipas: 
     throw new Error(matches.length ? `More than one paired device matches ${udid}` : `No paired iPhone or iPad matches ${udid}`);
   }
   const device = matches[0];
-  if (device.locked) throw connectError(device.klass);
+  try {
+    requireUnlocked(device, await signer.lockState(device, signal));
+  } catch {
+    signal.throwIfAborted();
+    throw connectError(device.klass);
+  }
   const receipt = await signer.install(device, signal);
   log(JSON.stringify(receipt));
   return receipt;
