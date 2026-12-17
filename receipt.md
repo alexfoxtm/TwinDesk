@@ -22567,6 +22567,24 @@ The Direct listener locked this Mac for any `lock.now` that reached it, whoever 
 
 `mac/test/lock-now-replaced-socket.js` (new): slices only that listener out of `mac/main.js` with `fs` + `vm.runInNewContext` (the `mac/test/control-visible.js` way), over a fake `peer` EventEmitter, the real `shared/protocol.js`, and a `lockSync` that records each `onMessage`. No Electron, no socket. It covers a live phone, a phone with no live session, the live computer with and without `ws`, a replaced context, the resume fallback (then the primary), no context while live, and an unreleased versus a released context with no live session. The default source is `../main.js`; `LOCK_NOW_MAIN` points it at a copy for the mutant run.
 
+# Receipt: lane 810, mesh picture messages only from the device’s live socket (SubQ implementation sub-agent)
+
+- Worktree: `.t3/worktrees/twindesk/t3-fd077808-1d5ee20676674d5a`, branch `t3/810-mesh-clip`, switched from the coordinator commit `5f2aad93` (`Log the six gated lanes on fork main`). Clean before the work. No push, no fetch, no merge, no rebase, no PR.
+- Edits: `mac/mesh/clipboard.js` (the `CLIP_IMAGE` and `CLIP_IMAGE_PART` listeners), `shared/test/mac-mesh-clipboard.js` (the stub bus delivers handlers, one new test), this section. `docs/tests.md` unchanged: no row covers picture messages arriving on a replaced socket.
+
+## Why
+
+`CLIP_IMAGE` and `CLIP_IMAGE_PART` called `images.header`/`part` whenever pictures were on and the device’s clipboard was taken, without looking at which socket carried the message. A replaced socket (a resumed session’s fallback, or an old connection kept after a reconnect) could still start or continue a picture write. Text already has its own `live()` check in `_onClip`; `CLIP_QUEUE` already compared `ws` with the session’s current outbound.
+
+## What changed
+
+`mac/mesh/clipboard.js`, both listeners, the same shape as `CLIP_QUEUE`:
+
+- `(m, from, source, ws = source)`, then `if (ws && ws !== sess(from)?.outbound()) return;` before the existing `this.images.on && this._takes(from)` check, which is kept.
+- A carried `ws` that is not the device’s current outbound carries no picture. No `ws` is a local injection (the phone bridge) and behaves as before. `_onClip`, `CLIP`, `CLIP_QUEUE`, `CLIP_POLICY` and `CLIP_REQUEST` are unchanged.
+
+`shared/test/mac-mesh-clipboard.js`: the stub bus now records `on(type, fn)` and has `deliver(type, ...)`; the new test `a picture is taken only from the device’s live socket` stubs `images.header`/`part` and checks the live outbound `ws` reaches both, a different `ws` reaches neither, a missing `ws` still reaches the header, and `_takes` false drops it.
+
 ## Tests and exits (read from the logs)
 
 | Check | Command | Exit |
@@ -23120,3 +23138,20 @@ both with this change and on `5f2aad93` without it, so it is pre-existing, not c
 
 The test drives the listener callbacks directly with stand-in sockets; no real socket,
 Electron, capture window, phone or RTP is involved.
+
+| The mesh clipboard suite | `NODE_PATH=/Users/AleksandrSlobodanyuk/Projects/mj/bobo-audio/twindesk/mac/node_modules /Users/AleksandrSlobodanyuk/orca/tmp/node-22.24.0/bin/node shared/test/mac-mesh-clipboard.js` | 0 (46 pass, 0 fail) |
+
+## Mutation (the two `ws` checks removed from a temporary copy, the test run, the original restored and compared)
+
+| Check removed | Test | Exit |
+|---|---|---|
+| both `ws !== sess(from)?.outbound()` guards | `shared/test/mac-mesh-clipboard.js` | 1 (`not ok 46 - a picture is taken only from the device’s live socket`, 45 pass, 1 fail) |
+
+The temporary copy was deleted; `git diff` showed only the intended edits afterwards.
+
+## What was not checked
+
+- No app build, device, screen, tap or install ran.
+- The full suite was not run; only the mesh clipboard node test above.
+- The real hub’s delivery was not exercised: the test stub delivers the same `(msg, id, source, ws)` shape `mac/mesh/hub.js` passes.
+- Nothing was pushed: the branch is local, as the task asked.
