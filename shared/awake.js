@@ -26,6 +26,7 @@ function blockerApi() {
 }
 
 function release() {
+  if (blockerApi() === null) return; // no powerSaveBlocker here: nothing was held, nothing to let go
   clearTimeout(timer);
   timer = null;
   quiet().hold('files', false);
@@ -36,12 +37,13 @@ function release() {
 }
 
 function touch() {
+  const api = blockerApi();
+  if (api === null) return; // no powerSaveBlocker here (tests, the files engine's process): do nothing
   const now = Date.now();
   if (timer !== null && now - last < 1000) return; // touched this second: held already
   last = now;
   quiet().hold('files', true); // the session pings every second while files move (shared/quiet.js)
-  const api = blockerApi();
-  if (api && blocker === null) {
+  if (blocker === null) {
     try {
       blocker = api.start('prevent-app-suspension');
       console.log('[awake] awake for file transfers');
