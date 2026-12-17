@@ -81,7 +81,7 @@ final class Files: Feature {
     }
 
     private final class Incoming {
-        let id: String, batch: String, name: String, rel: String, size: Int64
+        let id: String, batch: String, name: String, rel: String, size: Int64, from: String
         let url: URL
         let handle: FileHandle
         var hash = SHA256()
@@ -92,8 +92,13 @@ final class Files: Feature {
         var fx2Hashes: [String]? // fx2: the ranges' hashes, once every one is in (file.end {fx2} must match)
         var stop2: (() -> Void)? // the fx2 fetch under way
         var tries = 0 // which fetch is the live one (an older one's end is ignored)
-        init(id: String, batch: String, name: String, rel: String, size: Int64, url: URL, handle: FileHandle) {
-            self.id = id; self.batch = batch; self.name = name; self.rel = rel; self.size = size; self.url = url; self.handle = handle
+        var proposal: [String] = [] // the leading ranges file.accept proposed for a kept file
+        var have: [String] = [] // the proposal the computer accepted (fx2 skips these ranges)
+        var off: Int64 = 0 // where the computer's bytes start (file.resume)
+        var started = false
+        var seeded = false
+        init(id: String, batch: String, name: String, rel: String, size: Int64, url: URL, handle: FileHandle, from: String) {
+            self.id = id; self.batch = batch; self.name = name; self.rel = rel; self.size = size; self.url = url; self.handle = handle; self.from = from
         }
     }
 
@@ -116,6 +121,9 @@ final class Files: Feature {
         let route: Link.FileRoute?
         let deadline: TimeInterval?
         let fence: ((() -> Bool) -> Bool)? // a live grant (Save As's Photos switch) this file may not outlive
+        var off: Int64 = 0 // where a resumed send starts
+        var have: [String] = [] // the leading ranges the computer already has
+        var seed: SHA256? // the whole-file hash up to off
 
         private var active: Bool {
             transferState != "cancelled" && (deadline.map { ProcessInfo.processInfo.systemUptime < $0 } ?? true)
@@ -176,6 +184,46 @@ final class Files: Feature {
     private var fx2Broken = false // fx2 failed before a byte went: the fx way for the rest of the session
     private let io = DispatchQueue(label: "td.files")
     private var pumping = false
+
+    // An interrupted receive worth continuing: its complete leading ranges, by computer, relative
+    // path and size. The file stays in Received until it is resumed or dropped.
+    private struct Kept {
+        let from: String, rel: String, size: Int64
+        let url: URL
+        let hashes: [String]
+        let at: Date
+    }
+    private var kept: [String: Kept] = [:]
+    private static let keptMax = 8
+
+    private static func keptKey(_ from: String, _ rel: String, _ size: Int64) -> String {
+        "\(from)\u{0}\(rel)\u{0}\(size)"
+    }
+
+    // Keep the complete leading ranges of a file the computer cut off or paused. Less than one
+    // whole range, or a whole file, is not worth a continuation: the file goes.
+    private func keep(_ f: Incoming) {
+        try? f.handle.close()
+        let bytes = f.off + f.got
+        let ranges = Fx2.plan(f.size)
+        var k = 0
+        while k < ranges.count, ranges[k].off + ranges[k].len <= bytes { k += 1 }
+        let key = Self.keptKey(f.from, f.rel, f.size)
+        if let old = kept.removeValue(forKey: key), old.url != f.url { try? FileManager.default.removeItem(at: old.url) }
+        guard k > 0, k < ranges.count, let hashes = Fx2.hashRanges(f.url, ranges, k)?.hashes else {
+            try? FileManager.default.removeItem(at: f.url)
+            return
+        }
+        kept[key] = Kept(from: f.from, rel: f.rel, size: f.size, url: f.url, hashes: hashes, at: Date())
+        while kept.count > Self.keptMax, let oldest = kept.min(by: { $0.value.at < $1.value.at }) {
+            kept.removeValue(forKey: oldest.key)
+            try? FileManager.default.removeItem(at: oldest.value.url)
+        }
+    }
+
+    private func dropKept(_ key: String) {
+        if let rec = kept.removeValue(forKey: key) { try? FileManager.default.removeItem(at: rec.url) }
+    }
 
     private(set) var receivedActivityRevision = 0
 
@@ -267,7 +315,7 @@ final class Files: Feature {
             shareError = tr("Couldn’t send to {name}", ["name": prompt.hostName])
         }
         for file in outgoing { file.state = "cancelled"; file.stop?() }
-        for f in incoming.values { try? f.handle.close(); try? FileManager.default.removeItem(at: f.url) }
+        for f in incoming.values { keep(f) } // a dropped session may be continued
         incoming.removeAll()
         outgoing.removeAll()
         var interrupted = [String]()
@@ -299,6 +347,11 @@ final class Files: Feature {
                 }
                 return true
             }
+            if m.bool("pause") {
+                // The computer paused its batch: keep what arrived for its continuation.
+                if let f = incoming.removeValue(forKey: id) { keep(f) }
+                return true
+            }
             pendingFileAcks.removeValue(forKey: id)
             abort(id, "cancelled", tell: false)
             if let file = outgoing.first(where: { $0.id == m.str("id") && $0.deadline != nil }) {
@@ -306,13 +359,28 @@ final class Files: Feature {
             } else { outgoing.removeAll { $0.id == m.str("id") } }
         case Proto.T.fileAccept:
             if let file = outgoing.first(where: { $0.id == m.str("id") && $0.state == "offered" }) {
-                if current(file) { file.state = "accepted" }
+                if current(file) {
+                    file.state = "accepted"
+                    // The computer kept some ranges: check them against our file before skipping
+                    // any byte. Whatever does not check out starts the file at 0.
+                    if let raw = m["resume"] as? [Any] {
+                        let proposal = raw.compactMap { $0 as? String }
+                        if let d = Fx2.verify(file.url, size: file.size, proposal: proposal) {
+                            file.off = d.off
+                            file.have = d.hashes
+                            file.seed = d.whole
+                        }
+                        sendFor(file, msg("file.resume", ["id": file.id, "off": file.off]))
+                    }
+                }
                 // The ingress route check above already returned for a stale route, so a failure
                 // here is the fence (Photos withdrawn, the photo left the selection) or a cancel.
                 // Exclusion: an ordinary send has no fence and keeps its old behaviour.
                 else if file.fence != nil { cancel(file.batch) }
             }
             pump()
+        case "file.resume":
+            resume(m)
         case Proto.T.fileRefuse:
             pendingFileAcks.removeValue(forKey: m.str("id"))
             if let file = outgoing.first(where: { $0.id == m.str("id") }), file.route != nil {
@@ -368,6 +436,23 @@ final class Files: Feature {
             batches.insert(Batch(id: batchId, dir: "in", name: count == 1 ? name : trCount(count, "item"), count: count, bytes: m.int64("bytes", size)), at: 0)
         }
         if drop == "paste", !pasteFileIDs[batchId, default: []].insert(id).inserted { return refuse(id, "not_allowed") }
+        // A file the computer may continue: the complete leading ranges we kept for this computer,
+        // relative path and size. It writes into the same file, from the offset the computer answers.
+        let from = core.link.host?.id ?? ""
+        let relPath = rel.joined(separator: "/")
+        let keptKey = Self.keptKey(from, relPath, size)
+        if let rec = kept.removeValue(forKey: keptKey) {
+            if let proposal = Fx2.propose(rec.hashes, of: size), FileManager.default.fileExists(atPath: rec.url.path),
+               let h = try? FileHandle(forUpdating: rec.url) {
+                let f = Incoming(id: id, batch: batchId, name: name, rel: relPath, size: size, url: rec.url, handle: h, from: from)
+                f.proposal = proposal
+                incoming[id] = f
+                core.send(msg(Proto.T.fileAccept, ["id": id, "resume": proposal]))
+                core.changed()
+                return
+            }
+            try? FileManager.default.removeItem(at: rec.url) // not continuable: the offer starts fresh
+        }
         // Keep both: "name 2.ext" when one is already there.
         let target0 = targets[batchId]
         var url = target0?.dir ?? Self.receivedDir
@@ -392,17 +477,48 @@ final class Files: Feature {
             refuse(id, "not_allowed")
             return finished(batchId, false)
         }
-        incoming[id] = Incoming(id: id, batch: batchId, name: name, rel: rel.joined(separator: "/"), size: size, url: target, handle: h)
+        incoming[id] = Incoming(id: id, batch: batchId, name: name, rel: relPath, size: size, url: target, handle: h, from: from)
         core.send(msg(Proto.T.fileAccept, ["id": id]))
         core.changed()
+    }
+
+    // The first byte of a receive: where it comes from. A proposal the computer did not honour
+    // (no file.resume, or another offset) starts the file over.
+    private func begin(_ f: Incoming, _ m: JSON) {
+        guard !f.started else { return }
+        f.started = true
+        let off = Fx2.resumeOffset(m.has("off") ? m.int64("off", -1) : nil, proposal: f.proposal, size: f.size)
+        if off == 0 { try? f.handle.truncate(atOffset: 0) }
+        try? f.handle.seek(toOffset: UInt64(off))
+        f.off = off
+        if off > 0, !f.seeded {
+            f.seeded = true
+            if let whole = Fx2.hashRanges(f.url, Fx2.plan(f.size), f.proposal.count)?.whole { f.hash = whole }
+        }
+    }
+
+    // file.resume: the computer checked what we proposed and starts at off. Anything else means
+    // the file starts over.
+    private func resume(_ m: JSON) {
+        guard let f = incoming[m.str("id", max: 128)], !f.proposal.isEmpty, !f.started else { return }
+        let off = Fx2.resumeOffset(m.has("off") ? m.int64("off", -1) : nil, proposal: f.proposal, size: f.size)
+        f.off = off
+        f.have = off > 0 ? f.proposal : []
+        if off > 0 {
+            try? f.handle.seek(toOffset: UInt64(off))
+        } else {
+            try? f.handle.truncate(atOffset: 0)
+            try? f.handle.seek(toOffset: 0)
+        }
     }
 
     private func chunk(_ m: JSON) {
         guard let f = incoming[m.str("id", max: 128)] else { return }
         if f.pulling && f.stop2 != nil && f.got == 0 { drop2(f) } // the computer gave up on fx2 (no bytes in time): its chunks instead
         if f.pulling { return abort(f.id, "out of order", tell: true) }
+        begin(f, m)
         guard let d = Data(base64Encoded: m.str("data", max: Proto.fileChunkBytes * 2)), m.int("seq") == f.seq,
-              f.got + Int64(d.count) <= f.size else { return abort(f.id, "out of order", tell: true) }
+              f.off + f.got + Int64(d.count) <= f.size else { return abort(f.id, "out of order", tell: true) }
         f.seq += 1
         f.handle.write(d)
         f.hash.update(data: d)
@@ -415,12 +531,13 @@ final class Files: Feature {
         if f.pulling { f.heldEnd = m; return }
         incoming.removeValue(forKey: f.id)
         try? f.handle.close()
-        let ok = f.got == f.size && (f.fx2Hashes.map { Fx2.same(m["fx2"], $0) } ?? (Data(f.hash.finalize()).hex == m.str("sha256", max: 64)))
+        let ok = f.off + f.got == f.size && (f.fx2Hashes.map { Fx2.same(m["fx2"], $0) } ?? (Data(f.hash.finalize()).hex == m.str("sha256", max: 64)))
         if !ok {
             try? FileManager.default.removeItem(at: f.url)
             core.send(msg(Proto.T.fileDone, ["id": f.id, "ok": false, "error": "checksum"]))
             return finished(f.batch, false)
         }
+        dropKept(Self.keptKey(f.from, f.rel, f.size)) // an older partial is no longer needed
         core.send(msg(Proto.T.fileDone, ["id": f.id, "ok": true, "path": "TwinDesk/Received/\(f.rel)"]))
         finished(f.batch, true)
     }
@@ -532,7 +649,7 @@ final class Files: Feature {
         f.pulling = true
         f.tries += 1
         let attempt = f.tries
-        f.stop2 = Fx2.get(to, id: id, url: f.url, size: f.size, progress: { [weak self] n in
+        f.stop2 = Fx2.get(to, id: id, url: f.url, size: f.size, have: f.have, progress: { [weak self] n in
             guard let self = self, self.incoming[f.id] === f, f.tries == attempt else { return }
             self.addGot(f.batch, n)
         }) { [weak self] r in
@@ -544,6 +661,7 @@ final class Files: Feature {
             case .success(let hs):
                 f.fx2Hashes = hs
                 f.got = f.size
+                f.off = 0 // got counts the whole file now
                 if let e = f.heldEnd { f.heldEnd = nil; self.end(e) }
             case .failure(let e) where e.early:
                 NSLog("TwinDesk: fast file (fx2) %@: %@: the fx way for this session", f.name, e.why)
@@ -775,7 +893,7 @@ final class Files: Feature {
             self.pump()
         }
         if f.route == nil, !fxBroken, !fx2Broken, let to = core.link.fx2Target() {
-            f.stop = Fx2.put(to, id: f.id, url: f.url, size: f.size, progress: { [weak self] n in self?.addGot(f.batch, n) }) { [weak self] r in
+            f.stop = Fx2.put(to, id: f.id, url: f.url, size: f.size, have: f.have, progress: { [weak self] n in self?.addGot(f.batch, n) }) { [weak self] r in
                 guard let self = self else { return }
                 if !self.current(f) { return done() }
                 switch r {
@@ -835,7 +953,7 @@ final class Files: Feature {
     // The bytes as base64 file.chunk on the session, while it drains.
     private func chunks(_ f: Outgoing, _ done: @escaping () -> Void) {
         io.async {
-            var h = SHA256()
+            var h = f.seed ?? SHA256() // a resume starts the whole-file hash where the kept ranges end
             var seq = 0
             let failed = {
                 DispatchQueue.main.async {
@@ -848,6 +966,7 @@ final class Files: Feature {
             }
             guard let r = try? FileHandle(forReadingFrom: f.url) else { failed(); return }
             defer { try? r.close() }
+            if f.off > 0, (try? r.seek(toOffset: UInt64(f.off))) == nil { failed(); return }
             while true {
                 if !self.current(f) { disconnected(); return }
                 while self.core.link.queued() > 1 << 20 {

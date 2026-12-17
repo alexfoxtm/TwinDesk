@@ -39,26 +39,90 @@ enum Fx2 {
 
     static func joined(_ hashes: [String]) -> String { Proto.sha256(Data(hashes.joined(separator: ",").utf8)).hex }
 
+    private static func isHash(_ s: String) -> Bool {
+        s.count == 64 && s.allSatisfy { $0.isHexDigit && !$0.isUppercase }
+    }
+
+    // The ranges still to get or send when the leading `have` ones are already there. Never the
+    // whole file: a transfer with nothing left to move is not one.
+    static func missing(_ have: [String], of size: Int64) -> [Range] {
+        let ranges = plan(size)
+        return Array(ranges.dropFirst(min(have.count, ranges.count - 1)))
+    }
+
+    // What a receiver with these complete leading ranges may propose in file.accept, or nil:
+    // at least one whole range, never the whole file, each a SHA-256 in hex.
+    static func propose(_ hashes: [String], of size: Int64) -> [String]? {
+        let ranges = plan(size)
+        guard !hashes.isEmpty, hashes.count < ranges.count, hashes.allSatisfy(isHash) else { return nil }
+        return hashes
+    }
+
+    // The hashes of a file's first k ranges, read once from its start, and the whole-file hash
+    // fed the same bytes (a sender's hash goes on from where a resume starts).
+    static func hashRanges(_ url: URL, _ ranges: [Range], _ k: Int) -> (hashes: [String], whole: SHA256)? {
+        guard k > 0, k <= ranges.count, let fh = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? fh.close() }
+        var out: [String] = []
+        var whole = SHA256()
+        for r in ranges.prefix(k) {
+            var h = SHA256()
+            var left = r.len
+            while left > 0 {
+                let d: Data
+                do { d = try fh.read(upToCount: Int(min(left, Int64(ioBytes)))) ?? Data() } catch { return nil }
+                if d.isEmpty { return nil }
+                h.update(data: d)
+                whole.update(data: d)
+                left -= Int64(d.count)
+            }
+            out.append(Data(h.finalize()).hex)
+        }
+        return (out, whole)
+    }
+
+    // A sender's check of a receiver's proposal against its own file. nil (start at 0) unless the
+    // file is the offered size and every proposed range matches, hashed from its start.
+    static func verify(_ url: URL, size: Int64, proposal: [String]?) -> (off: Int64, hashes: [String], whole: SHA256)? {
+        let ranges = plan(size)
+        guard let p = proposal, !p.isEmpty, p.count < ranges.count else { return nil }
+        guard let onDisk = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize, Int64(onDisk) == size else { return nil }
+        guard let d = hashRanges(url, ranges, p.count) else { return nil }
+        for (i, h) in d.hashes.enumerated() where p[i].lowercased() != h { return nil }
+        return (ranges[p.count].off, d.hashes, d.whole)
+    }
+
+    // Where a receive goes on: the offset after the ranges we proposed, only when the computer
+    // answers exactly that. Anything else (another offset, or no answer) starts it at 0.
+    static func resumeOffset(_ answer: Int64?, proposal: [String], size: Int64) -> Int64 {
+        let ranges = plan(size)
+        guard !proposal.isEmpty, proposal.count < ranges.count else { return 0 }
+        let off = ranges[proposal.count].off
+        return answer == off ? off : 0
+    }
+
     static func same(_ theirs: Any?, _ ours: [String]) -> Bool {
         guard let a = theirs as? [Any], a.count == ours.count else { return false }
         for (i, h) in ours.enumerated() where ((a[i] as? String) ?? "").lowercased() != h { return false }
         return true
     }
 
-    // Our file, PUT in its ranges at once. progress and done come on the main queue.
+    // Our file, PUT in its ranges at once. have: the leading ranges the computer already has
+    // (a resume); their bytes are not read again. progress and done come on the main queue.
     // Returns its stop (Cancel on the Files page): done then fails with "cancelled".
     @discardableResult
-    static func put(_ to: To, id: String, url: URL, size: Int64, progress: @escaping (Int64) -> Void, done: @escaping Done) -> () -> Void {
-        let j = Job(to, id: id, url: url, size: size, put: true, progress: progress, done: done)
+    static func put(_ to: To, id: String, url: URL, size: Int64, have: [String] = [], progress: @escaping (Int64) -> Void, done: @escaping Done) -> () -> Void {
+        let j = Job(to, id: id, url: url, size: size, put: true, have: have, progress: progress, done: done)
         j.start()
         return { j.cancel() }
     }
 
     // The computer's file, its ranges fetched at once into `url` (truncated to `size` first).
+    // have: the leading ranges already in `url` (a resume); they are not asked for again.
     // Returns its stop (the computer went another way): done then fails with "cancelled".
     @discardableResult
-    static func get(_ to: To, id: String, url: URL, size: Int64, progress: @escaping (Int64) -> Void, done: @escaping Done) -> () -> Void {
-        let j = Job(to, id: id, url: url, size: size, put: false, progress: progress, done: done)
+    static func get(_ to: To, id: String, url: URL, size: Int64, have: [String] = [], progress: @escaping (Int64) -> Void, done: @escaping Done) -> () -> Void {
+        let j = Job(to, id: id, url: url, size: size, put: false, have: have, progress: progress, done: done)
         j.start()
         return { j.cancel() }
     }
@@ -70,6 +134,7 @@ enum Fx2 {
 
     private final class Job {
         let to: To, id: String, url: URL, size: Int64, put: Bool
+        let have: [String]
         let progress: (Int64) -> Void
         let done: Done
         private let q = DispatchQueue(label: "td.fx2.job")
@@ -81,21 +146,23 @@ enum Fx2 {
         private var ended = false
         private var conns: [NWConnection] = []
 
-        init(_ to: To, id: String, url: URL, size: Int64, put: Bool, progress: @escaping (Int64) -> Void, done: @escaping Done) {
-            self.to = to; self.id = id; self.url = url; self.size = size; self.put = put; self.progress = progress; self.done = done
+        init(_ to: To, id: String, url: URL, size: Int64, put: Bool, have: [String], progress: @escaping (Int64) -> Void, done: @escaping Done) {
+            self.to = to; self.id = id; self.url = url; self.size = size; self.put = put; self.have = have; self.progress = progress; self.done = done
         }
 
         func start() {
             let plan = Fx2.plan(size)
+            let missing = Fx2.missing(have, of: size)
             hashes = Array(repeating: nil, count: plan.count)
-            left = plan.count
+            for i in 0..<(plan.count - missing.count) { hashes[i] = have[i] }
+            left = missing.count
             if !put {
                 guard let fh = try? FileHandle(forWritingTo: url), (try? fh.truncate(atOffset: UInt64(size))) != nil else {
                     return fail("can't write the file")
                 }
                 try? fh.close()
             }
-            for r in plan { open(r) }
+            for r in missing { open(r) }
             q.asyncAfter(deadline: .now() + Fx2.firstByteSeconds) { [weak self] in
                 guard let self = self, !self.ended, self.moved == 0 else { return }
                 self.fail("no answer in \(Int(Fx2.firstByteSeconds)) s")
