@@ -22123,3 +22123,35 @@ nothing).
 - 749 `b78f9459408a234e1921d717d45175adca2135cf` stays off this tip while td-rev-749d-fable is still running. 753 `4bce9a6fa63731090d7f01733ae2a553be3e99f9` stays off until its Fable review.
 - The shared suite was not re-run on this combined tip.
 - Push is a strict fast-forward of origin `HEAD:main`. No force, no upstream, no tag move.
+
+---
+
+# Receipt: PeerLogs drops a carried socket that is not the live one
+
+- Worktree: this one, branch `t3/835-peerlogs` (from `5f2aad93`).
+- Files: `shared/peerlogs.js`, `shared/test/peerlogs-socket.test.js`, this receipt. `mac/mesh/main.js` untouched; `docs/tests.md` unchanged (it has no row for these listeners).
+
+## Change
+
+`start()`'s `log.get` and `log.data` listeners take `(m, from, source, ws)` and first run:
+
+    const live = typeof this.bus.replySocket === 'function' ? this.bus.replySocket(from) : null;
+    if (ws && ws !== live) return;
+
+`replySocket` is the production mesh bus's live outbound socket for a session (`mac/mesh/hub.js` `_makeBus`). A message carried on any other socket is dropped; a missing `ws` (an inject) and a message on the live socket still reach `_serve` / `_got`. When the bus has no `replySocket`, or it returns null, a carried `ws` is dropped.
+
+## Tests
+
+| Check | Command | Exit |
+|---|---|---|
+| New | `node shared/test/peerlogs-socket.test.js` | 0 (`peerlogs socket: all passed`) |
+| Existing | `node shared/test/peerlogs.test.js` | 0 (`peerlogs: all passed`) |
+| Mutant: `log.get` guard removed | the new test | 1 (`log.get from another socket`) |
+| Mutant: `log.data` guard removed | the new test | 1 (`log.data from another socket`) |
+| Restored | both tests | 0 each |
+
+The new test covers both listeners with: the live socket handled, a missing socket handled, another carried socket dropped, `replySocket` null with a carried socket dropped, and a bus without `replySocket` dropping a carried socket while still handling a missing one. Plain Node (22.24.0), no Electron.
+
+## Unresolved
+
+None. No push.
