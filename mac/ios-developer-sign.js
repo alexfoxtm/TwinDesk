@@ -225,11 +225,14 @@ function pairedDevices(devices) {
     const variants = typeof status === 'string' ? [status] : Object.keys(status || {});
     const mode = variants.length === 1 ? variants[0] : '';
     const dm = available && (usb || wifi) ? (mode === 'enabled' ? 'on' : mode === 'disabled' ? 'off' : 'unknown') : 'unknown';
+    // The list can say a device is locked. install() still asks lockState before signing.
+    const locked = !!(prior?.locked || state?.isLocked === true);
     paired.set(udid, {
       udid, coreId, klass,
       name: [prior?.name, String(state?.name || '').slice(0, 80)].filter(Boolean).sort()[0] || '',
       developerMode: prior && prior.developerMode !== dm ? 'unknown' : dm,
       usb, wifi, connection: usb ? 'usb' : wifi ? 'wifi' : tunnel === 'unavailable' ? 'offline' : 'unknown',
+      ...(locked ? { locked: true } : {}),
     });
   }
   return [...paired.values()].filter((d) => !ambiguous.has(d.udid));
@@ -719,22 +722,77 @@ function create({
 
 function str(v, n = 250) { return typeof v === 'string' ? v.slice(0, n) : ''; }
 
-module.exports = { create, pairedDevices, pinnedIdentity, completeCause, commandFailure, commandLabel, TEAM, IDENTITY, APP, IPA, STORED, NO_IPA };
+const INSTALL_USAGE = 'Usage: node ios-developer-sign.js --install --device UDID [--ipa /absolute/TwinDesk.ipa]';
+
+function usageError(message) {
+  const error = new Error(`${message}\n${INSTALL_USAGE}`);
+  error.exitCode = 2;
+  return error;
+}
+
+// --device is one exact UDID. --ipa is one absolute path that exists; the default is the
+// stored fork build. Both are checked before any device is listed.
+function installArgs(argv) {
+  let udid = '';
+  let ipa = '';
+  for (let i = 0; i < argv.length; i++) {
+    const flag = argv[i];
+    if (flag !== '--device' && flag !== '--ipa') throw usageError(`Unknown argument: ${flag}`);
+    const value = argv[++i];
+    if (!value || value.startsWith('--')) throw usageError(`Missing value for ${flag}`);
+    if (flag === '--device' ? udid !== '' : ipa !== '') throw usageError(`${flag} is given more than once`);
+    if (flag === '--device') udid = value;
+    else ipa = value;
+  }
+  if (!udid) throw usageError('--device is required');
+  if (!UDID.test(udid)) throw usageError('--device must be the exact iPhone or iPad UDID');
+  if (ipa && !path.isAbsolute(ipa)) throw usageError('--ipa must be an absolute path');
+  if (ipa && !existsSync(ipa)) throw usageError(`No IPA at ${ipa}`);
+  return { udid: udid.toUpperCase(), ipa };
+}
+
+// node mac/ios-developer-sign.js --install --device UDID [--ipa /absolute/TwinDesk.ipa]
+// One listed device is installed with cached Xcode profiles. No renewer is passed, so a
+// missing or expired profile fails without starting Xcode or an Apple account sign-in.
+async function installCommand(argv, { signerFor = (ipa) => create(ipa ? { ipas: [ipa] } : {}), log = console.log } = {}) {
+  const { udid, ipa } = installArgs(argv);
+  const signer = signerFor(ipa);
+  const signal = new AbortController().signal;
+  const devices = await signer.list(signal);
+  const matches = (Array.isArray(devices) ? devices : []).filter((d) => typeof d?.udid === 'string' && d.udid.toUpperCase() === udid);
+  if (matches.length !== 1) {
+    throw new Error(matches.length ? `More than one paired device matches ${udid}` : `No paired iPhone or iPad matches ${udid}`);
+  }
+  const device = matches[0];
+  if (device.locked) throw connectError(device.klass);
+  const receipt = await signer.install(device, signal);
+  log(JSON.stringify(receipt));
+  return receipt;
+}
+
+module.exports = { create, pairedDevices, pinnedIdentity, completeCause, commandFailure, commandLabel, installCommand, TEAM, IDENTITY, APP, IPA, STORED, NO_IPA };
 
 // node mac/ios-developer-sign.js --verify FILE.ipa: the staging script's check, same inventory rules.
 if (require.main === module) {
-  const expected = process.argv[5];
-  if (process.argv[2] !== '--verify' || (process.argv.length !== 4 &&
-      (process.argv.length !== 6 || process.argv[4] !== '--expect-build' || !/^[1-9]\d{0,3}$/.test(expected)))) {
-    console.error('Usage: node ios-developer-sign.js --verify TwinDesk.ipa [--expect-build BUILD]');
-    process.exitCode = 2;
+  if (process.argv[2] === '--install') {
+    installCommand(process.argv.slice(3)).then(() => {}, (error) => {
+      console.error(error.message);
+      process.exitCode = Number.isInteger(error.exitCode) ? error.exitCode : 1;
+    });
   } else {
-    create({ ipas: [path.resolve(process.argv[3])] }).stored(undefined, !!expected).then((info) => {
-      if (!info?.valid) throw new Error(info?.error || 'The IPA is missing');
-      if (expected && (info.componentBuilds.length !== 3 || info.componentBuilds.some((b) => b !== expected))) {
-        throw new Error('Unexpected TwinDesk app or extension build');
-      }
-      console.log(JSON.stringify({ bundleId: APP, version: info.version }));
-    }).catch((error) => { console.error(error.message); process.exitCode = 1; });
+    const expected = process.argv[5];
+    if (process.argv[2] !== '--verify' || (process.argv.length !== 4 &&
+        (process.argv.length !== 6 || process.argv[4] !== '--expect-build' || !/^[1-9]\d{0,3}$/.test(expected)))) {
+      console.error('Usage: node ios-developer-sign.js --verify TwinDesk.ipa [--expect-build BUILD]');
+      process.exitCode = 2;
+    } else {
+      create({ ipas: [path.resolve(process.argv[3])] }).stored(undefined, !!expected).then((info) => {
+        if (!info?.valid) throw new Error(info?.error || 'The IPA is missing');
+        if (expected && (info.componentBuilds.length !== 3 || info.componentBuilds.some((b) => b !== expected))) {
+          throw new Error('Unexpected TwinDesk app or extension build');
+        }
+        console.log(JSON.stringify({ bundleId: APP, version: info.version }));
+      }).catch((error) => { console.error(error.message); process.exitCode = 1; });
+    }
   }
 }
