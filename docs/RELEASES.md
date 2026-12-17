@@ -113,3 +113,12 @@ A sealed Mac identity that does not decrypt still starts from the legacy key whe
 | [#53](https://github.com/alexfoxtm/TwinDesk/issues/53) | iPhone resumes an interrupted file | planned |
 | [#54](https://github.com/alexfoxtm/TwinDesk/issues/54) | Mac keeps a partial file across a restart | done |
 | [#55](https://github.com/alexfoxtm/TwinDesk/issues/55) | Android TV resumes an interrupted file | done |
+
+## [3.3.4 (187)](https://github.com/alexfoxtm/TwinDesk/milestone/11)
+
+A sound switch for a Mac mesh device that is not the selected one starts or stops that device's audio when the switch changes. One Mac identity load is shared in the process: a second ask does not decrypt again, and a denial is not retried. [#56](https://github.com/alexfoxtm/TwinDesk/issues/56) and [#57](https://github.com/alexfoxtm/TwinDesk/issues/57) are the scope. Build 186 is not cut. The suite on `c8b9dfb6` is green (`pass=470`, `fail=0`, `check_bad=0`). Marketing version stays 3.3.4 and the build number stays 185. [#53](https://github.com/alexfoxtm/TwinDesk/issues/53) stays on milestone 10.
+
+| Issue | What | Status |
+| --- | --- | --- |
+| [#56](https://github.com/alexfoxtm/TwinDesk/issues/56) | Mac mesh sound for an unselected device follows its switch | planned |
+| [#57](https://github.com/alexfoxtm/TwinDesk/issues/57) | One in-flight Mac identity load | planned |
