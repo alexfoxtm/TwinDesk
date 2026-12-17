@@ -1826,13 +1826,25 @@
     saveAll.onclick = async () => {
       const list = incoming().filter((x) => !x.file.saved);
       if (!list.length) return;
+      // The token at the tap: a timer that fires after the pairing is replaced or forgotten must
+      // not download these files under the new pairing's token.
+      const token = S.creds && S.creds.token;
+      const same = () => !!S.creds && S.creds.token === token;
       if (ME.mobile && navigator.canShare) {
         try {
-          const fs = await Promise.all(list.map(async (x) => new File([await (await fetch(fileUrl(x))).blob()], x.file.name)));
+          const fs = [];
+          for (const x of list) {
+            if (!same()) return;
+            fs.push(new File([await (await fetch(fileUrl(x))).blob()], x.file.name));
+          }
           if (navigator.canShare({ files: fs })) return void (await navigator.share({ files: fs }));
         } catch (e) { if (e && e.name === 'AbortError') return; }
       }
-      list.forEach((x, i) => setTimeout(() => { const a = el('a', { href: fileUrl(x), download: x.file.name }); document.body.append(a); a.click(); a.remove(); }, i * 400));
+      list.forEach((x, i) => setTimeout(() => {
+        if (!same()) return;
+        const a = el('a', { href: fileUrl(x), download: x.file.name });
+        document.body.append(a); a.click(); a.remove();
+      }, i * 400));
     };
     let shown = '';
     let seen = 0;
@@ -2780,13 +2792,29 @@
   }
   async function subscribe(loud) {
     if (!canPush() || !S.pc || !S.pc.vapid) return false;
+    // The pairing this subscription is for. A replaced or forgotten pairing during one of the
+    // waits below is a different computer (or none): its key and token are not this one's.
+    const creds = S.creds;
+    const vapid = S.pc.vapid;
+    const same = () => S.creds === creds && S.pc && S.pc.vapid === vapid;
     try {
       const reg = swReg || (await navigator.serviceWorker.ready);
       let sub = await reg.pushManager.getSubscription();
+      if (!same()) return false;
       // A subscription for another computer's key (this page served by another one before): anew.
       const key = sub && sub.options && sub.options.applicationServerKey;
-      if (sub && key && btoa(String.fromCharCode(...new Uint8Array(key))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '') !== S.pc.vapid) { await sub.unsubscribe(); sub = null; }
-      if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64uBytes(S.pc.vapid) });
+      if (sub && key && btoa(String.fromCharCode(...new Uint8Array(key))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '') !== vapid) {
+        await sub.unsubscribe();
+        sub = null;
+        // The pairing may have changed while that waited: do not subscribe for it, do not remove
+        // the subscription the new pairing made, and do not send the old key.
+        if (!same()) return false;
+      }
+      if (!sub) {
+        sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64uBytes(vapid) });
+        // Made for a pairing that is gone now: take it back rather than leave it behind.
+        if (!same()) { await sub.unsubscribe(); return false; }
+      }
       send({ t: 'push.sub', sub: sub.toJSON(), alerts: S.alerts || undefined });
       if (loud) toast(tr('Push notifications from {name} are on', { name: pcName() }));
       return true;
