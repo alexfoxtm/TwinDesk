@@ -33,6 +33,9 @@ const fakeServer = (sent) => {
 };
 
 const ctx = { address: '203.0.113.7', ws: { close() {} } };
+const PHONE_1 = 'a1'.repeat(16); // a device id: 32 lowercase hex
+const PHONE_2 = 'b2'.repeat(16);
+const EMBEDDED_PHONE = 'c3'.repeat(16);
 
 // A QR-style pairing to completion on one implementation: start with the nonce in `wired`
 // (as mains pass it to isWired and isQr), reveal, confirm, Allow. Returns the pairing object.
@@ -42,7 +45,7 @@ function pairOnce(Pairing, qrPairBox, sent) {
   pairing.isQr = (n) => !!qrPairBox.qrPair && n === qrPairBox.qrPair.nonce && Date.now() < qrPairBox.qrPair.until;
   pairing.consumeQr = () => { qrPairBox.qrPair = null; };
   const nw = P.randomHex(16);
-  pairing._onMessage(ctx, { t: P.T.PAIR_START, v: P.PROTOCOL_VERSION, id: 'phone-1', name: 'Phone', os: P.OS.ANDROID, commit: P.commitOf(nw), wired: 'scanned-nonce' });
+  pairing._onMessage(ctx, { t: P.T.PAIR_START, v: P.PROTOCOL_VERSION, id: PHONE_1, name: 'Phone', os: P.OS.ANDROID, commit: P.commitOf(nw), wired: 'scanned-nonce' });
   assert.ok(pairing.pending && pairing.pending.qr, 'a valid QR nonce marks the pair qr');
   pairing._onMessage(ctx, { t: P.T.PAIR_REVEAL, nonce: nw });
   assert.ok(pairing.pending.code, 'reveal produced the code');
@@ -60,7 +63,7 @@ for (const [name, Pairing] of Object.entries(impls)) {
   assert.strictEqual(box.qrPair, null, `${name}: a completed QR pairing consumes the nonce`);
   // The same link seen again: no qr flag, so it is an ordinary pair.start.
   const nw = P.randomHex(16);
-  pairing._onMessage(ctx, { t: P.T.PAIR_START, v: P.PROTOCOL_VERSION, id: 'phone-2', name: 'Phone', os: P.OS.ANDROID, commit: P.commitOf(nw), wired: 'scanned-nonce' });
+  pairing._onMessage(ctx, { t: P.T.PAIR_START, v: P.PROTOCOL_VERSION, id: PHONE_2, name: 'Phone', os: P.OS.ANDROID, commit: P.commitOf(nw), wired: 'scanned-nonce' });
   assert.ok(pairing.pending && !pairing.pending.qr, `${name}: a reused link no longer counts as QR`);
   pairing._onMessage(ctx, { t: P.T.PAIR_CANCEL });
 }
@@ -95,7 +98,7 @@ for (const mode of ['direct', 'mesh']) {
   };
   const embedded = { ...ctx, embeddedPeer: 'node-phone' };
   const nw = P.randomHex(16);
-  const start = { t: P.T.PAIR_START, v: P.PROTOCOL_VERSION, id: 'embedded-phone',
+  const start = { t: P.T.PAIR_START, v: P.PROTOCOL_VERSION, id: EMBEDDED_PHONE,
     name: 'Phone', os: P.OS.ANDROID, commit: P.commitOf(nw) };
   assert.throws(() => pairing._onMessage(embedded, { ...start, wired: 'lan-nonce' }), /fresh embedded Tailscale/);
   pairing._onMessage(embedded, { ...start, wired: remoteNonce });

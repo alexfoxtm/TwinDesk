@@ -289,8 +289,9 @@ test('phone log validation and queued sends reject malformed or retired grants, 
     assert.equal(ctx.diagnosticPair, null, 'old credentials may still connect for ordinary features');
     pairing._hello(ctx, { ...hello, os: OS.WIN });
     assert.equal(ctx.diagnosticPair, pairing.diagnosticPair(saved.id).identity);
-    pairing.grantFor({ id: 'introduced', name: 'introduced', os: OS.MAC });
-    assert.equal(pairing.diagnosticPair('introduced').identity, null, 'a mesh introduction records no pairing-time role');
+    const introduced = 'cd'.repeat(16); // a device id: 32 lowercase hex
+    pairing.grantFor({ id: introduced, name: 'introduced', os: OS.MAC });
+    assert.equal(pairing.diagnosticPair(introduced).identity, null, 'a mesh introduction records no pairing-time role');
   }
   assert.equal(guestPair({ macId: 'owner', fp: 'fixture', token: '42'.repeat(32), diagnosticOs: null }), null,
     'the guest side also needs a recorded pairing-time role');

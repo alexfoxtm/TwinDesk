@@ -13,6 +13,9 @@ const { PairFails } = require('../../shared/pairfail.js');
 const store = require('./store');
 
 const HEX = (n) => new RegExp(`^[0-9a-f]{${n}}$`);
+// A device id is 32 lowercase hex characters, or a lowercase UUID (8-4-4-4-12 hex). Stored ids are
+// not re-checked: an entry saved under another string still loads and still matches hello.
+const DEVICE_ID = /^(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
 const RETURNS = 'phone-return-mesh.json';
 
 class Pairing extends EventEmitter {
@@ -81,7 +84,7 @@ class Pairing extends EventEmitter {
   // A pairing without the 6-digit flow, for a device the mesh introduces (shared/intro.js): the same
   // entry as a finished pairing. Returns the credential for the guest, or null (bad id, list full).
   grantFor({ id, name, os } = {}) {
-    if (typeof id !== 'string' || !id || id.length > 128 || id === this.id.macId) return null;
+    if (typeof id !== 'string' || !DEVICE_ID.test(id) || id === this.id.macId) return null;
     if (!this.paired.some((x) => x.id === id) && this.paired.length >= P.MAX_DEVICES) return null;
     const token = P.randomHex(32);
     const now = Date.now();
@@ -145,7 +148,7 @@ class Pairing extends EventEmitter {
       if (msg.v !== P.PROTOCOL_VERSION) {
         return this.server.fail(ctx, P.E.VERSION_MISMATCH, `Mac speaks protocol v${P.PROTOCOL_VERSION}`);
       }
-      if (typeof msg.id !== 'string' || !msg.id || typeof msg.commit !== 'string' || !HEX(64).test(msg.commit)) {
+      if (typeof msg.id !== 'string' || !DEVICE_ID.test(msg.id) || typeof msg.commit !== 'string' || !HEX(64).test(msg.commit)) {
         this.fails.fail(ctx.address);
         return this.server.fail(ctx, P.E.BAD_MESSAGE, 'pair.start needs id and commit');
       }

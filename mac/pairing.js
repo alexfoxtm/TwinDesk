@@ -13,6 +13,9 @@ const { reclaimDecision } = require('../shared/reclaim.js');
 const store = require('./store');
 
 const HEX = (n) => new RegExp(`^[0-9a-f]{${n}}$`);
+// A device id is 32 lowercase hex characters, or a lowercase UUID (8-4-4-4-12 hex). Stored ids are
+// not re-checked: an entry saved under another string still loads and still matches hello.
+const DEVICE_ID = /^(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
 
 class Pairing extends EventEmitter {
   // busy() -> true while this Mac is a guest of another Mac (one session at a time);
@@ -132,7 +135,7 @@ class Pairing extends EventEmitter {
       if (msg.v !== P.PROTOCOL_VERSION) {
         return this.server.fail(ctx, P.E.VERSION_MISMATCH, `Mac speaks protocol v${P.PROTOCOL_VERSION}`);
       }
-      if (typeof msg.id !== 'string' || !msg.id || typeof msg.commit !== 'string' || !HEX(64).test(msg.commit)) {
+      if (typeof msg.id !== 'string' || !DEVICE_ID.test(msg.id) || typeof msg.commit !== 'string' || !HEX(64).test(msg.commit)) {
         this.fails.fail(ctx.address);
         return this.server.fail(ctx, P.E.BAD_MESSAGE, 'pair.start needs id and commit');
       }

@@ -84,7 +84,7 @@ test('two computers that hold each other keep one socket between them (tie-break
 
 test('scoped media offer follows only the configured paired WSS session', async () => {
   const mac = await node('Fixture Mac');
-  const phoneId = 'fixture-netem-phone';
+  const phoneId = '12'.repeat(16); // a device id: 32 lowercase hex
   const saved = process.env.TWINDESK_NETEM_PHONE;
   process.env.TWINDESK_NETEM_PHONE = phoneId;
   const wired = new Wired({ raw: mac.server, peer: mac.hub.facade, adb: { available: false } });
