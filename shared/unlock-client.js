@@ -16,6 +16,7 @@
 
 const crypto = require('crypto');
 const P = require('./protocol.js');
+const { outboundOf } = require('./hub-route.js');
 
 const PREFIX = 'twindesk-unlock-v1';
 const KEY_ID = /^[A-Za-z0-9_-]{8,64}$/;
@@ -47,7 +48,10 @@ function unlockClient(o) {
     const hub = o.hub;
     computers = () => (hub.peers() || []).filter((d) => d.connected && !P.isPhoneOs(d.os)).map((d) => d.id);
     send = (id, m) => hub.bus.send(id, m);
-    for (const t of BACK) hub.bus.on(t, (m, from) => heard(t, m || {}, from));
+    for (const t of BACK) hub.bus.on(t, (m, from, source, ws) => {
+      if (ws && ws !== outboundOf(hub.sessions.get(from))) return;
+      heard(t, m || {}, from);
+    });
     hub.bus.onPeer('welcome', (id) => setTimeout(() => hi(id), 300));
     hub.bus.onPeer('closed', (id) => { targets.delete(id); push(); });
   } else {
