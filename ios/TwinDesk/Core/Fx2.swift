@@ -58,6 +58,27 @@ enum Fx2 {
         return hashes
     }
 
+    // How many complete leading ranges a receive has: the bytes a chunk path wrote from its
+    // offset, and the ranges fx2 finished (they arrive out of order, so a byte counter alone is
+    // not a prefix). have: the ranges a resume started from. Never the whole file.
+    static func leading(of size: Int64, off: Int64, got: Int64, fx2: [Int: String], have: [String]) -> Int {
+        let ranges = plan(size)
+        guard ranges.count > 1 else { return 0 }
+        var byBytes = 0
+        while byBytes < ranges.count, ranges[byBytes].off + ranges[byBytes].len <= off + got { byBytes += 1 }
+        var byRanges = min(have.count, ranges.count - 1)
+        while byRanges < ranges.count - 1, fx2[byRanges] != nil { byRanges += 1 }
+        return min(max(byBytes, byRanges), ranges.count - 1)
+    }
+
+    // One file.chunk's fields. The first chunk of a resumed send repeats where it starts: the
+    // receiver restarts unless it sees off. Later chunks stay as they are.
+    static func chunkFields(id: String, seq: Int, data: Data, off: Int64) -> JSON {
+        var m: JSON = ["id": id, "seq": seq, "data": data.base64EncodedString()]
+        if seq == 0, off > 0 { m["off"] = off }
+        return m
+    }
+
     // The hashes of a file's first k ranges, read once from its start, and the whole-file hash
     // fed the same bytes (a sender's hash goes on from where a resume starts).
     static func hashRanges(_ url: URL, _ ranges: [Range], _ k: Int) -> (hashes: [String], whole: SHA256)? {
@@ -111,8 +132,8 @@ enum Fx2 {
     // (a resume); their bytes are not read again. progress and done come on the main queue.
     // Returns its stop (Cancel on the Files page): done then fails with "cancelled".
     @discardableResult
-    static func put(_ to: To, id: String, url: URL, size: Int64, have: [String] = [], progress: @escaping (Int64) -> Void, done: @escaping Done) -> () -> Void {
-        let j = Job(to, id: id, url: url, size: size, put: true, have: have, progress: progress, done: done)
+    static func put(_ to: To, id: String, url: URL, size: Int64, have: [String] = [], range: ((Int, String) -> Void)? = nil, progress: @escaping (Int64) -> Void, done: @escaping Done) -> () -> Void {
+        let j = Job(to, id: id, url: url, size: size, put: true, have: have, range: range, progress: progress, done: done)
         j.start()
         return { j.cancel() }
     }
@@ -121,8 +142,8 @@ enum Fx2 {
     // have: the leading ranges already in `url` (a resume); they are not asked for again.
     // Returns its stop (the computer went another way): done then fails with "cancelled".
     @discardableResult
-    static func get(_ to: To, id: String, url: URL, size: Int64, have: [String] = [], progress: @escaping (Int64) -> Void, done: @escaping Done) -> () -> Void {
-        let j = Job(to, id: id, url: url, size: size, put: false, have: have, progress: progress, done: done)
+    static func get(_ to: To, id: String, url: URL, size: Int64, have: [String] = [], range: ((Int, String) -> Void)? = nil, progress: @escaping (Int64) -> Void, done: @escaping Done) -> () -> Void {
+        let j = Job(to, id: id, url: url, size: size, put: false, have: have, range: range, progress: progress, done: done)
         j.start()
         return { j.cancel() }
     }
@@ -136,6 +157,7 @@ enum Fx2 {
         let to: To, id: String, url: URL, size: Int64, put: Bool
         let have: [String]
         let progress: (Int64) -> Void
+        let onRange: ((Int, String) -> Void)? // each range finished, on the main queue
         let done: Done
         private let q = DispatchQueue(label: "td.fx2.job")
         private var hashes: [String?] = []
@@ -146,8 +168,8 @@ enum Fx2 {
         private var ended = false
         private var conns: [NWConnection] = []
 
-        init(_ to: To, id: String, url: URL, size: Int64, put: Bool, have: [String], progress: @escaping (Int64) -> Void, done: @escaping Done) {
-            self.to = to; self.id = id; self.url = url; self.size = size; self.put = put; self.have = have; self.progress = progress; self.done = done
+        init(_ to: To, id: String, url: URL, size: Int64, put: Bool, have: [String], range: ((Int, String) -> Void)?, progress: @escaping (Int64) -> Void, done: @escaping Done) {
+            self.to = to; self.id = id; self.url = url; self.size = size; self.put = put; self.have = have; self.onRange = range; self.progress = progress; self.done = done
         }
 
         func start() {
@@ -186,6 +208,7 @@ enum Fx2 {
                 guard !self.ended else { return }
                 self.hashes[i] = h
                 self.left -= 1
+                if let onRange = self.onRange { DispatchQueue.main.async { onRange(i, h) } }
                 guard self.left == 0 else { return }
                 self.ended = true
                 self.conns.forEach { $0.cancel() }
