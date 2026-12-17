@@ -90,6 +90,10 @@ class Stream extends EventEmitter {
       this._stopWindow(this.getSettings().sharing.on ? 'no viewer' : 'off');
     });
     server.on(`t:${P.T.SCREEN_POLICY}`, (msg, ctx, ws) => {
+      // A replaced socket carries no policy: only the session's live socket may set the viewer,
+      // the phone size or the pointer overlay, or restart or stop the capture. A message with no
+      // ws (the app's own) still acts, and with no session an unreleased context is accepted.
+      if (!live(ctx, ws)) return;
       const on = !!msg.accept;
       // A phone's viewer says how big it is: Extend becomes a screen of that shape.
       const c = this.server.current;

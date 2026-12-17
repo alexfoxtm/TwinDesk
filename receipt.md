@@ -24423,3 +24423,35 @@ Pinned Node 22.24.0 (`~/orca/tmp/node-22.24.0/bin/node`),
 - `main.js` is not loaded by the test, so the four call sites are checked by reading and by
   `load-all.js`'s module load, not by driving each listener.
 - No Electron launch, device or real socket; the helper's cases are the only behaviour asserted.
+
+---
+
+# Receipt: direct screen policy ignores a replaced socket (#29)
+
+- Branch: `t3/180-screen-policy`, from `c6665cba`.
+- Files: `mac/stream.js`, `mac/test/stream-policy-live-socket.test.js`.
+
+## Why
+
+`server.on(SCREEN_POLICY)` in the `Stream` constructor set the viewer, the phone size, the
+pointer overlay, and restarted or stopped the capture without comparing the carried socket.
+A policy from a socket the session had replaced could still drive the capture.
+
+## What changed
+
+At the start of the handler: `if (!live(ctx, ws)) return;`, using the constructor's existing
+`live()` helper. A replaced socket, or a fallback that is not the primary, is ignored. A
+message with no `ws` still acts on the live context, and with no session an unreleased
+context is still accepted. The Apps-row block is kept unchanged.
+
+## Tests (exit read from the log)
+
+Pinned Node 22.24.0 (`~/orca/tmp/node-22.24.0/bin/node`). The test requires only
+`mac/stream.js` and `shared/protocol.js` with Electron stubbed; it never requires
+`mac/main.js` or `mac/mesh/main.js`.
+
+| Check | Command | Exit |
+|---|---|---|
+| New test | `node mac/test/stream-policy-live-socket.test.js` | 0 (28 checks) |
+| The same test with the new guard removed | the same | 1 (assertion: a replaced socket sets no viewer) |
+| Restored | the same | 0 (28 checks) |
