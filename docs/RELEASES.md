@@ -138,8 +138,9 @@ A computer's monitors stay where they were placed when one of its displays appea
 
 ## [3.3.4 (189)](https://github.com/alexfoxtm/TwinDesk/milestone/13)
 
-An interrupted file on iPhone resumes. [#53](https://github.com/alexfoxtm/TwinDesk/issues/53) is the scope. It stays parked until it is restaffed. The marketing version stays 3.3.4. This plan does not bump the build number.
+Keyboard presets for one-to-one sharing on the Mac. The receiving computer keeps the current modifier settings and the Ctrl/Command swap until a preset says otherwise, and the input protocol stays as it is. Windows and Linux hosts stay out. An interrupted file on iPhone stays parked on [#53](https://github.com/alexfoxtm/TwinDesk/issues/53) until it is restaffed. The marketing version stays 3.3.4. This plan does not bump the build number.
 
 | Issue | What | Status |
 | --- | --- | --- |
 | [#53](https://github.com/alexfoxtm/TwinDesk/issues/53) | iPhone resumes an interrupted file | parked |
+| [#62](https://github.com/alexfoxtm/TwinDesk/issues/62) | Keyboard presets for one-to-one sharing | in progress |
