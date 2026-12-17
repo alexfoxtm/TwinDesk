@@ -23540,3 +23540,13 @@ Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (Node v22.24.0); `NODE_PA
   and the picture sink is a fake stream.
 - `docs/tests.md` is unchanged: it has no row for the phone screen relay (its phone rows are
   input and bridge ones).
+
+# Receipt: 826 Android relay socket guard
+
+- When: 2026-12-16.
+- Branch: `t3/826-android-relay`, from `5f2aad93de73893946c369b764ba1b76dba0613b`.
+- `shared/android-relay.js`: the `phone.screens` listener takes the carried socket (`ws`, the fourth bus argument) and ignores a list on any socket but the computer's live outbound one (`outboundOf(hub.sessions.get(from))`). A message with no carried socket still records the list. The filter, welcome, closed and session helpers are unchanged.
+- `shared/test/android-relay-socket.test.js` added: a missing ws records the list, the live outbound ws records it, and a different carried ws neither stores nor clears it.
+- Tests, with node 22.24.0 and the given NODE_PATH: `shared/test/android-relay.test.js`, `shared/test/android-relay-routes.test.js` and `shared/test/android-relay-socket.test.js` exit 0 (20 passed, 0 failed).
+- Without the guard the new test exits 1; the guard was restored after that check.
+- `docs/tests.md` unchanged: it has no row for Android screen relay.
