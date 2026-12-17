@@ -51,7 +51,7 @@ const wanted = keys();
 assert.ok(wanted.length > 500, 'the page wraps its text in tr()');
 const placeholders = (s) => (s.match(/\{\w+\}|%(?:\d+\$)?[@dsif]/g) || []).sort();
 const tags = (s) => (s.match(/<\/?\w+>/g) || []).sort();
-const LANGS = ['zh-CN', 'zh-TW', 'ru', 'tr', 'pt-BR', 'de', 'es', 'he'];
+const LANGS = ['zh-CN', 'zh-TW', 'ru', 'tr', 'pt-BR', 'de', 'es', 'he', 'pa'];
 for (const lang of LANGS) {
   const m = catalog(lang);
   assert.deepStrictEqual(wanted.filter((k) => !(k in m)), [], `every text has ${lang}`);
@@ -66,7 +66,7 @@ for (const lang of LANGS) {
 
 // The picker (with flags), pick.js before the page, and the same languages in both.
 const app = fs.readFileSync(path.join(WEB, 'app.js'), 'utf8');
-for (const [code, name, flag] of [['en', 'English', '🇬🇧'], ['zh-CN', '简体中文', '🇨🇳'], ['zh-TW', '繁體中文', ''], ['ru', 'Русский', '🇷🇺'], ['tr', 'Türkçe', '🇹🇷'], ['pt-BR', 'Português (Brasil)', '🇧🇷'], ['de', 'Deutsch', '🇩🇪'], ['es', 'Español', '🇪🇸'], ['he', 'עברית', '🇮🇱']]) {
+for (const [code, name, flag] of [['en', 'English', '🇬🇧'], ['zh-CN', '简体中文', '🇨🇳'], ['zh-TW', '繁體中文', ''], ['ru', 'Русский', '🇷🇺'], ['tr', 'Türkçe', '🇹🇷'], ['pt-BR', 'Português (Brasil)', '🇧🇷'], ['de', 'Deutsch', '🇩🇪'], ['es', 'Español', '🇪🇸'], ['he', 'עברית', '🇮🇱'], ['pa', 'ਪੰਜਾਬੀ', '🇮🇳']]) {
   assert.ok(app.includes(`['${code}', '${name}', '${flag}']`), `General offers ${name} with its flag`);
 }
 const pick = fs.readFileSync(path.join(WEB, 'lang/pick.js'), 'utf8');
@@ -98,6 +98,14 @@ assert.strictEqual(selectedCatalog('zh-TW', 'en'), 'en', 'an explicit English pr
 assert.strictEqual(selectedCatalog('zh-CN', 'zh-TW'), 'zh-TW');
 assert.strictEqual(selectedCatalog('zh-Hant-HK', 'zh-CN'), 'zh-CN');
 assert.strictEqual(selectedCatalog('zh-TW', '../evil'), 'zh-TW');
+for (const language of ['pa', 'pa-IN', 'pa_Guru_IN', 'pa-Guru-PK']) {
+  assert.strictEqual(selectedCatalog(language, ''), 'pa', language);
+}
+// Pakistani Punjabi reads Shahmukhi, not the catalog's Gurmukhi: English unless Punjabi is picked.
+for (const language of ['pa-PK', 'pa-Arab', 'pa-Arab-PK', 'pa-Deva', 'pa-Deva-IN', 'pa-Latn', 'pap']) {
+  assert.strictEqual(selectedCatalog(language, ''), 'en', `${language} stays English`);
+}
+assert.strictEqual(selectedCatalog('pa-PK', 'pa'), 'pa', 'picked Punjabi still applies');
 const worker = fs.readFileSync(path.join(WEB, 'sw.js'), 'utf8');
 for (const asset of [...LANGS.map((lang) => `${lang}.js`), 'flags.woff2']) {
   assert.ok(worker.includes(`'/lang/${asset}'`), `the PWA includes ${asset} in its offline shell`);
