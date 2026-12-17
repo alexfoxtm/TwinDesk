@@ -82,12 +82,13 @@ class PhoneViews extends EventEmitter {
     // Only the live session's primary socket may change what this Mac shows for the phone. A
     // replaced socket, or the fallback kept after a resume, is not it: server.outbound names the
     // one that is. A message the app injects itself carries no ws; the live context still decides.
+    const outbound = (ctx) => (server.outbound ? server.outbound(ctx) : ctx?.ws);
     const live = (ctx, ws) => {
       const c = server.current;
       if (!c) return !ctx?.released; // a test with no live session
       if (ctx !== c) return false;
       if (ws == null) return true;
-      return ws === (server.outbound ? server.outbound(ctx) : ctx.ws);
+      return ws === outbound(ctx);
     };
     server.on(`t:${T.PHONE_ACTIVE_APP}`, (m, ctx, ws) => {
       if (!live(ctx, ws)) return;
@@ -135,11 +136,14 @@ class PhoneViews extends EventEmitter {
     server.on(`t:${T.PHONE_MIRROR}`, (m, ctx, ws) => {
       if (ctx?.os === P.OS.IOS && !this._currentIosMessage(ctx)) return;
       if (m && m.open === false) {
+        // A carried socket that is neither the live outbound nor the fallback kept after a resume
+        // is a replaced or unrelated one: it must not close windows.
+        if (ws != null && ws !== outbound(ctx) && ws !== ctx?.alt) return; // socket-guard
         // Direct has one phone. Its Close also retires profile preflights with no window yet.
         // Either authenticated socket of that context counts, including the fallback kept after a
         // resume; a stale or unrelated socket does not.
         if (!server.route && ctx === server.current && ctx?.os === P.OS.ANDROID && ctx.authed === true && ws &&
-            (ws === (server.outbound ? server.outbound(ctx) : ctx.ws) || ws === ctx.alt)) this.profileEpoch++;
+            (ws === outbound(ctx) || ws === ctx.alt)) this.profileEpoch++;
         this.openingIos = null;
         // ReplayKit sends a keyed state before this legacy close message.
         for (const v of this.views.values()) {
@@ -147,7 +151,11 @@ class PhoneViews extends EventEmitter {
           if (ctx?.os === P.OS.IOS && (!v.ios || !v.session?.closed)) continue;
           this.close(v.id);
         }
-      } else this.openScreen(ctx?.os === P.OS.IOS);
+      } else {
+        // The open follows the live outbound only: a replaced socket must not open a window.
+        if (ws != null && ws !== outbound(ctx)) return; // socket-guard
+        this.openScreen(ctx?.os === P.OS.IOS);
+      }
     });
     bridge.on('change', () => {
       this.closeStaleProfiles();
@@ -814,10 +822,13 @@ class PhoneViews extends EventEmitter {
     this.bridge.emit('popup', 'away', { key: kind === 'work' ? NOTIF_WORK_KEY : NOTIF_USER_KEY });
   }
 
-  _awake(m, ctx) {
+  _awake(m, ctx, ws) {
     const n = this.notified;
     if (!n) return;
     if (!this._notifOwnerCurrent(n, ctx)) return this._notifDrop(n);
+    // A carried socket that is not the live outbound is a replaced one: it must not mark the
+    // click unlocked or open its app. A message with no socket still follows its live context.
+    if (ws != null && ws !== (this.server.outbound ? this.server.outbound(ctx) : ctx?.ws)) return; // socket-guard
     n.answered = true;
     if (n.fallback) { clearTimeout(n.fallback); n.fallback = null; }
     if (!m.unlocked) {

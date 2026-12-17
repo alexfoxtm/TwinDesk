@@ -24423,3 +24423,15 @@ Pinned Node 22.24.0 (`~/orca/tmp/node-22.24.0/bin/node`),
 - `main.js` is not loaded by the test, so the four call sites are checked by reading and by
   `load-all.js`'s module load, not by driving each listener.
 - No Electron launch, device or real socket; the helper's cases are the only behaviour asserted.
+
+## Issue #30: phone.mirror and phone.awake follow the live outbound socket
+
+Pinned Node 22.24.0 (`~/orca/tmp/node-22.24.0/bin/node`). The test requires `mac/phoneview.js`
+only, never `mac/main.js` or `mac/mesh/main.js`, so no Electron launches.
+
+| Check | Command | Exit |
+|---|---|---|
+| New phoneview socket test | `node --test mac/test/phoneview-mirror-awake-socket.test.js` | 0 (7 passed) |
+| Copy of `phoneview.js` with the new guards removed | `sed '/socket-guard/d' mac/phoneview.js > mac/.phoneview-unguarded.tmp.js` | 0 |
+| The same test against that copy | `PHONEVIEW_MODULE=mac/.phoneview-unguarded.tmp.js node --test mac/test/phoneview-mirror-awake-socket.test.js` | 1 (4 failures: stale mirror open with and without `server.outbound`, stale mirror close, stale awake) |
+| Temp copy removed | `rm -f mac/.phoneview-unguarded.tmp.js` | 0 |
