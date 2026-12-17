@@ -42,8 +42,9 @@ assert.ok(padBytes({ lx: 'x' }).equals(Buffer.alloc(12)));
   };
   const r = new PhoneRemote({ server, helper: { send: () => {} }, getSettings: () => settings, atHome: () => true, loadPad: () => { loads++; return driver; } });
   const tick = () => new Promise((res) => setImmediate(res));
+  const emit = (t, m) => server.emit(t, m, server.current); // the stub has no socket: its ctx is the current session
 
-  server.emit('t:remote.hello', {});
+  emit('t:remote.hello', {});
   await tick();
   assert.strictEqual(loads, 0, 'not loaded while off');
   assert.strictEqual(sent.pop().pad, false);
@@ -64,18 +65,18 @@ assert.ok(padBytes({ lx: 'x' }).equals(Buffer.alloc(12)));
   assert.ok(r.padProc, 'feeding again');
   written.length = 0; ended = 0; // the first one's release, before the second
 
-  server.emit('t:remote.pad', { b: 1, lx: 1 });
+  emit('t:remote.pad', { b: 1, lx: 1 });
   assert.strictEqual(written.length, 1);
   assert.strictEqual(written[0].readUInt16LE(0), 1);
 
   // Not taken while this computer's mouse is elsewhere.
   r.atHome = () => false;
-  server.emit('t:remote.pad', { b: 2 });
+  emit('t:remote.pad', { b: 2 });
   assert.strictEqual(written.length, 1);
   r.atHome = () => true;
 
   // The page closed: everything let go.
-  server.emit('t:remote.release', {});
+  emit('t:remote.release', {});
   assert.ok(written.pop().equals(Buffer.alloc(12)));
 
   // The phone went: the controller unplugged.
@@ -85,7 +86,7 @@ assert.ok(padBytes({ lx: 'x' }).equals(Buffer.alloc(12)));
 
   // Off: not started again when the phone comes back.
   r.setPad(false);
-  server.emit('t:remote.hello', {});
+  emit('t:remote.hello', {});
   await tick(); await tick();
   assert.strictEqual(r.padProc, null);
   assert.strictEqual(settings.remote.pad, false);
