@@ -22123,3 +22123,43 @@ nothing).
 - 749 `b78f9459408a234e1921d717d45175adca2135cf` stays off this tip while td-rev-749d-fable is still running. 753 `4bce9a6fa63731090d7f01733ae2a553be3e99f9` stays off until its Fable review.
 - The shared suite was not re-run on this combined tip.
 - Push is a strict fast-forward of origin `HEAD:main`. No force, no upstream, no tag move.
+
+# Receipt: 848 clip.request only from the live socket
+
+- Branch: `t3/848-clip-request`, base `5f2aad93`.
+- Code files: `mac/mesh/clipboard.js`, `mac/mesh/test/clipboard-request-socket.test.js`.
+
+## What changed
+
+`bus.on(CLIP_REQUEST)` ignored its arguments and always called `sendIfChanged('request')`, so a
+`clip.request` carried by a socket the device no longer uses still published this Mac's clipboard.
+It now takes `(m, from, source, ws)`, computes `live = sess(from) && sess(from).outbound()`, and
+returns before `sendIfChanged` when `ws && ws !== live`.
+
+- A missing `ws` (a message injected here, e.g. by the phone bridge) still sends.
+- A carried `ws` is dropped when the device has no session or its `outbound()` returns null.
+- It is not the weak form `if (ws && live && ws !== live)`, which would let a carried socket through
+  whenever there is no live socket.
+
+Not changed: `CLIP`, `CLIP_QUEUE`, `CLIP_IMAGE`, `CLIP_IMAGE_PART`, `CLIP_POLICY`, `welcome`, and
+`mac/mesh/main.js`.
+
+## Tests (exit read from the log)
+
+Pinned Node 22.24.0 (`~/orca/tmp/node-22.24.0/bin/node`),
+`NODE_PATH=<mac node_modules>`:
+
+| Check | Command | Exit |
+|---|---|---|
+| Request socket guard (5 cases) | `node mac/mesh/test/clipboard-request-socket.test.js` | 0 (5 pass, 0 fail) |
+| Same suite with the guard removed | `node mac/mesh/test/clipboard-request-socket.test.js` | 1 (2 pass, 3 fail: different socket, null outbound, no session) |
+| Restored | `node mac/mesh/test/clipboard-request-socket.test.js` | 0 (5 pass, 0 fail) |
+| Existing Mesh clipboard suite | `node shared/test/mac-mesh-clipboard.js` | 0 (45 pass, 0 fail) |
+
+The new cases: a live outbound socket sends; a missing `ws` sends; a different socket does not; a
+carried socket with a null `outbound()` does not; a carried socket with no session does not.
+
+## What was not checked
+
+- No Electron and no real socket or device: the bus, session map, mesh, settings and clipboard are
+  fakes, and the test only records whether `sendIfChanged` was called.
