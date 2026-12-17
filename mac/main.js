@@ -1231,7 +1231,7 @@ app.whenReady().then(() => {
   // Messages' chat apps from a phone, kept per phone (shared/chats.js).
   const { Chats } = require('../shared/chats.js');
   svc.chats = new Chats({ link: {
-      on: (ev, fn) => (ev === 'welcome' ? peer.on('client', fn) : ev === 'closed' ? peer.on('closed', fn) : peer.on('t:' + ev, (m, ctx, ws) => fn(m, ws))),
+      on: (ev, fn) => (ev === 'welcome' ? peer.on('client', fn) : ev === 'closed' ? peer.on('closed', fn) : peer.on('t:' + ev, (m, ctx, ws) => { const c = peer.current; if (c ? !!ctx && ctx.ws === c.ws && (ws == null || ws === c.ws) : !ctx?.released) fn(m, ws); })),
       send: (m) => peer.sendToClient(m),
       get current() { return peer.current; },
     }, dir: app.getPath('userData'), socket: () => peer.outbound(peer.current), want: () => settings.ui.chats === true, onChange: pushState });
