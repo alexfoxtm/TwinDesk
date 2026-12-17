@@ -179,7 +179,8 @@ function guards() {
   f.server.current = replacement;
   f.server.emit('client', replacement);
   f.state({ perm: 'ok', readState: true }, old, oldWs);
-  assert.equal(f.hub.view.perm?.messages?.readState, false, 'a state from the replaced socket sets no role');
+  // The reconnect cleared the state. A replaced socket must not write it back, so no role is stored.
+  assert.equal(f.hub.state, null, 'a state from the replaced socket sets no role');
   f.state({ perm: 'ok', readState: true }, replacement, replacement.ws);
   assert.equal(f.hub.view.perm.messages.readState, true, 'the replacement sets it');
 

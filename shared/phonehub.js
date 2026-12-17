@@ -129,9 +129,12 @@ class PhoneHub extends EventEmitter {
       // The role below may only come from the phone and session connected now, on the
       // connection it is on now: a late state from a replaced socket grants nothing.
       const live = this.livePhone(ctx, ws);
-      // A carried socket that is not the live one changes nothing here: no state, no unpair,
-      // no backup pass. Called without a socket, the body runs as before.
-      if (ws && !live) return;
+      // A socket the phone has replaced writes nothing. The phone's own socket still runs
+      // when the route names no outbound, so a closing link clears the read role. A message
+      // with no socket runs as before.
+      const phone = this.phone;
+      const own = !!(ws && phone && (ws === phone.ws || ws === phone.alt));
+      if (ws && !live && !own) return;
       const perm = (x) => (x && ['ok', 'partial', 'ask', 'none'].includes(x.perm) ? x.perm : 'ask');
       const missing = (x) => (x && Array.isArray(x.missing) ? x.missing.filter((s) => typeof s === 'string').slice(0, 8) : []);
       const bt = m.bt && typeof m.bt === 'object' ? m.bt : {};
@@ -152,7 +155,6 @@ class PhoneHub extends EventEmitter {
       // computer forgets the phone too, or it keeps keys the phone no longer has and TwinDesk's own
       // Bluetooth LE link to it fails on them.
       if (bt.forget && !(this.state && this.state.bt.forget) && this.audio && this.audio.unpair) this.audio.unpair();
-      const phone = this.phone;
       const currentRoute = !!phone && (ctx === phone || (ctx.deviceId === phone.deviceId && (!phone.ws || !ctx.ws || ctx.ws === phone.ws)));
       this.state = {
         calls: {
