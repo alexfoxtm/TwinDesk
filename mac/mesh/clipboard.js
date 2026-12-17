@@ -18,6 +18,7 @@ const { trimHistory, rememberHistory, historyCopyItem, historyItemView, pinHisto
 const { ingressOf, outboundOf } = require('../../shared/hub-route.js');
 const { bindSample, clipboardInfo, readSample, readFormats } = require('../clipboard-sample.js');
 const { isSkippedApp } = require('../skip-apps.js');
+const { staleSocket } = require('./live-socket');
 
 // A Universal Clipboard item read through the helper (#364): how long a read waits for it.
 const REMOTE_READ_TIMEOUT_MS = 3000;
@@ -128,6 +129,7 @@ class Clip extends EventEmitter {
       if (this.images.on && this._takes(from)) this.images.part(m, from);
     });
     bus.on(P.T.CLIP_POLICY, (m, from, source, ws = source) => {
+      if (staleSocket(bus, from, ws)) return; // a replaced socket changes nothing
       const e = this.mesh.get(from);
       if (e) e.pool = m.accept !== false;
       console.log(`[clip] ${this._name(from)} takes ${m.accept !== false ? 'the clipboard' : 'no clipboard'}, ${m.images === true ? 'pictures too' : 'no pictures'}`);

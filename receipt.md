@@ -24423,3 +24423,16 @@ Pinned Node 22.24.0 (`~/orca/tmp/node-22.24.0/bin/node`),
 - `main.js` is not loaded by the test, so the four call sites are checked by reading and by
   `load-all.js`'s module load, not by driving each listener.
 - No Electron launch, device or real socket; the helper's cases are the only behaviour asserted.
+
+## #28: a mesh clipboard policy from a replaced socket
+
+Pinned Node 22.24.0 (`~/orca/tmp/node-22.24.0/bin/node`). The test builds a `Clip` with a fake
+bus, mesh and clipboard; it never requires `mac/main.js` or `mac/mesh/main.js`.
+
+| Check | Command | Exit |
+|---|---|---|
+| New test | `node mac/mesh/test/clip-policy-live-socket.test.js` | 0 (6 passed) |
+| Same test against a copy of `mac/mesh/clipboard.js` with the new guard removed | the same | 1 (3 failures: replaced socket, no live socket, source as the carried socket) |
+| Restored | the same | 0 |
+
+The full suite was not run.
