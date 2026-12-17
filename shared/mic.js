@@ -33,6 +33,7 @@ function transportOf(opts) {
       connected: () => !!(l.status && l.status.state === 'connected'),
       welcome: (fn) => l.on('welcome', fn),
       closed: (fn) => l.on('closed', fn),
+      live: () => l.current && l.current.ws,
       ice: () => { const c = l.hosting && l.server && l.server.current; return (c && c.ice) || null; },
     };
   }
@@ -43,6 +44,7 @@ function transportOf(opts) {
     connected: () => !!s.current,
     welcome: (fn) => s.on('client', fn),
     closed: (fn) => s.on('closed', () => { if (!s.current) fn(); }),
+    live: () => s.current && s.current.ws,
     ice: () => (s.current && s.current.ice) || null,
   };
 }
@@ -64,17 +66,30 @@ class Mic {
 
     this.tx.welcome(() => { this.peerAccepts = false; this.apply(true); });
     this.tx.closed(() => { this.peerAccepts = false; this._stopSend(false); this._toWin({ t: 'stop-recv' }); this.apply(); this._syncMicSticky(); });
-    this.tx.on(T.MIC_POLICY, (m) => {
+    this.tx.on(T.MIC_POLICY, (m, ctx, ws) => {
+      if (ws && ws !== (this.tx.live && this.tx.live())) return;
       const accept = m.accept === true;
       if (m.ask) this._policy(); // the other side just loaded its microphone: it asks for ours
       if (accept === this.peerAccepts) return;
       this.peerAccepts = accept;
       this.apply();
     });
-    this.tx.on(T.MIC_OFFER, (m) => { if (this.cfg().micReceive && typeof m.sdp === 'string') this._recvOffer(m); });
-    this.tx.on(T.MIC_ANSWER, (m) => { if (this.sending && m.session === this.sending.session && typeof m.sdp === 'string') this._toWin(m); });
-    this.tx.on(T.MIC_ICE, (m) => this.win && this._toWin(m));
-    this.tx.on(T.MIC_STOP, () => this.win && this._toWin({ t: 'stop-recv' }));
+    this.tx.on(T.MIC_OFFER, (m, ctx, ws) => {
+      if (ws && ws !== (this.tx.live && this.tx.live())) return;
+      if (this.cfg().micReceive && typeof m.sdp === 'string') this._recvOffer(m);
+    });
+    this.tx.on(T.MIC_ANSWER, (m, ctx, ws) => {
+      if (ws && ws !== (this.tx.live && this.tx.live())) return;
+      if (this.sending && m.session === this.sending.session && typeof m.sdp === 'string') this._toWin(m);
+    });
+    this.tx.on(T.MIC_ICE, (m, ctx, ws) => {
+      if (ws && ws !== (this.tx.live && this.tx.live())) return;
+      if (this.win) this._toWin(m);
+    });
+    this.tx.on(T.MIC_STOP, (m, ctx, ws) => {
+      if (ws && ws !== (this.tx.live && this.tx.live())) return;
+      if (this.win) this._toWin({ t: 'stop-recv' });
+    });
 
     this._onOut = (e, m) => { if (this._ours(e) && m && [T.MIC_OFFER, T.MIC_ANSWER, T.MIC_ICE].includes(m.t)) this.tx.send(m); };
     this._onState = (e, s) => {

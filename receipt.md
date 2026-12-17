@@ -22123,3 +22123,50 @@ nothing).
 - 749 `b78f9459408a234e1921d717d45175adca2135cf` stays off this tip while td-rev-749d-fable is still running. 753 `4bce9a6fa63731090d7f01733ae2a553be3e99f9` stays off until its Fable review.
 - The shared suite was not re-run on this combined tip.
 - Push is a strict fast-forward of origin `HEAD:main`. No force, no upstream, no tag move.
+
+# Receipt: microphone messages only from the live socket
+
+- Branch: `t3/851-mic-live`, from `5f2aad93de73893946c369b764ba1b76dba0613b`.
+- Code: `shared/mic.js` (+20/−5), test: `shared/test/mic-socket.test.js` (new).
+
+## Why
+
+`shared/mic.js` handled `mic.policy`, `mic.offer`, `mic.answer`, `mic.ice` and `mic.stop`
+from any socket that reached the transport. After a device reconnects or a socket is
+replaced, a message carried on the old socket could still change the microphone state.
+Other lanes (pair.sync, FCLIP_KEY, input, KVM, drag) already gate on the live socket.
+
+## What changed
+
+- `transportOf` gained `live()` on both transports: a link returns `link.current && link.current.ws`,
+  a server returns `server.current && server.current.ws`. The link callback is still forwarded
+  unchanged, so handlers receive `(m, ctx, ws)`.
+- Each of the five handlers takes `(m, ctx, ws)` and starts with
+  `if (ws && ws !== (this.tx.live && this.tx.live())) return;`.
+  A missing `ws` (an older caller) still runs the old body; a carried `ws` is dropped when
+  `live()` is null. `ctx` is not read.
+- No change to `mac/main.js`, `mac/mesh/main.js` or either phone-bridge file. `docs/tests.md`
+  is unchanged: no row there names microphone sync.
+
+## Tests (exit read from the log)
+
+Pinned Node 22.24.0 (`~/orca/tmp/node-22.24.0/bin/node`), `NODE_PATH=<mac node_modules>`.
+Electron is stubbed in `Module._cache` with a `BrowserWindow` that throws if constructed and a
+no-op `ipcMain`; the test never launches Electron. A fake link records the handlers, and the
+constructor opens no window because both microphone ways are off in `cfg()`.
+
+| Check | Command | Exit |
+|---|---|---|
+| New socket guard test | `node shared/test/mic-socket.test.js` | 0 (`mic-socket: ok`) |
+| Same test with the `MIC_POLICY` guard removed | `node shared/test/mic-socket.test.js` | 1 (`a different socket does not`: true !== false) |
+| Syntax | `node --check shared/mic.js` and `node --check shared/test/mic-socket.test.js` | 0 |
+
+The four cases: the live socket applies policy, a missing `ws` applies it, a different `ws`
+does not, and a carried `ws` with no current link does not. The guard was restored after the
+mutation run; the final run exited 0.
+
+## What was not checked
+
+- No Electron launch and no device: only the policy handler's observable state is asserted.
+  The other four guards are the same line and were not mutated one by one.
+- The full shared suite was not run; only this new test was.
