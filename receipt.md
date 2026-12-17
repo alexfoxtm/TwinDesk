@@ -24378,3 +24378,48 @@ mutation run; the final run exited 0.
 - No Electron launch and no device: only the policy handler's observable state is asserted.
   The other four guards are the same line and were not mutated one by one.
 - The full shared suite was not run; only this new test was.
+
+# Receipt: Mesh main listeners from a replaced socket (#23, #24, #25, #26)
+
+- Worktree: this checkout, branch `t3/852-mesh-main-live` from `d839bbf3` (`docs: note fork build 178`).
+- Files: `mac/mesh/main.js`, `mac/mesh/live-socket.js`, `mac/mesh/test/main-live-socket.test.js`,
+  `docs/tests.md`, this receipt. No push, fetch, merge or PR.
+
+## What changed
+
+`hub.bus` delivers a message with the socket it arrived on as the fourth argument, and a
+reconnect can leave the old socket open. Four listeners in `mac/mesh/main.js` ignored it:
+
+- `drive.folders` (the `driveWake` registration): a replaced socket no longer wakes Drive. The
+  existing connected-computer and not-a-phone check is unchanged and still runs after it.
+- `PadShare`'s `on`: the bus listener is wrapped, so a replaced socket never reaches PadShare.
+  `shared/pad-share.js` is unchanged.
+- `rz.policy`: a replaced socket no longer gets the "off here" answer. The solo-id check is
+  unchanged and still runs after it.
+- `net.caps`: a replaced socket no longer updates the saved caps. The closed-peer cleanup is
+  untouched.
+
+The rule is one helper, `staleSocket(bus, from, ws)` in `mac/mesh/live-socket.js`, called at
+those four sites: no carried socket runs the previous body, and a carried one is dropped when
+`bus.replySocket(from)` is missing, null or different. No other listener was edited and no
+guard was weakened.
+
+## Tests (exit read from the log)
+
+Pinned Node 22.24.0 (`~/orca/tmp/node-22.24.0/bin/node`),
+`NODE_PATH=~/Projects/mj/bobo-audio/twindesk/mac/node_modules`. The test requires only
+`mac/mesh/live-socket.js`, never `mac/main.js` or `mac/mesh/main.js`, so no Electron launches.
+
+| Check | Command | Exit |
+|---|---|---|
+| New helper test | `node mac/mesh/test/main-live-socket.test.js` | 0 (6 passed) |
+| Same test with the guard made `return false` | the same | 1 (4 failures: replaced, no live socket, no `replySocket`, per-peer) |
+| Restored | the same | 0 |
+| Mac Mesh module load (Electron stubbed) | `node mac/mesh/test/load-all.js` | 0 (113 modules, 36 classes) |
+| Syntax | `node --check mac/mesh/main.js`, `node --check mac/mesh/live-socket.js` | 0 |
+
+## What was not checked
+
+- `main.js` is not loaded by the test, so the four call sites are checked by reading and by
+  `load-all.js`'s module load, not by driving each listener.
+- No Electron launch, device or real socket; the helper's cases are the only behaviour asserted.
