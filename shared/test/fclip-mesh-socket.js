@@ -72,6 +72,13 @@ assert.deepStrictEqual(pasted.splice(0), [['B', 'mine']], 'a missing ws still pa
 hub.hear(T.FCLIP_PASTE, { id: 'mine' }, 'B', other);
 assert.deepStrictEqual(pasted.splice(0), [], 'a replaced socket does not paste');
 
+// A carried socket is not live when the session has no outbound socket.
+const saved = hub.sessions.get('B').outbound;
+hub.sessions.get('B').outbound = () => null;
+hub.hear(T.FCLIP_PASTE, { id: 'mine' }, 'B', other);
+assert.deepStrictEqual(pasted.splice(0), [], 'a carried socket with no outbound does not paste');
+hub.sessions.get('B').outbound = saved;
+
 // The driving partner's key: live outbound, missing ws, then a different ws.
 clip.kvm = { mode: 'driven', partner: 'B' };
 hub.hear(T.FCLIP_KEY, { action: 'paste' }, 'B', live);

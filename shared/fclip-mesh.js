@@ -72,7 +72,7 @@ function meshFileClip(FileClip, { mac = false } = {}) {
       const bus = hub.bus;
       bus.on(T.FCLIP_PASTE, (m, from, source, ws) => {
         const out = outboundOf(this.hub.sessions && this.hub.sessions.get(from));
-        if (ws && out && ws !== out) return;
+        if (ws && ws !== out) return;
         this._sendTo(from, m && m.id);
       });
       bus.onPeer('closed', (id) => this._closed(id));
@@ -96,7 +96,7 @@ function meshFileClip(FileClip, { mac = false } = {}) {
         // The copy or paste shortcut of the device driving us: done here, where its pointer is.
         bus.on(type, (m, from, source, ws) => {
           const out = outboundOf(this.hub.sessions && this.hub.sessions.get(from));
-          if (ws && out && ws !== out) return;
+          if (ws && ws !== out) return;
           const k = this.kvm; if (!k || (k.mode === 'driven' && k.partner === from)) fn(m);
         });
       }

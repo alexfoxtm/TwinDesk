@@ -22130,10 +22130,13 @@ nothing).
 - Branch: `t3/822-fclip-paste` from `5f2aad93de73893946c369b764ba1b76dba0613b`.
 - `shared/fclip-mesh.js`: the `FCLIP_PASTE` listener and the `FCLIP_KEY` branch of `_listen` now take
   the carried `ws`. When a `ws` is present and it is not `outboundOf(hub.sessions.get(from))`, the
-  message is dropped before `_sendTo` or `fn`. A missing `ws` keeps the old behavior, and so does a
-  session with no live outbound socket; the `FCLIP_KEY` KVM partner check is unchanged.
+  message is dropped before `_sendTo` or `fn`. A missing `ws` keeps the old behavior. A carried `ws`
+  is also dropped when the session has no live outbound socket. The `FCLIP_KEY` KVM partner check is unchanged.
 - Added `shared/test/fclip-mesh-socket.js`: a live outbound socket and a missing `ws` still paste and
-  still deliver a key from the driving partner; a different carried `ws` does neither.
+  still deliver a key from the driving partner; a different carried `ws` does neither, including when
+  the session's outbound is null.
+- The existing hub stub delivers one socket and that socket is each session's outbound, so its paste
+  and key messages stay live.
 - Not changed: `FCLIP_OFFER`, `FCLIP_GONE`, `_route`, `_sendTo`'s body, `_closed`, `mac/fclip.js`.
 - `docs/tests.md` has no row for mesh file clip, so it is unchanged.
 

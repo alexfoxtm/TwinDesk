@@ -33,6 +33,7 @@ function fakeHub(ids) {
   const handlers = new Map();
   const peer = new Map();
   const sent = [];
+  const ws = { readyState: 1 };
   const bus = {
     on: (t, fn) => handlers.set(t, [...(handlers.get(t) || []), fn]),
     onPeer: (e, fn) => peer.set(e, [...(peer.get(e) || []), fn]),
@@ -41,7 +42,9 @@ function fakeHub(ids) {
   };
   return {
     bus, sent, selectedId: ids[0], scoped: (id) => ({ id }),
-    hear: (t, m, from) => { for (const fn of handlers.get(t) || []) fn(m, from, {}, { readyState: 1 }); },
+    // The socket this hub delivers is each session's outbound socket, so a carried message is live.
+    sessions: { get: (id) => ({ displayName: () => 'PC-' + id, outbound: () => ws }) },
+    hear: (t, m, from) => { for (const fn of handlers.get(t) || []) fn(m, from, {}, ws); },
     leave: (id) => { ids.splice(ids.indexOf(id), 1); for (const fn of peer.get('closed') || []) fn(id); },
   };
 }
@@ -112,7 +115,6 @@ assert.strictEqual(clip.connected, false);
   }
   const MacMesh = meshFileClip(MacFileClip, { mac: true });
   const mhub = fakeHub(['A', 'B']);
-  mhub.sessions = { get: (id) => ({ displayName: () => 'PC-' + id }) };
   const drops = new EventEmitter();
   const got = [];
   drops.byId = new Map([['B', { expectBatch: (id) => got.push(['B', id]) }]]);
