@@ -51,7 +51,16 @@ function loadTlsIdentity() {
       // Use the saved certificate so the fallback retains the exact paired fingerprint.
       return checkedIdentity(legacyKey, certPem);
     }
-    const identity = checkedIdentity(keyPem, certPem);
+    let identity;
+    try {
+      identity = checkedIdentity(keyPem, certPem);
+    } catch (err) {
+      // A decrypt can return a string that is not the saved key without throwing. Before giving
+      // up, try the legacy key against the saved certificate, and keep both files when it fits.
+      const legacyKey = readOptional(legacyKeyPath);
+      if (legacyKey === null) throw err;
+      return checkedIdentity(legacyKey, certPem);
+    }
     // A launch interrupted after the write can finish migration without reimporting the key.
     fs.rmSync(legacyKeyPath, { force: true });
     return identity;
