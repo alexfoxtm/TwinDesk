@@ -56,7 +56,13 @@ function unlockClient(o) {
     let last = '';
     computers = () => (cur() ? [cur()] : []);
     send = (id, m) => { if (cur() !== id) return false; link.send(m); return true; };
-    for (const t of BACK) link.on(t, (m) => { const id = cur(); if (id) heard(t, m || {}, id); });
+    // A carried socket must be the live one; a listener called without one keeps the old behaviour.
+    for (const t of BACK) link.on(t, (m, ctx, ws) => {
+      const id = cur();
+      if (!id) return;
+      if (ws && ws !== (link.current && link.current.ws)) return;
+      heard(t, m || {}, id);
+    });
     link.on('welcome', () => { last = cur(); if (last) setTimeout(() => hi(last), 300); });
     link.on('closed', () => { if (last) targets.delete(last); last = ''; push(); });
   }
