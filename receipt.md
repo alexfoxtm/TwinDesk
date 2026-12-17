@@ -23753,6 +23753,14 @@ argument and no call-site change.
 Only the two listeners are guarded, `mesh.edges` (`_heard`) and `mesh.cell` (`_cell`). Each is
 now `(m, from, source, ws)` and starts with:
 
+---
+
+# Receipt: lane 836, layout and displays only from the live socket (SubQ implementation sub-agent)
+
+Branch `t3/836-layout-sync`, from `5f2aad93`. In `mac/mesh/layout-sync.js`, the `layout` and
+`layout.displays` listeners now take `(m, from, source, ws)` and act only when the carried socket is
+the sender's live one:
+
 ```js
 const live = typeof this.bus.replySocket === 'function' ? this.bus.replySocket(from) : null;
 if (ws && ws !== live) return;
@@ -23876,3 +23884,31 @@ The scratch copy was discarded (`~/orca/tmp/camshare-791-scratch` no longer exis
 # Receipt: mesh debug arrives on the live guest link
 
 The shared suite on `f18c9d66` failed only `shared/test/phone-debug.test.js`. Test 2 asks the Mac for hello after `session.setLink(guest)`. The fixture still delivered that ask through `fromHost` on the host socket. Lane 832's guard in `shared/meshdebug.js` correctly drops a carried socket that is not `outboundOf` the session, and the ask's timers are unref'd, so the promise never settled and node cancelled the rest of the file. Tests 3 and 4 pass when run alone. The guard was not changed. `receive` now uses `_fromLink` on the live outbound socket once the guest link is up. `node shared/test/phone-debug.test.js` then exited 0 (4 pass, 0 fail).
+
+A socket replaced after a reconnect can still be open, and the bus delivers its messages; without
+the guard it could move the shared layout or overwrite every device's monitor map. A message with no
+carried socket (inject) still applies, and a carried one is dropped when `replySocket` is missing or
+returns null. The handler bodies (`_onLayout`, `_onDisplays`) and the `welcome` subscription are
+unchanged. The class keeps `this.bus` and has no sessions map: the live socket is asked of the bus.
+
+New `mac/mesh/test/layout-sync-socket.test.js` builds a real LayoutSync over an EventEmitter bus
+with a fake mesh peer: no Electron, device or network.
+
+## Tests and exits (read from the logs)
+
+Pinned Node 22.24.0 (`~/orca/tmp/node-22.24.0/bin/node`), `NODE_PATH=<mac node_modules>`:
+
+| Check | Command | Exit |
+|---|---|---|
+| New socket guard (5 cases) | `node mac/mesh/test/layout-sync-socket.test.js` | 0 (5 pass) |
+| Existing layout suite | `node mac/mesh/test/layout-sync.test.js` | 0 (all pass) |
+
+## Mutation (both guards removed, then restored and compared)
+
+- Guards removed: exit 1, three cases fail (`a replaced socket moves no layout`,
+  `no live socket: the layout is dropped`, `no replySocket: the layout is dropped`).
+
+## What was not checked
+
+- No Electron launch and no device: the hub bus is an EventEmitter and the mesh is a stub.
+- `docs/tests.md` was not changed: no row names this socket guard.

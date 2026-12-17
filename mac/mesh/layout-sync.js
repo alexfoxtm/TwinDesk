@@ -79,8 +79,19 @@ class LayoutSync {
       }
     }
 
-    this.bus.on(TYPE, (m, from) => this._onLayout(m, from));
-    this.bus.on(DISPLAYS, (m, from) => this._onDisplays(m, from));
+    // A socket replaced after a reconnect can still be open, and the bus delivers its messages:
+    // only the live socket of the sender may move the layout or the displays. A message with no
+    // carried socket (inject) still applies; a carried one is dropped when there is no live socket.
+    this.bus.on(TYPE, (m, from, source, ws) => {
+      const live = typeof this.bus.replySocket === 'function' ? this.bus.replySocket(from) : null;
+      if (ws && ws !== live) return;
+      this._onLayout(m, from);
+    });
+    this.bus.on(DISPLAYS, (m, from, source, ws) => {
+      const live = typeof this.bus.replySocket === 'function' ? this.bus.replySocket(from) : null;
+      if (ws && ws !== live) return;
+      this._onDisplays(m, from);
+    });
     this.bus.onPeer('welcome', (id) => this._onWelcome(id));
   }
 
