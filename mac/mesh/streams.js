@@ -480,9 +480,21 @@ class StreamSet extends EventEmitter {
   }
 
   removeExtra(slot) {
+    const display = this.displays.extraDisplay?.(slot);
+    const owned = this.displays.extraOwned?.(slot);
+    const displayId = Number.isSafeInteger(owned) && owned > 0 ? owned : display ? Number(display.id) : null;
     for (const [id, st] of this.byId) {
       if (st.pendingDisplayPick?.slot === slot) st.cancelDisplayPick();
       if (st.choice?.extra === slot) this.setTarget(id, { mode: 'none' });
+    }
+    // An added screen of a device (this.extras, _setExtra) names its display only by id, so it is not
+    // found by choice.extra: stop the ones mirroring the removed slot's display, and drop that id.
+    if (!Number.isSafeInteger(displayId) || displayId <= 0) return;
+    for (const map of this.extras.values()) for (const x of map.values()) {
+      if (x.choice?.mode !== 'mirror' || Number(x.choice.displayId) !== displayId) continue;
+      x.choice = { mode: 'none' };
+      x.stop('off for this device');
+      this.emit('change');
     }
   }
 

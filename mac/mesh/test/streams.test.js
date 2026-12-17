@@ -2459,4 +2459,74 @@ test('slot retirement rejects stale grants and keeps a removed assignment off wh
   }
 });
 
+test('removing an added slot stops its primary assignment and the extra streams mirroring it', async () => {
+  const A = await node('A');
+  try {
+    const { set, settings, displays, ipcMain } = receiveFixture(A, { realDisplays: true });
+    settings.sharing.on = true;
+    settings.virtuals = [{ slot: 1, width: 1280, height: 720 }];
+    await displays.applyVirtual();
+    const display = displays.extraDisplay(1);
+    assert.ok(display, 'slot one is up');
+
+    const primary = await pairPhone(A, { name: 'Primary' });
+    await helloPhone(primary.client, primary);
+    const mirror = await pairPhone(A, { name: 'Mirror' });
+    await helloPhone(mirror.client, mirror);
+    await waitFor(() => set.byId.has(primary.id) && set.byId.has(mirror.id), 'both devices have a stream');
+    const primarySt = set.byId.get(primary.id);
+    const mirrorSt = set.byId.get(mirror.id);
+    assert.strictEqual(set.setTarget(primary.id, extraChoice(display)).ok, true);
+    assert.deepStrictEqual(primarySt.choice, { mode: 'mirror', extra: 1 });
+    mirrorSt.multi = true;
+    assert.strictEqual(set.setTarget(mirror.id, { add: true, mode: 'mirror', displayId: String(display.id), place: 'm1' }).ok, true);
+    const extra = set.extras.get(mirror.id).get(1);
+    assert.deepStrictEqual(extra.choice, { mode: 'mirror', displayId: display.id, place: 'm1' });
+
+    ipcMain.emit('removeVirtual', {}, 1);
+    assert.deepStrictEqual(primarySt.choice, { mode: 'none' }, 'the primary assignment is off, as before');
+    assert.strictEqual(primarySt.view.status, 'off for this device');
+    assert.deepStrictEqual(extra.choice, { mode: 'none' }, 'the extra stream keeps no display id');
+    assert.strictEqual(extra.view.status, 'off for this device');
+    await displays.applying;
+    assert.strictEqual(displays.extraDisplay(1), null);
+  } finally { close(A); }
+});
+
+test('an added display made again under a new id moves the extra streams that mirror it', async () => {
+  const A = await node('A');
+  try {
+    const { set, settings, displays, slotIds } = receiveFixture(A, { realDisplays: true });
+    settings.sharing.on = true;
+    settings.virtuals = [{ slot: 1, width: 1280, height: 720 }];
+    await displays.applyVirtual();
+    const before = displays.extraDisplay(1);
+    assert.ok(before, 'slot one is up');
+    const moves = [];
+    displays.on('extra-moved', (from, to) => moves.push([from, to]));
+
+    const phone = await pairPhone(A, { name: 'Mirror' });
+    await helloPhone(phone.client, phone);
+    await waitFor(() => set.byId.has(phone.id), 'the device has a stream');
+    const base = set.byId.get(phone.id);
+    base.multi = true;
+    assert.strictEqual(set.setTarget(phone.id, { add: true, mode: 'mirror', displayId: String(before.id) }).ok, true);
+    const extra = set.extras.get(phone.id).get(1);
+    assert.deepStrictEqual(extra.choice, { mode: 'mirror', displayId: before.id });
+
+    slotIds.set(1, before.id + 1);
+    settings.virtuals = [{ slot: 1, width: 1600, height: 900 }];
+    await displays.applyVirtual();
+    await waitFor(() => displays.extraDisplay(1)?.id === before.id + 1, 'slot one is up again');
+    assert.deepStrictEqual(moves, [[before.id, before.id + 1]], 'one move, old id to new');
+    assert.deepStrictEqual(extra.choice, { mode: 'mirror', displayId: before.id + 1 }, 'the extra stream follows the id');
+
+    settings.virtuals = [{ slot: 1, width: 1400, height: 800 }];
+    await displays.applyVirtual();
+    await waitFor(() => displays.extraDisplay(1)?.width === 1400, 'slot one is up with the same id');
+    assert.strictEqual(moves.length, 1, 'an unchanged id is not a move');
+    assert.deepStrictEqual(extra.choice, { mode: 'mirror', displayId: before.id + 1 });
+  } finally { close(A); }
+});
+
 require('./lib/run.js').runTests(tests);
