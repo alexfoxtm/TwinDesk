@@ -34,7 +34,7 @@
 //     that ended) is "stuck": never told as the person's, and undone only by a local that keeps
 //     the record and sees that what is on is exactly what it turned on. Unknown is left alone.
 //
-// link:  on(type | 'welcome' | 'closed', fn(msg | ctx, ctx)), send(msg), current ({deviceId})
+// link:  on(type | 'welcome' | 'closed', fn(msg | ctx, ctx, ws)), send(msg), current ({deviceId, ws})
 // local: this device's own way (mac/silence-mac.js; Windows and Linux need only this part):
 //   caps() → {read, set}; state() → true | false | null, as last seen;
 //   apply(on) → Promise<{ok, why?}>: silence this device, or undo exactly that; resolves once the
@@ -82,9 +82,9 @@ class SilenceSync extends EventEmitter {
 
     link.on('welcome', (ctx) => this._welcome(ctx));
     link.on('closed', (ctx) => this._closed(ctx));
-    link.on(T.HELLO, (m, ctx) => this._hello(m || {}, ctx));
-    link.on(T.STATE, (m, ctx) => this._state(m || {}, ctx));
-    link.on(T.ACK, (m, ctx) => this._ack(m || {}, ctx));
+    link.on(T.HELLO, (m, ctx, ws) => this._hello(m || {}, ctx, ws));
+    link.on(T.STATE, (m, ctx, ws) => this._state(m || {}, ctx, ws));
+    link.on(T.ACK, (m, ctx, ws) => this._ack(m || {}, ctx, ws));
     local.on('change', () => this._localChanged());
     if (this.stuck) this._sync(); // left on by the last process: looked at, and undone once seen to be ours
   }
@@ -114,17 +114,20 @@ class SilenceSync extends EventEmitter {
     this._sync();
   }
 
-  // The session this message came in on is the one we hold.
-  _mine(ctx) {
+  // The session this message came in on is the one we hold, and, when the socket is given, the
+  // one still carrying it: a message carried over a replaced socket is not this session's.
+  _mine(ctx, ws) {
     const p = this.peer;
     if (!p) return false;
     const cur = this.link.current;
+    const live = cur && cur.ws;
+    if (ws && ws !== live) return false;
     return !!cur && cur.deviceId === p.id && (!ctx || ctx === cur);
   }
 
-  _hello(m, ctx) {
+  _hello(m, ctx, ws) {
     const p = this.peer;
-    if (!this._mine(ctx) || m.v !== V || !sidOk(m.sid)) return void this.dropped++;
+    if (!this._mine(ctx, ws) || m.v !== V || !sidOk(m.sid)) return void this.dropped++;
     const first = !p.their || p.their.sid !== m.sid;
     if (first) Object.assign(p, { rseq: 0, remote: undefined, sent: undefined, ack: null });
     p.their = { sid: m.sid, read: m.read === true, set: m.set === true, send: m.send === true, follow: m.follow === true };
@@ -133,9 +136,9 @@ class SilenceSync extends EventEmitter {
     this._sync();
   }
 
-  _state(m, ctx) {
+  _state(m, ctx, ws) {
     const p = this.peer;
-    if (!this._mine(ctx) || !p.their || m.sid !== p.their.sid || m.to !== p.sid || !Number.isInteger(m.seq) || m.seq <= p.rseq
+    if (!this._mine(ctx, ws) || !p.their || m.sid !== p.their.sid || m.to !== p.sid || !Number.isInteger(m.seq) || m.seq <= p.rseq
       || !(m.on === true || m.on === false || m.on === null)) return void this.dropped++;
     p.rseq = m.seq;
     if (!p.their.send || !p.their.read) return; // it said it doesn't tell
@@ -144,9 +147,9 @@ class SilenceSync extends EventEmitter {
     this._sync();
   }
 
-  _ack(m, ctx) {
+  _ack(m, ctx, ws) {
     const p = this.peer;
-    if (!this._mine(ctx) || !p.their || m.sid !== p.their.sid || m.to !== p.sid || !Number.isInteger(m.seq) || !ACKS.includes(m.r)) return void this.dropped++;
+    if (!this._mine(ctx, ws) || !p.their || m.sid !== p.their.sid || m.to !== p.sid || !Number.isInteger(m.seq) || !ACKS.includes(m.r)) return void this.dropped++;
     if (m.seq !== p.seq) return; // about a state we have since replaced
     p.ack = { r: m.r, on: p.sent };
     this.emit('change');
