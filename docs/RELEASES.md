@@ -127,12 +127,19 @@ A sound switch for a Mac mesh device that is not the selected one starts or stop
 
 ## [3.3.4 (188)](https://github.com/alexfoxtm/TwinDesk/milestone/12)
 
-A computer's monitors stay where they were placed when one of its displays appears or goes. A pointer that crosses a middle computer is not held on every edge for a quarter of a second. A live microphone can follow the computer in use, off unless that is turned on. Punjabi joins the languages on Mac, iPhone, Android, and web. [#58](https://github.com/alexfoxtm/TwinDesk/issues/58) through [#61](https://github.com/alexfoxtm/TwinDesk/issues/61) are the work. [#53](https://github.com/alexfoxtm/TwinDesk/issues/53) stays parked: an interrupted file on iPhone waits for a later restaff and does not block this build. The marketing version stays 3.3.4. This plan does not bump the build number.
+A computer's monitors stay where they were placed when one of its displays appears or goes. A later drag keeps that stored origin. A pointer that crosses a middle computer is not held on every edge for a quarter of a second. A live microphone can follow the computer in use, off unless that is turned on. Punjabi joins the languages on Mac, iPhone, Android, and web. The new microphone strings stay English in Punjabi until they have a translation. [#58](https://github.com/alexfoxtm/TwinDesk/issues/58) through [#61](https://github.com/alexfoxtm/TwinDesk/issues/61) are the work. The shared suite on `ac49e708` is green (`pass=473`, `fail=0`, `check_bad=0`). This cut is fork build 188. [#53](https://github.com/alexfoxtm/TwinDesk/issues/53) moves to [3.3.4 (189)](https://github.com/alexfoxtm/TwinDesk/milestone/13). The marketing version stays 3.3.4. Upstream `3f167159` and DuoDesk `50125ca0` are unchanged.
 
 | Issue | What | Status |
 | --- | --- | --- |
-| [#53](https://github.com/alexfoxtm/TwinDesk/issues/53) | iPhone resumes an interrupted file | parked |
 | [#58](https://github.com/alexfoxtm/TwinDesk/issues/58) | Multi-device map keeps a computer's monitors put when a display comes or goes | done |
 | [#59](https://github.com/alexfoxtm/TwinDesk/issues/59) | A pointer crossing a middle computer does not wait on every edge | done |
 | [#60](https://github.com/alexfoxtm/TwinDesk/issues/60) | A live microphone can follow the computer in use | done |
 | [#61](https://github.com/alexfoxtm/TwinDesk/issues/61) | Punjabi on Mac, iPhone, Android, and web | done |
+
+## [3.3.4 (189)](https://github.com/alexfoxtm/TwinDesk/milestone/13)
+
+An interrupted file on iPhone resumes. [#53](https://github.com/alexfoxtm/TwinDesk/issues/53) is the scope. It stays parked until it is restaffed. The marketing version stays 3.3.4. This plan does not bump the build number.
+
+| Issue | What | Status |
+| --- | --- | --- |
+| [#53](https://github.com/alexfoxtm/TwinDesk/issues/53) | iPhone resumes an interrupted file | parked |

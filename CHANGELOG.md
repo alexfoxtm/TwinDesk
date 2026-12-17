@@ -1,5 +1,22 @@
 # Changelog
 
+## [TwinDesk fork 3.3.4 (188)](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-188)
+
+### Fixed
+
+- A computer's monitors stay where they were placed when a display appears or goes. A later drag keeps that stored origin.
+- A pointer that crosses a middle computer is not held on every edge for a quarter of a second.
+
+### Added
+
+- A live microphone can follow the computer in use. It stays off until that is turned on.
+- Punjabi joins the languages on Mac, iPhone, Android, and web.
+
+### Changed
+
+- This cut is fork build 188. The marketing version stays 3.3.4. The Android phone versionCode is 100188.
+- An interrupted file on iPhone stays open for a later build.
+
 ## [TwinDesk fork 3.3.4 (187)](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-187)
 
 ### Fixed
