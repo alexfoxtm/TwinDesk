@@ -102,8 +102,9 @@ class PhoneBridge extends EventEmitter {
     // MIUI) is "not yet", never "pair again": only adb refusing the key asks for a code. Kept
     // across restarts.
     this.known = new Set(readJson(knownFile(), []));
-    server.on(`t:${T.PHONE_INPUT}`, (m, ctx) => {
+    server.on(`t:${T.PHONE_INPUT}`, (m, ctx, ws) => {
       if (!this._currentPhone(ctx)) return;
+      if (ws && ws !== (this.server.current && this.server.current.ws)) return;
       if (m.on !== true) {
         if (this.pan) this.pan.end();
         if (this.views) { this.views.activeApp = ''; this.views.multipleApps = true; this.views.a11y = false; }
@@ -138,8 +139,9 @@ class PhoneBridge extends EventEmitter {
 
     phone.on('adb', () => this._kick());
     // The pairing code typed on the phone (its guide's notification), with its pairing port.
-    server.on(`t:${T.ADB_PAIR}`, (m, ctx) => {
+    server.on(`t:${T.ADB_PAIR}`, (m, ctx, ws) => {
       if (!this._currentPhone(ctx)) return;
+      if (ws && ws !== (this.server.current && this.server.current.ws)) return;
       const port = Number(m.port) | 0;
       const address = this.adbAddress();
       this.pair(m.code, port > 0 && port < 65536 ? `${address}:${port}` : '');
@@ -177,9 +179,10 @@ class PhoneBridge extends EventEmitter {
       }
     });
     // The phone's own screen capture (Mirroring › Native): to its window.
-    server.on(`t:${T.PHONE_MIRROR_STATE}`, (m, ctx) => {
+    server.on(`t:${T.PHONE_MIRROR_STATE}`, (m, ctx, ws) => {
       if (!ctx || !P.isPhoneOs(ctx.os) || !m) return;
       if (ctx.os === P.OS.ANDROID && !this._currentPhone(ctx)) return;
+      if (ws && ws !== (this.server.current && this.server.current.ws)) return;
       if (ctx.os === P.OS.IOS && ctx !== server.current) return;
       NativeScreen.state(m, server); // an iPhone's too (its broadcast extension)
     });
@@ -187,12 +190,13 @@ class PhoneBridge extends EventEmitter {
     // it; what comes plays in a hidden window (phoneview.js netSound).
     this.netSound = { asked: false, on: false, waiting: false, error: '' };
     const soundReset = () => Object.assign(this.netSound, { asked: false, on: false, waiting: false, error: '' });
-    server.on(`t:${T.PHONE_SOUND_STATE}`, (m, ctx) => {
+    server.on(`t:${T.PHONE_SOUND_STATE}`, (m, ctx, ws) => {
       if (!this._currentPhone(ctx)) return;
+      if (ws && ws !== (this.server.current && this.server.current.ws)) return;
       Object.assign(this.netSound, { on: m.on === true, waiting: m.waiting === true, error: typeof m.error === 'string' ? m.error.slice(0, 200) : '' });
       this.emit('change');
     });
-    server.on(`t:${T.PHONE_SOUND}`, (m, ctx) => this._currentPhone(ctx) && this.netSound.asked && this.views && this.views.netAudio(m));
+    server.on(`t:${T.PHONE_SOUND}`, (m, ctx, ws) => this._currentPhone(ctx) && (!ws || ws === (this.server.current && this.server.current.ws)) && this.netSound.asked && this.views && this.views.netAudio(m));
     // An iPhone's microphone (its app captures it, phone.mic.want): into the same window kind as Android's.
     this.iosMic = { asked: false, on: false, error: '' };
     server.on(`t:${T.PHONE_MIC}`, (m, ctx, ws) => this._iosLive(ctx, ws) && this.views && this.views.netMicAudio(m));
