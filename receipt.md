@@ -22971,3 +22971,10 @@ and the no-live-session unreleased/released split. It does not require
 - Exit code: 0.
 - `docs/tests.md` is unchanged: no row matched this link's socket.
 - Not changed: `shared/silence.js`, `mac/silence-mac.js`, the devctl and iossign links, every other listener.
+
+# Receipt: lane 805 share wake live socket
+
+- Branch: `t3/805-share-wake`, from `5f2aad93de73893946c369b764ba1b76dba0613b`.
+- `mac/main.js` `setupHub`: `SHARE_OFFER`, `SHARE_SET`, `tether.state`, and `phonenet.state` load the hub only from the live primary socket. Direct rule matches `mac/input.js`: no session accepts an unreleased context; otherwise `ctx.ws` is the current socket and a carried `ws` is absent or that socket. Android-only and `m.can === true` stay. The `client` listener is unchanged.
+- Test: `NODE_PATH=/Users/AleksandrSlobodanyuk/Projects/mj/bobo-audio/twindesk/mac/node_modules /Users/AleksandrSlobodanyuk/orca/tmp/node-22.24.0/bin/node mac/test/share-wake-replaced-socket.js` exited 0 (7 pass).
+- `docs/tests.md` unchanged. Not pushed.
