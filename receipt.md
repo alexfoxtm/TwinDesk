@@ -22123,3 +22123,34 @@ nothing).
 - 749 `b78f9459408a234e1921d717d45175adca2135cf` stays off this tip while td-rev-749d-fable is still running. 753 `4bce9a6fa63731090d7f01733ae2a553be3e99f9` stays off until its Fable review.
 - The shared suite was not re-run on this combined tip.
 - Push is a strict fast-forward of origin `HEAD:main`. No force, no upstream, no tag move.
+
+# Receipt: silence only from the live socket
+
+- Worktree: this one; branch `t3/839-silence`, base `5f2aad93de73893946c369b764ba1b76dba0613b`.
+- Files: `shared/silence.js`, `shared/test/silence-socket.test.js`, this receipt. No push, no device.
+
+## Change
+
+`SilenceSync._mine(ctx, ws)` now also requires the socket carrying the message to be the current
+session's. With `live = link.current && link.current.ws`, a given `ws` must equal `live`
+(`if (ws && ws !== live) return false`), so a carried socket is dropped when there is no current
+session. A missing `ws` keeps the old result: the context alone decides. HELLO, STATE and ACK take
+the third argument and pass it through; welcome, closed and the handler bodies are otherwise
+unchanged.
+
+## Tests (exit read from the log)
+
+Pinned `node` 22.24.0 (`~/orca/tmp/node-22.24.0/bin`); `NODE_PATH` at `.../twindesk/mac/node_modules`.
+
+| Check | Command | Exit |
+|---|---|---|
+| Existing | `node shared/test/silence.js`, `silence-fail.js`, `silence-mac.js`, `silence-mac-fail.js` | 0 each |
+| New | `node shared/test/silence-socket.test.js` | 0 |
+| Mutant: the `if (ws && ws !== live) return false;` line removed | the same new test | 1 (`assert.strictEqual`: the replaced-socket state was not dropped) |
+| Mutant reverted | the same new test | 0 |
+
+`docs/tests.md` is unchanged: no row names this socket-identity behavior.
+
+## Unresolved
+
+None.
