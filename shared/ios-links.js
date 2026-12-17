@@ -19,6 +19,7 @@
 
 const { EventEmitter } = require('events');
 const P = require('./protocol.js');
+const { outboundOf } = require('./hub-route.js');
 
 const T = P.T;
 const ID = /^[0-9A-Za-z_-]{8,128}$/;
@@ -39,14 +40,22 @@ class IosLinks extends EventEmitter {
     this.devs = []; // on our cable now: [{udid, name, control, app}]
     this.asked = new Set(); // UDIDs asked while on the cable with the app answering (a "no" isn't asked again until either changes)
     const bus = hub.bus;
-    bus.on(T.IOS_LINKS, (m, from) => this._onLinks(m, from));
-    bus.on(T.IOS_CABLE, (m, from) => this._onCable(m, from));
+    bus.on(T.IOS_LINKS, (m, from, source, ws) => { if (this._carried(from, ws)) this._onLinks(m, from); });
+    bus.on(T.IOS_CABLE, (m, from, source, ws) => { if (this._carried(from, ws)) this._onCable(m, from); });
     bus.onPeer('welcome', (id) => this._hello(id));
     bus.onPeer('closed', (id) => { if (this.cables.delete(id)) this.emit('change'); });
   }
 
   _ok(l) {
     return !!l && typeof l === 'object' && (l.phone === '' || ID.test(String(l.phone || ''))) && Number.isFinite(Number(l.at));
+  }
+
+  // A message carried on a socket is taken only when it is the session's outbound socket now. A
+  // message with no socket (the Windows and Linux bus paths) is taken as before.
+  _carried(from, ws) {
+    if (!ws) return true;
+    const s = this.hub.sessions && this.hub.sessions.get(from);
+    return ws === outboundOf(s);
   }
 
   // ---- what the rest asks ----
