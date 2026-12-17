@@ -23290,3 +23290,15 @@ different socket does not, and a phone or unknown device does nothing.
 
 - No Electron launch and no device: the listener runs in a `vm` context with stubbed `hub`,
   `lockSync` and `isPc`.
+
+# Receipt: mesh Move windows policy from the live socket
+
+- When: 2026-12-16.
+- Base: `5f2aad93de73893946c369b764ba1b76dba0613b`.
+- `shared/mesh-movewin.js` records a device's `papp.policy` only when the carried ws is that
+  device's live `outboundOf` socket. A different carried ws is ignored; a missing ws is still
+  recorded. `ready()`, the closed handler and other files are unchanged.
+- `shared/test/mesh-movewin.js` exited 0, and `shared/test/mesh-movewin-socket.js` exited 0, with
+  node 22.24.0 and the given NODE_PATH. The socket test also checks the listener source, so it
+  fails if the `outboundOf` guard is removed. The NO_COLOR warning is not a failure.
+- Not pushed, not merged, no PR: the branch is `t3/816-mesh-movewin`.

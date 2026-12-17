@@ -10,9 +10,17 @@
 //   kvm.onMoveWindow = (m, to) => { if (!mm.ready(to, (v) => { pcApps.macAccepts = v; })) return; … }
 'use strict';
 
+const { outboundOf } = require('./hub-route.js');
+
 function meshMoves(hub, T) {
   const accepts = new Map(); // device id -> its last papp.policy {accept}
-  hub.bus.on(T.PAPP_POLICY, (m, from) => accepts.set(from, m.accept === true));
+  hub.bus.on(T.PAPP_POLICY, (m, from, source, ws) => {
+    // A policy is the device's own answer only when it arrives on that device's live outbound
+    // socket. A message carried on another device's socket is not its answer. No ws (older
+    // caller, or a local feed) still records it.
+    if (ws && ws !== outboundOf(hub.sessions.get(from))) return;
+    accepts.set(from, m.accept === true);
+  });
   hub.bus.onPeer('closed', (id) => accepts.delete(id));
   return {
     accepts: (id) => accepts.get(id) === true,
