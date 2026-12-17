@@ -140,11 +140,26 @@ class ReZume extends EventEmitter {
     // The other side's policy may come before our own welcome (it hosts): only a session's end forgets it.
     link.welcome(() => { this._reset(false); this.apply(); });
     link.closed(() => { this._reset(true); this._timers(); this.emit('change'); });
-    link.on(T.RZ_POLICY, (m) => this._policy(m || {}));
-    link.on(T.RZ_OFFER, (m) => this._offer(m || {}));
-    link.on(T.RZ_CLEAR, (m) => m && this.incoming && m.id === this.incoming.id && this._drop());
-    link.on(T.RZ_TAKE, (m) => m && this._taken(String(m.id || ''), m.how === 'live' || m.how === 'window' ? m.how : 'copy'));
-    link.on(T.RZ_DONE, (m) => {
+    // A message carried from an old socket is not this session's: taken only from the live one (a
+    // platform that passes no ws at all, as the Mac does, still runs it).
+    link.on(T.RZ_POLICY, (m, ctx, ws) => {
+      if (ws && ws !== (this.link.current && this.link.current.ws)) return;
+      this._policy(m || {});
+    });
+    link.on(T.RZ_OFFER, (m, ctx, ws) => {
+      if (ws && ws !== (this.link.current && this.link.current.ws)) return;
+      this._offer(m || {});
+    });
+    link.on(T.RZ_CLEAR, (m, ctx, ws) => {
+      if (ws && ws !== (this.link.current && this.link.current.ws)) return;
+      m && this.incoming && m.id === this.incoming.id && this._drop();
+    });
+    link.on(T.RZ_TAKE, (m, ctx, ws) => {
+      if (ws && ws !== (this.link.current && this.link.current.ws)) return;
+      m && this._taken(String(m.id || ''), m.how === 'live' || m.how === 'window' ? m.how : 'copy');
+    });
+    link.on(T.RZ_DONE, (m, ctx, ws) => {
+      if (ws && ws !== (this.link.current && this.link.current.ws)) return;
       if (m && m.ok && m.live && this.waiting && m.id === this.waiting.id) return void this._mountLive(m.live);
       if (!m || m.ok) return;
       if (this.waiting && m.id === this.waiting.id) this._failed(str(m.why, 200) || 'It couldn’t be sent');
