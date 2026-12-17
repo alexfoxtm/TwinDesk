@@ -63,7 +63,10 @@ function startServices({ server, getSettings, pushState, onHelperReady, clipboar
   const desktopReply = ({ ctx, request }, msg) => server.send(ctx, ctx.embeddedScreenInput ? screenReply(request, msg) : msg);
   // Previous/next desktop on the display this viewer is being shown. Same gate as stream input.
   const spaces = new SpaceSwitch({
-    listen: (fn) => server.on(`t:${P.T.SCREEN_SPACE}`, (request, ctx) => fn(request, { ctx, request })),
+    listen: (fn) => server.on(`t:${P.T.SCREEN_SPACE}`, (request, ctx, ws) => {
+      if (ws && ws !== (server.current && server.current.ws)) return;
+      fn(request, { ctx, request });
+    }),
     helper,
     enabled: () => s().streamInput !== false && (!kvm || kvm.mode === 'home'),
     authorize: desktopGate,
@@ -90,7 +93,10 @@ function startServices({ server, getSettings, pushState, onHelperReady, clipboar
     if (event === 'locationChanged') onHelperReady();
   });
   const desktopRefresh = new DesktopRefresh({
-    listen: (fn) => server.on(`t:${P.T.SCREEN_DESKTOPS}`, (request, ctx) => fn(request, { ctx, request })),
+    listen: (fn) => server.on(`t:${P.T.SCREEN_DESKTOPS}`, (request, ctx, ws) => {
+      if (ws && ws !== (server.current && server.current.ws)) return;
+      fn(request, { ctx, request });
+    }),
     authorize: desktopGate,
     viewFor: () => stream.viewedDisplay(),
     spaceLook,
