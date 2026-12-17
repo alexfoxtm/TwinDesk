@@ -58,4 +58,12 @@ A carried socket that is not the live primary changes nothing. A message with no
 | [#35](https://github.com/alexfoxtm/TwinDesk/issues/35) | Direct desktop switch and refresh | done |
 | [#36](https://github.com/alexfoxtm/TwinDesk/issues/36) | Relayed phone screen state | done |
 
-182 stays unopened. Upstream `3f167159` (v3.3.5) and DuoDesk `50125ca0` were compared with this main. Every change in that range is already on the fork, or it belongs to a retired Windows or Linux host, a release note, or DuoDesk's README and hosting. The open fork issue remains [#7](https://github.com/alexfoxtm/TwinDesk/issues/7) on milestone 1. The photo hub, Keychain, the updater, and the other held items still have no issues.
+## [3.3.4 (182)](https://github.com/alexfoxtm/TwinDesk/milestone/6)
+
+A mesh screen.space ask from a replaced socket changes no desktop. A message with no socket still runs. Upstream `3f167159` (v3.3.5) and DuoDesk `50125ca0` added nothing further for this build.
+
+| Issue | What | Status |
+| --- | --- | --- |
+| [#37](https://github.com/alexfoxtm/TwinDesk/issues/37) | Mesh desktop switch | planned |
+
+The photo hub, Keychain, the updater, and the other held items still have no issues.
