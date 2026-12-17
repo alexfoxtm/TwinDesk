@@ -23,15 +23,19 @@ server.fail = (ctx, code) => server.failed.push(code);
 server.authenticate = (ctx, who) => server.authed.push(who.deviceId);
 server.closeDevice = () => {};
 const pairing = new Pairing(server, { macId: 'mac-1', macName: 'Mac', fp: 'ab'.repeat(32) }, { storage: memoryStorage() });
-const hello = (token) => server.emit('preauth', {}, { t: P.T.HELLO, v: P.PROTOCOL_VERSION, id: 'guest-1', name: 'Guest', os: P.OS.LINUX, token });
-const grant = () => pairing.grantFor({ id: 'guest-1', name: 'Guest', os: P.OS.LINUX }).token;
+const GUEST = 'cd'.repeat(16); // a device id: 32 lowercase hex
+const hello = (token) => server.emit('preauth', {}, { t: P.T.HELLO, v: P.PROTOCOL_VERSION, id: GUEST, name: 'Guest', os: P.OS.LINUX, token });
+const grant = () => pairing.grantFor({ id: GUEST, name: 'Guest', os: P.OS.LINUX }).token;
+
+assert.strictEqual(pairing.grantFor({ id: 'guest-1', name: 'Guest' }), null, 'a short id is not a device id');
+assert.strictEqual(pairing.paired.length, 0, 'and is not stored');
 
 const t1 = grant(), t2 = grant(), t3 = grant(), t4 = grant();
 for (const t of [t2, t3, t4]) hello(t);
 assert.strictEqual(server.authed.length, 3, 'the new token and the two before it');
 hello(t1);
 assert.deepStrictEqual(server.failed, [P.E.BAD_TOKEN], 'three grants old');
-pairing.forget('guest-1');
+pairing.forget(GUEST);
 hello(t4);
 assert.strictEqual(server.failed.length, 2, 'forgotten: none of them');
 console.log('regrant: all passed');

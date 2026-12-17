@@ -77,16 +77,17 @@ class FakeServer extends EventEmitter {
 }
 
 const ADDR = '10.0.0.9';
+const PEER = 'd4'.repeat(16); // a device id: 32 lowercase hex
 const mkctx = () => ({ address: ADDR, ws: { closed: false, close() { this.closed = true; } } });
 const startPair = (server, c) => {
   const nw = P.randomHex(16);
-  server.emit('preauth', c, { t: P.T.PAIR_START, v: P.PROTOCOL_VERSION, id: 'peer', name: 'Peer', os: P.OS.WIN, commit: P.commitOf(nw) });
+  server.emit('preauth', c, { t: P.T.PAIR_START, v: P.PROTOCOL_VERSION, id: PEER, name: 'Peer', os: P.OS.WIN, commit: P.commitOf(nw) });
   return nw;
 };
 // A fresh well-formed pair.start: 'accepted' (and disarmed again) or 'refused' by the lockout.
 const probe = (server, pairing) => {
   const c = mkctx();
-  server.emit('preauth', c, { t: P.T.PAIR_START, v: P.PROTOCOL_VERSION, id: 'peer', name: 'Peer', os: P.OS.WIN, commit: '0'.repeat(64) });
+  server.emit('preauth', c, { t: P.T.PAIR_START, v: P.PROTOCOL_VERSION, id: PEER, name: 'Peer', os: P.OS.WIN, commit: '0'.repeat(64) });
   if (pairing.pending) {
     pairing._clear(); // probe only: leave no failure and no live timer behind
     return 'accepted';
@@ -169,10 +170,17 @@ for (const [name, make] of Object.entries(hosts)) {
   pairing = make(server);
   for (let i = 0; i < MAX; i++) {
     const c = mkctx();
-    server.emit('preauth', c, { t: P.T.PAIR_START, v: P.PROTOCOL_VERSION, id: 'peer', commit: 'xyz' });
+    server.emit('preauth', c, { t: P.T.PAIR_START, v: P.PROTOCOL_VERSION, id: PEER, commit: 'xyz' });
     server.emit('closed', c);
   }
   assert.strictEqual(probe(server, pairing), 'refused', `${name}: ${MAX} malformed starts lock the address`);
+
+  // A short id is not a device id: the start is refused and nothing is stored as pending.
+  server = new FakeServer();
+  pairing = make(server);
+  server.emit('preauth', mkctx(), { t: P.T.PAIR_START, v: P.PROTOCOL_VERSION, id: 'peer', name: 'Peer', os: P.OS.WIN, commit: '0'.repeat(64) });
+  assert.ok(!pairing.pending, `${name}: a short id is not accepted`);
+  assert.ok(server.sent.some((m) => m.t === 'fail' && m.code === P.E.BAD_MESSAGE), `${name}: it fails as a bad message`);
 
   // A finished pairing clears the count: MAX-1 cancels, one success, then MAX-1 more cancels
   // still leave the address unlocked.
@@ -190,7 +198,7 @@ for (const [name, make] of Object.entries(hosts)) {
   server.emit('preauth', c, { t: P.T.PAIR_REVEAL, nonce: nw });
   server.emit('preauth', c, { t: P.T.PAIR_CONFIRM });
   pairing.respond(true);
-  assert.ok(pairing.paired.some((e) => e.id === 'peer'), `${name}: the pairing finished`);
+  assert.ok(pairing.paired.some((e) => e.id === PEER), `${name}: the pairing finished`);
   assert.ok(server.sent.some((m) => m.t === P.T.PAIR_OK), `${name}: pair.ok sent`);
   for (let i = 0; i < MAX - 1; i++) cancelCycle();
   assert.strictEqual(probe(server, pairing), 'accepted', `${name}: a success cleared the earlier failures`);
