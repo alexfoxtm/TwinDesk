@@ -4,7 +4,7 @@
 
 const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
-const { createPrivateKey, X509Certificate } = require('node:crypto');
+const { createPrivateKey, generateKeyPairSync, X509Certificate } = require('node:crypto');
 const fs = require('node:fs');
 const Module = require('node:module');
 const os = require('node:os');
@@ -19,12 +19,19 @@ function fixture(t, encryptionAvailable = true) {
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   store.init(dir);
   let decryptFailure = false;
+  let decryptWrongKey = false;
+  // A valid key that is not the one sealed: a damaged seal can decrypt to this without throwing.
+  const otherKey = generateKeyPairSync('ec', {
+    namedCurve: 'prime256v1',
+    privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+  }).privateKey;
   const safeStorage = {
     isEncryptionAvailable: () => encryptionAvailable,
     // Reversible byte transform stands in for Electron without using the login Keychain.
     encryptString: (value) => Buffer.from(value).reverse(),
     decryptString(data) {
       if (decryptFailure) throw new Error('test Keychain denied access');
+      if (decryptWrongKey) return otherKey;
       return Buffer.from(data).reverse().toString('utf8');
     },
   };
@@ -50,11 +57,13 @@ function fixture(t, encryptionAvailable = true) {
   }
   return {
     dir,
+    otherKey,
     load() {
       return identityModule().load(store.loadSettings());
     },
     setEncryptionAvailable(value) { encryptionAvailable = value; },
     setDecryptFailure(value) { decryptFailure = value; },
+    setDecryptWrongKey(value) { decryptWrongKey = value; },
     async startWithUnreadableIdentity(main) {
       const source = fs.readFileSync(path.join(__dirname, '..', main), 'utf8');
       const begin = source.indexOf('app.whenReady().then(() => {');
@@ -172,6 +181,50 @@ test('a decrypt failure can use the legacy key or report a startup error while p
     });
   }
   setDecryptFailure(false);
+  assert.equal(load().fp, original.fp);
+});
+
+test('a decrypt that returns the wrong key can use the matching legacy key', async (t) => {
+  const { dir, otherKey, load, generateLegacy, setDecryptWrongKey, startWithUnreadableIdentity } =
+    fixture(t);
+  const legacy = generateLegacy();
+  const original = load();
+  const legacyKey = store.filePath('identity/key.pem');
+  const encryptedFile = store.filePath('identity/tls.json');
+  const encryptedIdentity = fs.readFileSync(encryptedFile);
+  setDecryptWrongKey(true);
+
+  await t.test('legacy key matches the saved certificate', () => {
+    fs.writeFileSync(legacyKey, legacy.keyPem, { mode: 0o600 });
+    try {
+      const loaded = load();
+      assert.equal(loaded.fp, original.fp);
+      assert.equal(loaded.keyPem, legacy.keyPem);
+      assert.equal(loaded.certPem, original.certPem);
+      // The fallback keeps both the legacy file and the sealed identity in place.
+      assert.equal(fs.readFileSync(legacyKey, 'utf8'), legacy.keyPem);
+      assert.deepEqual(fs.readFileSync(encryptedFile), encryptedIdentity);
+    } finally {
+      fs.unlinkSync(legacyKey);
+    }
+  });
+  for (const main of ['main.js', 'mesh/main.js']) {
+    await t.test(`${main} reports the error when the legacy key is missing`, async () => {
+      await startWithUnreadableIdentity(main);
+      assert.deepEqual(fs.readFileSync(encryptedFile), encryptedIdentity);
+      assertNoPlaintextKey(dir);
+    });
+  }
+  await t.test('a legacy key that does not match the saved certificate reports the error', () => {
+    fs.writeFileSync(legacyKey, otherKey, { mode: 0o600 });
+    try {
+      assert.throws(load, /certificate does not match its private key/i);
+      assert.deepEqual(fs.readFileSync(encryptedFile), encryptedIdentity);
+    } finally {
+      fs.unlinkSync(legacyKey);
+    }
+  });
+  setDecryptWrongKey(false);
   assert.equal(load().fp, original.fp);
 });
 
