@@ -1,5 +1,15 @@
 # Changelog
 
+## [TwinDesk fork 3.3.4 (178)](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-178)
+
+### Fixed
+
+- The replaced-socket listeners that missed 177 now ignore a socket that is no longer the live one. A message with no socket still does what it did before. This covers layout, terminal nicknames, silence, iOS signing messages, chat pictures, per-phone dispatch, the ReZume link, mesh input, terminal keys, wake info, the unlock link, a clipboard request, the desktop list, the Android phone bridge, and microphone sync (`e7d461a0`).
+
+### Changed
+
+- This cut is fork build 178. The marketing version stays 3.3.4. The Android phone versionCode is 100178.
+
 ## [TwinDesk fork 3.3.4 (177)](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-177)
 
 Highlights since fork build 172. Builds 173 through 176 were installed on the paired devices and were not published here.
