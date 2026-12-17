@@ -1,5 +1,15 @@
 # Changelog
 
+## [TwinDesk fork 3.3.4 (180)](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-180)
+
+### Fixed
+
+- Screen control, clipboard policy, direct screen policy, phone mirror and awake, the phone hub, and the mesh phone bridge ignore a socket that is no longer the live one. A message with no socket still does what it did before. A closing phone link still clears the message read role (`0065f587`).
+
+### Changed
+
+- This cut is fork build 180. The marketing version stays 3.3.4. The Android phone versionCode is 100180.
+
 ## [TwinDesk fork 3.3.4 (179)](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-179)
 
 ### Fixed

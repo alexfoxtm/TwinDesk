@@ -36,10 +36,15 @@ The mesh listeners still registered in `mac/mesh/main.js` ignore a carried socke
 
 ## [3.3.4 (180)](https://github.com/alexfoxtm/TwinDesk/milestone/4)
 
-The mesh screen-control listener in `mac/mesh/main.js` ignores a carried socket that is not the live one.
+Screen control, clipboard policy, direct screen policy, phone mirror and awake, the phone hub, and the mesh phone bridge ignore a carried socket that is not the live one. A message with no socket still runs. A closing phone link still clears the message read role. The shared suite on `0065f587` is green (`pass=453`, `fail=0`, `check_bad=0`). [#27](https://github.com/alexfoxtm/TwinDesk/issues/27) through [#32](https://github.com/alexfoxtm/TwinDesk/issues/32) land on fork main with this build.
 
 | Issue | What | Status |
 | --- | --- | --- |
-| [#27](https://github.com/alexfoxtm/TwinDesk/issues/27) | Screen control | planned |
+| [#27](https://github.com/alexfoxtm/TwinDesk/issues/27) | Screen control | done |
+| [#28](https://github.com/alexfoxtm/TwinDesk/issues/28) | Clipboard policy | done |
+| [#29](https://github.com/alexfoxtm/TwinDesk/issues/29) | Direct screen policy | done |
+| [#30](https://github.com/alexfoxtm/TwinDesk/issues/30) | Phone mirror and awake | done |
+| [#31](https://github.com/alexfoxtm/TwinDesk/issues/31) | Phone hub | done |
+| [#32](https://github.com/alexfoxtm/TwinDesk/issues/32) | Mesh phone bridge | done |
 
 The photo hub, Keychain, the updater, and the other held items have no issues yet.
