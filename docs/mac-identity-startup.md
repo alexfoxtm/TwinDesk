@@ -4,7 +4,7 @@ TwinDesk on a Mac keeps one device identity: `macId` in `settings.json`, a deriv
 
 This page is the design for starting that identity with **no Keychain entitlement**: no `keychain-access-groups`, no provisioning profile, no privileged helper, no direct Keychain API, and no `security` command. The only Keychain use is `safeStorage` under the app's own code signature.
 
-This page and its synthetic fixture, [mac/test/identity-startup.test.js](../mac/test/identity-startup.test.js), are docs and tests. `mac/identity.js` carries the verified publish below; the one in-flight readiness gate is still design. Each rule below is marked **now** (in the code) or **design** (not yet in the runtime).
+This page and its synthetic fixture, [mac/test/identity-startup.test.js](../mac/test/identity-startup.test.js), are docs and tests. `mac/identity.js` carries the verified publish and the one in-flight readiness gate below. Each rule below is marked **now** (in the code) or **design** (not yet in the runtime).
 
 ## What the identity is
 
@@ -18,29 +18,32 @@ The private key never leaves the profile except as `safeStorage` ciphertext. No 
 ## Startup order
 
 1. **No Keychain work first (now).** `store.init`, `store.loadSettings`, the language and the module filter run before any identity read. Nothing else may call `safeStorage` before step 3 settles.
-2. **One readiness (design).** The first consumer starts the single identity load; every other consumer gets the same promise. Direct and Mesh both await it, as do the UI and any later request. It resolves the full identity from `load(settings)`: `macId`, `macName`, the TLS material and `fp`.
+2. **One readiness (now).** The first consumer starts the single identity load; every other consumer gets the same flight. Direct and Mesh both go through it, as do the UI and any later request. It runs `load(settings)` once and keeps the full identity: `macId`, `macName`, the TLS material and `fp`.
 3. **Load (now, with the rules below).** The sealed key is decrypted at most once per process.
-4. **Success, then listeners (now by order; design to keep it).** Only after the identity resolves does `mac/main.js` construct its `Server` and then its `Discovery`, and `mac/mesh/main.js` its `Server`, `Discovery`, `Mesh` and `Hub`, in that order. On failure, one dialog and `app.quit()`, and no listener is constructed.
+4. **Success, then listeners (now).** Only after the identity resolves does `mac/main.js` construct its `Server` and then its `Discovery`, and `mac/mesh/main.js` its `Server`, `Discovery`, `Mesh` and `Hub`, in that order. On failure, one dialog and `app.quit()`, and no listener is constructed.
 
 Both mains call `identity.loadForStartup(settings)` exactly once and return on a null identity before any listener. The fixture reads that order from the real sources and fails on a missing gate, on a `macId` or `macName` read from anything but the loaded identity, and on a Mesh `selfId` that is not the loaded `macId`.
 
-## One in-flight readiness (design)
+## One in-flight readiness (now)
 
 ```js
-let flight = null;
-function ready(settings) {
-  if (flight) return flight;
-  let resolve, reject;
-  flight = new Promise((res, rej) => { resolve = res; reject = rej; });
-  try { resolve(load(settings)); } catch (err) { reject(err); }
-  return flight;
+function singleFlight(loader) {
+  let flight = null;
+  return (...args) => {
+    if (flight) return flight;
+    flight = { settled: false };
+    try { flight.value = loader(...args); } catch (err) { flight.error = err; }
+    flight.settled = true;
+    return flight;
+  };
 }
+const ready = singleFlight(load);
 ```
 
-- It resolves `load(settings)`, the whole identity, not only the TLS part: `{ macId, macName, keyPem, certPem, fp }`. Direct and Mesh therefore share one Mac identity, and Mesh's `selfId` is `id.macId`. A second source for either field could disagree: on a first run `settings.macId` is empty until this load saves it, and `macName` is derived, not stored.
-- The promise is published before the loader runs. A loader that asks again synchronously, directly or through a listener it constructs, gets the same flight instead of starting a second decrypt. The fixture asserts that reentry.
+- It runs `load(settings)`, the whole identity, not only the TLS part: `{ macId, macName, keyPem, certPem, fp }`. Direct and Mesh therefore share one Mac identity, and Mesh's `selfId` is `id.macId`. A second source for either field could disagree: on a first run `settings.macId` is empty until this load saves it, and `macName` is derived, not stored.
+- The flight is published before the loader runs. A loader that asks again synchronously, directly or through a listener it constructs, gets the same flight instead of starting a second decrypt. The fixture asserts that reentry.
 - The first caller starts the load; later callers share it, before or after it settles.
-- A rejection is kept. A denial is never retried in the same process: no second decrypt, no "try again with plaintext", no regeneration.
+- A rejection is kept. A denial is never retried in the same process: no second decrypt, no "try again with plaintext", no regeneration. `loadForStartup` reports the first failure with one dialog and one quit, and a later call returns null without either.
 - A settled success is reused; a second caller never decrypts again.
 
 ## Load rules (now)
@@ -96,7 +99,7 @@ The design model in `identity-startup.test.js` still covers restoring a previous
 
 | Invariant | Check |
 |---|---|
-| One in-flight load, published before the loader runs; a denial is never retried | design model in `identity-startup.test.js` |
+| One in-flight load, published before the loader runs; a denial is never retried | real `identity.js` gate, synthetic `safeStorage` |
 | A denial writes nothing and leaves `tls.json` unchanged | real `identity.js`, synthetic `safeStorage` |
 | A denial with a matching legacy key is a recoverable fallback on the saved certificate; without one, or with a mismatched key, it is fatal (one dialog, one quit); both files are kept in every denial | real `identity.js` and `loadForStartup`, synthetic `safeStorage` |
 | A mismatched legacy key is refused and kept, and `tls.json` is unchanged | real `identity.js`, synthetic `safeStorage` |
@@ -116,7 +119,7 @@ The design model in `identity-startup.test.js` still covers restoring a previous
 - Without an entitlement or a helper there is no way to bypass a denial. The design's answer is to stop cleanly, not to find another way in.
 - A build whose signature changes between runs can prompt or be denied on each run. Ad-hoc signing changes the identity every build; fork builds use the pinned Apple Development identity instead (see `AGENTS.md`).
 - `safeStorage` is per login user. Another user or a copied profile cannot read it.
-- The readiness gate is design only in this round. `identity-storage.test.js` and `identity-startup.test.js` cover the current code.
+- The readiness gate is in `mac/identity.js` and covered with the synthetic `safeStorage`; no real Keychain prompt has been observed. `identity-storage.test.js` and `identity-startup.test.js` cover the current code.
 - The read-back proves what the filesystem returns, not what survives a power loss: no file or directory is fsynced here, so an OS-level ordering failure is outside what the tests can show.
 
 ## Verification still to do

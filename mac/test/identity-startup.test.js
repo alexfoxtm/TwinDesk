@@ -3,9 +3,9 @@
 // Run with node --test mac/test/identity-startup.test.js.
 //
 // Synthetic only: the electron module is stubbed and safeStorage is a reversible byte
-// transform. This never reads the real Keychain, the app's data or a real key. The
-// "design:" tests at the end are the doc's algorithms in miniature because the runtime
-// does not have them yet; everything before them runs the real mac/identity.js.
+// transform. This never reads the real Keychain, the app's data or a real key. Everything
+// here runs the real mac/identity.js, including its one-load readiness gate; the publish
+// model at the end is the doc's algorithm in miniature, kept as a contract.
 'use strict';
 
 const assert = require('node:assert/strict');
@@ -54,13 +54,17 @@ function fixture(t, { encryptionAvailable = true } = {}) {
     return originalLoad.call(this, request, ...args);
   });
   function identityModule() {
-    delete require.cache[require.resolve('../identity')];
     return require('../identity');
   }
+  // One module instance per fixture, as one process has one: the readiness gate is per
+  // process, so a test that asks twice must reach the same gate. A new fixture starts fresh.
+  delete require.cache[require.resolve('../identity')];
   return {
     dir, calls, state,
     load() { return identityModule().load(store.loadSettings()); },
     loadForStartup() { return identityModule().loadForStartup(store.loadSettings()); },
+    ready() { return identityModule().ready(store.loadSettings()); },
+    singleFlight: (...args) => identityModule().singleFlight(...args),
     generateLegacy() {
       fs.mkdirSync(store.filePath('identity'));
       execFileSync('/usr/bin/openssl', [
@@ -499,101 +503,50 @@ test('both mains take the single-instance lock before the identity load, and a r
 });
 
 // ---------------------------------------------------------------------------
-// The design's algorithms (docs/mac-identity-startup.md). The runtime does not have
-// these yet; they are the doc's rules in miniature so a later round can lift them into
-// mac/identity.js and keep these checks as the contract.
+// The one identity load. These run the real gate exported by mac/identity.js.
 
-// One in-flight readiness: the promise is published before the loader runs, so the
-// first caller starts the load and every later caller, even one that reenters from
-// inside the loader, gets that same promise. A rejection is kept too.
-function readinessGate(load) {
-  let flight = null;
-  return () => {
-    if (flight) return flight;
-    let resolve, reject;
-    flight = new Promise((res, rej) => { resolve = res; reject = rej; });
-    try { resolve(load()); } catch (err) { reject(err); }
-    return flight;
-  };
-}
-
-test('design: the in-flight promise is published before the loader runs, so a synchronous reentry shares it', async () => {
+test('the in-flight record is published before the loader runs, so a synchronous reentry shares it', (t) => {
+  const { singleFlight } = fixture(t);
   let loads = 0;
   let reentered = null;
-  const gate = readinessGate(() => {
+  const gate = singleFlight(() => {
     loads++;
     reentered = gate(); // asks again from inside the loader, before it returns
     return 'identity';
   });
   const outer = gate();
   assert.equal(loads, 1, 'the reentry starts no second load');
-  assert.equal(reentered, outer, 'the reentry gets the same in-flight promise');
-  assert.equal(await outer, 'identity');
+  assert.equal(reentered, outer, 'the reentry gets the same in-flight record');
+  assert.equal(outer.settled, true);
+  assert.equal(outer.value, 'identity');
 });
 
-test('design: one in-flight identity load serves Direct and Mesh, and a denial is final', async () => {
-  let loads = 0;
-  let release;
-  const gate = readinessGate(() => {
-    loads++;
-    return new Promise((resolve) => { release = resolve; });
-  });
-  const direct = gate();
-  const mesh = gate();
-  assert.equal(loads, 1, 'a second listener starts no second load');
-  // The whole identity, as load(settings) returns it: both mains and Mesh share one object.
-  const identity = {
-    macId: '11111111-2222-4333-8444-555555555555', macName: 'Design Mac',
-    keyPem: 'private key', certPem: 'certificate', fp: 'a'.repeat(64),
-  };
-  release(identity);
-  assert.deepEqual(await direct, identity);
-  assert.deepEqual(await mesh, identity);
-  assert.deepEqual(await gate(), identity, 'a settled success is reused');
-  assert.equal(loads, 1);
-
-  const denial = new Error('Keychain denied access');
-  let deniedLoads = 0;
-  const denied = readinessGate(() => { deniedLoads++; throw denial; });
-  const first = denied();
-  const second = denied();
-  assert.equal(deniedLoads, 1);
-  await assert.rejects(first, (err) => err === denial);
-  await assert.rejects(second, (err) => err === denial);
-  await assert.rejects(denied(), (err) => err === denial, 'a late caller gets the same denial');
-  assert.equal(deniedLoads, 1, 'a denial is never retried');
+test('a later readiness call reuses a settled success and decrypts nothing', (t) => {
+  const { calls, loadForStartup } = fixture(t);
+  const first = loadForStartup();
+  const at = calls.decrypt;
+  assert.equal(loadForStartup().fp, first.fp);
+  assert.equal(calls.decrypt, at, 'the settled identity is reused, not decrypted again');
 });
 
-// Listeners gated until success: both mains await the one readiness, start nothing on
-// a failure, and quit once.
-async function startGated(ready, start) {
-  const seen = { direct: null, mesh: null, quits: 0 };
-  let id;
-  try { id = await ready(); } catch { seen.quits++; return seen; }
-  seen.direct = start.direct(id);
-  seen.mesh = start.mesh(id);
-  return seen;
-}
-
-test('design: neither listener starts when identity readiness fails, and there is one quit', async () => {
-  const starts = [];
-  const start = {
-    direct: (id) => { starts.push('direct'); return id; },
-    mesh: (id) => { starts.push('mesh'); return id; },
-  };
-  const identity = { fp: 'b'.repeat(64) };
-  assert.deepEqual(await startGated(() => Promise.resolve(identity), start),
-    { direct: identity, mesh: identity, quits: 0 });
-  assert.deepEqual(starts, ['direct', 'mesh']);
-
-  starts.length = 0;
-  assert.deepEqual(await startGated(() => Promise.reject(new Error('Keychain denied access')), start),
-    { direct: null, mesh: null, quits: 1 });
-  assert.deepEqual(starts, [], 'no listener on a denial');
+test('a denied readiness is kept: one decrypt, one dialog, one quit', (t) => {
+  const { calls, load, loadForStartup, state } = fixture(t);
+  load(); // a sealed identity exists
+  state.decryptDenied = true;
+  const at = calls.decrypt;
+  assert.equal(loadForStartup(), null);
+  assert.equal(calls.dialog, 1, 'one dialog');
+  assert.equal(calls.quit, 1, 'one quit');
+  assert.equal(calls.decrypt - at, 1, 'one decrypt attempt');
+  assert.equal(loadForStartup(), null, 'a later call gets the same denial');
+  assert.equal(calls.dialog, 1, 'no second dialog');
+  assert.equal(calls.quit, 1, 'no second quit');
+  assert.equal(calls.decrypt - at, 1, 'no second decrypt');
 });
 
-// Publish and rollback: write the sealed identity, read it back and verify it, and only
-// then remove the legacy key. A failed check restores what was there and keeps the key.
+// ---------------------------------------------------------------------------
+// The publish model (docs/mac-identity-startup.md). The runtime never overwrites an
+// existing tls.json, so restoring a previous copy stays a model, not the implementation.
 function publishVerified(files, candidate, verify) {
   const had = files.has('identity/tls.json');
   const previous = had ? files.get('identity/tls.json') : null;
