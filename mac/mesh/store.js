@@ -20,13 +20,20 @@ const MINE = { 'hosts.json': 'hosts-mesh.json', 'paired.json': 'paired-mesh.json
 const KEY = { 'hosts.json': (e) => e.token, 'paired.json': (e) => e.tokenHash }; // what makes an entry new
 const ID = (e) => e.macId || e.id;
 
+// multi.json holds an object; the one-to-one store hands back whatever the file parsed as, so a
+// null, a list or a number is no settings at all rather than something to read fields off.
+function multi() {
+  const m = store.read(MULTI, {});
+  return m && typeof m === 'object' && !Array.isArray(m) ? m : {};
+}
+
 function imported(name) {
-  const im = store.read(MULTI, {}).imported || {};
+  const im = multi().imported || {};
   return Array.isArray(im[name]) ? im[name] : [];
 }
 
 function remember(name, keys) {
-  const m = store.read(MULTI, {});
+  const m = multi();
   const im = { ...(m.imported || {}) };
   im[name] = [...imported(name), ...keys].slice(-50);
   store.write(MULTI, { ...m, imported: im });
@@ -61,7 +68,7 @@ function write(name, data) {
 
 function loadSettings() {
   const out = store.loadSettings();
-  const m = store.read(MULTI, {});
+  const m = multi();
   out.layout = m.layout; // the shared layout (layout-sync.js); none until one was edited
   out.layoutDisplays = m.layoutDisplays || null; // the other devices' monitors (the monitor map, #225)
   // Join every device automatically: on unless switched off in the Multi-device tab, so every computer the
@@ -83,7 +90,7 @@ function saveSettings(s) {
   const { layout, layoutDisplays, mesh, ...rest } = s;
   store.saveSettings(rest);
   const join = !mesh || mesh.autoJoin !== false;
-  store.write(MULTI, { ...store.read(MULTI, {}), layout, layoutDisplays, mesh: { ...(join ? { autoJoin: true } : { autoJoin: false, chosen: true }), shareLogs: !mesh || mesh.shareLogs !== false, collectLogs: !mesh || mesh.collectLogs !== false, debug: normalizeDebug(mesh && mesh.debug) } });
+  store.write(MULTI, { ...multi(), layout, layoutDisplays, mesh: { ...(join ? { autoJoin: true } : { autoJoin: false, chosen: true }), shareLogs: !mesh || mesh.shareLogs !== false, collectLogs: !mesh || mesh.collectLogs !== false, debug: normalizeDebug(mesh && mesh.debug) } });
 }
 
 module.exports = { init: store.init, filePath: store.filePath, read, write, loadSettings, saveSettings, validScrollSpeed: store.validScrollSpeed };

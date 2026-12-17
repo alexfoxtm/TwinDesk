@@ -76,4 +76,24 @@ test('settings: an off Join every device automatically saved before 2.2.0 (no ch
   assert.strictEqual(store.loadSettings().mesh.autoJoin, false, 'switched off here');
 });
 
+test('settings: a multi.json that is null, a list or a number is ignored', () => {
+  for (const value of [null, [], 1]) {
+    reset({ 'multi.json': value });
+    const s = store.loadSettings();
+    assert.strictEqual(s.layout, undefined, `layout stays unset for ${JSON.stringify(value)}`);
+    assert.strictEqual(s.mesh.autoJoin, true, 'the default holds');
+    s.layout = { rev: 1, by: 'A', cells: {} };
+    store.saveSettings(s);
+    const multi = JSON.parse(raw('multi.json'));
+    assert.ok(multi && typeof multi === 'object' && !Array.isArray(multi), `an object is written for ${JSON.stringify(value)}`);
+    assert.strictEqual(multi.layout.rev, 1);
+  }
+});
+
+test('settings: saving keeps the imported list already in multi.json', () => {
+  reset({ 'multi.json': { imported: { 'hosts.json': ['t1'] } } });
+  store.saveSettings(store.loadSettings());
+  assert.deepStrictEqual(JSON.parse(raw('multi.json')).imported, { 'hosts.json': ['t1'] });
+});
+
 runTests(tests);
