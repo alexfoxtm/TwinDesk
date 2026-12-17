@@ -58,6 +58,4 @@ A carried socket that is not the live primary changes nothing. A message with no
 | [#35](https://github.com/alexfoxtm/TwinDesk/issues/35) | Direct desktop switch and refresh | done |
 | [#36](https://github.com/alexfoxtm/TwinDesk/issues/36) | Relayed phone screen state | done |
 
-182 and 183 are not opened. No new scoped item is verified on this main. The photo hub, Keychain, the updater, and the other held items still have no issues.
-
-The photo hub, Keychain, the updater, and the other held items have no issues yet.
+182 stays unopened. Upstream `3f167159` (v3.3.5) and DuoDesk `50125ca0` were compared with this main. Every change in that range is already on the fork, or it belongs to a retired Windows or Linux host, a release note, or DuoDesk's README and hosting. The open fork issue remains [#7](https://github.com/alexfoxtm/TwinDesk/issues/7) on milestone 1. The photo hub, Keychain, the updater, and the other held items still have no issues.
