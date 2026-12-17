@@ -23550,3 +23550,12 @@ Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (Node v22.24.0); `NODE_PA
 - Tests, with node 22.24.0 and the given NODE_PATH: `shared/test/android-relay.test.js`, `shared/test/android-relay-routes.test.js` and `shared/test/android-relay-socket.test.js` exit 0 (20 passed, 0 failed).
 - Without the guard the new test exits 1; the guard was restored after that check.
 - `docs/tests.md` unchanged: it has no row for Android screen relay.
+
+# Receipt: mesh pair.sync socket guard (827)
+
+- When: 2026-12-16.
+- Branch: `t3/827-pairsync-mesh`, from `5f2aad93de73893946c369b764ba1b76dba0613b`.
+- `shared/pairsync-mesh.js`: the PAIR_SYNC listener takes `source` and `ws`, and drops a message whose carried `ws` is not `outboundOf(hub.sessions.get(from))`; a missing `ws` (inject) is still heard. `_heard`, welcome and `mac/pairsync.js` unchanged.
+- New `shared/test/pairsync-mesh-socket.test.js`: a live outbound socket and a missing `ws` reach `_heard`, a different carried socket does not (it fails with the guard removed).
+- `shared/test/pairsync-mesh-socket.test.js` and `shared/test/pairsync-mesh.test.js` exited 0 with Node 22.24.0.
+- `docs/tests.md` unchanged: it has no row for mesh pair sync.

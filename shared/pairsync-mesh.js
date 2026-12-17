@@ -29,6 +29,7 @@
 'use strict';
 
 const P = require('./protocol.js');
+const { outboundOf } = require('./hub-route.js');
 
 const T = P.T;
 const GUARD = { terminal: 'out' }; // feature → our direction that lets the other device in
@@ -44,7 +45,12 @@ class PairSyncMesh {
     if (!this.settings().pairAsk || typeof this.settings().pairAsk !== 'object') this.settings().pairAsk = {};
     this.shownId = this.hub.selectedId || null; // whose pair the settings hold
     this.mirroring = false;
-    this.bus.on(T.PAIR_SYNC, (m, from) => this._heard(m, from));
+    // Only the socket this device is reachable on now (hub.js passes the arrival's ws): a message
+    // carried from a replaced or released socket is not the device's. No ws (inject) is heard.
+    this.bus.on(T.PAIR_SYNC, (m, from, source, ws) => {
+      if (ws && ws !== outboundOf(this.hub.sessions.get(from))) return;
+      this._heard(m, from);
+    });
     this.bus.onPeer('welcome', (id) => this._welcome(id));
     this.hub.on('selected', (id) => this._show(id || null));
   }
