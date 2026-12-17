@@ -300,11 +300,6 @@ function setupIpc(ctx) {
       require('../shared/otp.js').invalidateQuietCopy();
       clipboard.writeText(text);
     },
-    // Activity copies a notification or a call. Text only, capped, never a path and never a shell.
-    copyLiteral(text) {
-      if (typeof text !== 'string' || !text || text.length > 256 * 1024 || !clipboard) return;
-      clipboard.writeText(text);
-    },
     // Ask first (that puts TwinDesk in the System Settings list), then open the pane.
     async allowPermission(kind) {
       if (!SETTINGS_URLS[kind]) return;
