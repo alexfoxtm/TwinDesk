@@ -24073,3 +24073,47 @@ Remote-off reply; a carried ws with no live phone is dropped.
 ## Push
 
 - Not pushed. One commit on `t3/842-perphone`.
+
+---
+
+# Receipt: ReZume only from the live socket (843)
+
+- Branch: `t3/843-rezume-link`, base `5f2aad93de73893946c369b764ba1b76dba0613b` (fork main).
+- Files: `shared/rezume.js`, `shared/test/rezume-link-socket.test.js`, this receipt. No push, no device, no build.
+- Head: this commit (the receipt is committed with it).
+
+## Why
+
+The ReZume message handlers took a message without looking at which socket carried it. A
+message from a replaced socket could still change the peer policy, show an offer, drop one,
+answer a take, or mount a shared file in the session that is now live.
+
+## What changed
+
+Every `link.on(type)` registered in the ReZume constructor (`rz.policy`, `rz.offer`,
+`rz.clear`, `rz.take`, `rz.done`) takes `(m, ctx, ws)` and returns first on:
+
+    if (ws && ws !== (this.link.current && this.link.current.ws)) return;
+
+- A missing `ws` still runs: the Mac adapter calls `fn(m)` only.
+- A carried `ws` equal to `link.current.ws` runs.
+- A different `ws` is dropped, and so is any carried `ws` when `link.current` is null.
+- `ctx` is not required, since the Mac adapter never passes it.
+- `welcome`, `closed` and the handler bodies are unchanged.
+
+## Tests (exit read from the log)
+
+Node `~/orca/tmp/node-22.24.0/bin/node`; `NODE_PATH` at
+`~/Projects/mj/bobo-audio/twindesk/mac/node_modules`.
+
+| Check | Command | Exit |
+|---|---|---|
+| New: missing ws offers and applies policy; the live ws does; a stale ws does neither; a carried ws with nothing live is dropped | `node shared/test/rezume-link-socket.test.js` | 0 (4/4) |
+| Mutant: the five ws guards removed | the same | 1 (2/4: stale ws and no-live ws both applied policy) |
+| Mutant reverted | the same | 0 (4/4) |
+| Existing | `node shared/test/rezume.js` | 0 |
+| Existing | `node shared/test/rezume-guards.js` | 0 (11/11) |
+| Existing | `node shared/test/rezume-key.js` | 0 |
+| Existing | `node shared/test/rezume-watch.js` | 0 |
+
+`docs/tests.md` is unchanged: no row names the link-socket check for ReZume.
