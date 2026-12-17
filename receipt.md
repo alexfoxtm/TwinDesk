@@ -23332,3 +23332,21 @@ NO_COLOR warning is not a failure.
 - No real hub or device: the new test wires an `EventEmitter` bus and fake sessions, so it checks the
   listener guard, not a live reconnect.
 - `mac/main.js` and `mac/mesh/main.js` were not loaded.
+
+---
+
+# Receipt: phone.media only from the live primary socket
+
+- When: 2026-12-16.
+- Branch: `t3/818-nowplaying`, from `5f2aad93de73893946c369b764ba1b76dba0613b`.
+- `shared/nowplaying.js`: the `t:PHONE_MEDIA` listener now takes `ws` and calls `_got` only when
+  `isPhone(ctx)` and the same `live(ctx, ws)` rule as `mac/input.js` holds (read there, not edited).
+  A missing `ws` still updates while `ctx` is `server.current`; a carried `ws` that is not
+  `server.current.ws` does not. `apply()`, the client handler and the closed handler are unchanged.
+- `shared/test/nowplaying-replaced-socket.js`: live ws and missing ws call `_got`; a foreign ws and a
+  stale ctx do not. No Electron.
+- Test: `NODE_PATH=.../mac/node_modules node shared/test/nowplaying-replaced-socket.js` → exit 0
+  (`nowplaying-replaced-socket: passed`). With the source listener reverted it exits 1 on
+  `foreign ws: no _got`.
+- `docs/tests.md` unchanged: it has Now Playing rows, but none for the phone media socket rule.
+- Not pushed.
