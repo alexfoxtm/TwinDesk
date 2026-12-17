@@ -94,7 +94,7 @@ final class Files: Feature {
         var tries = 0 // which fetch is the live one (an older one's end is ignored)
         var proposal: [String] = [] // the leading ranges file.accept proposed for a kept file
         var have: [String] = [] // the proposal the computer accepted (fx2 skips these ranges)
-        var fx2Done: [Int: String] = [:] // fx2: the ranges finished, in whatever order they arrive
+        let fx2Done = Fx2.Finished() // fx2: the ranges finished, in whatever order they arrive (locked: the fx2 queue writes, keep() reads)
         var off: Int64 = 0 // where the computer's bytes start (file.resume)
         var started = false
         var seeded = false
@@ -208,7 +208,7 @@ final class Files: Feature {
         let ranges = Fx2.plan(f.size)
         // fx2 finishes ranges out of order and pre-sizes the file, so the prefix is what finished
         // in order, not the file's length or a byte count.
-        let k = Fx2.leading(of: f.size, off: f.off, got: f.got, fx2: f.fx2Done, have: f.have)
+        let k = Fx2.leading(of: f.size, off: f.off, got: f.got, fx2: f.fx2Done.snapshot(), have: f.have)
         let key = Self.keptKey(f.from, f.rel, f.size)
         if let old = kept.removeValue(forKey: key), old.url != f.url { try? FileManager.default.removeItem(at: old.url) }
         guard k > 0, k < ranges.count, let hashes = Fx2.hashRanges(f.url, ranges, k)?.hashes else {
@@ -634,6 +634,7 @@ final class Files: Feature {
         f.stop2 = nil
         f.pulling = false
         fx2Broken = true // as the computer: the fx way for the rest of the session
+        f.fx2Done.stop() // the ranges are truncated back to the prefix: forget them
         stop?()
         // The chunks come at the offset a resume started from; keep that prefix.
         try? f.handle.truncate(atOffset: UInt64(f.off))
@@ -651,9 +652,11 @@ final class Files: Feature {
         f.pulling = true
         f.tries += 1
         let attempt = f.tries
-        f.stop2 = Fx2.get(to, id: id, url: f.url, size: f.size, have: f.have, range: { [weak self] i, h in
-            guard let self = self, self.incoming[f.id] === f, f.tries == attempt else { return }
-            f.fx2Done[i] = h // kept even if the fetch fails: the prefix is what finished in order
+        f.fx2Done.start(attempt)
+        f.stop2 = Fx2.get(to, id: id, url: f.url, size: f.size, have: f.have, record: { i, h in
+            // On the fx2 queue, before its block returns: a pause or a dropped session may call
+            // keep() on the main queue before the notice below, and the prefix must be there.
+            f.fx2Done.record(i, h, attempt) // kept even if the fetch fails: the prefix is what finished in order
         }, progress: { [weak self] n in
             guard let self = self, self.incoming[f.id] === f, f.tries == attempt else { return }
             self.addGot(f.batch, n)
