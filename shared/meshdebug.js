@@ -35,6 +35,7 @@
 const fs = require('fs');
 const { randomBytes } = require('crypto');
 const { OPS: PHONE_OPS, MAX_BYTES: PHONE_BYTES, NAMES: PHONE_NAMES, bounded, decoded, fileList } = require('./phone-debug.js');
+const { outboundOf } = require('./hub-route.js');
 
 const PIECE = 128 * 1024; // bytes of `bin` in one dbg.res
 const HIGH_WATER = 512 * 1024; // queued on a socket: the next piece waits
@@ -97,8 +98,14 @@ class MeshDebug {
   }
 
   start() {
-    this.bus.on('dbg.req', (m, from) => this._onReq(m, from));
-    this.bus.on('dbg.res', (m, from) => this._onRes(m, from));
+    this.bus.on('dbg.req', (m, from, source, ws) => {
+      if (ws && ws !== outboundOf(this.sessions && this.sessions.get(from))) return;
+      this._onReq(m, from);
+    });
+    this.bus.on('dbg.res', (m, from, source, ws) => {
+      if (ws && ws !== outboundOf(this.sessions && this.sessions.get(from))) return;
+      this._onRes(m, from);
+    });
     this.bus.on(PHONE_REQ, (m, from, source, ws) => this._onPhoneReq(m, from, ws || source));
     this.bus.on(PHONE_RES, (m, from, source, ws) => this._onPhoneRes(m, from, ws || source));
     this.bus.onPeer?.('closed', id => {
