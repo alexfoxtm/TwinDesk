@@ -22123,3 +22123,15 @@ nothing).
 - 749 `b78f9459408a234e1921d717d45175adca2135cf` stays off this tip while td-rev-749d-fable is still running. 753 `4bce9a6fa63731090d7f01733ae2a553be3e99f9` stays off until its Fable review.
 - The shared suite was not re-run on this combined tip.
 - Push is a strict fast-forward of origin `HEAD:main`. No force, no upstream, no tag move.
+
+# Receipt: mesh Move windows policy from the live socket
+
+- When: 2026-12-16.
+- Base: `5f2aad93de73893946c369b764ba1b76dba0613b`.
+- `shared/mesh-movewin.js` records a device's `papp.policy` only when the carried ws is that
+  device's live `outboundOf` socket. A different carried ws is ignored; a missing ws is still
+  recorded. `ready()`, the closed handler and other files are unchanged.
+- `shared/test/mesh-movewin.js` exited 0, and `shared/test/mesh-movewin-socket.js` exited 0, with
+  node 22.24.0 and the given NODE_PATH. The socket test also checks the listener source, so it
+  fails if the `outboundOf` guard is removed. The NO_COLOR warning is not a failure.
+- Not pushed, not merged, no PR: the branch is `t3/816-mesh-movewin`.
