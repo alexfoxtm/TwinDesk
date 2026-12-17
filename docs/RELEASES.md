@@ -108,7 +108,7 @@ A sealed Mac identity that does not decrypt still starts from the legacy key whe
 | [#48](https://github.com/alexfoxtm/TwinDesk/issues/48) | Keychain decrypt falls back to the legacy identity key | done |
 | [#49](https://github.com/alexfoxtm/TwinDesk/issues/49) | Mac update check sees a newer prerelease | planned |
 | [#50](https://github.com/alexfoxtm/TwinDesk/issues/50) | Multi-device Local API can send files | done |
-| [#51](https://github.com/alexfoxtm/TwinDesk/issues/51) | Developer install command on the Mac signer | planned |
+| [#51](https://github.com/alexfoxtm/TwinDesk/issues/51) | Developer install command on the Mac signer | done |
 | [#52](https://github.com/alexfoxtm/TwinDesk/issues/52) | Android phone resumes an interrupted file | planned |
 | [#53](https://github.com/alexfoxtm/TwinDesk/issues/53) | iPhone resumes an interrupted file | planned |
 | [#54](https://github.com/alexfoxtm/TwinDesk/issues/54) | Mac keeps a partial file across a restart | planned |
