@@ -70,7 +70,10 @@ class IosDdi {
       if (ws && ws !== outboundOf(this.hub.sessions.get(from))) return;
       this._done(m, from);
     });
-    hub.bus.on(T.IOS_DDI_NONE, (m) => this._none(m));
+    hub.bus.on(T.IOS_DDI_NONE, (m, from, source, ws) => {
+      if (ws && ws !== outboundOf(this.hub.sessions.get(from))) return;
+      this._none(m);
+    });
   }
 
   static xcode() {
