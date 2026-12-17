@@ -98,6 +98,7 @@ class Notifs extends EventEmitter {
     this.applyOtpKey();
     this.guard = new NotifGuard(); // the same text from the same app within seconds goes once (a loop between devices)
     this.echoes = []; // {title, body, until}: shown here from another device, never sent back
+    this.relayedGone = new Map(); // "from\0id" -> peers this Mac relayed that notification to
 
     const bus = this.bus;
     // A message that names a socket acts only when it is that origin's current socket; a
@@ -108,7 +109,9 @@ class Notifs extends EventEmitter {
     });
     bus.on('notif.gone', (m, from, _conn, ws) => {
       if (ws && ws !== this.replySocket(from)) return;
-      if (m && typeof m === 'object') this._goneFrom(m.id, from);
+      if (!m || typeof m !== 'object') return;
+      this._goneFrom(m.id, from);
+      this._forwardGone(m.id, from); // a copy we relayed onward clears there too
     });
     bus.on(T.NOTIF_POLICY, (m, from, _conn, ws) => {
       if (ws && ws !== this.replySocket(from)) return;
@@ -120,6 +123,7 @@ class Notifs extends EventEmitter {
     });
     bus.onPeer('welcome', (id) => {
       this._expireActions(id);
+      this._dropRelayed(id);
       this.otp.clearPhone(id);
       const e = this.mesh.get(id);
       if (e) e.notifPool = false; // until its notif.policy says otherwise
@@ -128,6 +132,7 @@ class Notifs extends EventEmitter {
     });
     bus.onPeer('closed', (id) => {
       this._expireActions(id);
+      this._dropRelayed(id);
       this.otp.clearPhone(id);
       const e = this.mesh.get(id);
       if (e) e.notifPool = false;
@@ -135,6 +140,7 @@ class Notifs extends EventEmitter {
     });
     bus.onPeer('forgotten', (id) => {
       this._expireActions(id);
+      this._dropRelayed(id);
       this.otp.clearPhone(id);
     });
     this.helper.on('ready', () => this._watch());
@@ -466,6 +472,48 @@ class Notifs extends EventEmitter {
     if (this.history.length !== before) this.changed();
   }
 
+  // Peers this Mac relayed a notification to, for the device it arrived from and its id: only
+  // those may have its removal forwarded to them. Bounded like the other per-id records.
+  _markRelayed(from, id, peers) {
+    if (!from || !id || !peers || !peers.length) return;
+    const key = from + '\0' + id;
+    let set = this.relayedGone.get(key);
+    if (!set) {
+      set = new Set();
+      this.relayedGone.set(key, set);
+    }
+    for (const p of peers) if (p && p !== from) set.add(p);
+    while (set.size > 32) set.delete(set.values().next().value);
+    // This id is the newest again, so the oldest other record is the one dropped at the cap.
+    this.relayedGone.delete(key);
+    this.relayedGone.set(key, set);
+    while (this.relayedGone.size > 200) this.relayedGone.delete(this.relayedGone.keys().next().value);
+  }
+
+  // A peer that is gone, reconnected or forgotten is no longer one we relayed to.
+  _dropRelayed(peerId) {
+    for (const [key, set] of this.relayedGone) {
+      if (key.startsWith(peerId + '\0')) { this.relayedGone.delete(key); continue; }
+      set.delete(peerId);
+      if (!set.size) this.relayedGone.delete(key);
+    }
+  }
+
+  // The device that sent us this id took it back: the peers we relayed it to hear that too, once.
+  _forwardGone(id, from) {
+    const key = from + '\0' + str(id, 200);
+    const peers = from && this.relayedGone.get(key);
+    if (!peers) return;
+    this.relayedGone.delete(key);
+    const connected = this.bus.connectedIds();
+    for (const pid of peers) {
+      if (pid === from || !connected.includes(pid) || !this._sendsTo(pid)) continue; // gone, off, or the origin
+      const e = this.mesh.get(pid);
+      if (!e || e.notifPool !== true) continue; // it stopped taking notifications since the relay
+      this.bus.send(pid, { t: 'notif.gone', id: str(id, 200) });
+    }
+  }
+
   // The device id stored on the popups for this id, when they all come from one origin, or ''.
   // Absent, empty, or mixed origins fail closed. History is not consulted.
   _explicitPopupOrigin(id) {
@@ -559,6 +607,7 @@ class Notifs extends EventEmitter {
     if (hidden(this, m, m.o || from)) return;
     const relay = this._canRelay(m, from);
     const r = this.pool.receive(from, m, { relay });
+    if (r.relayed && r.relayed.length) this._markRelayed(from, str(m.id, 200), r.relayed);
     if (r.fresh && r.msg.o && r.msg.o !== from && !this._takes(r.msg.o)) return; // relayed from a device whose notifications we don't take
     if (!r.fresh || !this.Notification || !this.Notification.isSupported()) return;
     const id = str(m.id, 200);
