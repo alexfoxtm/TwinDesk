@@ -201,7 +201,15 @@ class IosSign extends EventEmitter {
       if (this.run && this.run.from === 'phone') this._end({ kind: 'gone', message: 'The iPhone disconnected' });
       this.emit('change');
     });
-    const on = (t, fn) => link.on(t, (m) => !this._local() && this._ios() && m && typeof m === 'object' && fn(m));
+    // Only the live peer's messages: one carried from another connection (its ws) or another
+    // context is dropped, even while this session still looks paired. A missing one still runs:
+    // an older link sends neither.
+    const on = (t, fn) => link.on(t, (m, ctx, ws) => {
+      const live = link.current;
+      if (ws && ws !== (live && live.ws)) return;
+      if (ctx && ctx !== live) return;
+      return !this._local() && this._ios() && m && typeof m === 'object' && fn(m);
+    });
     on(T.STATE, (m) => {
       this.phone = { signedIn: m.signedIn === true, email: str(m.email), until: Number(m.until) || 0, auto: m.auto !== false, expires: Number(m.expires) || 0, updateV: m.updateV === 1 ? 1 : 0 };
       // The phone withdrew automation (even off/on) or its session: an automatic promise is
