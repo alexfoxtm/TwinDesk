@@ -157,7 +157,7 @@ Keyboard presets for one-to-one sharing on the Mac, and a contract test for each
 | [#73](https://github.com/alexfoxtm/TwinDesk/issues/73) | Contract test for `shared/sound-local.js` | done |
 | [#74](https://github.com/alexfoxtm/TwinDesk/issues/74) | Contract test for `shared/staged-file.js` | done |
 | [#75](https://github.com/alexfoxtm/TwinDesk/issues/75) | Contract test for `shared/turn.js` | done |
-| [#76](https://github.com/alexfoxtm/TwinDesk/issues/76) | Contract test for `shared/awake.js` | in progress |
+| [#76](https://github.com/alexfoxtm/TwinDesk/issues/76) | Contract test for `shared/awake.js` | done |
 | [#77](https://github.com/alexfoxtm/TwinDesk/issues/77) | Contract test for `shared/laser.js` | done |
 | [#78](https://github.com/alexfoxtm/TwinDesk/issues/78) | Contract test for `shared/blepolicy.js` | done |
 | [#79](https://github.com/alexfoxtm/TwinDesk/issues/79) | Contract test for `shared/look-early.js` | done |
