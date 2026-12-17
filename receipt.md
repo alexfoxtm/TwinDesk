@@ -23051,4 +23051,9 @@ recorded; a wrong nonce is still ignored.
 - No Electron launch and no device: `peer` is an EventEmitter stub with `ctxOf`/`all`, `adb`
   is stubbed, and connections are plain strings.
 
+# Receipt: lane 808 phone listener live socket
 
+- Branch: `t3/808-phone-live`, from `5f2aad93de73893946c369b764ba1b76dba0613b`.
+- `mac/phone.js` `on` wrapper: a message is delivered only when the sender is a phone and the ingress is live. Direct uses the `mac/input.js` rule (no session accepts an unreleased context; otherwise `ctx.ws` is the current socket and a carried `ws` is absent or that socket). Mesh matches the current phone by `deviceId`, and by `conn` when both sides have one. `PHONE_INFO` is unchanged. `PHONE_APPS` is not given a second gate.
+- Test: `NODE_PATH=/Users/AleksandrSlobodanyuk/Projects/mj/bobo-audio/twindesk/mac/node_modules /Users/AleksandrSlobodanyuk/orca/tmp/node-22.24.0/bin/node mac/test/phone-replaced-socket.js` exited 0 (`mac phone replaced-socket ok`).
+- `docs/tests.md` unchanged. Not pushed.
