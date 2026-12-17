@@ -129,6 +129,9 @@ class PhoneHub extends EventEmitter {
       // The role below may only come from the phone and session connected now, on the
       // connection it is on now: a late state from a replaced socket grants nothing.
       const live = this.livePhone(ctx, ws);
+      // A carried socket that is not the live one changes nothing here: no state, no unpair,
+      // no backup pass. Called without a socket, the body runs as before.
+      if (ws && !live) return;
       const perm = (x) => (x && ['ok', 'partial', 'ask', 'none'].includes(x.perm) ? x.perm : 'ask');
       const missing = (x) => (x && Array.isArray(x.missing) ? x.missing.filter((s) => typeof s === 'string').slice(0, 8) : []);
       const bt = m.bt && typeof m.bt === 'object' ? m.bt : {};
@@ -187,7 +190,8 @@ class PhoneHub extends EventEmitter {
       this.emit('change');
     });
     // Switched on or off on the phone: this computer keeps the setting.
-    on(T.HUB_SET, (m) => {
+    on(T.HUB_SET, (m, ctx, ws) => {
+      if (ws && !this.livePhone(ctx, ws)) return;
       if (!WHAT.includes(m.what)) return;
       this.settings[m.what] = !!m.on;
       if (m.what === 'media' && !m.on) this.revokePhotoMove();
@@ -196,18 +200,24 @@ class PhoneHub extends EventEmitter {
       this.emit('change');
     });
     // Forget on the phone: it forgot this computer, and this computer forgets it too.
-    on(T.HUB_BT, (m) => m.unpair && this.forget(true));
+    on(T.HUB_BT, (m, ctx, ws) => {
+      if (ws && !this.livePhone(ctx, ws)) return;
+      if (m.unpair) this.forget(true);
+    });
     if (this.photoMove) on(T.MEDIA_MOVE, (m, ctx, ws) => {
       const peer = this.photoMoveRoute;
       if (peer && sameConnection(peer, connectionOf(ctx, ws))) this.photoMove.answer(m);
     });
-    on(T.CALL_STATE, (m) => this.onCall(m));
-    on(T.SHARE_OFFER, (m) => { if (this.share) { this.share.onOffer(m); this.share.host(); } });
-    on(T.SHARE_SET, (m) => this.share && this.share.act('serve', { on: !!m.serve })); // switched on the phone
+    on(T.CALL_STATE, (m, ctx, ws) => { if (ws && !this.livePhone(ctx, ws)) return; this.onCall(m); });
+    on(T.SHARE_OFFER, (m, ctx, ws) => { if (ws && !this.livePhone(ctx, ws)) return; if (this.share) { this.share.onOffer(m); this.share.host(); } });
+    on(T.SHARE_SET, (m, ctx, ws) => { if (ws && !this.livePhone(ctx, ws)) return; return this.share && this.share.act('serve', { on: !!m.serve }); }); // switched on the phone
     for (const t of Object.keys(ANSWERS)) on(t, (m, ctx, ws) => this.onAnswer(m, ctx, ws));
-    server.on(`t:${T.MEDIA_NEW}`, (m, ctx) => this.onMediaNew(m, ctx));
+    server.on(`t:${T.MEDIA_NEW}`, (m, ctx, ws) => { if (ws && !this.livePhone(ctx, ws)) return; this.onMediaNew(m, ctx); });
     // Photo backup's answers stay on that object. The fork's media-alert path above is separate.
-    for (const t of [T.MEDIA_INDEX, T.MEDIA_HAS, T.MEDIA_BACKUP, T.MEDIA_CHANGED]) on(t, (m) => this.backup && this.settings.media && this.backup.onAnswer(m));
+    for (const t of [T.MEDIA_INDEX, T.MEDIA_HAS, T.MEDIA_BACKUP, T.MEDIA_CHANGED]) on(t, (m, ctx, ws) => {
+      if (ws && !this.livePhone(ctx, ws)) return;
+      return this.backup && this.settings.media && this.backup.onAnswer(m);
+    });
   }
 
   // Photo backup, made now if `load` or it's on for a phone. Off, and its module stays unloaded.
