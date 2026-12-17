@@ -2,8 +2,11 @@
 // The mesh's monitor map (#225): every device's monitors where they really are, as in the system's
 // display settings, and where the pointer crosses from one device to another.
 //
-// A world is { [deviceId]: { x, y } }: where the top-left of the device's monitors (the bounding box of
-// its displays, in its own OS coordinates, points) sits in one shared plane. Displays come from each
+// A world is { [deviceId]: { x, y, ox, oy } }: where the top-left of the device's monitors sits in one
+// shared plane. ox, oy (optional) are the bounding-box origin in the device's own OS coordinates
+// (points) when it was placed: the monitors stay put when its display list changes (a monitor added
+// above or to the left, one taken away), as x, y then no longer mean the box's corner (#58). Without
+// them (an older stored world), x, y are the bounding box's origin as before. Displays come from each
 // device ({ [deviceId]: [{ id, x, y, w, h }] }, shared/screen-mesh.js normalizeDisplays); a device that
 // sent none (a phone, an older app) counts as one screen of a usual size.
 //
@@ -31,7 +34,11 @@
   const vertical = (side) => side === 'left' || side === 'right';
   const isPos = (n) => Number.isFinite(n) && Math.abs(n) <= LIMIT;
 
+  // The origin a position keeps ({ ox, oy }), or {}: both fields, each a position (untrusted input).
+  const originOf = (at) => (at && isPos(at.ox) && isPos(at.oy) ? { ox: at.ox, oy: at.oy } : {});
+
   // An untrusted world made valid: integer positions, at most MAX_DEVICES, ids up to 64 characters.
+  // An origin is kept only when both fields are there and valid; one alone is dropped.
   function normalize(value) {
     const out = {};
     if (!value || typeof value !== 'object' || Array.isArray(value)) return out;
@@ -39,7 +46,8 @@
       const p = value[id];
       if (!id || id.length > 64 || !p || !isPos(p.x) || !isPos(p.y)) continue;
       if (Object.keys(out).length >= MAX_DEVICES) break;
-      out[id] = { x: Math.round(p.x), y: Math.round(p.y) };
+      const o = originOf(p);
+      out[id] = { x: Math.round(p.x), y: Math.round(p.y), ...(o.ox === undefined ? {} : { ox: Math.round(o.ox), oy: Math.round(o.oy) }) };
     }
     return out;
   }
@@ -52,14 +60,21 @@
     return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
   }
 
+  // The displays a device really sent (none: it has no displays yet, or is a phone).
+  function sentOf(displays, id) {
+    return displays && Array.isArray(displays[id]) ? displays[id].filter((d) => d && d.w > 0 && d.h > 0) : [];
+  }
+
   // A device's displays, or a usual screen for one that sent none.
   function screensOf(displays, id, phone) {
-    const list = displays && Array.isArray(displays[id]) ? displays[id].filter((d) => d && d.w > 0 && d.h > 0) : [];
+    const list = sentOf(displays, id);
     return list.length ? list : phone ? PHONE : PC;
   }
 
   // Every monitor in the plane: [{ dev, id, x, y, w, h }]. ids: the devices to place (in the world).
   // phone(id): true for a phone (its usual screen is a phone's).
+  // The stored origin (ox, oy) holds the monitors where they were when its display list changes; a
+  // device with no displays yet has nothing to hold, so its usual screen sits at (x, y) as before.
   function placed(world, displays, ids, phone = () => false) {
     const out = [];
     for (const dev of ids) {
@@ -67,7 +82,9 @@
       if (!at) continue;
       const list = screensOf(displays, dev, phone(dev));
       const b = bounds(list);
-      for (const d of list) out.push({ dev, id: d.id, x: at.x + d.x - b.x, y: at.y + d.y - b.y, w: d.w, h: d.h });
+      const o = sentOf(displays, dev).length ? originOf(at) : {};
+      const ox = o.ox === undefined ? b.x : o.ox, oy = o.oy === undefined ? b.y : o.oy;
+      for (const d of list) out.push({ dev, id: d.id, x: at.x + d.x - ox, y: at.y + d.y - oy, w: d.w, h: d.h });
     }
     return out;
   }
@@ -482,9 +499,10 @@
     const out = {};
     for (const id of order) {
       const others = placed(out, displays, Object.keys(out), phone);
-      const mineAt = (p) => placed({ [id]: p }, displays, [id], phone);
       const at = world[id];
-      out[id] = mineAt(at).some((m) => others.some((o) => overlap(m, o))) ? fit(others, mineAt, at, 0) : { x: at.x, y: at.y };
+      const o = originOf(at);
+      const mineAt = (p) => placed({ [id]: { ...p, ...o } }, displays, [id], phone);
+      out[id] = mineAt(at).some((m) => others.some((x) => overlap(m, x))) ? { ...fit(others, mineAt, at, 0), ...o } : { x: at.x, y: at.y, ...o };
     }
     for (let round = 0; round < 2 * MAX_DEVICES; round++) {
       const groups = groupsOf(out, displays, order, phone);
@@ -503,7 +521,7 @@
         const gb = bounds(base);
         d = fit(others, shifted, { x: right.x + right.w - gb.x, y: right.y - gb.y }, 0);
       }
-      for (const k of g) out[k] = { x: out[k].x + d.x, y: out[k].y + d.y };
+      for (const k of g) out[k] = { x: out[k].x + d.x, y: out[k].y + d.y, ...originOf(out[k]) };
     }
     // Then the phones, each a leaf on one computer (keep's first, so it goes where it was dropped).
     const phones = here.filter((id) => phone(id));

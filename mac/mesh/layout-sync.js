@@ -219,9 +219,16 @@ class LayoutSync {
   move(id, x, y, snap) {
     if (!this._isKnown(id) || !Number.isFinite(x) || !Number.isFinite(y)) return null;
     const world = this.world();
+    const displays = this.allDisplays();
     const ids = Object.keys(world);
-    const at = W.drop(world, this.allDisplays(), ids, id, x, y, Number.isFinite(snap) ? snap : 60, (k) => this._isPhone(k));
-    Object.assign(world, W.settle({ ...world, [id]: at }, this.allDisplays(), ids, (k) => this._isPhone(k), id)); // the rest close up around it
+    const phone = (k) => this._isPhone(k);
+    const at = W.drop(world, displays, ids, id, x, y, Number.isFinite(snap) ? snap : 60, phone);
+    Object.assign(world, W.settle({ ...world, [id]: at }, displays, ids, phone, id)); // the rest close up around it
+    // The origin of the displays this device has now: its monitors keep this place when the list
+    // changes later (a monitor added above or to the left, one taken away), #58. None sent yet: no
+    // origin, so its usual screen places as before.
+    const b = Array.isArray(displays[id]) && displays[id].length ? W.bounds(W.screensOf(displays, id, phone(id))) : null;
+    if (b) world[id] = { ...world[id], ox: b.x, oy: b.y };
     const r = L.arrange(this.view(), world, this.selfId);
     if (!r.ok) return null;
     this._commit(L.keepUnknown(r.layout, this.layout, this._known()));
