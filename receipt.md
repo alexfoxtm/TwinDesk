@@ -23657,3 +23657,14 @@ No `docs/tests.md` row existed for the listener; the client already had one, so 
 - For `mesh.do`, a phone with a missing `ws` still gets `mesh.done`, and a phone on another socket gets none.
 - No other test in `shared/test` or `mac/mesh/test` requires `mesh-view.js`. No Electron and no device.
 - `docs/tests.md` unchanged: it has no row for these listeners.
+
+# Receipt: 832 mesh dbg.req/dbg.res live-socket guard
+
+- When: 2026-12-16.
+- Base: `5f2aad93de73893946c369b764ba1b76dba0613b`.
+- `shared/meshdebug.js`: `start()` registers `dbg.req` and `dbg.res` as `(m, from, source, ws)`. A carried ws is dropped unless it is the session's live outbound socket: `if (ws && ws !== outboundOf(this.sessions && this.sessions.get(from))) return;`. A missing ws still runs the old `_onReq`/`_onRes` body. `PHONE_REQ`, `PHONE_RES`, `_onPhoneReq`, `_onPhoneRes`, the closed handler and every other method are untouched.
+- `shared/debug-start.js`: `sessions: hub.sessions` added to the `MeshDebug` constructor call; nothing else changed.
+- `shared/test/meshdebug-socket.test.js` (new): a fake bus and one session whose `outbound()` returns one open socket. For both `dbg.req` and `dbg.res`: the live socket is handled, a missing ws is handled, a different carried ws is not, and a carried ws is not when `outbound()` returns null.
+- `node shared/test/meshdebug-socket.test.js` exit 0. With either guard line removed it exits 1 (each checked separately, then the guard restored).
+- `node shared/test/meshdebug.test.js` exit 0.
+- No Electron. `docs/tests.md` unchanged: it has no row for `dbg.req` or `dbg.res`. No push.

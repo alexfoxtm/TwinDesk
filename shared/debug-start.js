@@ -191,6 +191,7 @@ function startDebug(opts) {
   const debug = new MeshDebug({
     bus: hub.bus,
     self: device.id,
+    sessions: hub.sessions,
     route,
     phone: phones.tools,
     phoneHop: phones.computerHop,
