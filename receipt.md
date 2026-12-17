@@ -22123,3 +22123,44 @@ nothing).
 - 749 `b78f9459408a234e1921d717d45175adca2135cf` stays off this tip while td-rev-749d-fable is still running. 753 `4bce9a6fa63731090d7f01733ae2a553be3e99f9` stays off until its Fable review.
 - The shared suite was not re-run on this combined tip.
 - Push is a strict fast-forward of origin `HEAD:main`. No force, no upstream, no tag move.
+
+# Receipt: Direct phone bridge messages must come from the current phone socket
+
+- Branch: `t3/850-phone-bridge`, from `5f2aad93`.
+- Scope: `mac/phone-bridge.js` and the new `mac/test/phone-bridge-replaced-socket.js`.
+  `docs/tests.md` is unchanged: no row there names this Direct phone bridge.
+
+## Why
+
+`_currentPhone(ctx)` matches by object identity and device id. When a phone
+reconnects, the session object can stay current while its socket is replaced,
+so a message carried on the old socket still passed that check and could act
+for the phone that replaced it.
+
+## What changed
+
+`mac/phone-bridge.js`: the five Android handlers that call `_currentPhone`
+(`PHONE_INPUT`, `ADB_PAIR`, `PHONE_MIRROR_STATE`, `PHONE_SOUND_STATE`,
+`PHONE_SOUND`) now take `ws` and, after the existing `_currentPhone` failure
+return, drop a carried `ws` that is not `server.current.ws`:
+
+`if (ws && ws !== (this.server.current && this.server.current.ws)) return;`
+
+- A missing `ws` (an injected message) keeps today's result.
+- A carried `ws` is dropped when `current` is null or has no `ws`.
+- `_currentPhone` is unchanged, and so is `captureProfileRoute`.
+
+## Tests (exit read from the log)
+
+Pinned Node 22.24.0 (`~/orca/tmp/node-22.24.0/bin/node`), `NODE_PATH=<mac node_modules>`:
+
+| Check | Command | Exit |
+|---|---|---|
+| New replaced-socket test | `node mac/test/phone-bridge-replaced-socket.js` | 0 |
+| Same test with the five guards removed | as above | 1 (`another socket cannot turn input on`: `true !== false`) |
+| Restored, run again | as above | 0 |
+
+The test builds the real `PhoneBridge` against a fake server (no Electron, no
+device, no network). For each of the five handlers: the current phone's socket
+acts, a missing `ws` acts, another socket does not, and a carried `ws` with no
+current socket does not.
