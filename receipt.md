@@ -22768,6 +22768,14 @@ release. `mac/input.js` already refuses that for Direct input.
 - `shared/test/phone-remote-pad.js`: its stub emits no socket, so it now passes `server.current`
   as the ctx of each `t:` event. Assertions unchanged.
 
+# Receipt: iOS links and cable only from the live socket
+
+- When: 2026-12-16.
+- Branch: `t3/821-ios-links`, from `5f2aad93de73893946c369b764ba1b76dba0613b`.
+- Changed: `shared/ios-links.js` (the two bus listeners), `shared/test/ios-links-socket.test.js` (new).
+- Not changed: `_onLinks`, `_onCable`, `welcome` and `closed` bodies; `docs/tests.md` (it has no iOS links or cable row).
+- The `ios.links` and `ios.cable` listeners take `(m, from, source, ws)`. When `ws` is present it must equal `outboundOf(this.hub.sessions.get(from))` (`shared/hub-route.js`); a missing `ws` is taken as before.
+
 ## Tests (exit read from the log)
 
 Pinned Node 22.24.0 (`~/orca/tmp/node-22.24.0/bin/node`), `NODE_PATH=<mac node_modules>`:
@@ -23417,3 +23425,12 @@ socket, and a message with no ws from the live context.
 
 - No Electron launch and no device: the server is an `EventEmitter` and the helper is a stub.
 - `docs/tests.md` has no phone remote row, so it is unchanged.
+
+| iOS links, old and new | `node --test shared/test/ios-links.test.js shared/test/ios-links-socket.test.js` | 0 (5 pass, 0 fail) |
+| New test with the `outboundOf` check removed (a copy, not this tree) | `node --test <copy>/shared/test/ios-links-socket.test.js` | 1 (the stale-socket cases fail) |
+
+The new cases are `ios.links: the outbound socket and no socket are taken, another socket is not` and `ios.cable: the outbound socket and no socket are taken, another socket is not`.
+
+## What was not checked
+
+- No Electron launch and no device: the hub, bus and sessions are plain objects.
