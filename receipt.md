@@ -22123,3 +22123,38 @@ nothing).
 - 749 `b78f9459408a234e1921d717d45175adca2135cf` stays off this tip while td-rev-749d-fable is still running. 753 `4bce9a6fa63731090d7f01733ae2a553be3e99f9` stays off until its Fable review.
 - The shared suite was not re-run on this combined tip.
 - Push is a strict fast-forward of origin `HEAD:main`. No force, no upstream, no tag move.
+
+# Receipt: mesh services bus listeners only from the live socket
+
+- Branch: `t3/814-mesh-services`, from `5f2aad93`.
+- One commit: `mac/mesh/services.js`, the new test, this receipt.
+
+## What changed
+
+`mac/mesh/services.js` (+7/−3): three bus listeners now take `(m, from, source, ws)` and begin with
+`if (ws && ws !== outboundOf(meshHub.sessions.get(from))) return;`, `outboundOf` from
+`shared/hub-route.js` (one require added):
+
+- the APPS_LIST / APP_LAUNCH loop (sets `appsFor`);
+- the SCREEN_STATE listener that opens and closes an extra `PcView` (`extraViews`, keyed `${from}#${ch}`);
+- the SCREEN_STATE listener that follows a sharing computer into Monitor 2 (`meshHub.select`).
+
+A missing ws runs the old body. The SCREEN_SPACE and SCREEN_DESKTOPS listeners, ssh, audio and every
+other file are unchanged.
+
+`mac/mesh/test/services-bus-socket.test.js`: services.js boots Electron, so it is never required;
+the three listeners are sliced with fs and run in a vm (as `mac/test/control-visible.js`). A foreign
+ws neither sets `appsFor`, nor creates an extra view, nor selects; a missing ws still does each; the
+device's live outbound socket still does each. Each slice is also asserted to contain the guard.
+
+## Tests (exit read from the log)
+
+Pinned Node 22.24.0 (`~/orca/tmp/node-22.24.0/bin/node`), `NODE_PATH=<mac node_modules>`:
+
+| Check | Command | Exit |
+|---|---|---|
+| New socket test | `node --test mac/mesh/test/services-bus-socket.test.js` | 0 (3 pass, 0 fail) |
+| Same test with the services.js change reverted | `node --test mac/mesh/test/services-bus-socket.test.js` | 1 (3 fail: the guard is gone) |
+| Mesh load | `node mac/mesh/test/load-all.js` | 0 (112 modules required, 36 classes built; services.js loads) |
+
+`docs/tests.md` has no row for these listeners, so it was left unchanged.
