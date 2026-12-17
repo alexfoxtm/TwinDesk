@@ -22123,3 +22123,14 @@ nothing).
 - 749 `b78f9459408a234e1921d717d45175adca2135cf` stays off this tip while td-rev-749d-fable is still running. 753 `4bce9a6fa63731090d7f01733ae2a553be3e99f9` stays off until its Fable review.
 - The shared suite was not re-run on this combined tip.
 - Push is a strict fast-forward of origin `HEAD:main`. No force, no upstream, no tag move.
+
+# Receipt: mesh view socket guard (831)
+
+- When: 2026-12-16.
+- Base: `5f2aad93de73893946c369b764ba1b76dba0613b`.
+- `shared/mesh-view.js`: the `mesh.dev`, `mesh.ask` and `mesh.do` bus listeners drop a carried `ws` that is not the session's live outbound socket (`outboundOf` from `shared/hub-route.js`). `onHub` passes `hub.sessions`. A missing `ws` still runs the old body, and so does a carried `ws` when the session's `outbound()` is the live socket.
+- `shared/test/mesh-view-socket.test.js`: `node shared/test/mesh-view-socket.test.js` exited 0. With the guard removed it exited 1 (the "another socket is dropped" cases), and after restoring the guard it exited 0 again.
+- For `mesh.do`, a phone with a missing `ws` still gets `mesh.done`, and a phone on another socket gets none.
+- No other test in `shared/test` or `mac/mesh/test` requires `mesh-view.js`. No Electron and no device.
+- `docs/tests.md` unchanged: it has no row for these listeners.
+
