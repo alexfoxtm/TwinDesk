@@ -52,6 +52,19 @@ struct FilesResumeTests {
         precondition(Fx2.resumeOffset(answer + 1, proposal: proposal, size: size) == 0, "another offset starts over")
         precondition(Fx2.resumeOffset(nil, proposal: proposal, size: size) == 0, "no answer starts over")
 
+        // What is kept for a continuation: fx2 finishes ranges out of order and pre-sizes the
+        // file, so only the contiguous finished prefix counts, never a byte count or the length.
+        precondition(Fx2.leading(of: size, off: 0, got: 0, fx2: [0: proposal[0]], have: []) == 1, "a finished leading range is kept")
+        precondition(Fx2.leading(of: size, off: 0, got: 0, fx2: [1: proposal[1]], have: []) == 0, "a hole is not a prefix")
+        precondition(Fx2.leading(of: size, off: 0, got: 0, fx2: [1: proposal[1]], have: [proposal[0]]) == 2, "a resumed fx2 goes on from its prefix")
+        precondition(Fx2.leading(of: size, off: answer, got: ranges[2].len, fx2: [:], have: proposal) == 3, "the chunk path counts the bytes it wrote")
+
+        // The first chunk of a resumed send repeats where it starts: without off the receiver
+        // restarts and drops the prefix. Later chunks do not repeat it.
+        let first = Fx2.chunkFields(id: "f", seq: 0, data: Data("x".utf8), off: answer)
+        precondition(first["off"] as? Int64 == answer, "a resumed send's first chunk says off")
+        precondition(Fx2.chunkFields(id: "f", seq: 1, data: Data("x".utf8), off: answer)["off"] == nil, "later chunks do not")
+
         // A proposal for the whole file, or none, is not a resume.
         precondition(Fx2.propose([], of: size) == nil)
         precondition(Fx2.propose(Array(repeating: String(repeating: "a", count: 64), count: ranges.count), of: size) == nil)

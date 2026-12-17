@@ -94,6 +94,7 @@ final class Files: Feature {
         var tries = 0 // which fetch is the live one (an older one's end is ignored)
         var proposal: [String] = [] // the leading ranges file.accept proposed for a kept file
         var have: [String] = [] // the proposal the computer accepted (fx2 skips these ranges)
+        var fx2Done: [Int: String] = [:] // fx2: the ranges finished, in whatever order they arrive
         var off: Int64 = 0 // where the computer's bytes start (file.resume)
         var started = false
         var seeded = false
@@ -204,10 +205,10 @@ final class Files: Feature {
     // whole range, or a whole file, is not worth a continuation: the file goes.
     private func keep(_ f: Incoming) {
         try? f.handle.close()
-        let bytes = f.off + f.got
         let ranges = Fx2.plan(f.size)
-        var k = 0
-        while k < ranges.count, ranges[k].off + ranges[k].len <= bytes { k += 1 }
+        // fx2 finishes ranges out of order and pre-sizes the file, so the prefix is what finished
+        // in order, not the file's length or a byte count.
+        let k = Fx2.leading(of: f.size, off: f.off, got: f.got, fx2: f.fx2Done, have: f.have)
         let key = Self.keptKey(f.from, f.rel, f.size)
         if let old = kept.removeValue(forKey: key), old.url != f.url { try? FileManager.default.removeItem(at: old.url) }
         guard k > 0, k < ranges.count, let hashes = Fx2.hashRanges(f.url, ranges, k)?.hashes else {
@@ -634,8 +635,9 @@ final class Files: Feature {
         f.pulling = false
         fx2Broken = true // as the computer: the fx way for the rest of the session
         stop?()
-        try? f.handle.truncate(atOffset: 0)
-        try? f.handle.seek(toOffset: 0)
+        // The chunks come at the offset a resume started from; keep that prefix.
+        try? f.handle.truncate(atOffset: UInt64(f.off))
+        try? f.handle.seek(toOffset: UInt64(f.off))
     }
 
     // file.pull {fx2, size}: its ranges fetched at once, each written at its offset. {failed, fx2}
@@ -649,7 +651,10 @@ final class Files: Feature {
         f.pulling = true
         f.tries += 1
         let attempt = f.tries
-        f.stop2 = Fx2.get(to, id: id, url: f.url, size: f.size, have: f.have, progress: { [weak self] n in
+        f.stop2 = Fx2.get(to, id: id, url: f.url, size: f.size, have: f.have, range: { [weak self] i, h in
+            guard let self = self, self.incoming[f.id] === f, f.tries == attempt else { return }
+            f.fx2Done[i] = h // kept even if the fetch fails: the prefix is what finished in order
+        }, progress: { [weak self] n in
             guard let self = self, self.incoming[f.id] === f, f.tries == attempt else { return }
             self.addGot(f.batch, n)
         }) { [weak self] r in
@@ -666,8 +671,9 @@ final class Files: Feature {
             case .failure(let e) where e.early:
                 NSLog("TwinDesk: fast file (fx2) %@: %@: the fx way for this session", f.name, e.why)
                 self.fx2Broken = true
-                try? f.handle.truncate(atOffset: 0)
-                try? f.handle.seek(toOffset: 0)
+                // Back to the prefix a resume started from: the rest comes as chunks at its offset.
+                try? f.handle.truncate(atOffset: UInt64(f.off))
+                try? f.handle.seek(toOffset: UInt64(f.off))
                 self.core.send(msg(Proto.T.filePull, ["id": f.id, "failed": true, "fx2": 1]))
             case .failure(let e):
                 self.abort(f.id, "fast file (fx2): \(e.why)", tell: true)
@@ -978,7 +984,7 @@ final class Files: Feature {
                 catch { failed(); return }
                 if d.isEmpty { break }
                 h.update(data: d)
-                guard self.sendFor(f, msg(Proto.T.fileChunk, ["id": f.id, "seq": seq, "data": d.base64EncodedString()])) else {
+                guard self.sendFor(f, msg(Proto.T.fileChunk, Fx2.chunkFields(id: f.id, seq: seq, data: d, off: f.off))) else {
                     disconnected()
                     return
                 }
