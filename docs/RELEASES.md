@@ -8,6 +8,8 @@ From fork build 189 on (Aleksandr, 2026-12-17 9:05 AM ET), the prerelease notes 
 
 From 2026-12-17, after the 189 cut, Aleksandr limited TwinDesk to bug fixes and stability releases. No new feature development. The current milestone is [3.3.4 (190)](https://github.com/alexfoxtm/TwinDesk/milestone/14). Its open bug is [#53](https://github.com/alexfoxtm/TwinDesk/issues/53): an interrupted file on iPhone starts over at byte 0.
 
+From 2026-12-17, an unblocked release is cut, built, and installed without a separate approval. For 190 that begins once [#53](https://github.com/alexfoxtm/TwinDesk/issues/53) has a Grok 4.7 accept and has landed, and the product suite is green. Then tag `v3.3.4-190`, publish the prerelease, build, install, read the installed build back, and notify the GitHub to Notion release sync.
+
 ## [3.3.4 (177)](https://github.com/alexfoxtm/TwinDesk/milestone/1)
 
 The shared suite on the fork tip is green, and the local lanes that had already passed ship as one prerelease.
@@ -170,7 +172,7 @@ Keyboard presets for one-to-one sharing on the Mac. A preset can send another ke
 
 ## [3.3.4 (190)](https://github.com/alexfoxtm/TwinDesk/milestone/14)
 
-Bug fixes and stability only. No new features. The marketing version stays 3.3.4. The build number stays 189 until a stability cut. [#53](https://github.com/alexfoxtm/TwinDesk/issues/53) is the open bug: an interrupted file on iPhone starts over at byte 0.
+Bug fixes and stability only. No new features. The marketing version stays 3.3.4. The build number stays 189 until this cut. The cut does not wait for a separate approval once [#53](https://github.com/alexfoxtm/TwinDesk/issues/53) has landed and the suite is green. [#53](https://github.com/alexfoxtm/TwinDesk/issues/53) is the open bug: an interrupted file on iPhone starts over at byte 0.
 
 | Issue | What | Status |
 | --- | --- | --- |
