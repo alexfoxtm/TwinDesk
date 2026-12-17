@@ -23478,3 +23478,39 @@ No Electron and no device: the FileClip, hub and sockets are stubs.
 | New test with the guard removed | `node shared/test/cam-multi-socket.test.js` | 1 (3 !== 2: the different ws delivered) |
 
 `docs/tests.md` was left unchanged: it has no row for the multi-device camera.
+
+---
+
+# Receipt: iOS DDI socket guard, round 1/3 (SubQ writer)
+
+- Worktree: `.t3/worktrees/twindesk/t3-a6784efa-f915e67ac351ef99`
+- Branch: `t3/824-ios-ddi`, base `5f2aad93de73893946c369b764ba1b76dba0613b`
+- Files: `shared/ios-ddi.js`, `shared/test/ios-ddi-socket.test.js`, this receipt. No push, no device, no build.
+
+## What changed
+
+`shared/ios-ddi.js`:
+
+- `const { outboundOf } = require('./hub-route.js');`
+- The `IOS_DDI_WANT`, `IOS_DDI_PART` and `IOS_DDI_DONE` listeners now take `(m, from, source, ws)` and return first when `ws` is present and `ws !== outboundOf(this.hub.sessions.get(from))`. A missing `ws` (an injected message) still calls the handler.
+- `IOS_DDI_NONE`, `_serve`, `_part`, `_done` are unchanged.
+
+`shared/test/ios-ddi-socket.test.js` (new): a fake hub whose one session carries an outbound socket.
+
+- Ask, part and done: the live outbound socket reaches the handler, a missing `ws` reaches it, a different carried socket does not.
+- A `PART` from the different socket writes no bytes, while the same part from the live socket writes them.
+
+## Tests (exit read from the log)
+
+Pinned interpreter: `~/orca/tmp/node-22.24.0/bin/node` (Node v22.24.0); `NODE_PATH` at `.../twindesk/mac/node_modules`. The `NO_COLOR` warning is not a failure.
+
+| Check | Command | Exit |
+|---|---|---|
+| New suite | `node --test shared/test/ios-ddi-socket.test.js` | 0 (2 pass, 0 fail) |
+| Existing suite | `node --test shared/test/ios-ddi.test.js` | 0 (3 pass, 0 fail) |
+| Mutant: the `outboundOf` guard removed from the three listeners | `node --test shared/test/ios-ddi-socket.test.js` | 1 (2 fail: the other socket reached serve/part/done; it wrote `f.bin`) |
+| Mutant reverted | the same | 0 (2 pass) |
+
+## Unresolved
+
+- `docs/tests.md` has no row for the iOS developer disk image, so it is unchanged.

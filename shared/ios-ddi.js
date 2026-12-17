@@ -17,6 +17,7 @@ const path = require('path');
 const https = require('https');
 const crypto = require('crypto');
 const P = require('./protocol.js');
+const { outboundOf } = require('./hub-route.js');
 
 const T = P.T;
 const XCODE = '/Library/Developer/DeveloperDiskImages/iOS_DDI/Restore';
@@ -54,9 +55,21 @@ class IosDdi {
     this.xcode = xcode;
     this.busy = null;
     this.incoming = new Map(); // id -> {tmp, resolve, timer, got}
-    hub.bus.on(T.IOS_DDI_WANT, (m, from) => this._serve(m, from));
-    hub.bus.on(T.IOS_DDI_PART, (m, from) => this._part(m, from));
-    hub.bus.on(T.IOS_DDI_DONE, (m, from) => this._done(m, from));
+    // A message carried by a socket that is not this device's live outbound one is not its: a
+    // replaced or released connection does not ask, send parts, or finish a copy. No ws is an
+    // injected message, which still goes through.
+    hub.bus.on(T.IOS_DDI_WANT, (m, from, source, ws) => {
+      if (ws && ws !== outboundOf(this.hub.sessions.get(from))) return;
+      this._serve(m, from);
+    });
+    hub.bus.on(T.IOS_DDI_PART, (m, from, source, ws) => {
+      if (ws && ws !== outboundOf(this.hub.sessions.get(from))) return;
+      this._part(m, from);
+    });
+    hub.bus.on(T.IOS_DDI_DONE, (m, from, source, ws) => {
+      if (ws && ws !== outboundOf(this.hub.sessions.get(from))) return;
+      this._done(m, from);
+    });
     hub.bus.on(T.IOS_DDI_NONE, (m) => this._none(m));
   }
 
