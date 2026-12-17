@@ -860,8 +860,10 @@ class WebHub extends EventEmitter {
       return this.camRecv && this.camRecv.fromPhone(dev, m, this.allow(dev));
     }
     if (t.startsWith('in.')) {
+      // The live screen's session is the context. There is no reply socket: a move with no session
+      // is dropped, and a move that carries this session still runs.
       if (this.screenDev === dev.id && this.screen.video && this.allow(dev).control &&
-          (!this.screenPicker || this._ownsScreen(dev, ws))) this.inBus.emit(`t:${t}`, m);
+          (!this.screenPicker || this._ownsScreen(dev, ws))) this.inBus.emit(`t:${t}`, m, this.inBus.current);
       return;
     }
     if (t === 'rename') return this.rename(dev.id, m.name);

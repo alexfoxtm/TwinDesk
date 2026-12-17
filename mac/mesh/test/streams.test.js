@@ -458,16 +458,20 @@ test('native and Web Extend and Mirror keep a second Default capture on the same
     const createInput = main.slice(main.indexOf('    input: (bus, target)'), main.indexOf('    remote: (bus, getSettings)'));
     const input = runInNewContext(`({ ${createInput} }).input`, { Input, svc: { helper }, settings: { web: {}, keys: {} }, apple: () => false });
     runInNewContext(control, { o: { input, screenPicker: web.screenPicker }, hub: web, capture: webCap });
-    // The inBus has no reply socket: give the message the web device as its context, with no ws.
-    const fromWeb = { deviceId: dev.id };
-    web.inBus.emit('t:in.mm', { t: 'in.mm', x: 0.3, y: 0.4 }, fromWeb);
+    // The live screen stores its session and carries no reply socket. A move with no session
+    // does not inject. The device message goes through the web hub, which passes that session.
+    assert.strictEqual(web.inBus.current && web.inBus.current.id, dev.id);
+    const before = injected.length;
+    web.inBus.emit('t:in.mm', { t: 'in.mm', x: 0.1, y: 0.2 });
+    assert.strictEqual(injected.length, before, 'a web move with no session does not inject');
+    web._message(ws, { t: 'in.mm', x: 0.3, y: 0.4 });
     assert.deepStrictEqual(injected.at(-1).virtualDisplay, { slot: 1, id: extra.id, instance: extra.extraInstance });
     assert.strictEqual(injected.at(-1).webScreen, true);
     assert.strictEqual(injected.at(-1).meshScreen, undefined);
     settings.virtuals = [];
     await displays.applyVirtual();
     const inputCount = injected.length;
-    web.inBus.emit('t:in.mm', { t: 'in.mm', x: 0.5, y: 0.6 }, fromWeb);
+    web._message(ws, { t: 'in.mm', x: 0.5, y: 0.6 });
     assert.strictEqual(injected.length, inputCount);
     assert.strictEqual(web._screenView(), null);
     web._screenStop();
