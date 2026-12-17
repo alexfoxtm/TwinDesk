@@ -49,7 +49,7 @@ Screen control, clipboard policy, direct screen policy, phone mirror and awake, 
 
 ## [3.3.4 (181)](https://github.com/alexfoxtm/TwinDesk/milestone/5)
 
-A carried socket that is not the live primary changes nothing. A message with no socket still runs. This build is four listeners. Writers take only these issues. The build number stays 180 until this scope lands and the suite is green.
+A carried socket that is not the live primary changes nothing. A message with no socket still runs. This build is four listeners. The shared suite on `40eedf01` is green (`pass=456`, `fail=0`, `check_bad=0`). [#33](https://github.com/alexfoxtm/TwinDesk/issues/33) through [#36](https://github.com/alexfoxtm/TwinDesk/issues/36) land on fork main with this build.
 
 | Issue | What | Status |
 | --- | --- | --- |

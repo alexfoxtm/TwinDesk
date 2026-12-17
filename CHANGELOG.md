@@ -1,5 +1,15 @@
 # Changelog
 
+## [TwinDesk fork 3.3.4 (181)](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-181)
+
+### Fixed
+
+- Cancelling an in-progress developer disk image, storing a mesh chat conversation, switching or refreshing the Mac desktop, and applying a relayed phone screen's state ignore a socket that is no longer the live one. A message with no socket still does what it did before.
+
+### Changed
+
+- This cut is fork build 181. The marketing version stays 3.3.4. The Android phone versionCode is 100181.
+
 ## [TwinDesk fork 3.3.4 (180)](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-180)
 
 ### Fixed
