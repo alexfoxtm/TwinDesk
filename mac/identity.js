@@ -127,15 +127,41 @@ function load(settings) {
   return { macId: settings.macId, macName, ...identity };
 }
 
-function loadForStartup(settings) {
-  try {
-    return load(settings);
-  } catch {
-    dialog.showErrorBox('TwinDesk could not load its device identity',
-      'Check that your login Keychain is unlocked and allows TwinDesk access, then reopen TwinDesk.');
-    app.quit();
-    return null;
-  }
+// One identity load per process. The flight is published before the loader runs, so a call
+// that reenters from inside the loader shares it and starts no second load. A settled
+// success is reused as is, and a rejection is kept: a denial is never retried, so it costs
+// no second decrypt and no second dialog.
+function singleFlight(loader) {
+  let flight = null;
+  return (...args) => {
+    if (flight) return flight;
+    flight = { settled: false };
+    try {
+      flight.value = loader(...args);
+    } catch (err) {
+      flight.error = err;
+    }
+    flight.settled = true;
+    return flight;
+  };
 }
 
-module.exports = { load, loadForStartup };
+const ready = singleFlight(load);
+
+function loadForStartup(settings) {
+  const flight = ready(settings);
+  if (!flight.settled) return null; // asked from inside the loader: nothing to start with yet
+  if (flight.error) {
+    // Only the call that fails reports it; a later call reuses the same denial.
+    if (!flight.reported) {
+      flight.reported = true;
+      dialog.showErrorBox('TwinDesk could not load its device identity',
+        'Check that your login Keychain is unlocked and allows TwinDesk access, then reopen TwinDesk.');
+      app.quit();
+    }
+    return null;
+  }
+  return flight.value;
+}
+
+module.exports = { load, loadForStartup, ready, singleFlight };
