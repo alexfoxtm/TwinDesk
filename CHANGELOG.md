@@ -1,5 +1,19 @@
 # Changelog
 
+## [TwinDesk fork 3.3.4 (184)](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-184)
+
+### Fixed
+
+- A Direct guest no longer saves a host id that is not a device id. An id already saved still loads.
+- A host does not store a pairing id that is not a device id.
+- Copying notification text invalidates a quiet one-time-code copy.
+- A live web screen passes its session into viewer input, so a pointer move injects. A move with no session still does nothing.
+
+### Changed
+
+- Mesh stream tests call the real socket guards.
+- This cut is fork build 184. The marketing version stays 3.3.4. The Android phone versionCode is 100184.
+
 ## [TwinDesk fork 3.3.4 (183)](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-183)
 
 ### Fixed

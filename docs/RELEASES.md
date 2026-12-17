@@ -82,7 +82,7 @@ A mesh guest does not save a host id that is not a device id. A null `multi.json
 
 ## [3.3.4 (184)](https://github.com/alexfoxtm/TwinDesk/milestone/8)
 
-A Direct guest does not save a host id that is not a device id. A host does not store a pairing id that is not a device id. Copying notification text invalidates a quiet one-time-code copy. The mesh stream tests call the socket-guard names with those names in scope. Upstream `3f167159` and DuoDesk `50125ca0` are unchanged since build 183. The installed build stays 183.
+A Direct guest does not save a host id that is not a device id. A host does not store a pairing id that is not a device id. Copying notification text invalidates a quiet one-time-code copy. A live web screen passes its session into viewer input, so a pointer move injects, and a move with no session still does nothing. The mesh stream tests call the real socket guards. The shared suite on `aaccf2fb` is green (`pass=465`, `fail=0`, `check_bad=0`). [#43](https://github.com/alexfoxtm/TwinDesk/issues/43) through [#46](https://github.com/alexfoxtm/TwinDesk/issues/46) land on fork main with this build. Upstream `3f167159` and DuoDesk `50125ca0` are unchanged since build 183.
 
 | Issue | What | Status |
 | --- | --- | --- |
