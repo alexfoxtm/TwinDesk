@@ -1015,7 +1015,7 @@ app.whenReady().then(() => {
   // Drop (shared/drop.js): one conversation with every TwinDesk device, through this app's links.
   // Controller sharing (Camera & Controller). A Mac has no virtual controller driver: it only sends.
   {
-    const link = { on: (ev, fn) => (ev === 'welcome' ? peer.on('client', fn) : peer.on('t:' + ev, fn)), send: (m) => peer.sendToClient(m), get current() { return peer.current; } };
+    const link = { on: (ev, fn) => (ev === 'welcome' ? peer.on('client', fn) : peer.on('t:' + ev, (m, ctx, ws) => { const c = peer.current; if (c ? !(ctx && ctx.ws === c.ws) || (ws && ws !== c.ws) : (ctx && ctx.released)) return; fn(m); })), send: (m) => peer.sendToClient(m), get current() { return peer.current; } };
     padShare = new (require('../shared/pad-share.js').PadShare)({
       ...require('../shared/pad-share.js').PadShare.link(link), getSettings: () => settings, save: () => store.saveSettings(settings), loadPad: null, onChange: pushState,
     });

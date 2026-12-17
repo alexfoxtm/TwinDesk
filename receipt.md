@@ -22862,3 +22862,13 @@ Re-ran on this tip with Node 22.24.0: crossing-modifier-settings, cursor-portals
 ## What was not checked
 
 - No Electron launch and no device: the listener is sliced text in a vm, and `lockSync.onMessage` is a recorder, so no real lock happens.
+
+# Receipt: controller-sharing link keeps only the live primary socket
+
+- When: 2026-12-16.
+- Branch: `t3/800-pad-share`, from `5f2aad93de73893946c369b764ba1b76dba0613b`.
+- Changed: `mac/main.js`, only the `on` arm of the `link` in the Camera & Controller block, just before `padShare = new PadShare`. A `t:` message reaches `PadShare` only when `ctx.ws === peer.current.ws` and a carried `ws` is that same socket; a live context with no `ws` still passes. With no live session, an unreleased context passes and a released one is skipped. The welcome arm is still `peer.on('client', fn)`.
+- Not changed: `shared/pad-share.js`, the later `padShare.hello` client listener, unlock, devctl, silence, iossign, chats, Drive, CamShare, ReZume, SCREEN_CTL.
+- Test: `mac/test/pad-share-replaced-socket.js` slices only that `on` arm from `mac/main.js` with `fs` and `vm.runInNewContext`, as `mac/test/control-visible.js` does. It does not require `mac/main.js` and does not boot Electron.
+- Command: `NODE_PATH=<mac node_modules> node mac/test/pad-share-replaced-socket.js`.
+- Exit 0 on this change. Exit 1 when the `t:` arm is restored to `peer.on('t:' + ev, fn)` (checked: the replaced-socket case fails with all three messages applied).
