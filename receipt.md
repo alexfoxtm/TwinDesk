@@ -22434,6 +22434,22 @@ Not pushed; no PR.
 
 The listener reads the context and socket `peer` already passes. It calls `onScreenCtl(m)` only when the context is `peer.current` and, if a socket is named, that socket is the live primary (`live.ws`). A replaced socket and the fallback are dropped; a promoted fallback is heard once it is the primary. A message with no socket is still heard. With no live session it keeps the old behavior except that a released context is dropped.
 
+---
+
+# Receipt: iOS signing messages only from the live socket
+
+- Branch: `t3/802-iossign-live`, from `5f2aad93de73893946c369b764ba1b76dba0613b`.
+- Scope: the `t:` arm of the iossign `link.on` in `mac/main.js` only; `welcome` and `closed` unchanged, and the devctl, silence and chats links untouched.
+
+## Why
+
+`shared/iossign.js` registers handlers with `link.on(t, ...)` and then acts when `link.current` is an iPhone. A replaced socket can still deliver a message, so without a guard its message would act on the live phone.
+
+## What changed
+
+- `mac/main.js`: on the `t:` arm, call `fn(m)` only when `peer.current` exists and `ctx.ws === peer.current.ws`, with a carried `ws` either absent or that same socket. With no live session, an unreleased context still acts and a released one does not.
+- `mac/test/iossign-replaced-socket.js` (new): slices only that `link.on` from `mac/main.js` with `fs` and `vm.runInNewContext`; it does not require `mac/main.js` and does not boot Electron.
+
 ## Tests
 
 | Check | Command | Exit |
@@ -22880,3 +22896,8 @@ Re-ran on this tip with Node 22.24.0: crossing-modifier-settings, cursor-portals
 - mac/main.js: the biometric-unlock link's `t:` arm applies a message only from the live session's primary socket. `welcome` and `closed` keep their arms. shared/unlock-client.js is unchanged.
 - mac/test/unlock-replaced-socket.js slices only that `link.on` from mac/main.js and runs it against a fake peer: no Electron, no main.js require. NODE_PATH=... node mac/test/unlock-replaced-socket.js exited 0. With the `t:` arm restored to `peer.on('t:' + ev, fn)` it exited 1 at "a replaced session does not".
 - docs/tests.md: no matching row, so none was added.
+
+| iOS signing replaced socket | `NODE_PATH=/Users/AleksandrSlobodanyuk/Projects/mj/bobo-audio/twindesk/mac/node_modules /Users/AleksandrSlobodanyuk/orca/tmp/node-22.24.0/bin/node mac/test/iossign-replaced-socket.js` | 0 |
+| Same test with the `t:` arm restored to `peer.on('t:' + ev, fn)` | same | 1 (`a replaced context does not act`, 3 !== 2) |
+
+Not run: no Electron launch and no device; only the sliced expression runs in a vm.

@@ -1193,7 +1193,13 @@ app.whenReady().then(() => {
   if (!modulesAtStart.includes('iossign')) svc.iosSign = require('../shared/iossign-host.js').create({ // off in General › Modules: not loaded
     app, powerMonitor: require('electron').powerMonitor, safeStorage: require('electron').safeStorage,
     link: {
-      on: (ev, fn) => (ev === 'welcome' ? peer.on('client', fn) : ev === 'closed' ? peer.on('closed', fn) : peer.on('t:' + ev, fn)),
+      on: (ev, fn) => (ev === 'welcome' ? peer.on('client', fn) : ev === 'closed' ? peer.on('closed', fn) : peer.on('t:' + ev, (m, ctx, ws) => {
+        // Only the live session's primary socket may act: a replaced socket's message must not
+        // reach the live iPhone. No carried ws (an injected message) still acts for that context.
+        const c = peer.current;
+        if (c ? !ctx || ctx.ws !== c.ws || (ws != null && ws !== c.ws) : ctx?.released) return;
+        fn(m);
+      })),
       send: (m) => peer.sendToClient(m),
       get current() { return peer.current; },
     },
