@@ -22830,6 +22830,22 @@ socket that is no longer the peer's live outbound one could still move `rz.partn
 a different carried `ws` does not, once for `rz.partner` and once for a type registered through `on()`.
 No Electron: fake bus, sessions map and sockets only.
 
+# Receipt: Drive mesh ingress only from the live outbound socket (833)
+
+- When: 2026-12-16.
+- Branch: `t3/833-drive-host`, from `5f2aad93de73893946c369b764ba1b76dba0613b`.
+- This commit carries only `shared/drive-host.js`, the new test and this receipt.
+
+## What changed
+
+`shared/drive-host.js` `hubAdapter().on` was `hub.bus.on(t, f)`, so a mesh bus message that carried
+a socket reached the DRIVE_TYPES and `drive.folders` listeners even when that socket had been
+replaced. The wrapper now registers `(m, from, source, ws)` and returns before `f` when
+`ws && ws !== outboundOf(hub.sessions.get(from))` (strict: a session with no outbound drops a
+carried `ws` too). A missing `ws` still calls `f(m, from, source, ws)` as before. `welcome`,
+`closed`, `transport`, `create()` and the direct Mac path are untouched. `docs/tests.md` has no row
+naming the mesh Drive adapter, so no row was added.
+
 ## Tests (exit read from the log)
 
 Pinned Node 22.24.0 (`~/orca/tmp/node-22.24.0/bin/node`), `NODE_PATH=<mac node_modules>`:
@@ -23668,3 +23684,19 @@ No `docs/tests.md` row existed for the listener; the client already had one, so 
 - `node shared/test/meshdebug-socket.test.js` exit 0. With either guard line removed it exits 1 (each checked separately, then the guard restored).
 - `node shared/test/meshdebug.test.js` exit 0.
 - No Electron. `docs/tests.md` unchanged: it has no row for `dbg.req` or `dbg.res`. No push.
+
+| Check | Exit |
+|---|---|
+| `node shared/test/drive-host-socket.test.js` (fake hub: live socket reaches, missing ws reaches, replaced ws dropped, carried ws dropped when `outbound()` is null) | 0 |
+| same with the guard line removed (then restored) | 1 (`a carried ws that is not the outbound one is dropped`, 3 !== 2) |
+| `node shared/test/drive-mesh.js` | 0 |
+| `node shared/test/drive.js` | 0 |
+| `node shared/test/drive-folders.js` | 0 |
+| `node shared/test/drive-link.js` | 0 |
+| `node shared/test/drive-reconnect.js` | 0 |
+| `node shared/test/drive-wake.js` | 0 |
+
+## What was not checked
+
+- No Electron launch and no real device: the hub is a fake and the socket is `{readyState: 1}`.
+- No push.

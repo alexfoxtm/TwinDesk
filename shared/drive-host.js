@@ -20,6 +20,7 @@
 const os = require('os');
 const path = require('path');
 const P = require('./protocol.js');
+const { outboundOf } = require('./hub-route.js');
 
 const DRIVE_TYPES = [P.T.DRIVE_HELLO, P.T.DRIVE_INDEX, P.T.DRIVE_UPDATE, P.T.DRIVE_WANT, P.T.DRIVE_GONE];
 const defaultFolder = () => path.join(os.homedir(), 'TwinDesk Drive');
@@ -355,7 +356,12 @@ function hubAdapter(hub, server) {
     srv.driveRequest = (req, res) => !!fn && fn(req, res);
   };
   return {
-    on: (t, f) => hub.bus.on(t, f),
+    // A message that carries a socket speaks only for that session's live outbound socket
+    // (shared/hub-route.js outboundOf): a replaced one is dropped. Without one the body runs as before.
+    on: (t, f) => hub.bus.on(t, (m, from, source, ws) => {
+      if (ws && ws !== outboundOf(hub.sessions.get(from))) return;
+      f(m, from, source, ws);
+    }),
     // A device that dialled us comes up only once the server is there: hooked before its first request.
     onPeer: (ev, f) => hub.bus.onPeer(ev, (id) => { attach(); f(id); }),
     send: (id, m) => hub.bus.send(id, m),
