@@ -32,7 +32,14 @@ class NowPlaying extends EventEmitter {
       this.now = null;
       this.emit('change');
     });
-    server.on(`t:${T.PHONE_MEDIA}`, (m, ctx) => isPhone(ctx) && this._got(m || {}));
+    // Only the live session's primary socket: a replaced or resumed session's queued phone.media
+    // must not overwrite what the phone plays now (same rule as mac/input.js).
+    const live = (ctx, ws) => {
+      const c = server.current;
+      if (!c) return !ctx?.released;
+      return !!ctx && ctx.ws === c.ws && (ws == null || ws === c.ws);
+    };
+    server.on(`t:${T.PHONE_MEDIA}`, (m, ctx, ws) => isPhone(ctx) && live(ctx, ws) && this._got(m || {}));
   }
 
   // Not "on": that would hide EventEmitter's on(), and nothing could listen (it broke the PC's phone setup).

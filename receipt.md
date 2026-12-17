@@ -22123,3 +22123,21 @@ nothing).
 - 749 `b78f9459408a234e1921d717d45175adca2135cf` stays off this tip while td-rev-749d-fable is still running. 753 `4bce9a6fa63731090d7f01733ae2a553be3e99f9` stays off until its Fable review.
 - The shared suite was not re-run on this combined tip.
 - Push is a strict fast-forward of origin `HEAD:main`. No force, no upstream, no tag move.
+
+---
+
+# Receipt: phone.media only from the live primary socket
+
+- When: 2026-12-16.
+- Branch: `t3/818-nowplaying`, from `5f2aad93de73893946c369b764ba1b76dba0613b`.
+- `shared/nowplaying.js`: the `t:PHONE_MEDIA` listener now takes `ws` and calls `_got` only when
+  `isPhone(ctx)` and the same `live(ctx, ws)` rule as `mac/input.js` holds (read there, not edited).
+  A missing `ws` still updates while `ctx` is `server.current`; a carried `ws` that is not
+  `server.current.ws` does not. `apply()`, the client handler and the closed handler are unchanged.
+- `shared/test/nowplaying-replaced-socket.js`: live ws and missing ws call `_got`; a foreign ws and a
+  stale ctx do not. No Electron.
+- Test: `NODE_PATH=.../mac/node_modules node shared/test/nowplaying-replaced-socket.js` → exit 0
+  (`nowplaying-replaced-socket: passed`). With the source listener reverted it exits 1 on
+  `foreign ws: no _got`.
+- `docs/tests.md` unchanged: it has Now Playing rows, but none for the phone media socket rule.
+- Not pushed.
