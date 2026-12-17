@@ -97,7 +97,7 @@ try {
     const descriptions = fs.readFileSync(path.join(ROOT, `mac/locales/camera/${lproj}.lproj/InfoPlist.strings`), 'utf8');
     assert.match(descriptions, /"NSSystemExtensionUsageDescription" = ".+";/);
   }
-  for (const lproj of ['zh-Hans', 'zh-Hant', 'ru', 'tr', 'pt-BR', 'de', 'es', 'he']) {
+  for (const lproj of ['zh-Hans', 'zh-Hant', 'ru', 'tr', 'pt-BR', 'de', 'es', 'he', 'pa']) {
     assert.ok(build.includes(`locales/${lproj}.lproj`), `Mac packages include ${lproj} system permission descriptions`);
     assert.ok(build.includes(`<string>${lproj}</string>`), `Mac bundle lists the ${lproj} localization`);
     const descriptions = fs.readFileSync(path.join(ROOT, `mac/locales/${lproj}.lproj/InfoPlist.strings`), 'utf8');

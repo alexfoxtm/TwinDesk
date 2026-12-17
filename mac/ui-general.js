@@ -29,7 +29,7 @@ UI.tab({
     };
     let lastAwake = null; // the Keep awake choice on screen
     const language = UI.select([
-      { value: 'en', label: '🇬🇧 English' }, { value: 'zh-CN', label: '🇨🇳 简体中文' }, { value: 'zh-TW', label: '繁體中文' }, { value: 'ru', label: '🇷🇺 Русский' }, { value: 'tr', label: '🇹🇷 Türkçe' }, { value: 'pt-BR', label: '🇧🇷 Português (Brasil)' }, { value: 'de', label: '🇩🇪 Deutsch' }, { value: 'es', label: '🇪🇸 Español' }, { value: 'he', label: '🇮🇱 עברית' },
+      { value: 'en', label: '🇬🇧 English' }, { value: 'zh-CN', label: '🇨🇳 简体中文' }, { value: 'zh-TW', label: '繁體中文' }, { value: 'ru', label: '🇷🇺 Русский' }, { value: 'tr', label: '🇹🇷 Türkçe' }, { value: 'pt-BR', label: '🇧🇷 Português (Brasil)' }, { value: 'de', label: '🇩🇪 Deutsch' }, { value: 'es', label: '🇪🇸 Español' }, { value: 'he', label: '🇮🇱 עברית' }, { value: 'pa', label: '🇮🇳 ਪੰਜਾਬੀ' },
     ], (v) => api.setLanguage(v));
     language.set(I18n.locale);
     language.el.setAttribute('aria-label', t('Language')); // the row's label, as its name

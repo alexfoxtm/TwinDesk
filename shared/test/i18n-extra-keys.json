@@ -1523,5 +1523,13 @@
     "{name} · since {when}",
     "{n} min",
     "{tags}, for {count} more min"
+  ],
+  "pa": [
+    "Send from this device",
+    "Leave out these apps",
+    "What you copy in them isn’t sent or listed. Program names, separated by commas",
+    "Phone media",
+    "Media icon in the tray",
+    "Play or pause what plays on the phone from the tray while it plays"
   ]
 }
