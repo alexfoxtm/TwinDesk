@@ -120,14 +120,19 @@ enum Fx2 {
     }
 
     // How many complete leading ranges a receive has: the bytes a chunk path wrote from its
-    // offset, and the ranges fx2 finished (they arrive out of order, so a byte counter alone is
-    // not a prefix). have: the ranges a resume started from. Never the whole file.
-    static func leading(of size: Int64, off: Int64, got: Int64, fx2: [Int: String], have: [String]) -> Int {
+    // offset, the ranges fx2 finished (they arrive out of order, so a byte counter alone is
+    // not a prefix), and the ranges a kept file already holds. have: the ranges a resume
+    // started from. proposal: the ranges file.accept proposed for a kept file; until the
+    // computer answers, nothing of its bytes is in, so those ranges are still a prefix.
+    static func leading(of size: Int64, off: Int64, got: Int64, fx2: [Int: String], have: [String], proposal: [String] = []) -> Int {
         let ranges = plan(size)
         guard ranges.count > 1 else { return 0 }
         var byBytes = 0
         while byBytes < ranges.count, ranges[byBytes].off + ranges[byBytes].len <= off + got { byBytes += 1 }
         var byRanges = min(have.count, ranges.count - 1)
+        if off == 0, got == 0, fx2.isEmpty, have.isEmpty {
+            byRanges = max(byRanges, min(proposal.count, ranges.count - 1))
+        }
         while byRanges < ranges.count - 1, fx2[byRanges] != nil { byRanges += 1 }
         return min(max(byBytes, byRanges), ranges.count - 1)
     }
@@ -135,10 +140,10 @@ enum Fx2 {
     // The leading ranges of a receive worth keeping, and their hashes read from the file's
     // start. A range the store names past the shortened file is forgotten: the prefix the file
     // still holds is kept. nil only when less than one complete leading range remains.
-    static func keepable(_ url: URL, size: Int64, off: Int64, got: Int64, fx2: [Int: String], have: [String]) -> (k: Int, hashes: [String])? {
+    static func keepable(_ url: URL, size: Int64, off: Int64, got: Int64, fx2: [Int: String], have: [String], proposal: [String] = []) -> (k: Int, hashes: [String])? {
         let ranges = plan(size)
         guard ranges.count > 1 else { return nil }
-        var k = leading(of: size, off: off, got: got, fx2: fx2, have: have)
+        var k = leading(of: size, off: off, got: got, fx2: fx2, have: have, proposal: proposal)
         while k > 0 {
             if let d = hashRanges(url, ranges, k) { return (k, d.hashes) }
             k -= 1 // a named range whose bytes are not in the file (a truncation): forget it
