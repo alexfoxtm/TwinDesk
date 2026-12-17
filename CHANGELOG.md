@@ -1,5 +1,36 @@
 # Changelog
 
+## [TwinDesk fork 3.3.4 (177)](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-177)
+
+Highlights since fork build 172. Builds 173 through 176 were installed on the paired devices and were not published here.
+
+### Added
+
+- Mac windows name every control, and a clickable row is a keyboard target (`c2e48459`, `a3e4300d`).
+- iPhone controls are named, and the small tap targets are larger (`5abace8f`).
+- Android pages name each control for TalkBack, including Now Playing (`0d67fb1f`, `2629e5d4`).
+
+### Fixed
+
+- A connection this computer has already replaced can no longer type, paste, unlock, share a screen, change the phone, or drive the other Mac and mesh actions. Only the live socket counts (`ff0594be`, `975aeb6b`, `2ce29c79`, `378d3262`, `ca0f7541`).
+- On Deck, deleting a tile wins over moving that same tile, and a page that would pass the cap stays under it (`b78f9459`). A tile both sides moved is kept once (`71e1ab27`).
+- A received Drop name on Android or iOS cannot read as another device (`4d33ef26`, `9797dc6c`).
+- A Mac copy that is only rich text, or a picture other than PNG, still sends (`882077f2`).
+- Android waiting files, unlock keys, and screen consent stay with the pairing they belong to (`30bebe8d`, `b50cd68d`, `201a984d`).
+- On iPhone and iPad, a repeated received path keeps both files, and a cancelled share leaves none (`417bb0bb`). An unsaved Forget stays on the Connection page, and Forget retires its record before a later welcome can write it back (`8f04551b`, `8dad42c5`).
+- ReZume does not offer a private browser window, and it looks only while the pair is on (`f02801d6`, `bca43527`).
+- Notification text, rich fields, and bounds stay inside Direct and Multi-device (`77ec38b2`).
+- A shell key that ends in a line break or trailing spaces is revoked (`54021bba`).
+- Sound, calls, and the camera stop when that switch is turned off (`a4adae1a`). Peer logs stop copying when the collector is off (`791233ef`). A lock tunnel ends when its own device closes (`d1bb7e66`).
+
+### Changed
+
+- This cut is fork build 177 (`f18c9d66`). The marketing version stays 3.3.4. The Android phone versionCode is 100177.
+- Android renews its performance locks only during a session (`127ee4a3`). Multi-device idle timers run only while they are in use (`dfd4a180`).
+- The menu-bar title treats a missing Now Playing view as no track (`90b90a61`).
+
+Signed Mac, Android phone, and iOS packages are attached to this prerelease. See the [fork build instructions](README.md#build-from-source) for the other install paths.
+
 ## [TwinDesk fork 3.3.4 (172)](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-172)
 
 Highlights since fork build 168
