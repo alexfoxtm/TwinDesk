@@ -121,4 +121,4 @@ A sound switch for a Mac mesh device that is not the selected one starts or stop
 | Issue | What | Status |
 | --- | --- | --- |
 | [#56](https://github.com/alexfoxtm/TwinDesk/issues/56) | Mac mesh sound for an unselected device follows its switch | done |
-| [#57](https://github.com/alexfoxtm/TwinDesk/issues/57) | One in-flight Mac identity load | planned |
+| [#57](https://github.com/alexfoxtm/TwinDesk/issues/57) | One in-flight Mac identity load | done |
