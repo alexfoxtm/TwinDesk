@@ -37,6 +37,8 @@ const folderSync = require('./folder-sync.js');
 const DESKTOP = path.join(os.homedir(), 'Desktop');
 const DOWNLOADS = path.join(os.homedir(), 'Downloads');
 const MAX_RECENT = 20;
+const KEPT_MAX = 20; // unfinished Send files batches remembered for a continuation
+const KEPT_MS = 7 * 86400000; // ... and for how long
 const BATCH_IDLE_MS = 120000; // a legacy sender has no active file and still owes offers
 const VERIFY_MS = 120000;
 const reservedPaths = new Map(); // all Drop instances can receive into the same folder
@@ -68,6 +70,18 @@ function writeAll(fd, buf, position = null) {
       resolve();
     });
     go(0);
+  });
+}
+
+// The whole file's SHA-256, read from disk. A kept record read back after a restart has no running
+// hash state, so its continued transfer hashes the finished file once instead.
+function hashFile(file) {
+  return new Promise((resolve, reject) => {
+    const hash = crypto.createHash('sha256');
+    const rs = fs.createReadStream(file);
+    rs.on('data', (b) => hash.update(b));
+    rs.on('error', reject);
+    rs.on('end', () => resolve(hash.digest('hex')));
   });
 }
 const INCOMING = path.join(os.tmpdir(), 'macshare-incoming');
@@ -298,6 +312,7 @@ class Drop extends EventEmitter {
     this.batches = new Map(); // Batch -> { kind, dir, count, done, ok, tops: Map, placed: Map }
     // Keep folders and file receipts for an interrupted Send files batch (file.offer cont).
     this.kept = new Map();
+    try { this._loadKept(); } catch (e) { console.error(`[drop] kept batches: ${e.message}`); }
     this.retired = new WeakMap(); // a live session cannot reopen its retired batch IDs
     // Galaxy folder sync: the source selection announced on this socket, the one
     // grant the Mac gave for it, and the offers still hashing an existing destination
@@ -1132,7 +1147,9 @@ class Drop extends EventEmitter {
       if (resume) {
         b.previous.files.delete(rel);
         key = rec.key;
-        b.reserved.add(key); // its claim is this transfer's now
+        // Its claim is this transfer's now. Read back after a restart, nothing holds it here yet.
+        if (rec.reservation) b.reserved.add(key);
+        else this._reservePath(b, key);
       } else {
         if (rec) { b.previous.files.delete(rel); this._dropRecord(rec); rec = null; }
         staged = stageFile(parent, name, false, b.reserved);
@@ -1151,6 +1168,7 @@ class Drop extends EventEmitter {
       t.expectedOff = rec.off;
       t.pos = rec.off;
       t.reservation = rec.reservation;
+      t.rehash = !rec.hash; // read back after a restart: no running whole-file hash to continue
       rec.used = true;
     }
     this.active.set(m.id, t);
@@ -1472,7 +1490,13 @@ class Drop extends EventEmitter {
 
   async _ended(t, m) {
     if (this.active.get(t.id) !== t || t.discarded) return; // aborted meanwhile
-    const digest = t.hash.digest('hex');
+    let digest;
+    if (t.rehash && !t.verified) {
+      // A continuation read back after a restart: hash the finished file from disk.
+      try { digest = await hashFile(t.tmp); } catch (e) { return this._abort(t.id, e.message, true); }
+    } else {
+      digest = t.hash.digest('hex');
+    }
     const batch = t.attempt;
     if (batch && !this._batchLive(batch)) return this._interruptBatch(t.batch, batch);
     const singleFile = batch?.kind === 'send' && batch.count === 1 && t.top === t.final;
@@ -1631,15 +1655,128 @@ class Drop extends EventEmitter {
     for (const [rel, rec] of records || []) files.set(rel, rec);
     b.saved = { from: b.from, dir: b.dir, tops: b.tops, placed: b.placed, failed: b.failed, files, at: Date.now() };
     this.kept.set(b.cont || batch, b.saved);
-    for (const [k, v] of this.kept) if (this.kept.size > 20 || Date.now() - v.at > 7 * 86400000) this._dropKept(k);
+    this._keptPrune();
+    this._keptSave(b.cont || batch);
   }
 
-  // Forget a kept batch: its kept files' partials go too (they are in memory only).
+  // Forget a kept batch: its kept files' partials go too, and its saved record.
   _dropKept(key) {
     const v = this.kept.get(key);
     if (!v) return;
     this.kept.delete(key);
     for (const rec of v.files?.values() || []) this._dropRecord(rec);
+    try { fs.rmSync(this._keptFile(key), { force: true }); } catch (_) { /* gone */ }
+  }
+
+  // Kept batches survive a restart: one small JSON file per batch under INCOMING, in a folder named
+  // for the folder files arrive in. Only the record is written; the partial's bytes stay where they are.
+  _keptRoot() {
+    let root = DOWNLOADS;
+    try { root = path.resolve(this.cfg.folder || DOWNLOADS); } catch (_) { /* no settings yet */ }
+    try { root = fs.realpathSync.native(root); } catch (_) { /* not there now */ }
+    const tag = crypto.createHash('sha256').update(root).digest('hex').slice(0, 16);
+    return path.join(INCOMING, 'kept', tag);
+  }
+
+  _keptFile(key) {
+    return path.join(this._keptRoot(), crypto.createHash('sha256').update(String(key)).digest('hex') + '.json');
+  }
+
+  _loadKept() {
+    const dir = this._keptRoot();
+    let names = [];
+    try { names = fs.readdirSync(dir); } catch (_) { return; } // nothing kept before
+    const now = Date.now();
+    for (const name of names) {
+      if (!name.endsWith('.json')) continue;
+      const file = path.join(dir, name);
+      let v = null;
+      try { v = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (_) { /* unreadable: removed below */ }
+      const saved = v && typeof v.key === 'string' ? this._keptRestore(v, now) : null;
+      if (saved) this.kept.set(v.key, saved);
+      else fs.rmSync(file, { force: true });
+    }
+    this._keptPrune();
+  }
+
+  // One saved batch back: a file's record only while its staged bytes are still on disk. The old
+  // process's reservations are gone, so a continuation claims them again when it resumes.
+  _keptRestore(v, now) {
+    const files = new Map();
+    for (const [rel, rec] of Array.isArray(v.files) ? v.files : []) {
+      if (!rec || typeof rec.tmp !== 'string' || !Array.isArray(rec.hashes)) continue;
+      if (!fs.existsSync(rec.tmp)) continue;
+      try {
+        files.set(rel, {
+          rel: rec.rel, from: rec.from, size: rec.size, k: rec.k, hashes: rec.hashes,
+          off: rec.off, tmp: rec.tmp, final: rec.final, top: rec.top, topKey: rec.topKey,
+          folder: rec.folder, key: rec.key, at: Number(rec.at) || now,
+          stage: this._stageFor(rec.tmp), reservation: null,
+        });
+      } catch (_) { /* its staging folder is gone */ }
+    }
+    if (!files.size) return null;
+    return {
+      from: v.from, dir: v.dir,
+      tops: new Map(Array.isArray(v.tops) ? v.tops : []),
+      placed: new Map(Array.isArray(v.placed) ? v.placed : []),
+      failed: new Map(Array.isArray(v.failed) ? v.failed : []),
+      files, at: Number(v.at) || now,
+    };
+  }
+
+  // The staging folder a read-back partial sits in, as a stage this process can release again.
+  _stageFor(tmp) {
+    const dir = path.dirname(tmp);
+    if (!path.basename(dir).startsWith('.twindesk-incoming-')) return null;
+    const key = directoryKey(dir);
+    let stage = stagingDirs.get(key);
+    if (!stage) {
+      stage = { key, dir, count: 0 };
+      stagingDirs.set(key, stage);
+    }
+    stage.count++;
+    return stage;
+  }
+
+  // The same bounds as before: 7 days and 20 batches, the oldest gone first.
+  _keptPrune() {
+    const now = Date.now();
+    for (const [key, v] of [...this.kept]) if (now - v.at > KEPT_MS) this._dropKept(key);
+    const over = this.kept.size - KEPT_MAX;
+    if (over <= 0) return;
+    const oldest = [...this.kept].sort((a, b) => a[1].at - b[1].at);
+    for (let i = 0; i < over; i++) this._dropKept(oldest[i][0]);
+  }
+
+  // Write (or remove) one kept batch's record: only what a continuation needs and JSON can hold -
+  // the peer, and each file's relative path, size, complete leading ranges' hashes and staged path.
+  _keptSave(key) {
+    const v = this.kept.get(key);
+    const file = this._keptFile(key);
+    const files = [];
+    for (const [rel, rec] of v?.files || []) {
+      if (!rec || rec.used) continue;
+      files.push([rel, {
+        rel: rec.rel, from: rec.from, size: rec.size, k: rec.k, hashes: rec.hashes,
+        off: rec.off, tmp: rec.tmp, final: rec.final, top: rec.top, topKey: rec.topKey,
+        folder: rec.folder, key: rec.key, at: rec.at,
+      }]);
+    }
+    if (!files.length) {
+      fs.rmSync(file, { force: true });
+      return;
+    }
+    const data = {
+      key, from: v.from, dir: v.dir, at: v.at,
+      tops: [...(v.tops || [])], placed: [...(v.placed || [])], failed: [...(v.failed || [])], files,
+    };
+    try {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      const tmp = `${file}.${process.pid}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(data));
+      fs.renameSync(tmp, file);
+    } catch (e) { console.error(`[drop] kept batches: ${e.message}`); }
   }
 
   _dropRecord(rec) {
@@ -1659,36 +1796,42 @@ class Drop extends EventEmitter {
     const fx2Hashes = t.fx2 && Array.isArray(t.rangeHashes) ? t.rangeHashes : null;
     if (!(t.got > 0) && !(fx2Hashes && fx2Hashes.some((h) => typeof h === 'string'))) return null;
     const ranges = plan(t.size);
-    let len = 0;
-    try { len = fs.fstatSync(t.fd).size; } catch (_) { return null; }
-    const hashes = [];
-    const whole = crypto.createHash('sha256');
-    const buf = Buffer.allocUnsafe(1024 * 1024);
-    let k = 0;
-    while (k < ranges.length && (fx2Hashes ? typeof fx2Hashes[k] === 'string' : ranges[k].off + ranges[k].len <= len)) {
-      const r = ranges[k];
-      const h = crypto.createHash('sha256');
-      let left = r.len;
-      let pos = r.off;
-      while (left > 0) {
-        let n = 0;
-        try { n = fs.readSync(t.fd, buf, 0, Math.min(buf.length, left), pos); } catch (_) { n = 0; }
-        if (!n) break;
-        h.update(buf.subarray(0, n));
-        whole.update(buf.subarray(0, n));
-        pos += n;
-        left -= n;
+    // The staged fd is write-only: hash through a read-only one.
+    let fd;
+    try { fd = fs.openSync(t.tmp, 'r'); } catch (_) { return null; }
+    try {
+      const len = fs.fstatSync(fd).size;
+      const hashes = [];
+      const whole = crypto.createHash('sha256');
+      const buf = Buffer.allocUnsafe(1024 * 1024);
+      let k = 0;
+      while (k < ranges.length && (fx2Hashes ? typeof fx2Hashes[k] === 'string' : ranges[k].off + ranges[k].len <= len)) {
+        const r = ranges[k];
+        const h = crypto.createHash('sha256');
+        let left = r.len;
+        let pos = r.off;
+        while (left > 0) {
+          let n = 0;
+          try { n = fs.readSync(fd, buf, 0, Math.min(buf.length, left), pos); } catch (_) { n = 0; }
+          if (!n) break;
+          h.update(buf.subarray(0, n));
+          whole.update(buf.subarray(0, n));
+          pos += n;
+          left -= n;
+        }
+        if (left) break;
+        hashes.push(fx2Hashes ? fx2Hashes[k] : h.digest('hex'));
+        k++;
       }
-      if (left) break;
-      hashes.push(fx2Hashes ? fx2Hashes[k] : h.digest('hex'));
-      k++;
+      if (!k || k >= ranges.length) return null;
+      return {
+        rel: t.rel, from: b.from, size: t.size, k, hashes, off: ranges[k].off,
+        tmp: t.tmp, stage: t.stage, final: t.final, top: t.top, topKey: t.topKey, folder: t.folder,
+        key: t.key, reservation: t.reservation, hash: whole, at: Date.now(),
+      };
+    } finally {
+      fs.closeSync(fd);
     }
-    if (!k || k >= ranges.length) return null;
-    return {
-      rel: t.rel, from: b.from, size: t.size, k, hashes, off: ranges[k].off,
-      tmp: t.tmp, stage: t.stage, final: t.final, top: t.top, topKey: t.topKey, folder: t.folder,
-      key: t.key, reservation: t.reservation, hash: whole, at: Date.now(),
-    };
   }
 
   _collectPartials(b, keepClaim = false) {
