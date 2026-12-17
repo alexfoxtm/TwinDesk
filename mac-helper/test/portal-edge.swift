@@ -60,8 +60,10 @@ struct PortalEdgeTest {
     let guardAt = PortalArrivalGuard(side: "right", at: 10.0, inward: 0.0)
     precondition(portalShouldSuppress(now: 10.05, lastCross: 10.0, cooldown: 0.25, arrival: guardAt, side: "right", guardWindow: 0.5),
                  "suppressed during cooldown on destination edge")
-    precondition(portalShouldSuppress(now: 10.05, lastCross: 10.0, cooldown: 0.25, arrival: guardAt, side: "left", guardWindow: 0.5),
-                 "suppressed during cooldown on any edge")
+    precondition(!portalShouldSuppress(now: 10.05, lastCross: 10.0, cooldown: 0.25, arrival: guardAt, side: "left", guardWindow: 0.5),
+                 "a different edge is not held for the portal cooldown")
+    precondition(portalShouldSuppress(now: 10.05, lastCross: 10.0, cooldown: 0.25, arrival: nil, side: "left", guardWindow: 0.5),
+                 "with no recorded arrival every edge waits out the cooldown")
     precondition(portalShouldSuppress(now: 10.30, lastCross: 10.0, cooldown: 0.25, arrival: guardAt, side: "right", guardWindow: 0.5),
                  "still suppressed on arrival side within guard window before moving inward")
     precondition(!portalShouldSuppress(now: 10.30, lastCross: 10.0, cooldown: 0.25, arrival: guardAt, side: "left", guardWindow: 0.5),
@@ -87,8 +89,8 @@ struct PortalEdgeTest {
                  "brief settle floor still suppresses same-frame events")
     precondition(!portalShouldSuppress(now: 20.08, lastCross: 20.0, cooldown: 0.25, arrival: localArr, side: "left", guardWindow: 0.5),
                  "immediate reversal back through arrival edge succeeds without felt cooldown")
-    precondition(portalShouldSuppress(now: 20.08, lastCross: 20.0, cooldown: 0.25, arrival: localArr, side: "right", guardWindow: 0.5),
-                 "other edges still respect cooldown")
+    precondition(!portalShouldSuppress(now: 20.08, lastCross: 20.0, cooldown: 0.25, arrival: localArr, side: "right", guardWindow: 0.5),
+                 "a different edge is not held for the portal cooldown")
     precondition(!portalShouldSuppress(now: 20.035, lastCross: 20.0, cooldown: 0.03, arrival: localArr, side: "left", guardWindow: 0.5),
                  "a shorter custom cooldown is respected after inward motion")
     precondition(portalAdvanceArrival(localArr, now: 20.6, dx: 0, dy: 0, guardWindow: 0.5) == nil,
@@ -105,6 +107,20 @@ struct PortalEdgeTest {
                  "ordinary edge holds a flick without enough inward movement")
     precondition(!ordinaryShouldSuppress(now: 40.501, lastCross: 40.0, cooldown: 0.25, arrival: flickArrival, side: "left", guardWindow: 0.5),
                  "ordinary guard expires at its window")
+    // During the cooldown only the arrival edge waits, so a flick across a middle computer does not
+    // stop on every edge. Inward travel does not shorten an ordinary edge's cooldown.
+    let midArrival = PortalArrivalGuard(side: "left", at: 40.0, inward: 0.0)
+    precondition(ordinaryShouldSuppress(now: 40.05, lastCross: 40.0, cooldown: 0.25, arrival: midArrival, side: "left", guardWindow: 0.5),
+                 "the arrival edge stays closed during the cooldown")
+    precondition(!ordinaryShouldSuppress(now: 40.05, lastCross: 40.0, cooldown: 0.25, arrival: midArrival, side: "right", guardWindow: 0.5),
+                 "a different edge is allowed at once")
+    let midMovedIn = PortalArrivalGuard(side: "left", at: 40.0, inward: 12.0)
+    precondition(ordinaryShouldSuppress(now: 40.05, lastCross: 40.0, cooldown: 0.25, arrival: midMovedIn, side: "left", guardWindow: 0.5),
+                 "inward travel does not shorten the arrival edge's ordinary cooldown")
+    precondition(!ordinaryShouldSuppress(now: 40.05, lastCross: 40.0, cooldown: 0.25, arrival: midMovedIn, side: "right", guardWindow: 0.5),
+                 "a different edge is allowed at once even after inward travel")
+    precondition(ordinaryShouldSuppress(now: 40.05, lastCross: 40.0, cooldown: 0.25, arrival: nil, side: "right", guardWindow: 0.5),
+                 "with no recorded arrival every edge waits out the cooldown")
     // One 4 pt move is 4 pt for every overlapping rule that reads the same guard.
     var shared: PortalArrivalGuard? = PortalArrivalGuard(side: "left", at: 50.0, inward: 0)
     shared = portalAdvanceArrival(shared, now: 50.01, dx: 4, dy: 0, guardWindow: 0.5)

@@ -164,11 +164,12 @@ final class Capture {
   var portals: [Portal] = [] { didSet { portalPush.removeAll(); lastPortalPoint = nil } }
   private var portalPush: [String: (push: Double, at: Double, since: Double)] = [:]
   private var lastPortalPoint: (point: CGPoint, at: Double)?
-  // No new crossing within `cooldown` of the last one, either way (kvmConfig `cooldownMs`,
-  // KVM_CROSS_COOLDOWN_MS). After arriving, the edge it came through stays guarded until the pointer
-  // moved 8 pt inward (then a brief 40 ms settle for an explicit portal reversal) or `guardWindow`
-  // passed, so the end of a flick doesn't bounce straight back. An ordinary edge always keeps the
-  // full cooldown.
+  // No new crossing on the arrival edge within `cooldown` of the last one (kvmConfig `cooldownMs`,
+  // KVM_CROSS_COOLDOWN_MS); a different edge may cross at once. After arriving, the edge it came
+  // through stays guarded until the pointer moved 8 pt inward (then a brief 40 ms settle for an
+  // explicit portal reversal) or `guardWindow` passed, so the end of a flick doesn't bounce straight
+  // back. An ordinary arrival edge always keeps the full cooldown; with no recorded arrival every
+  // edge keeps it.
   private var cooldown = 0.25
   private let guardWindow = 0.5
   // A push crosses once it went `resistance` outward and lasted `dwell` (kvmConfig `dwellMs`,

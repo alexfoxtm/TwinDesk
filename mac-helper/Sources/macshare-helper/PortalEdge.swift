@@ -40,32 +40,38 @@ func portalAdvanceArrival(_ arrival: PortalArrivalGuard?, now t: Double, dx: Dou
 }
 
 /// True while a recent crossing or local warp still suppresses re-triggering on `side`.
-/// Once the pointer has moved at least `minInward` pt away from `arrival.side`, returning through
-/// that edge is allowed after a brief settle floor (`min(cooldown, 0.04)` s) instead of waiting
-/// out the full cooldown, eliminating felt lag while still preventing ping-pong loops.
+/// The arrival edge is the one that stays closed: once the pointer has moved at least `minInward`
+/// pt away from `arrival.side`, returning through that edge is allowed after a brief settle floor
+/// (`min(cooldown, 0.04)` s) instead of waiting out the full cooldown, eliminating felt lag while
+/// still preventing ping-pong loops. A different edge is not held by the arrival's cooldown. With
+/// no recorded arrival every edge waits out the cooldown.
 /// Only an explicit portal reversal may use this: an ordinary edge uses `ordinaryShouldSuppress`.
 func portalShouldSuppress(now t: Double, lastCross: Double, cooldown: Double,
                           arrival: PortalArrivalGuard?, side: String, guardWindow: Double,
                           minInward: Double = 8) -> Bool {
   let elapsed = t - lastCross
-  if let a = arrival, a.side == side {
-    if a.inward >= minInward {
-      return elapsed < min(cooldown, 0.04)
-    }
-    if elapsed < cooldown || t - a.at < guardWindow { return true }
-    return false
+  guard let a = arrival else { return elapsed < cooldown }
+  if a.side != side { return false }
+  if a.inward >= minInward {
+    return elapsed < min(cooldown, 0.04)
   }
-  return elapsed < cooldown
+  if elapsed < cooldown || t - a.at < guardWindow { return true }
+  return false
 }
 
 /// True while an ordinary edge must stay closed: the full cooldown after a crossing, then the
 /// arrival guard until the pointer moved `minInward` pt away from the arrival side or `guardWindow`
-/// passed. No short settle: that is only for an explicit portal reversal.
+/// passed. Only the arrival edge is held; a different edge may cross at once, so a flick across a
+/// middle computer does not stop on every edge. With no recorded arrival every edge waits out the
+/// cooldown. No short settle: that is only for an explicit portal reversal.
 func ordinaryShouldSuppress(now t: Double, lastCross: Double, cooldown: Double,
                             arrival: PortalArrivalGuard?, side: String, guardWindow: Double,
                             minInward: Double = 8) -> Bool {
-  if t - lastCross < cooldown { return true }
-  if let a = arrival, a.side == side, t - a.at < guardWindow, a.inward < minInward { return true }
+  let elapsed = t - lastCross
+  guard let a = arrival else { return elapsed < cooldown }
+  if a.side != side { return false }
+  if elapsed < cooldown { return true }
+  if t - a.at < guardWindow, a.inward < minInward { return true }
   return false
 }
 
