@@ -52,14 +52,24 @@ class SharePagesM3Test {
         assertTrue("Activity calls the shared Segments", Regex("\\bSegments\\(").containsMatchIn(activity))
     }
 
-    // Drop's "To" picker and its message field were custom boxes (the spec's Drop findings).
+    // Drop's "To" picker and its message field were custom boxes (the spec's Drop findings). The
+    // picker keeps the outlined field but its menu must be the fold-aware one, in the content pane.
     @Test
     fun dropUsesMaterial3ForItsPickerAndMessage() {
         val drop = File(appDir(), "src/main/java/com/twindesk/android/DropPage.kt").readText()
-        assertTrue("the recipient picker is an exposed dropdown", drop.contains("ExposedDropdownMenuBox("))
+        assertTrue("the recipient picker has no outlined field", drop.contains("OutlinedTextField("))
+        assertTrue("the picker does not open the fold-aware menu", Regex("\\bFoldDropdownMenu\\(").containsMatchIn(drop))
+        assertTrue(
+            "the picker's menu is not kept in the content pane on a fold",
+            Regex("FoldDropdownMenu\\([^)]*inContentPane = true").containsMatchIn(drop),
+        )
+        assertFalse(
+            "the picker opens a menu that ignores the fold",
+            Regex("(?<!Fold)DropdownMenu\\(").containsMatchIn(drop),
+        )
+        assertFalse("the picker is an exposed dropdown again", drop.contains("ExposedDropdownMenuBox("))
         assertTrue("the message field is a Material 3 text field", drop.contains("OutlinedTextField("))
         assertFalse("the message field is still a hand-drawn text field", drop.contains("BasicTextField("))
-        assertFalse("the picker still opens its own menu instead of the exposed dropdown", drop.contains("FoldDropdownMenu(picking"))
     }
 
     // The text between one top-level declaration and the next, so a page's own body can be checked

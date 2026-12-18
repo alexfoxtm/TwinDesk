@@ -9,7 +9,9 @@ import android.view.View
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.draganddrop.dragAndDropSource
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -32,13 +34,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -130,20 +130,28 @@ fun ColumnScope.DropPage(core: Core, v: Int) {
             } else {
                 Box(Modifier.weight(1f)) {
                     val label = if (to == "*") tr("Everyone") else members.firstOrNull { it.id == to }?.name ?: tr("one device")
-                    ExposedDropdownMenuBox(expanded = picking, onExpandedChange = { picking = it }) {
-                        OutlinedTextField(
-                            value = label,
-                            onValueChange = {},
-                            readOnly = true,
-                            singleLine = true,
-                            label = { Text(tr("To")) },
-                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = picking) },
-                            modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth(),
-                        )
-                        ExposedDropdownMenu(expanded = picking, onDismissRequest = { picking = false }) {
-                            DropdownMenuItem({ Text(tr("Everyone")) }, { to = "*"; picking = false })
-                            for (m in members.filter { it.online }) DropdownMenuItem({ Text(m.name) }, { to = m.id; picking = false })
-                        }
+                    OutlinedTextField(
+                        value = label,
+                        onValueChange = {},
+                        readOnly = true,
+                        singleLine = true,
+                        label = { Text(tr("To")) },
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = picking) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    // The field only shows the choice; this layer takes the tap that opens the menu.
+                    // No ripple: a rectangle over the field's rounded outline would look wrong.
+                    Box(
+                        Modifier.matchParentSize().clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClickLabel = tr("Choose who receives this"),
+                        ) { picking = true },
+                    )
+                    // FoldDropdownMenu keeps the menu in the content pane when the window is folded.
+                    FoldDropdownMenu(expanded = picking, onDismissRequest = { picking = false }, inContentPane = true) {
+                        DropdownMenuItem({ Text(tr("Everyone")) }, { to = "*"; picking = false })
+                        for (m in members.filter { it.online }) DropdownMenuItem({ Text(m.name) }, { to = m.id; picking = false })
                     }
                 }
                 IconBtn(DropIco.gear, tr("Devices"), MaterialTheme.colorScheme.onSurfaceVariant) { settings = true; drop.ask() }
