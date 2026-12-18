@@ -1,5 +1,16 @@
 # Changelog
 
+## [TwinDesk fork 3.3.4 (193)](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-193)
+
+### Fixed
+
+- #108 The iPhone interrupted-file fixture compiles and runs. `python3 ios/test/run-files-resume.py` compiles Proto.swift, Fx2.swift, and ios/test/files-resume.swift and exits 0. The received-file runner is unchanged.
+- #109 The area audit note names the 2026-12-17 hunt of pairing, reconnect, and notifications, and the Mac test pass that landed #95 through #100. It no longer says those areas were not covered.
+
+### Changed
+
+- This cut is fork build 193. The marketing version stays 3.3.4. The Android phone versionCode is 100193.
+
 ## [TwinDesk fork 3.3.4 (192)](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-192)
 
 ### Fixed
