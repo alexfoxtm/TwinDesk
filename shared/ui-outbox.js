@@ -42,11 +42,49 @@
     // as a name. Give it the same translated label the row shows.
     (keep.el || keep).setAttribute('aria-label', keepLabel);
     const keepRow = UI.row(keepLabel, t('Sent while the other device isn’t connected, or cut off: they go when it’s back'), [keep.el || keep], { literalHint: true });
-    const list = el('div', { class: 'history' });
-    const card = UI.card(t('Waiting to send'), [list, keepRow], { cls: 'keep-on' });
+    // Waiting transfers is a table (HIG › Lists and tables): a header row, one row per entry,
+    // and the keyboard on its rows (↑/↓/Home/End, Return for the row's action, ⌫ to remove,
+    // ⌘C for the entry's name).
+    const list = el('div', { class: 'history', attrs: { role: 'table', 'aria-label': t('Waiting to send') } });
+    const head = el('div', { class: 'hist-head', attrs: { role: 'row' } }, [
+      el('span', { class: 'hist-col-dir', attrs: { role: 'presentation' } }),
+      el('span', { class: 'hist-col-name', attrs: { role: 'columnheader' }, text: t('Name') }),
+      el('span', { class: 'hist-col-act', attrs: { role: 'columnheader' }, text: t('Actions') }),
+    ]);
+    const card = UI.card(t('Waiting to send'), [list, keepRow], { cls: 'keep-on' }); // the header is the table's first row
     const hintOf = (e) => `${e.state === 'paused' ? t('Paused') : t('Waiting for {device}', { device: e.peerName || t('the other device') })}, ${UI.ago(e.at)}`;
+    const rowsOf = () => [...list.querySelectorAll('.hist-item')];
+    const copyRow = (row) => {
+      const text = row.dataset.name || '';
+      if (!text) return;
+      if (UI.api && typeof UI.api.copyText === 'function') UI.api.copyText(text);
+      else if (typeof navigator !== 'undefined' && navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).catch(() => {});
+    };
+    const rowKey = (e, row) => {
+      // Only the row itself: a key pressed on Resume or Remove is that button's own (Enter on
+      // Remove must not click the first button, Resume).
+      if (e.target && e.target !== row) return;
+      if (e.altKey) return;
+      if ((e.metaKey || e.ctrlKey) && String(e.key).toLowerCase() === 'c') { e.preventDefault(); copyRow(row); return; }
+      const all = rowsOf();
+      const i = all.indexOf(row);
+      if (i < 0) return;
+      if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) {
+        e.preventDefault();
+        const to = e.key === 'Home' ? 0 : e.key === 'End' ? all.length - 1
+          : Math.min(all.length - 1, Math.max(0, i + (e.key === 'ArrowDown' ? 1 : -1)));
+        const next = all[to];
+        if (next) { for (const r of all) r.tabIndex = r === next ? 0 : -1; next.focus(); }
+      } else if (e.key === 'Enter') {
+        const b = row.querySelector('button');
+        if (b) { e.preventDefault(); b.click(); }
+      } else if (e.key === 'Backspace' || e.key === 'Delete') {
+        const b = [...row.querySelectorAll('button')].find((x) => x.dataset && x.dataset.forgetSend);
+        if (b) { e.preventDefault(); b.click(); }
+      }
+    };
     let key = '';
-    let hints = [];
+    let hints = new Map(); // entry id -> its age hint, so the header row does not shift the places
 
     const update = (f) => {
       if (!f) return;
@@ -58,15 +96,20 @@
         // their buttons and the focus stay; a hint whose text is unchanged is not written at all.
         for (let i = 0; i < box.length; i++) {
           const text = hintOf(box[i]);
-          if (hints[i] && hints[i].textContent !== text) hints[i].textContent = text;
+          const h = hints.get(box[i].id);
+          if (h && h.textContent !== text) h.textContent = text;
         }
         return;
       }
       key = k;
-      hints = [];
+      hints = new Map();
       list.hidden = !box.length;
+      head.hidden = !box.length;
       // A redraw rebuilds the rows: keep the keyboard focus on the same action of the same entry,
       // and never move it to another transfer when that entry is gone.
+      const focusedRow = document.activeElement && document.activeElement.closest ? document.activeElement.closest('.hist-item') : null;
+      const activeRowId = focusedRow && focusedRow.dataset ? focusedRow.dataset.outboxId : '';
+      const rowHadFocus = !!focusedRow && document.activeElement === focusedRow;
       const active = document.activeElement && document.activeElement.dataset;
       const wasOn = active && active.resumeSend ? ['resume', active.resumeSend] : active && active.forgetSend ? ['remove', active.forgetSend] : null;
       const resumes = new Map();
@@ -79,7 +122,7 @@
       // Remove is on every row, waiting or paused, so its ordinals count every row.
       const rowLabels = ordinalLabels(box.map(fileOf), t);
       const rowLabelOf = new Map(box.map((e, i) => [e.id, rowLabels[i]]));
-      list.replaceChildren(...box.map((e) => {
+      list.replaceChildren(head, ...box.map((e, at) => {
         const resume = e.state === 'paused' ? UI.button(t('Resume'), () => api.resumeSend(e.id), 'small') : null;
         if (resume) {
           // Every Resume reads the same; the entry's file (or its place among equal ones) names it.
@@ -93,17 +136,25 @@
         remove.dataset.forgetSend = e.id;
         removes.set(e.id, remove);
         const hint = el('div', { class: 'hint', text: hintOf(e) });
-        hints.push(hint);
-        return el('div', { class: 'hist-item' }, [
-          el('span', { class: 'hist-dir out' }, [UI.icon('up')]),
-          el('div', { class: 'hist-text' }, [
+        hints.set(e.id, hint);
+        const row = el('div', { class: 'hist-item', attrs: { role: 'row' } }, [
+          el('span', { class: 'hist-dir out', attrs: { role: 'cell', 'aria-hidden': 'true' } }, [UI.icon('up')]),
+          el('div', { class: 'hist-text', attrs: { role: 'cell' } }, [
             el('div', { class: 'hist-preview', text: fileOf(e) }),
             hint,
           ]),
-          resume,
-          remove,
+          el('span', { attrs: { role: 'cell' } }, [resume, remove].filter(Boolean)),
         ]);
+        row.dataset.outboxId = e.id;
+        row.dataset.name = fileOf(e);
+        row.tabIndex = e.id === activeRowId || (!activeRowId && at === 0) ? 0 : -1;
+        row.addEventListener('keydown', (ev) => rowKey(ev, row));
+        return row;
       }));
+      if (rowHadFocus) {
+        const again = rowsOf().find((r) => r.dataset.outboxId === activeRowId);
+        if (again) again.focus({ preventScroll: true });
+      }
       if (wasOn) {
         const target = (wasOn[0] === 'resume' ? resumes : removes).get(wasOn[1]);
         if (target) target.focus({ preventScroll: true });

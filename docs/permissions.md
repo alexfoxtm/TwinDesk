@@ -74,6 +74,8 @@ On Mac, **Notifications › One-time code shortcut** is off until the person rec
 
 The app asks when the feature is turned on. The operating system still decides.
 
+On Android, a request is explained first (`PermActivity`, `Hub.kt`): what the feature does, and which computer or phone asked when another device started it. Allow is the only path to Android's own prompt; Not now requests nothing, and a permission refused for good opens TwinDesk's page in Settings instead.
+
 | Platform | Permission | What it gates |
 |---|---|---|
 | macOS | Screen Recording | Capturing this Mac's screen |
