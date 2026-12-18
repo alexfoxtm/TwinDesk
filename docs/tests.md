@@ -50,6 +50,8 @@ Run the Android media notification volume fixture from `android/` with `./gradle
 Run the Android idle performance fixture from `android/` with `./gradlew :app:testFullDebugUnitTest --tests '*PerformanceTickTest' --offline`.
 Run the Deck save wire fixtures against one JSON fixture (`shared/test/fixtures/deck-save.json`) with `node shared/test/deck-merge.js`, from `android/` with `./gradlew :app:testFullDebugUnitTest --tests '*DeckSaveBaseTest' --offline`, and on macOS from the repository root with `xcrun swiftc -o "$dir/deck-save" ios/TwinDesk/Core/Proto.swift ios/TwinDesk/Core/DeckWire.swift ios/test/deck-save.swift && "$dir/deck-save" shared/test/fixtures/deck-save.json` (`$dir` a scratch directory).
 
+Run the Deck editor touch-target and label fixture from `android/` with `./gradlew :app:testFullDebugUnitTest --tests '*DeckEditorSemanticsTest' --offline`. It renders the real Deck editor, opens a tile's editor, and asserts every control has a spoken name and at least 48 × 48 dp of touch area.
+
 Run the tray artwork regeneration fixture with `python3 shared/icon/test-make-tray.py` and the generator's Pillow dependency. It writes only to a disposable directory.
 
 The helper's Swift tests in `mac-helper/test/` are compiled with the sources their header names, from `mac-helper/`: `swiftc -o /tmp/<name> Sources/macshare-helper/<Source>.swift test/<name>.swift && /tmp/<name>`. Other Mac unit tests run with `node --test mac/test/<file>.js`.
