@@ -908,6 +908,7 @@
   "No photos or videos": "Fotoğraf veya video yok",
   "No release notes provided for this version.": "Bu sürüm için sürüm notu yok.",
   "No screenshots": "Ekran görüntüsü yok",
+  "No size": "Boyut yok",
   "No videos": "Video yok",
   "Nobody nearby": "Yakında kimse yok",
   "None": "Yok",

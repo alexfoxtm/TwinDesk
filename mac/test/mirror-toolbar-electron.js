@@ -34,10 +34,17 @@ if (process.versions.electron) {
       assert.deepEqual(await run('[document.body.dataset.toolbar, document.getElementById("b-back").closest(".tools").parentElement.id]'),
         [position, parent]);
     };
-    await win.loadFile(path.join(__dirname, '../phoneview.html'), { query: { kind: 'app', deviceId: 'test-phone' } });
+    await win.loadFile(path.join(__dirname, '../phoneview.html'), { query: { kind: 'app', deviceId: 'test-phone', title: 'Alex Z8U' } });
     win.webContents.send('phoneview:status', { ready: true, via: 'wifi' });
     win.focus();
     await run('new Promise(resolve => requestAnimationFrame(resolve))');
+    // The toolbar names the device, and the window carries that name too.
+    assert.equal(await run('document.title'), 'Alex Z8U');
+    assert.equal(win.getTitle(), 'Alex Z8U');
+    assert.deepEqual(await run(`[...document.querySelectorAll('#bar button, #rail button')]
+      .filter((b) => !b.title || !b.getAttribute('aria-label')).map((b) => b.id || b.dataset.k)`), []);
+    assert.equal(await run(`(() => { const s = document.getElementById('toolbar-position');
+      return !!s.title && !!s.getAttribute('aria-label'); })()`), true);
     await choose('above', 'toolbar-dock');
     await choose('below', 'toolbar-dock');
     await choose('window', 'bar');

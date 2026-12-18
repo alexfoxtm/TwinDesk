@@ -28,6 +28,8 @@ import android.os.Process
 import android.provider.MediaStore
 import android.provider.Settings
 import android.util.Log
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.ExecutorService
@@ -327,7 +329,7 @@ class Hub(core: Core) : Feature(core) {
     // Android lets us (display over other apps, or TwinDesk on screen), else a notification.
     private fun ask(what: String) {
         if (what !in listOf("calls", "messages", "media", "files", "bt")) return
-        val i = Intent(core.ctx, PermActivity::class.java).putExtra("what", what).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val i = Intent(core.ctx, PermActivity::class.java).putExtra("what", what).putExtra("asker", core.host?.name.orEmpty()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         if (Settings.canDrawOverlays(core.ctx) || MainActivity.shown) runCatching { core.ctx.startActivity(i) }
         else Notify.hubAsk(core.ctx, what, core.host?.name ?: tr("Your computer"))
     }
@@ -451,15 +453,17 @@ class Hub(core: Core) : Feature(core) {
     }
 }
 
-// Invisible: Android's own prompt for what Calls, Messages or Photos need (or Nearby devices, to
-// see the pairing for calls' sound; Files: All files access in Settings). Refused for good
+// Android's own prompt for what Calls, Messages or Photos need (or Nearby devices, to see the
+// pairing for calls' sound; Files: All files access in Settings). It explains first: what the
+// feature does, and who asked when the computer (or another phone) started it. Refused for good
 // before (Android won't ask again): TwinDesk's page in Settings instead.
-class PermActivity : Activity() {
+class PermActivity : ComponentActivity() {
     private var what = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         what = intent.getStringExtra("what") ?: ""
+        val asker = intent.getStringExtra("asker").orEmpty()
         Notify.cancelHubAsk(this)
         val core = Core.get(this)
         // Files: All files access is a page in Settings, not a prompt (back: MainActivity.onResume).
@@ -471,7 +475,7 @@ class PermActivity : Activity() {
             finish()
             return
         }
-        val want = Hub.request(what).filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        val want = missing()
         if (what.isEmpty() || want.isEmpty() || core.hub.perm(what) == "none") { core.hub.permsChanged(); finish(); return }
         if (core.store.flag("hub.refused.$what", false) && want.none { shouldShowRequestPermissionRationale(it) }) {
             runCatching {
@@ -480,10 +484,22 @@ class PermActivity : Activity() {
             finish()
             return
         }
-        requestPermissions(want.toTypedArray(), 1)
+        // The explanation first. Allow is the only path to requestPermissions.
+        setContent {
+            Theme {
+                PermissionRationale(what, asker, onAllow = { requestNow() }, onNotNow = { finish() })
+            }
+        }
     }
 
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+    private fun missing() = Hub.request(what).filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+
+    private fun requestNow() {
+        val want = missing()
+        if (want.isEmpty()) finish() else requestPermissions(want.toTypedArray(), 1)
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         val core = Core.get(this)
         val refused = permissions.filterIndexed { i, _ -> grantResults.getOrNull(i) != PackageManager.PERMISSION_GRANTED }

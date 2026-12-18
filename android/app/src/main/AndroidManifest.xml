@@ -453,11 +453,11 @@
             android:turnScreenOn="true"
             android:taskAffinity="" />
 
-        <!-- Android's prompt for what Calls, Messages or Photos need (Hub.kt). -->
+        <!-- Android's prompt for what Calls, Messages or Photos need (Hub.kt), explained first. -->
         <activity
             android:name=".PermActivity"
             android:exported="false"
-            android:theme="@style/Theme.TwinDesk.Invisible"
+            android:theme="@style/Theme.TwinDesk"
             android:excludeFromRecents="true"
             android:taskAffinity="" />
 
