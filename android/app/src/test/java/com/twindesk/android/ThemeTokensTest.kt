@@ -6,7 +6,9 @@ package com.twindesk.android
 
 import android.view.View
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
@@ -14,6 +16,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
 import java.io.File
 import java.time.Duration
 import org.junit.Assert.assertEquals
@@ -35,6 +38,8 @@ class ThemeTokensTest {
 
     private fun withCompose(content: @Composable () -> Unit, check: () -> Unit) {
         Robolectric.buildActivity(ComponentActivity::class.java).setup().use { activity ->
+            // The app's window setup, so the bar appearance starts where the phone's theme puts it.
+            activity.get().enableEdgeToEdge()
             // Robolectric leaves the window GONE even after it has focus.
             val info = ReflectionHelpers.getField<Any>(activity.get().window.decorView, "mAttachInfo")
             ReflectionHelpers.setField(info, "mWindowVisibility", View.VISIBLE)
@@ -79,6 +84,45 @@ class ThemeTokensTest {
         var palette: Palette? = null
         withCompose({ Theme { scheme = MaterialTheme.colorScheme; palette = pal } }) {}
         return scheme!! to palette!!
+    }
+
+    // The phone's setting (System) or an explicit choice decides the page, and the window's own
+    // bars must follow the same choice: Dark picked on a light phone otherwise keeps dark status
+    // and navigation icons, unreadable over the app's dark bar, and Light on a dark phone keeps
+    // white ones over the light bar.
+    @Test fun systemAndPickedThemesSetThePaletteAndTheWindowBars() {
+        val cases = listOf(
+            Triple("system", "notnight", false),
+            Triple("system", "night", true),
+            Triple("light", "night", false),
+            Triple("dark", "notnight", true),
+        )
+        try {
+            for ((theme, qualifiers, dark) in cases) {
+                RuntimeEnvironment.setQualifiers(qualifiers)
+                Look.load(RuntimeEnvironment.getApplication())
+                Look.theme = theme
+                var palette: Palette? = null
+                var window: android.view.Window? = null
+                var lightIcons: Boolean? = null
+                withCompose({
+                    Theme {
+                        palette = pal
+                        window = LocalActivity.current!!.window
+                    }
+                }) {
+                    // Read after composition settles: the theme's side effect sets the bars.
+                    lightIcons = WindowCompat.getInsetsController(window!!, window!!.decorView)
+                        .isAppearanceLightStatusBars
+                }
+                val name = "$theme on a ${if (qualifiers == "night") "dark" else "light"} phone"
+                assertEquals("$name palette", dark, palette!!.text.luminance() > 0.5f)
+                assertEquals("$name status icons", !dark, lightIcons!!)
+            }
+        } finally {
+            Look.theme = "system"
+            RuntimeEnvironment.setQualifiers("notnight")
+        }
     }
 
     // Typography was never provided, so every page drew the Material default scale.
