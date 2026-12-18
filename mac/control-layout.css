@@ -1,13 +1,14 @@
 /* TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE. */
 /* Mac control window density, shared by Direct and Multi-device. */
-:root { --page-gutter: clamp(16px, 2.25vw, 24px); }
+:root {
+  --page-gutter: clamp(16px, 2.25vw, 24px);
+  /* The Mac type scale (#236 6.1): 13 pt body, nothing under 11 pt except a non-essential footnote. */
+  --text-large-title: 26px; --text-title-1: 22px; --text-title-2: 17px; --text-title-3: 15px;
+  --text-headline: 13px; --text-body: 13px; --text-callout: 12px; --text-subheadline: 11px; --text-footnote: 10px;
+}
 
-#sidebar { width: 200px; }
 #sidebar:not(:has(.side-drag)) { padding-top: 38px; }
 .side-drag { height: 38px; }
-#sidebar .identity { gap: 9px; padding: 4px 6px 8px 4px; }
-#sidebar .app-mark { width: 42px; height: 42px; }
-#sidebar .app-name { font-size: 16px; white-space: nowrap; }
 #sidebar .mesh-pill { margin-left: 4px; padding-inline: 5px; vertical-align: 1px; }
 #sidebar :is(#phones, #pcs, #webdevs) { margin-top: 0; margin-bottom: 8px; }
 #sidebar .phone-tile { gap: 8px; padding: 4px 7px; }
@@ -60,4 +61,25 @@
   #page-general .row > .text { flex-basis: 145px; }
   #page-general .row > .controls { flex-wrap: wrap; max-width: 100%; margin-left: auto; justify-content: flex-end; }
   #page-general .row > .controls > * { max-width: 100%; }
+}
+
+/* The Mac control kit (#236 6.3): AppKit metrics and states, on top of the window's own kit.
+   A push button is 22 pt with radius 5; the switch stays 38x22; the segmented control is 22 pt. */
+.btn { min-height: 22px; padding: 2px 11px; border-radius: 5px; }
+.btn.small { min-height: 18px; }
+.btn:disabled { cursor: default; }
+.seg { min-height: 22px; padding: 1px; }
+.seg button { min-height: 18px; padding-block: 0; }
+.switch { width: 38px; height: 22px; }
+
+/* Increase Contrast and Reduce Transparency for the window's own colours (#236 6.7). The Glass
+   look is unchanged for everyone else; these are the person's accessibility preferences. */
+@media (prefers-contrast: more) {
+  :root { --line: rgba(0, 0, 0, 0.24); --row-line: rgba(0, 0, 0, 0.18); --muted: #4a4a4f; --control-line: rgba(0, 0, 0, 0.38); }
+}
+@media (prefers-color-scheme: dark) and (prefers-contrast: more) {
+  :root { --line: rgba(255, 255, 255, 0.24); --row-line: rgba(255, 255, 255, 0.18); --muted: #b8b8bd; --control-line: rgba(255, 255, 255, 0.32); }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .card, .note, .banner, .pair-pop { backdrop-filter: none !important; }
 }
