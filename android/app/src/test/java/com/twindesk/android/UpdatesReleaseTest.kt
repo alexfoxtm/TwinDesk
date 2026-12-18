@@ -167,6 +167,18 @@ class UpdatesReleaseTest {
         }
     }
 
+    @Test fun aReleaseWithoutItsApkIsSkipped() {
+        // The newest fork build has no APK: the next one that has it is offered instead (#220).
+        val releases = JSONArray()
+            .put(release("v3.3.4-175"))
+            .put(release("v3.3.4-174", phone("v3.3.4-174")))
+        val r = requireNotNull(Updates.newest(releases, current172, full = false))
+        assertEquals("3.3.4-174", r.latest)
+        assertEquals("TwinDesk-3.3.4.apk", r.download?.name)
+        // Nothing with an APK: no offer at all, never one whose download is missing.
+        assertNull(Updates.newest(JSONArray().put(release("v3.3.4-175")), current172, full = false))
+    }
+
     @Test fun aTagWithoutAVersionIsNotARelease() {
         assertNull(Updates.release(release("nightly"), current172, full = false))
         assertNull(Updates.release(JSONObject(), current172, full = false))

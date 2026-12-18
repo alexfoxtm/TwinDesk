@@ -341,12 +341,13 @@ final class Updates {
     }
 
     // The newest release of a list, prereleases included (they are the fork's normal releases).
-    // A draft is never offered, and a release whose tag is not a version is skipped. The list is
-    // newest first, but the tag itself decides: the greatest by this app's own comparison.
+    // A draft is never offered, a release whose tag is not a version is skipped, and so is one
+    // with no IPA: an empty release never hides an older one or offers a dead download (#220).
+    // The list is newest first, but the tag itself decides: the greatest by this app's own comparison.
     private static func newest(_ list: [[String: Any]], installedBuild: Int) -> Release? {
         var best: Release?
         for r in list where (r["draft"] as? Bool) != true {
-            guard let release = read(r) else { continue }
+            guard let release = read(r), release.download != nil else { continue }
             if let b = best, compare(release.tag, b.tag, installedBuild: installedBuild) <= 0 { continue }
             best = release
         }

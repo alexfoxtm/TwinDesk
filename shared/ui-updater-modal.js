@@ -163,6 +163,13 @@
     assetSize.className = 'updater-asset-size';
     assetBar.append(assetName, assetSize);
 
+    // Why the update can't go on (no file for this computer, a failed download or install): kept
+    // in the dialog, with the button still usable, never a silent no-op (#220).
+    const errorEl = document.createElement('p');
+    errorEl.className = 'updater-error';
+    errorEl.hidden = true;
+    errorEl.setAttribute('role', 'alert');
+
     // Release Notes
     const notesWrap = document.createElement('div');
     notesWrap.className = 'updater-notes-wrap';
@@ -205,7 +212,7 @@
     rightActions.append(laterBtn, updateBtn);
     actions.append(leftActions, rightActions);
 
-    modal.append(head, assetBar, notesWrap, actions);
+    modal.append(head, assetBar, errorEl, notesWrap, actions);
     overlay.append(modal);
     document.body.append(overlay);
 
@@ -229,10 +236,13 @@
       }
     };
     updateBtn.onclick = () => {
+      const u = lastUpdates;
       if (window.macshare && window.macshare.openUpdate) {
         window.macshare.openUpdate();
       }
-      hide();
+      // A release with no file for this computer, or a failure, keeps the dialog up so it can say
+      // why and the button stays usable; a started download or install closes it as before.
+      if (!u || u.download || u.stage === 'downloading' || u.stage === 'installing') hide();
     };
 
     overlay.onclick = (e) => {
@@ -285,6 +295,7 @@
       notesBox,
       updateBtn,
       linkBtn,
+      errorEl,
     };
 
     // --- Top In-App Banner ---
@@ -362,7 +373,7 @@
 
     const {
       title, subtitle, pillNew, pillCur, pillDate,
-      assetBar, assetName, assetSize, notesBox, updateBtn,
+      assetBar, assetName, assetSize, notesBox, updateBtn, errorEl,
     } = overlay._refs;
 
     const latest = u.latest ? `v${u.latest}` : t('New Version');
@@ -390,6 +401,12 @@
       assetBar.hidden = true;
       updateBtn.textContent = t('Update Now');
     }
+
+    // The reason an update can't go on is part of the dialog, not a hidden failure.
+    const problem = u.installError || u.error || '';
+    errorEl.textContent = problem;
+    errorEl.hidden = !problem;
+    updateBtn.disabled = u.stage === 'downloading' || u.stage === 'installing';
 
     // In place: Install now, and the release on GitHub to download by hand.
     overlay._refs.linkBtn.textContent = u.canInstall ? t('Download from GitHub ↗') : t('View on GitHub ↗');
@@ -514,6 +531,15 @@
         banner._refs.getBtn.textContent = u.canInstall ? t('Install now') : u.download ? t('Download') : t('Update');
         banner._refs.getBtn.disabled = u.stage === 'downloading' || u.stage === 'installing';
       }
+    }
+
+    // The dialog, while it is up, follows the same state: the error it shows and its button.
+    if (overlay && !overlay.hidden && overlay._refs) {
+      const refs = overlay._refs;
+      const problem = u.installError || u.error || '';
+      if (refs.errorEl.textContent !== problem) refs.errorEl.textContent = problem;
+      if (refs.errorEl.hidden !== !problem) refs.errorEl.hidden = !problem;
+      refs.updateBtn.disabled = u.stage === 'downloading' || u.stage === 'installing';
     }
 
     // Auto-prompt modal if newly available and not dismissed yet

@@ -267,6 +267,9 @@ class Updates {
     this.getLanguage = opts.getLanguage || (() => 'en');
     this.onChange = opts.onChange || (() => {});
     this.fetch = opts.fetch || defaultFetch();
+    // Every update step goes here: in the app that is TwinDesk.log (shared/applog.js), so a
+    // silent failure leaves a line behind.
+    this.log = opts.log || ((...a) => console.log('[update]', ...a));
     this.timeoutMs = opts.timeoutMs || CHECK_MS;
     this.openUrl = opts.openUrl || ((url) => require('electron').shell.openExternal(url));
     this.onShowModal = opts.onShowModal || (() => this.open());
@@ -274,7 +277,7 @@ class Updates {
     // The Microsoft Store's copy (windows/storepkg.js): the Store updates it. Nothing is checked,
     // downloaded or installed here.
     this.store = opts.store === true;
-    this.self = this.store ? null : opts.selfUpdate === undefined ? makeSelf(opts.platform, this.fetch) : opts.selfUpdate;
+    this.self = this.store ? null : opts.selfUpdate === undefined ? makeSelf(opts.platform, this.fetch, this.log) : opts.selfUpdate;
     // This version is up: an update waiting to know keeps it (the Mac's swap, #204); one that didn't start is logged.
     if (this.self && typeof this.self.markStarted === 'function') this.self.markStarted();
     this.idleTimer = null;
@@ -352,6 +355,7 @@ class Updates {
 
   async check(manual = true) {
     if (this.store || this.status.checking) return;
+    this.log(`checking for updates (${manual ? 'asked' : 'automatic'})`);
     this._set({ checking: true, error: '', promptUpdate: false });
     try {
       const base = this.strictMacFork ? this.forkApi : this.api;
@@ -401,29 +405,35 @@ class Updates {
       // An unverified fork version may be inspected on its release page, but isn't a download offer.
       const assets = (r.assets || []).filter((a) => assetFromTag(a, this.repo, tag || latest));
       const download = !this.strictMacFork || available ? pickAsset(assets, this.platform, this.arch, this.prefer, this.full) : null;
+      // A release with no file this Mac can install is never an offer: its Download would have
+      // nothing to fetch. It is named, with the reason, instead of failing silently (#220).
+      const missing = this.strictMacFork && available && !download;
+      const offer = available && !missing;
       const skipped = this.cfg.skipped === latest;
       const isNewVersion = this.cfg.notified !== latest;
-      const promptUpdate = available && !skipped && (manual || isNewVersion);
-      this._forgetStaleReady(available ? download : null, latest);
+      const promptUpdate = offer && !skipped && (manual || isNewVersion);
+      this._forgetStaleReady(offer ? download : null, latest);
 
       this._set({
         checking: false,
         latest,
         name: String(r.name || `TwinDesk ${latest}`),
-        available,
+        available: offer,
         download,
         releaseUrl: this._releasePage(r.html_url),
         releaseNotes: String(r.body || ''),
         publishedAt: r.published_at || '',
-        error: this.strictMacFork && !comparable && manual ? 'Couldn’t verify the installed and release build numbers' : '',
+        error: missing ? 'This release has no Mac download yet'
+          : this.strictMacFork && !comparable && manual ? 'Couldn’t verify the installed and release build numbers' : '',
         noReleases: false,
         checkedAt: Date.now(),
         skipped,
         promptUpdate,
       });
+      this.log(`check: ${latest}: ${offer ? `offering ${download ? download.name : 'the release page'}` : missing ? 'no Mac download, not offered' : 'not newer'}`);
 
-      if (available && !skipped && this.cfg.install === true) this._autoInstall();
-      if (available && isNewVersion) {
+      if (offer && !skipped && this.cfg.install === true) this._autoInstall();
+      if (offer && isNewVersion) {
         this.cfg.notified = latest;
         this.save();
         if (!skipped) {
@@ -436,9 +446,11 @@ class Updates {
         }
       }
     } catch (e) {
+      const message = (e && e.message) || 'Couldn’t reach GitHub';
+      this.log('check failed:', message);
       this._set({
         checking: false,
-        error: manual ? (e && e.message) || 'Couldn’t reach GitHub' : '',
+        error: manual ? message : '',
         checkedAt: this.status.checkedAt,
         promptUpdate: false,
       });
@@ -490,7 +502,16 @@ class Updates {
   open() {
     if (this.store) return this.openUrl('ms-windows-store://pdp/?ProductId=9NXNB01FXJ5N');
     if (this._installable()) return this.install();
+    // Nothing to install for this release: say why, and keep the dialog's button usable.
+    if (this.strictMacFork && this.status.available && !this.status.download) return this._fail('This release has no Mac download yet');
+    this.log(`opening ${this.url}`);
     this.openUrl(this.url);
+  }
+
+  // A failure the person can see: the dialog and About show the text, and the log keeps it.
+  _fail(message) {
+    this.log('update failed:', message);
+    this._set({ installError: message, stage: this.file ? 'ready' : '' });
   }
 
   _installable() {
@@ -527,7 +548,9 @@ class Updates {
       }, 120000);
     }).catch((e) => {
       // No newer file operation can start until this operation finishes cleaning up.
-      this._set({ stage: this.file ? 'ready' : '', installError: (e && e.message) || 'The update didn’t install' });
+      const message = (e && e.message) || 'The update didn’t install';
+      this.log(`${kind} failed:`, message);
+      this._set({ stage: this.file ? 'ready' : '', installError: message });
     }).finally(() => {
       this.operation = null;
       if (this.pendingAutomatic) {
@@ -540,7 +563,14 @@ class Updates {
 
   install() {
     const tx = this._transaction();
-    if (!tx) return;
+    if (!tx) {
+      // No file, or a file this copy cannot install: the reason is shown, not swallowed.
+      const s = this.status;
+      if (s.available && !s.download) return this._fail('This release has no Mac download yet');
+      if (s.available && s.download) return this._fail('This copy of TwinDesk can’t install that file');
+      this.log('install: nothing to install');
+      return;
+    }
     const op = this.operation;
     if (op) {
       if (op.kind === 'install' && op.tx.identity === tx.identity) return op.promise;
@@ -551,6 +581,7 @@ class Updates {
       });
     }
     if (this.status.stage === 'installing') return;
+    this.log(`installing ${tx.version} from ${tx.asset.name}`);
     return this._startOperation('install', tx);
   }
 
@@ -583,11 +614,13 @@ class Updates {
   async _fetchFile(tx) {
     if (!this._sameTransaction(tx)) throw new Error('The update changed before it could be downloaded. Try again.');
     if (this.file && this.readyIdentity === tx.identity) return this.file;
+    this.log(`downloading ${tx.asset.name}`);
     this._set({ stage: 'downloading', progress: 0, installError: '' });
     const file = await this.self.download(tx.asset, (f) => this._set({ progress: f }));
     if (!this._sameTransaction(tx)) throw new Error('The update changed while it was downloading. Try again.');
     this.file = file;
     this.readyIdentity = tx.identity;
+    this.log(`downloaded ${file}`);
     this._set({ stage: 'ready', progress: 1 });
     return file;
   }
@@ -649,13 +682,13 @@ function idleSeconds() {
   try { return require('electron').powerMonitor.getSystemIdleTime(); } catch { return 0; }
 }
 
-function makeSelf(platform, fetchFn) {
+function makeSelf(platform, fetchFn, log) {
   try {
     const { app } = require('electron');
     if (!app || !app.getPath) return null;
     const { SelfUpdate } = require('./selfupdate.js');
     const path = require('path');
-    return new SelfUpdate({ platform, app, fetch: fetchFn, dir: path.join(app.getPath('userData'), 'updates') });
+    return new SelfUpdate({ platform, app, fetch: fetchFn, log, dir: path.join(app.getPath('userData'), 'updates') });
   } catch { return null; }
 }
 

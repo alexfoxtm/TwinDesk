@@ -170,6 +170,28 @@
   white-space: nowrap;
 }
 
+/* Why the update can't go on: no file for this computer, a failed download or install. */
+.updater-error {
+  margin: 0;
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 69, 58, 0.35);
+  background: rgba(255, 69, 58, 0.12);
+  color: #c9271c;
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.updater-error[hidden] {
+  display: none;
+}
+
+@media (prefers-color-scheme: dark) {
+  .updater-error {
+    color: #ff8078;
+  }
+}
+
 /* ---------- Release Notes Container ---------- */
 .updater-notes-wrap {
   display: flex;

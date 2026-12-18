@@ -338,9 +338,9 @@ class Updates(private val core: Core) {
 
         // The newest canonical fork build above the installed one, from GitHub's recent releases
         // (newest first, prereleases included). Null when none qualifies. A draft, a tag that is
-        // not a strict fork build (so an upstream release is never offered) and a build at or
-        // below the installed one are skipped. The build is global, so the highest one wins,
-        // wherever it sits in the list.
+        // not a strict fork build (so an upstream release is never offered), a release with no APK,
+        // and a build at or below the installed one are skipped. The build is global, so the
+        // highest one wins, wherever it sits in the list.
         internal fun newest(releases: JSONArray, current: String, full: Boolean): Release? {
             val installed = parse(current)?.build ?: return null
             var best: Release? = null
@@ -352,6 +352,9 @@ class Updates(private val core: Core) {
                 val build = forkTag(raw)?.build ?: continue
                 if (build <= bestBuild) continue
                 val rel = release(r, current, full) ?: continue
+                // A release with no APK for this build is skipped, never offered as a dead
+                // download: an older release with its APK can still be the update (#220).
+                if (rel.download == null) continue
                 best = rel
                 bestBuild = build
             }

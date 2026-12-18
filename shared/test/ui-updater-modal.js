@@ -336,4 +336,12 @@ modal.show({ latest: '3.3.5-1', releaseNotes: 'x' });
 modal.hide();
 assert.equal(document.activeElement, plain, 'without focus options the plain focus is used');
 
+// A failure is part of the dialog: the reason is shown, and the button stays usable (#220).
+modal.show({ latest: '3.3.5-1', current: '3.3.4-168', releaseNotes: '', error: 'This release has no Mac download yet' });
+assert.equal(refs().errorEl.hidden, false, 'the error is shown');
+assert.equal(refs().errorEl.textContent, 'This release has no Mac download yet');
+assert.equal(refs().updateBtn.disabled, false, 'the button is not disabled by an error');
+modal.show({ latest: '3.3.5-1', releaseNotes: '' });
+assert.equal(refs().errorEl.hidden, true, 'no error, no line');
+
 console.log('ui-updater-modal: synthetic releases render their own versions and notes');

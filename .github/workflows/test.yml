@@ -79,6 +79,7 @@ jobs:
         run: |
           bash tools/build/release-guard.test.sh
           bash tools/build/local-build.test.sh
+          bash tools/build/publish-mac-release.test.sh
 
       - name: Syntax check
         run: |

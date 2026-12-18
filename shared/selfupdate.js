@@ -219,6 +219,7 @@ class SelfUpdate {
 
   async _mac(dmg, version) {
     const app = this.bundle();
+    this.log(`installing ${version || 'the update'} from ${path.basename(dmg)} into ${app}`);
     const mount = fs.mkdtempSync(path.join(os.tmpdir(), 'twindesk-update-'));
     const staged = path.join(path.dirname(app), `.TwinDesk-update-${process.pid}.app`);
     fs.rmSync(staged, { recursive: true, force: true });

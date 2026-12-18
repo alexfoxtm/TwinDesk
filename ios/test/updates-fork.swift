@@ -112,6 +112,32 @@ struct UpdatesForkTest {
               "the offered prerelease keeps its own IPA")
         check(!checker.noReleases, "a release list is not no releases")
 
+        // A release with no IPA is skipped: the newest one that has its IPA is offered, and an
+        // empty release never hides an older one (#220).
+        let skipCore = Core()
+        let skipping = Updates(skipCore)
+        skipping.installed = (version: "3.3.4", build: 172)
+        skipping.get = { _, done in
+            let list = [checkRelease("v3.3.4-175"), // no assets
+                        checkRelease("v3.3.4-174", assets: ["TwinDesk.ipa"])]
+            done(try! JSONSerialization.data(withJSONObject: list), 200, nil)
+            return nil
+        }
+        skipping.checkNow()
+        check(skipping.latest == "3.3.4-174", "a release with no IPA is skipped for the next one")
+        check(skipping.download?.absoluteString == "https://github.com/alexfoxtm/TwinDesk/releases/download/v3.3.4-174/TwinDesk.ipa",
+              "the offered release has its own IPA")
+        // Nothing with an IPA: no release is offered.
+        let noneCore = Core()
+        let none = Updates(noneCore)
+        none.installed = (version: "3.3.4", build: 172)
+        none.get = { _, done in
+            done(try! JSONSerialization.data(withJSONObject: [checkRelease("v3.3.4-175")]), 200, nil)
+            return nil
+        }
+        none.checkNow()
+        check(none.latest.isEmpty && !none.available, "no release with an IPA is no offer")
+
         // ---- a managed update request: cold, invalidated, superseded, joined, wrong or older ----
         let core = Core()
         let updates = Updates(core)
