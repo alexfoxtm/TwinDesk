@@ -1,0 +1,129 @@
+// TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
+// Forget during the fast-files wait ends a Mesh hello that has not committed: no welcome, no client.
+// Run with: node mac/mesh/test/forget-pending.test.js
+'use strict';
+
+const assert = require('node:assert/strict');
+const { EventEmitter } = require('node:events');
+const { test } = require('node:test');
+const P = require('../../../shared/protocol');
+const { Pairing } = require('../pairing');
+const { Server } = require('../server');
+
+const ID = 'a'.repeat(32);
+const OTHER = 'b'.repeat(32);
+const TOKEN = 'test-token';
+
+// Files in memory, as JSON (a copy each time, like the disk).
+function memoryStorage() {
+  const files = new Map();
+  return {
+    read: (name, fallback) => (files.has(name) ? JSON.parse(files.get(name)) : fallback),
+    write: (name, obj) => files.set(name, JSON.stringify(obj)),
+    remove: (name) => files.delete(name),
+  };
+}
+
+// The real Server.prototype methods, without a listener, and the real Pairing host side.
+function host() {
+  const server = Object.assign(Object.setPrototypeOf(new EventEmitter(), Server.prototype), {
+    sockets: new Set(), clients: new Map(), busyFlags: new Map(), authSeq: 0, _now: Date.now,
+    ilPool: { drop() {}, offer() { return null; } },
+  });
+  const storage = memoryStorage();
+  storage.write('paired.json', [ID, OTHER].map((id) => ({ id, name: id, os: P.OS.WIN, tokenHash: P.sha256Hex(TOKEN) })));
+  const pairing = new Pairing(server, { macId: 'mac', macName: 'Mac', fp: 'ab'.repeat(32) }, { storage });
+  const clients = [];
+  server.on('client', (ctx) => clients.push(ctx));
+  return { server, pairing, clients };
+}
+
+// A guest socket: enough of `ws` for the real send, fail and close.
+function socket(server) {
+  const sent = [];
+  const ws = {
+    OPEN: 1, readyState: 1,
+    send(raw) { sent.push(JSON.parse(raw)); },
+    close() { this.readyState = 2; },
+    terminate() { this.readyState = 3; },
+  };
+  const ctx = { ws, authed: false, address: '127.0.0.1', transport: 'ip', connectedAt: Date.now(), lastRx: Date.now(), released: false, alt: null };
+  ws.ctx = ctx;
+  server.sockets.add(ctx);
+  return { ws, ctx, sent };
+}
+
+function hello(server, id = ID) {
+  const sock = socket(server);
+  const msg = { t: P.T.HELLO, v: P.PROTOCOL_VERSION, id, name: id, os: P.OS.WIN, token: TOKEN, fx: 1, fx2: 1 };
+  server._onMessage(sock.ctx, Buffer.from(JSON.stringify(msg)), false, sock.ws);
+  return sock;
+}
+
+const of = (sock, type) => sock.sent.filter((m) => m.t === type);
+
+// Hold every hello on the fast-files v2 wait, so Forget can land while it is still connecting.
+function deferred(server) {
+  let release;
+  const wait = new Promise((resolve) => { release = resolve; });
+  server.fx2Wait = () => wait;
+  return async () => { release(); await wait; await new Promise(setImmediate); };
+}
+
+test('Forget during the wait ends the pending hello', async () => {
+  const h = host();
+  const flush = deferred(h.server);
+  const sock = hello(h.server, ID);
+  assert.equal(sock.ctx.authed, false);
+  assert.equal(sock.sent.length, 0);
+  h.pairing.forget(ID);
+  await flush();
+  assert.equal(of(sock, P.T.WELCOME).length, 0, 'no welcome');
+  assert.equal(of(sock, P.T.ERROR).length, 1, 'one error');
+  assert.equal(of(sock, P.T.ERROR)[0].code, P.E.BAD_TOKEN);
+  assert.equal(sock.ctx.authed, false);
+  assert.equal(sock.ctx.released, true);
+  assert.equal(h.server.clients.has(ID), false);
+  assert.equal(h.clients.length, 0, 'no client event');
+  assert.equal(h.pairing.paired.some((x) => x.id === ID), false);
+});
+
+test('Forgetting another device leaves the waiting hello to commit', async () => {
+  const h = host();
+  const flush = deferred(h.server);
+  const sock = hello(h.server, ID);
+  h.pairing.forget(OTHER);
+  await flush();
+  assert.equal(sock.sent[sock.sent.length - 1].t, P.T.WELCOME);
+  assert.equal(of(sock, P.T.ERROR).length, 0);
+  assert.equal(sock.ctx.authed, true);
+  assert.ok(!sock.ctx.released);
+  assert.equal(h.server.clients.get(ID), sock.ctx);
+  assert.equal(h.clients.length, 1);
+});
+
+test('two parked hellos for the forgotten id are both refused', async () => {
+  const h = host();
+  const flush = deferred(h.server);
+  const a = hello(h.server, ID);
+  const b = hello(h.server, ID);
+  h.pairing.forget(ID);
+  await flush();
+  for (const sock of [a, b]) {
+    assert.equal(of(sock, P.T.WELCOME).length, 0, 'no welcome');
+    assert.equal(sock.ctx.released, true);
+  }
+  assert.equal(h.server.clients.has(ID), false);
+});
+
+test('Forget of an authenticated device still ends it', async () => {
+  const h = host();
+  const sock = hello(h.server, ID);
+  assert.equal(sock.ctx.authed, true);
+  assert.equal(of(sock, P.T.WELCOME).length, 1);
+  h.pairing.forget(ID);
+  const last = sock.sent[sock.sent.length - 1];
+  assert.equal(last.t, P.T.ERROR);
+  assert.equal(last.code, P.E.BAD_TOKEN);
+  assert.equal(sock.ctx.released, true);
+});

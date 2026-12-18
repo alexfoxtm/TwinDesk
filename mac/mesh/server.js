@@ -481,7 +481,17 @@ class Server extends EventEmitter {
   // Close every socket that belongs to a device id (used by Forget).
   closeDevice(deviceId, code, message) {
     this.emit('forget', deviceId);
-    for (const ctx of this.sockets) if (ctx.deviceId === deviceId) { this.laptopPower?.dropCtx(ctx); this.fail(ctx, code, message); }
+    for (const ctx of this.sockets) {
+      // A device still connecting has no deviceId until the commit (authenticate, after the fast-files
+      // wait): its pending id matches instead, so a deferred welcome cannot commit after a Forget.
+      // Only an unauthenticated socket is tested by pending id: the commit sets deviceId to that same
+      // pendingId, so an authenticated one already matches above, and a later failed hello on it
+      // cannot rename it.
+      if (ctx.deviceId !== deviceId && !(!ctx.authed && ctx.pendingId === deviceId)) continue;
+      ctx.released = true; // go() refuses to commit a released hello
+      this.laptopPower?.dropCtx(ctx);
+      this.fail(ctx, code, message);
+    }
   }
 
   close() {
