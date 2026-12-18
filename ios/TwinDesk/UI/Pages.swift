@@ -463,6 +463,8 @@ struct RemoteView: View {
                         .primaryButton().controlSize(.large).disabled(!core.connected)
                     Text(tr("To customize the layout, use Edit in the gamepad to move, resize, hide or add controls, and Keys to assign what each one presses."))
                         .font(.caption).foregroundStyle(.secondary)
+                        // The card's height left over after its button can be short: wrap, not clip.
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 .glassCard()
                 VStack(alignment: .leading, spacing: 14) {
