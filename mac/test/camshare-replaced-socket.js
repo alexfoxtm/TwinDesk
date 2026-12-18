@@ -13,9 +13,14 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const main = fs.readFileSync(path.join(__dirname, '../main.js'), 'utf8');
-const start = main.indexOf('peer.on(`t:${t}`, (m, ctx, ws) => {');
+// Anchor on CamShare's construction so an earlier adapter's peer.on slice is never picked.
+const anchorText = 'svc.camShare = new CamShare(';
+const anchor = main.indexOf(anchorText);
+assert.ok(anchor > 0 && main.indexOf(anchorText, anchor + 1) === -1,
+  'svc.camShare = new CamShare( occurs once in mac/main.js');
+const start = main.indexOf('peer.on(`t:${t}`, (m, ctx, ws) => {', anchor);
 const end = main.indexOf('})),', start);
-assert.ok(start > 0 && end > start, 'the CamShare link on callback is in mac/main.js');
+assert.ok(start > anchor && end > start, 'the CamShare link on callback is in mac/main.js');
 
 const delivered = [];
 const handlers = {};
