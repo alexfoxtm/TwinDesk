@@ -934,6 +934,8 @@ class PhoneViews extends EventEmitter {
     const win = new BrowserWindow({
       width, height: height + bottomNav, minWidth: 220, minHeight: 300, title, show: false,
       titleBarStyle: 'hiddenInset', backgroundColor: '#000000',
+      // Centred in the 32 pt toolbar row (phoneview.css #bar): the lights are 12 pt tall.
+      trafficLightPosition: { x: 18, y: 10 },
       webPreferences: { preload: path.join(__dirname, 'preload-phoneview.js'), contextIsolation: true, nodeIntegration: false, backgroundThrottling: false },
     });
     const v = { id, kind, app, title, win, sink, native, net, usb, relay, ios, ipadOwner, hasNavigation, bottomNav,

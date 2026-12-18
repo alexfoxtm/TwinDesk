@@ -59,11 +59,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.OutlinedCard
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.ui.draw.shadow
@@ -1921,8 +1924,8 @@ private fun RezumePage(core: Core, v: Int) {
     if (!r.on) return Note(tr("Off. When on, the page or app you’re using is offered to {name}, and what you’re using on {name} is offered here.", "name" to name))
     if (core.host == null) return NotConnected(core, v)
     val o = r.incoming
-    if (o != null) MacCard(tr("Continue from {name}", "name" to name)) {
-        MacRow(o.title, if (o.kind == "web") (android.net.Uri.parse(o.url).host ?: o.url) else o.name, first = true) {
+    if (o != null) SettingsGroup(tr("Continue from {name}", "name" to name)) {
+        SettingsRow(o.title, if (o.kind == "web") (android.net.Uri.parse(o.url).host ?: o.url) else o.name, first = true) {
             Primary(tr("Open")) { r.take(o, ctx) }
             Spacer(Modifier.width(8.dp))
             Secondary(tr("Dismiss")) { r.dismiss() }
@@ -1938,26 +1941,26 @@ private fun RezumePage(core: Core, v: Int) {
         else -> "Ready."
     }, if (p == null || !p.optBoolean("on")) "warn" else "info")
     if (r.message.isNotEmpty()) Note(r.message)
-    if (InputService.running == null) MacCard {
-        MacRow(tr("Accessibility"), tr("Used only to detect the active app and the browser’s current address"), first = true) {
+    if (InputService.running == null) SettingsGroup {
+        SettingsRow(tr("Accessibility"), tr("Used only to detect the active app and the browser’s current address"), first = true) {
             Secondary(tr("Open settings")) { ctx.startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
         }
     }
-    MacCard(tr("Content")) {
+    SettingsGroup(tr("Content")) {
         @Suppress("UNUSED_EXPRESSION") v // capture the revision in this remembered content
-        SwitchRow(tr("Web pages"), tr("The active tab in Chrome, Firefox, Edge, Samsung Internet, Brave, Opera, Vivaldi or DuckDuckGo"), r.opt("web"), first = true) { r.set("web", it) }
-        SwitchRow(tr("Documents"), tr("Open the active document from {name} on this phone", "name" to name), r.opt("docs")) { r.set("docs", it) }
-        SwitchRow(tr("Apps"), tr("Open the active app on {name} in its own window. Requires wireless debugging.", "name" to name), r.opt("apps")) { r.set("apps", it) }
+        SettingsSwitchRow(tr("Web pages"), tr("The active tab in Chrome, Firefox, Edge, Samsung Internet, Brave, Opera, Vivaldi or DuckDuckGo"), r.opt("web"), first = true) { r.set("web", it) }
+        SettingsSwitchRow(tr("Documents"), tr("Open the active document from {name} on this phone", "name" to name), r.opt("docs")) { r.set("docs", it) }
+        SettingsSwitchRow(tr("Apps"), tr("Open the active app on {name} in its own window. Requires wireless debugging.", "name" to name), r.opt("apps")) { r.set("apps", it) }
     }
-    MacCard(tr("Sharing")) {
+    SettingsGroup(tr("Sharing")) {
         @Suppress("UNUSED_EXPRESSION") v // capture the revision in this remembered content
-        SwitchRow(tr("Send from this {device}", "device" to "phone"), tr("{name} can continue what you’re using", "name" to name), r.opt("send"), first = true) { r.set("send", it) }
-        SwitchRow(tr("Take {name}’s", "name" to name), tr("Receive from {name}", "name" to name), r.opt("receive")) { r.set("receive", it) }
-        SwitchRow(tr("Open received items automatically"), tr("Items sent from {name} open without asking. Requires Display over other apps, otherwise a notification is shown.", "name" to name), r.opt("push")) { r.set("push", it) }
+        SettingsSwitchRow(tr("Send from this {device}", "device" to "phone"), tr("{name} can continue what you’re using", "name" to name), r.opt("send"), first = true) { r.set("send", it) }
+        SettingsSwitchRow(tr("Take {name}’s", "name" to name), tr("Receive from {name}", "name" to name), r.opt("receive")) { r.set("receive", it) }
+        SettingsSwitchRow(tr("Open received items automatically"), tr("Items sent from {name} open without asking. Requires Display over other apps, otherwise a notification is shown.", "name" to name), r.opt("push")) { r.set("push", it) }
     }
-    MacCard(tr("Items from {name}", "name" to name)) {
+    SettingsGroup(tr("Items from {name}", "name" to name)) {
         @Suppress("UNUSED_EXPRESSION") v // capture the revision in this remembered content
-        SwitchRow(tr("Show a notification"), tr("A silent notification that’s replaced by the next one"), r.opt("notify"), first = true) { r.set("notify", it) }
+        SettingsSwitchRow(tr("Show a notification"), tr("A silent notification that’s replaced by the next one"), r.opt("notify"), first = true) { r.set("notify", it) }
     }
     Note(tr("Share a link to “Open on computer” to open it on {name}.", "name" to name))
 }
@@ -2064,16 +2067,16 @@ private fun ClipboardPage(core: Core, v: Int) {
     val ctx = LocalContext.current
     PageHead(tr("Clipboard"), tr("Copy on one device and paste on the other."))
     if (core.host == null) NotConnected(core, v)
-    MacCard {
+    SettingsGroup {
         @Suppress("UNUSED_EXPRESSION") v // capture the revision in this remembered content
         DirHead(name, false, me, true)
-        SwitchRow(tr("Receive from {name}", "name" to name), tr("At once"), core.sync.get("clipboard", "in"), first = true) { core.sync.set("clipboard", "in", it) }
+        SettingsSwitchRow(tr("Receive from {name}", "name" to name), tr("At once"), core.sync.get("clipboard", "in"), first = true) { core.sync.set("clipboard", "in", it) }
     }
-    MacCard {
+    SettingsGroup {
         @Suppress("UNUSED_EXPRESSION") v // capture the revision in this remembered content
         DirHead(me, true, name, false)
-        SwitchRow(tr("Send to {name}", "name" to name), tr("While TwinDesk is open, or at any time with wireless debugging"), core.sync.get("clipboard", "out"), first = true) { core.sync.set("clipboard", "out", it) }
-        if (core.host != null) MacRow(tr("Send the clipboard now"), tr("Also available as a Quick Settings tile")) { Secondary(tr("Send")) { core.clip.sendCurrent(true) } }
+        SettingsSwitchRow(tr("Send to {name}", "name" to name), tr("While TwinDesk is open, or at any time with wireless debugging"), core.sync.get("clipboard", "out"), first = true) { core.sync.set("clipboard", "out", it) }
+        if (core.host != null) SettingsRow(tr("Send the clipboard now"), tr("Also available as a Quick Settings tile")) { Secondary(tr("Send")) { core.clip.sendCurrent(true) } }
     }
     // Pictures both ways, this device's screenshots among them (Clip.kt, Screenshots.kt). Finding
     // new screenshots needs photo access.
@@ -2083,31 +2086,31 @@ private fun ClipboardPage(core: Core, v: Int) {
         if (!granted && !shots.canRead) ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}")))
         core.changed()
     }
-    MacCard(tr("Pictures")) {
+    SettingsGroup(tr("Pictures")) {
         @Suppress("UNUSED_EXPRESSION") v // capture the revision in this remembered content
-        SwitchRow(tr("Pictures"), tr("Copy pictures and screenshots up to 10 MB in both directions. Also turn on Pictures on {name}. Not available over Bluetooth.", "name" to name), clip.picturesOn, first = true) { clip.setPictures(it); shots.watch() }
-        if (clip.picturesOn && core.host != null && !clip.peerImages) MacRow(tr("Off on {name}", "name" to name), tr("Turn on Pictures in Clipboard on {name} (TwinDesk 2.3 or later)", "name" to name))
+        SettingsSwitchRow(tr("Pictures"), tr("Copy pictures and screenshots up to 10 MB in both directions. Also turn on Pictures on {name}. Not available over Bluetooth.", "name" to name), clip.picturesOn, first = true) { clip.setPictures(it); shots.watch() }
+        if (clip.picturesOn && core.host != null && !clip.peerImages) SettingsRow(tr("Off on {name}", "name" to name), tr("Turn on Pictures in Clipboard on {name} (TwinDesk 2.3 or later)", "name" to name))
         if (clip.picturesOn) {
-            SwitchRow(tr("Send screenshots to {name}", "name" to name), tr("New screenshots are copied to the clipboard on {name}", "name" to name), shots.on) { shots.setOn(it) }
-            if (shots.on && !shots.canRead) MacRow(tr("Allow photo access"), tr("TwinDesk only checks for new screenshots")) { Primary(tr("Allow")) { askPhotos.launch(shots.permission) } }
-            if (shots.lastSent.isNotEmpty()) MacRow(tr("Last screenshot sent"), shots.lastSent)
+            SettingsSwitchRow(tr("Send screenshots to {name}", "name" to name), tr("New screenshots are copied to the clipboard on {name}", "name" to name), shots.on) { shots.setOn(it) }
+            if (shots.on && !shots.canRead) SettingsRow(tr("Allow photo access"), tr("TwinDesk only checks for new screenshots")) { Primary(tr("Allow")) { askPhotos.launch(shots.permission) } }
+            if (shots.lastSent.isNotEmpty()) SettingsRow(tr("Last screenshot sent"), shots.lastSent)
         }
     }
-    MacCard(tr("While away")) {
+    SettingsGroup(tr("While away")) {
         @Suppress("UNUSED_EXPRESSION") v // capture the revision in this remembered content
-        SwitchRow(tr("Queue copies while away"),
+        SettingsSwitchRow(tr("Queue copies while away"),
             if (clip.queued > 0) tr("{count} waiting for {name}: they go in its Recent, not on its clipboard", "count" to clip.queued.toString(), "name" to name)
             else tr("Copies made while {name} is away go in its Recent when it’s back, not on its clipboard", "name" to name),
             clip.queueOn, first = true) { clip.setQueue(it) }
-        SwitchRow(tr("Put the latest on the clipboard"), tr("When queued copies arrive here, the newest one is pasted next"), clip.queueLatest) { clip.setQueueLatest(it) }
+        SettingsSwitchRow(tr("Put the latest on the clipboard"), tr("When queued copies arrive here, the newest one is pasted next"), clip.queueLatest) { clip.setQueueLatest(it) }
     }
     HistoryCard(core, "clip") // History.kt
-    if (clip.history.isNotEmpty()) MacCard(tr("Recent")) {
+    if (clip.history.isNotEmpty()) SettingsGroup(tr("Recent")) {
         @Suppress("UNUSED_EXPRESSION") v // capture the revision in this remembered content
         clip.history.toList().take(12).forEachIndexed { i, item ->
             // A picture of ours isn't kept here: only the computer's copy again.
             val again = item.dir == "in" || item.picture == null
-            MacRow(item.text.replace('\n', ' ').take(120), (if (item.dir == "in") tr("From {name}", "name" to name) else tr("To {name}", "name" to name)) + if (again) tr(" · tap to copy") else "", first = i == 0, onClick = if (again) ({ clip.copyAgain(item) }) else null)
+            SettingsRow(item.text.replace('\n', ' ').take(120), (if (item.dir == "in") tr("From {name}", "name" to name) else tr("To {name}", "name" to name)) + if (again) tr(" · tap to copy") else "", first = i == 0, onClick = if (again) ({ clip.copyAgain(item) }) else null)
         }
     }
 }
@@ -2183,31 +2186,31 @@ private fun NotificationsPage(core: Core, v: Int) {
         "warn",
     )
     else if (!access) Note(tr("Allow Notification access to show this {device}’s notifications on {name}.", "name" to name, "device" to "phone"), "warn")
-    MacCard {
+    SettingsGroup {
         DirHead(me, true, name, false)
-        SwitchRow(tr("Show this {device}’s notifications on {name}", "name" to name, "device" to "phone"), tr("{count} sent", "count" to sent), outOn, first = true) { core.sync.set("notifs", "out", it) }
-        SwitchRow(tr("Hide the message text"), tr("Only the app name and title are shown on {name}", "name" to name), hideText) { core.store.setFlag("notifs.hideText", it); core.notifs.messagePrefsChanged(); core.changed() }
-        if (supported && !access) MacRow(tr("Notification access"), tr("Required to read notifications")) { Primary(tr("Allow")) { ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) } }
+        SettingsSwitchRow(tr("Show this {device}’s notifications on {name}", "name" to name, "device" to "phone"), tr("{count} sent", "count" to sent), outOn, first = true) { core.sync.set("notifs", "out", it) }
+        SettingsSwitchRow(tr("Hide the message text"), tr("Only the app name and title are shown on {name}", "name" to name), hideText) { core.store.setFlag("notifs.hideText", it); core.notifs.messagePrefsChanged(); core.changed() }
+        if (supported && !access) SettingsRow(tr("Notification access"), tr("Required to read notifications")) { Primary(tr("Allow")) { ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) } }
         if (companion.supported) {
-            SwitchRow(tr("Sensitive notifications"), companionHint, protectedReady, enabled = canToggleSensitive) { on ->
+            SettingsSwitchRow(tr("Sensitive notifications"), companionHint, protectedReady, enabled = canToggleSensitive) { on ->
                 if (on) companion.begin { sender -> approve.launch(IntentSenderRequest.Builder(sender).build()) }
                 else companionHost?.let { companion.forget(it.id) }
             }
             if (companionBusy || companionState == CompanionApproval.State.RECOVERY || (companionApproved && !protectedReady)) {
-                MacRow(tr("Companion approval"), first = true) {
+                SettingsRow(tr("Companion approval"), first = true) {
                     if (companionBusy) Secondary(tr("Cancel")) { companion.cancel() }
                     else if (companionApproved) Secondary(tr("Remove approval")) { companion.forget(companionHost.id) }
                     else Secondary(tr("Try again")) { companion.retryRecovery() }
                 }
             }
         }
-        if (!supported && !paired) MacRow(tr("Wireless debugging"), tr("Set it up, then install the full version from {name}", "name" to name)) { Primary(tr("Guide")) { Guide.open.value = true } }
+        if (!supported && !paired) SettingsRow(tr("Wireless debugging"), tr("Set it up, then install the full version from {name}", "name" to name)) { Primary(tr("Guide")) { Guide.open.value = true } }
     }
-    MacCard {
+    SettingsGroup {
         DirHead(name, false, me, true)
-        SwitchRow(tr("Show {name}’s notifications here", "name" to name), tr("{count} shown", "count" to shown), inOn, first = true) { core.sync.set("notifs", "in", it) }
+        SettingsSwitchRow(tr("Show {name}’s notifications here", "name" to name), tr("{count} shown", "count" to shown), inOn, first = true) { core.sync.set("notifs", "in", it) }
         if (isComputer(core.host?.os)) {
-            SwitchRow(tr("Task alerts"), taskHint, taskOn) { on ->
+            SettingsSwitchRow(tr("Task alerts"), taskHint, taskOn) { on ->
                 core.taskAlerts.setEnabled(taskRoute, on)
                 if (on && !core.taskAlerts.canNotify) {
                     if (Build.VERSION.SDK_INT >= 33 &&
@@ -2244,8 +2247,8 @@ private fun NotificationsPage(core: Core, v: Int) {
                     else -> tr("Get one alert when {name} reaches 20% on battery power. Charges to 25% reset the alert. Idle connections can delay it.", "name" to laptopName)
                 }
                 // A saved grant can always be turned off; a new one only where it could work now.
-                SwitchRow(tr("Low laptop battery"), laptopHint, laptopOn,
-                    enabled = laptopOn || (laptopSupported && laptopModuleOn), rowToggle = true) { on ->
+                SettingsSwitchRow(tr("Low laptop battery"), laptopHint, laptopOn,
+                    enabled = laptopOn || (laptopSupported && laptopModuleOn)) { on ->
                     val accepted = core.laptopPower.setEnabled(laptopRoute, laptopHost, on)
                     if (accepted && on && !core.laptopPower.canNotify) {
                         if (Build.VERSION.SDK_INT >= 33 &&
@@ -2274,9 +2277,9 @@ private fun NotificationsPage(core: Core, v: Int) {
     HistoryCard(core, "notifs") // History.kt
     // The computer's notifications shown here, newest first (all of them: History's own view).
     val recent = core.history.notifs().take(8)
-    if (recent.isNotEmpty()) MacCard(tr("Recent")) {
+    if (recent.isNotEmpty()) SettingsGroup(tr("Recent")) {
         recent.forEachIndexed { i, e ->
-            MacRow(listOf(e.app, e.title).filter { it.isNotEmpty() }.joinToString(" · ").ifEmpty { e.text.take(80) }, e.text.replace('\n', ' ').take(140), first = i == 0)
+            SettingsRow(listOf(e.app, e.title).filter { it.isNotEmpty() }.joinToString(" · ").ifEmpty { e.text.take(80) }, e.text.replace('\n', ' ').take(140), first = i == 0)
         }
     }
 }
@@ -2315,10 +2318,10 @@ private fun SilenceCard(core: Core, s: Silence.View, name: String) {
         s.remote == true && s.state == true -> tr("Do not disturb was on already: left alone")
         else -> tr("Only while {name} is connected", "name" to name)
     }
-    MacCard(tr("Silence together")) {
-        SwitchRow(tr("Silence {name} when this phone is on Do not disturb", "name" to name), sendHint, s.send, first = true) { core.silence.set("send", it) }
-        SwitchRow(tr("Silence this phone when {name} is in a Focus", "name" to name), followHint, s.follow) { core.silence.set("follow", it) }
-        if (s.follow && !s.canSet) MacRow(tr("Do Not Disturb access"), tr("TwinDesk adds its own Do not disturb rule and never changes yours")) {
+    SettingsGroup(tr("Silence together")) {
+        SettingsSwitchRow(tr("Silence {name} when this phone is on Do not disturb", "name" to name), sendHint, s.send, first = true) { core.silence.set("send", it) }
+        SettingsSwitchRow(tr("Silence this phone when {name} is in a Focus", "name" to name), followHint, s.follow) { core.silence.set("follow", it) }
+        if (s.follow && !s.canSet) SettingsRow(tr("Do Not Disturb access"), tr("TwinDesk adds its own Do not disturb rule and never changes yours")) {
             Primary(tr("Allow")) { runCatching { ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)) } }
         }
     }
@@ -2344,17 +2347,17 @@ private fun FilesPage(core: Core, v: Int) {
     }
 
     core.fclip.incoming?.let { o ->
-        MacCard(tr("Copied on {name}", "name" to name)) {
-            MacRow(if (o.names.size == 1) o.names[0] else tr("{count} items", "count" to o.names.size), FileClip.size(o.bytes), first = true) {
+        SettingsGroup(tr("Copied on {name}", "name" to name)) {
+            SettingsRow(if (o.names.size == 1) o.names[0] else tr("{count} items", "count" to o.names.size), FileClip.size(o.bytes), first = true) {
                 Primary(tr("Copy")) { core.fclip.fetch(o.id, save = false) }
                 Secondary(tr("Save")) { core.fclip.fetch(o.id, save = true) }
             }
         }
     }
 
-    MacCard(tr("Send to {name}", "name" to name)) {
-        MacRow(tr("Send files"), tr("Saved to the Downloads folder on {name}. You can also share from any app.", "name" to name), first = true) { Primary(tr("Choose…")) { pick.launch("*/*") } }
-        MacRow(tr("Copy files"), tr("Choose files, then paste them anywhere on {name} with ⌃⌥V", "name" to name)) { Secondary(tr("Choose…")) { pickCopy.launch("*/*") } }
+    SettingsGroup(tr("Send to {name}", "name" to name)) {
+        SettingsRow(tr("Send files"), tr("Saved to the Downloads folder on {name}. You can also share from any app.", "name" to name), first = true) { Primary(tr("Choose…")) { pick.launch("*/*") } }
+        SettingsRow(tr("Copy files"), tr("Choose files, then paste them anywhere on {name} with ⌃⌥V", "name" to name)) { Secondary(tr("Choose…")) { pickCopy.launch("*/*") } }
         // Drag files here from another app (split screen or a floating window).
         var over by remember { mutableStateOf(false) }
         val target = remember {
@@ -2374,45 +2377,46 @@ private fun FilesPage(core: Core, v: Int) {
                 }
             }
         }
-        Box(
-            Modifier.padding(horizontal = 16.dp, vertical = 12.dp).fillMaxWidth().height(if (Modern.on) 52.dp else 100.dp)
-                .clip(RoundedCornerShape(if (Modern.on) 16.dp else 10.dp))
-                .let { if (Modern.on) it.background(if (over) pal.accentSoft else pal.chip) else it.border(2.dp, if (over) pal.accent else pal.faint.copy(alpha = 0.5f), RoundedCornerShape(10.dp)).background(if (over) pal.accentSoft else Color.Transparent) }
+        OutlinedCard(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp).fillMaxWidth()
                 .dragAndDropTarget(shouldStartDragAndDrop = { ev -> ev.mimeTypes().isNotEmpty() }, target = target),
-            contentAlignment = Alignment.Center,
+            colors = CardDefaults.outlinedCardColors(containerColor = if (over) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface),
+            border = BorderStroke(1.dp, if (over) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(Ico.files, null, tint = if (over) pal.accent else pal.muted, modifier = Modifier.size(18.dp))
-                Text(if (over) tr("Drop to send to {name}", "name" to name) else tr("Or drag files here"), color = if (over) pal.accent else pal.muted, fontSize = 13.5.sp, maxLines = 1)
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 20.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Ico.files, null, tint = if (over) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                Text(
+                    if (over) tr("Drop to send to {name}", "name" to name) else tr("Or drag files here"),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (over) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
             }
         }
     }
-    MacCard(tr("From {name}", "name" to name)) {
-        MacRow(tr("Drag across the screen edge"), tr("Files you drag to this {device} are saved in Downloads › TwinDesk", "device" to "phone"), first = true)
-        MacRow(tr("Copy on {name} with ⌃⌥C", "name" to name), tr("Paste the files here, or save them to this {device}", "device" to "phone"))
-        MacRow(tr("Drop on the phone window"), tr("Files dropped on this phone’s window on {name} are saved to this {device}", "name" to name, "device" to "phone"))
+    SettingsGroup(tr("From {name}", "name" to name)) {
+        SettingsRow(tr("Drag across the screen edge"), tr("Files you drag to this {device} are saved in Downloads › TwinDesk", "device" to "phone"), first = true)
+        SettingsRow(tr("Copy on {name} with ⌃⌥C", "name" to name), tr("Paste the files here, or save them to this {device}", "device" to "phone"))
+        SettingsRow(tr("Drop on the phone window"), tr("Files dropped on this phone’s window on {name} are saved to this {device}", "name" to name, "device" to "phone"))
     }
 
     val moving = core.files.sending.map { Triple(tr("Sending {file}", "file" to it.name), Files.pct(it.sent, it.bytes), it.id) } +
         core.files.receiving.map { Triple(tr("Receiving {files}", "files" to trCount(it.count, "file")), Files.pct(it.got, it.bytes), it.id) }
-    if (moving.isNotEmpty() || core.fclip.status.isNotEmpty()) MacCard(tr("In progress")) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            for ((label, pct, id) in moving) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("$label · $pct%", color = pal.text, modifier = Modifier.weight(1f))
-                    if (core.files.sending.any { it.id == id && it.canPause }) Secondary(tr("Pause")) { core.files.pause(id) }
-                    Secondary(tr("Cancel")) { core.files.cancel(id) }
-                }
-                LinearProgressIndicator(progress = { pct / 100f }, modifier = Modifier.fillMaxWidth(), color = pal.accent, trackColor = pal.trackOff)
+    if (moving.isNotEmpty() || core.fclip.status.isNotEmpty()) SettingsGroup(tr("In progress")) {
+        for ((label, pct, id) in moving) {
+            SettingsRow("$label · $pct%") {
+                if (core.files.sending.any { it.id == id && it.canPause }) Secondary(tr("Pause")) { core.files.pause(id) }
+                Secondary(tr("Cancel")) { core.files.cancel(id) }
             }
-            if (core.fclip.status.isNotEmpty()) Text(core.fclip.status, color = pal.muted)
+            LinearProgressIndicator(progress = { pct / 100f }, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp))
         }
+        if (core.fclip.status.isNotEmpty()) SettingsRow(core.fclip.status)
     }
     WaitingToSend(core, v)
-    if (core.files.recent.isNotEmpty()) MacCard(tr("Recent")) {
-        core.files.recent.take(10).forEachIndexed { i, r -> MacRow(r, "", first = i == 0) }
-        MacRow(tr("Clear this list"), tr("Only the list here. The files stay where they are.")) { Secondary(tr("Clear")) { core.files.clearRecent() } }
-        MacRow(tr("Downloads"), "") { Secondary(tr("Show")) { ctx.startActivity(Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
+    if (core.files.recent.isNotEmpty()) SettingsGroup(tr("Recent")) {
+        core.files.recent.take(10).forEachIndexed { i, r -> SettingsRow(r, "", first = i == 0) }
+        SettingsRow(tr("Clear this list"), tr("Only the list here. The files stay where they are.")) { Secondary(tr("Clear")) { core.files.clearRecent() } }
+        SettingsRow(tr("Downloads"), "") { Secondary(tr("Show")) { ctx.startActivity(Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
     }
     LocalSendCards(core, v)
 }
@@ -2421,11 +2425,11 @@ private fun FilesPage(core: Core, v: Int) {
 // they're kept.
 @Composable
 private fun WaitingToSend(core: Core, v: Int) {
-    MacCard(tr("Waiting to send")) {
+    SettingsGroup(tr("Waiting to send")) {
         @Suppress("UNUSED_EXPRESSION") v // capture the revision: Remove and Resume show at once
         core.files.waiting.forEachIndexed { i, w ->
             val earlier = core.files.waitingEarlier(w)
-            MacRow(w.name, when {
+            SettingsRow(w.name, when {
                 earlier -> tr("From an earlier pairing")
                 w.paused -> tr("Paused")
                 else -> tr("Waiting for {device}", "device" to w.hostName)
@@ -2436,7 +2440,7 @@ private fun WaitingToSend(core: Core, v: Int) {
         }
         val hours = core.files.keepHours
         val label = when (hours) { 0 -> tr("Off"); 1 -> tr("1 hour"); 168 -> tr("1 week"); else -> tr("1 day") }
-        MacRow(tr("Keep files to send"), tr("Sent while the computer isn’t connected, or cut off: they go when it’s back") + " · " + label, first = core.files.waiting.isEmpty()) {
+        SettingsRow(tr("Keep files to send"), tr("Sent while the computer isn’t connected, or cut off: they go when it’s back") + " · " + label, first = core.files.waiting.isEmpty()) {
             Secondary(tr("Change")) { core.files.setKeepHours(when (hours) { 0 -> 1; 1 -> 24; 24 -> 168; else -> 0 }) }
         }
     }

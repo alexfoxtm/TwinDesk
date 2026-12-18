@@ -7,13 +7,17 @@ const Module = require('node:module');
 const ipcMain = new EventEmitter();
 const handles = new Map();
 ipcMain.handle = (name, fn) => handles.set(name, fn);
+const nativeTheme = new EventEmitter();
+nativeTheme.shouldUseDarkColors = false;
 const revealed = [], dragged = [];
 let windowId = 0;
 class Window extends EventEmitter {
   constructor(opts) {
     super(); this.opts = opts; this.destroyed = false;
     this.webContents = new EventEmitter();
-    Object.assign(this.webContents, { id: ++windowId, mainFrame: {}, send() {}, setWindowOpenHandler() {}, startDrag(item) { dragged.push(item); } });
+    Object.assign(this.webContents, { id: ++windowId, mainFrame: {}, sent: [],
+      send(channel, ...args) { this.sent.push([channel, ...args]); },
+      setWindowOpenHandler() {}, startDrag(item) { dragged.push(item); } });
     this.visible = false;
   }
   loadFile(...args) { this.loaded = args; this.emit('ready-to-show'); return Promise.resolve(); }
@@ -34,7 +38,7 @@ class Window extends EventEmitter {
 function withElectron(load) {
   const original = Module._load;
   Module._load = function(name) {
-    if (name === 'electron') return { BrowserWindow: Window, ipcMain,
+    if (name === 'electron') return { BrowserWindow: Window, ipcMain, nativeTheme,
       screen: { getCursorScreenPoint: () => ({ x: 1, y: 1 }), getDisplayNearestPoint: () => ({ workArea: { x: 0, y: 25, width: 1000, height: 775 } }) },
       nativeImage: { createFromPath: () => ({ resize() { return this; }, isEmpty: () => false }) },
       shell: { showItemInFolder: p => revealed.push(p) } };
@@ -43,4 +47,4 @@ function withElectron(load) {
   try { return load(); } finally { Module._load = original; }
 }
 
-module.exports = { ipcMain, handles, revealed, dragged, withElectron };
+module.exports = { ipcMain, handles, revealed, dragged, nativeTheme, withElectron };
