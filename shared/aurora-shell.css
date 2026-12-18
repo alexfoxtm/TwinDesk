@@ -1,8 +1,11 @@
 /* DuoDesk — Aurora shell. Based on TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
-   Adapted from DuoDesk (Copyright (C) 2026 0xCodez), 50125ca0. See THIRD_PARTY_NOTICES. */
+   Adapted from DuoDesk (Copyright (C) 2026 0xCodez), 50125ca0. See THIRD_PARTY_NOTICES.
+   The Mac window shell (#236): one toolbar row, a source-list sidebar with unique headings, and a
+   sidebar width the person can drag. The Glass look stays; only an accessibility preference or a
+   forced-colors mode overrides it. */
 .au-shell {
-  --au-top-h: 48px;
-  --au-side-w: 210px;
+  --au-top-h: 52px;
+  --au-side-w: 220px;
   --au-edge: color-mix(in srgb, var(--text) 13%, transparent);
   --au-panel: color-mix(in srgb, var(--base, var(--card)) 91%, var(--content));
   --au-strip: linear-gradient(90deg, #ff3d9a, #8a5cff, #2fd6ff, #3dffa8, #ffb340);
@@ -19,11 +22,13 @@
   }
 }
 
-/* The window's actual brand, device tiles and section buttons stay in one scrolling sidebar. */
+/* The window's device tiles and section buttons stay in one scrolling sidebar. */
 .au-shell #sidebar {
+  position: relative;
   display: flex;
   flex-direction: column;
   width: var(--au-side-w);
+  min-width: 200px;
   overflow: hidden;
   padding-bottom: 10px;
   background-image: linear-gradient(170deg, transparent 40%, #8a5cff13);
@@ -38,59 +43,99 @@
   padding-block: 5px 10px;
   -webkit-app-region: no-drag;
 }
-.au-shell #sidebar .identity { gap: 9px; padding-bottom: 13px; }
-.au-shell #sidebar .app-mark { width: 40px; height: 40px; }
-.au-shell #sidebar .app-name { font-size: 16px; }
+
+/* The divider: a thin line, a wider invisible target, keyboard reachable. It sits on the sidebar's
+   trailing edge (both are inside the window's flex row). */
+.au-grip {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 8px;
+  z-index: 20;
+  cursor: col-resize;
+  -webkit-app-region: no-drag;
+  outline: none;
+}
+.au-grip::after {
+  content: "";
+  position: absolute;
+  inset: 0 4px;
+  background: transparent;
+  transition: background-color 0.15s;
+}
+.au-grip:hover::after, .au-grip:focus-visible::after { background: color-mix(in srgb, var(--accent) 60%, transparent); }
+.au-grip:focus-visible::after { inset: 0 3px; background: var(--accent); }
+
 .au-shell #nav .nav-item {
-  border-radius: 8px;
+  border-radius: 7px;
   padding-inline: 9px;
 }
 .au-shell #nav .nav-item.active {
-  color: var(--text);
-  background: color-mix(in srgb, var(--accent) 16%, var(--card));
-  box-shadow: inset 0 0 0 1px var(--au-edge);
+  color: #fff;
+  background: var(--accent);
+  box-shadow: none;
 }
-.au-shell #nav .nav-item.active .state { color: var(--muted); }
-.au-shell #nav .nav-item.active .state.on::before { background: var(--good); }
+.au-shell #nav .nav-item.active .state { color: rgba(255, 255, 255, 0.8); }
+.au-shell #nav .nav-item.active .state.on::before { background: #fff; }
 .au-shell #nav .nav-item .tile {
   background: transparent !important;
   color: inherit;
   box-shadow: none;
 }
 .au-shell #nav .nav-item .tile svg { width: 16px; height: 16px; stroke: currentColor; }
+
+/* Group headings: a real heading, 11 pt bold, secondary, title case, never twice (#236 1.6, 1.7). */
 .au-shell #nav li.gap[data-au-label]:not([data-au-label=""]) {
   height: auto;
-  margin: 11px 9px 3px;
+  margin: 12px 9px 4px;
   color: var(--muted);
-  font-size: 10px;
-  font-weight: 650;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
 }
-.au-shell #nav li.gap[data-au-label]:not([data-au-label=""])::before { content: attr(data-au-label); }
+.au-group-label {
+  display: block;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.au-shell #nav li.gap:has(> .au-group-label) { margin-top: 14px; }
 
+/* The New pills are marketing in a navigation list (#236 1.9): gone here, in the tree too. */
+.au-shell #sidebar .new-pill { display: none !important; }
+
+/* Device rows and the Devices section: one row shape and one selection highlight (#236 1.10). */
 .au-me, .au-dev {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
   text-align: start;
-  border: 1px solid var(--au-edge);
+  color: var(--text);
 }
-.au-me {
-  padding: 8px 9px;
-  border-radius: 12px;
-  background: var(--au-panel);
+.au-dev {
+  min-height: 30px;
+  padding: 4px 9px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: none;
 }
-.au-me > span, .au-dev > span:not(.au-dot) { min-width: 0; }
-.au-me strong, .au-me small, .au-dev strong, .au-dev small {
+.au-dev:hover { background: var(--nav-hover); }
+.au-this { cursor: default; }
+.au-this:hover { background: none; }
+.au-dev > span:not(.au-dot) { min-width: 0; }
+.au-dev strong, .au-dev small {
   display: block;
   white-space: nowrap;
   text-overflow: ellipsis;
   overflow: hidden;
 }
-.au-me strong, .au-dev strong { font-weight: 650; }
-.au-me small, .au-dev small { color: var(--muted); font-size: 11px; }
+.au-dev strong { font-weight: 600; }
+.au-dev small { color: var(--muted); font-size: 11px; }
+.au-dev small:empty { display: none; }
 .au-me svg, .au-dev svg, .au-command svg {
   flex: none;
   width: 17px;
@@ -101,13 +146,41 @@
   stroke-linecap: round;
   stroke-linejoin: round;
 }
+.au-dev.selected {
+  color: #fff;
+  background: var(--accent);
+}
+.au-dev.selected small { color: rgba(255, 255, 255, 0.8); }
+.au-dev.selected .au-dot { background: #fff; }
+/* The sidebar's device tile uses the same rounded highlight as a section row (#236 1.10). */
+.au-shell #sidebar .phone-tile { border-radius: 7px; }
+.au-shell #sidebar .phone-tile.active { background: var(--accent); color: #fff; }
+.au-shell #sidebar .phone-tile.active .phone-sub { color: rgba(255, 255, 255, 0.8); }
+.au-shell #sidebar .phone-tile.selected:not(.active) { box-shadow: inset 0 0 0 1px var(--au-edge); }
+.au-dev .au-dot {
+  width: 6px;
+  height: 6px;
+  margin-inline-start: auto;
+  border-radius: 50%;
+  flex: none;
+  background: var(--idle);
+}
+.au-dev.live .au-dot { background: var(--good); }
+.au-dev.waiting .au-dot { background: var(--warn); }
+.au-dev.au-add { border-style: dashed; border-color: var(--au-edge); background: transparent; color: var(--muted); }
+button.au-dev, .au-command { cursor: pointer; }
+button.au-dev:hover, .au-command:hover { border-color: var(--muted); }
+button.au-dev:focus-visible, .au-command:focus-visible, .au-grip:focus-visible, .au-shell .search-input:focus-visible {
+  outline: 3px solid color-mix(in srgb, var(--accent) 65%, transparent);
+  outline-offset: 1px;
+}
 
 /* The top bar shares the scrollport with the existing notices, which stick below it. */
 .au-shell #content {
   display: flex;
   flex-direction: column;
   background-image: var(--au-canvas);
-  scroll-padding-block: calc(var(--au-top-h) + 8px) 62px;
+  scroll-padding-block: calc(var(--au-top-h) + 8px) 12px;
 }
 .au-shell #content > * { flex: none; }
 .au-shell #content > #pages { flex: 1 0 auto; width: 100%; }
@@ -119,103 +192,65 @@
   z-index: 5;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 14px;
+  gap: 10px;
   height: var(--au-top-h);
-  padding-inline: var(--page-gutter, 28px);
+  padding-inline: var(--page-gutter, 24px);
   background: var(--au-panel);
   border-bottom: 1px solid var(--au-edge);
   -webkit-app-region: drag;
 }
 .au-title {
+  flex: 1;
   min-width: 0;
   font-size: 13px;
-  font-weight: 650;
+  font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .au-topbar .peer {
-  max-width: 56%;
+  flex: none;
+  max-width: 32%;
   min-width: 0;
-  padding: 5px 10px;
+  padding: 3px 9px;
   border-radius: 20px;
   border: 1px solid var(--au-edge);
+  -webkit-app-region: no-drag;
 }
-.au-topbar #peer-text { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.au-topbar #peer-text { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
+.au-topbar .mesh-pill { flex: none; margin-left: 4px; font-size: 9px; }
 
-.au-home { margin: 8px 0 14px; }
-.au-home h2 { font-size: 14px; font-weight: 650; margin: 0 0 8px; }
-.au-devs {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 206px), 1fr));
-  gap: 8px;
-}
-.au-dev {
-  min-height: 60px;
-  padding: 9px 12px;
-  border-radius: 13px;
-  color: var(--text);
-  background: var(--au-panel);
-  font-variant-numeric: tabular-nums;
-}
-.au-dev.live {
-  background: var(--au-canvas), var(--au-panel);
-}
-.au-dev.selected { border-color: color-mix(in srgb, var(--accent) 58%, var(--au-edge)); }
-.au-dev .au-dot {
-  width: 6px;
-  height: 6px;
-  margin-inline-start: auto;
-  border-radius: 50%;
-  flex: none;
-  background: var(--idle);
-}
-.au-dev.live .au-dot { background: var(--good); }
-.au-dev.waiting .au-dot { background: var(--warn); }
-.au-dev.au-add { border-style: dashed; background: transparent; }
-button.au-dev, .au-command { cursor: pointer; }
-button.au-dev:hover, .au-command:hover { border-color: var(--muted); }
-button.au-dev:focus-visible, .au-command:focus-visible, .au-shell .search-input:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
-/* The launcher is docked at the bottom. It opens the existing local search UI. */
-.au-dock {
-  position: sticky;
-  z-index: 3;
-  bottom: 0;
-  display: flex;
-  justify-content: center;
-  padding: 7px var(--page-gutter, 28px) 9px;
-  background: linear-gradient(transparent, color-mix(in srgb, var(--content) 86%, transparent));
-  pointer-events: none;
-}
+/* Search: a toolbar field at the trailing end (#236 1.12), not a floating dock over the page. */
 .au-command {
+  flex: none;
   display: flex;
   align-items: center;
-  gap: 10px;
-  width: min(100%, 460px);
-  min-height: 38px;
-  padding: 6px 10px;
-  border: 1px solid var(--au-edge);
-  border-radius: 12px;
-  color: var(--text);
-  background: linear-gradient(var(--au-panel), var(--au-panel)) padding-box, var(--au-strip) border-box;
-  border-bottom-color: transparent;
-  box-shadow: 0 5px 16px color-mix(in srgb, #000 15%, transparent);
+  gap: 6px;
+  width: min(220px, 34vw);
+  min-height: 26px;
+  padding: 2px 8px;
+  border: 1px solid var(--control-line);
+  border-radius: 6px;
+  color: var(--muted);
+  background: var(--control);
   text-align: start;
-  pointer-events: auto;
+  -webkit-app-region: no-drag;
 }
-.au-command span { flex: 1; }
+.au-command .au-command-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
 .au-command kbd {
   flex: none;
-  padding: 2px 6px;
+  padding: 1px 5px;
   border: 1px solid var(--au-edge);
-  border-radius: 5px;
+  border-radius: 4px;
   font: inherit;
-  font-size: 11px;
+  font-size: 10px;
   color: var(--muted);
 }
 .au-shell .search-overlay {
@@ -232,9 +267,33 @@ button.au-dev:focus-visible, .au-command:focus-visible, .au-shell .search-input:
 .au-shell .search-bar { order: 1; border-bottom: 0; border-top: 1px solid var(--au-edge); }
 .au-shell .search-bar .search-input { border-radius: 5px; }
 
-@media (max-width: 800px) {
-  .au-shell { --au-side-w: 190px; }
-  .au-shell #sidebar .app-mark { width: 34px; height: 34px; }
+.au-home { margin: 8px 0 14px; }
+.au-home h2 { font-size: 13px; font-weight: 600; color: var(--muted); margin: 0 0 6px 9px; }
+.au-devs { display: flex; flex-direction: column; gap: 2px; }
+
+/* The unified toolbar repeats no page title (#236 1.2): the h1's text is in the toolbar, its
+   pills (phase, beta, device) stay on the page. */
+.au-shell #content:has(> .au-topbar:not([hidden])) .page-head h1 > span:first-child:not(.pill) { display: none; }
+.au-shell #content:has(> .au-topbar:not([hidden])) .page-head { padding-top: 10px; }
+
+/* Increase Contrast: stronger lines, labels and selection edges (HIG › Accessibility). */
+@media (prefers-contrast: more) {
+  .au-shell { --au-edge: color-mix(in srgb, var(--text) 38%, transparent); }
+  .au-shell #nav .nav-item.active { box-shadow: inset 0 0 0 1.5px var(--text); }
+  .au-group-label { color: var(--text); }
+  .au-topbar .peer, .au-command, .au-dev.au-add { border-color: color-mix(in srgb, var(--text) 45%, transparent); }
+}
+
+/* Reduce Transparency: the materials and the gradient become opaque (the look stays for everyone else). */
+@media (prefers-reduced-transparency: reduce) {
+  .au-shell #content, .au-shell #sidebar { background-image: none; }
+  .au-topbar { background: var(--content); }
+  .au-command, .au-dev, .au-shell .search-pop { background: var(--card); backdrop-filter: none; }
+}
+
+@media (forced-colors: active) {
+  .au-shell #nav .nav-item.active, .au-dev.selected { background: Highlight; color: HighlightText; forced-color-adjust: none; }
+  .au-grip::after { background: ButtonText !important; }
 }
 
 .feedback-form { padding: 12px; }

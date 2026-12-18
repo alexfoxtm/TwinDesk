@@ -230,7 +230,7 @@ internal fun ConnectionFeatureRows(core: Core, onOpenPage: ((String) -> Unit)? =
         bridgeCurrent && adb.bridgeMessage.isNotEmpty() -> adb.bridgeMessage
         else -> tr("Unknown")
     }
-    MacRow(tr("Wireless debugging"), adbStatus) {
+    SettingsRow(tr("Wireless debugging"), adbStatus) {
         if (connected && (!bridgeCurrent || adb.bridge != "ready")) DoctorOpen(tr("Open settings")) { adb.openSettings() }
     }
     val phoneScreen = when {
@@ -241,7 +241,7 @@ internal fun ConnectionFeatureRows(core: Core, onOpenPage: ((String) -> Unit)? =
         !mediaReady -> tr("Waiting for TwinDesk Network media")
         else -> tr("Settings on the computer")
     }
-    MacRow(tr("Phone screen"), phoneScreen)
+    SettingsRow(tr("Phone screen"), phoneScreen)
     val screen = core.screen.state
     val computerScreen = when {
         !connected -> tr("Not connected")
@@ -254,7 +254,7 @@ internal fun ConnectionFeatureRows(core: Core, onOpenPage: ((String) -> Unit)? =
         !screen.optBoolean("on") || screen.opt("remote") == false -> tr("Settings on the computer")
         else -> tr("Ready")
     }
-    MacRow(tr("Screen"), computerScreen) {
+    SettingsRow(tr("Screen"), computerScreen) {
         if (connected && core.moduleOn("screen") && onOpenPage != null) DoctorOpen(tr("Open")) { onOpenPage("screen") }
     }
     val files = when {
@@ -263,7 +263,7 @@ internal fun ConnectionFeatureRows(core: Core, onOpenPage: ((String) -> Unit)? =
         link.ble -> tr("Waiting for Wi-Fi")
         else -> tr("Ready")
     }
-    MacRow(tr("File Sharing"), files) {
+    SettingsRow(tr("File Sharing"), files) {
         if (connected && core.moduleOn("files") && onOpenPage != null) DoctorOpen(tr("Open")) { onOpenPage("files") }
     }
     val messages = doctorFeaturePermission(connected, core.hub.messagesOn.takeIf { core.hub.peer }, core.hub.perm("messages"))
@@ -272,7 +272,7 @@ internal fun ConnectionFeatureRows(core: Core, onOpenPage: ((String) -> Unit)? =
         messages == "Allow Messages access in Android settings" -> tr("Allow Messages access in Android settings")
         else -> tr(messages)
     }
-    MacRow(tr("Messages"), messageHint) {
+    SettingsRow(tr("Messages"), messageHint) {
         if (connected && core.moduleOn("messages") && core.hub.messagesOn && core.hub.perm("messages") == "ask") DoctorOpen(tr("Open settings")) {
             core.ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${core.ctx.packageName}"))
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

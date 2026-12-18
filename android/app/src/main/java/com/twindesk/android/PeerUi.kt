@@ -41,6 +41,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -69,12 +71,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 @Composable
-private fun PButton(label: String, primary: Boolean = false, color: Color? = null, enabled: Boolean = true, onClick: () -> Unit) = Button(
-    onClick = onClick, enabled = enabled, shape = RoundedCornerShape(50), elevation = null,
-    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-    modifier = Modifier.padding(0.dp).let { it },
-    colors = ButtonDefaults.buttonColors(containerColor = if (primary) pal.accent else pal.chip, contentColor = if (primary) Color.White else color ?: pal.text),
-) { Text(label, fontSize = 14.sp, maxLines = 1, fontWeight = FontWeight.Medium) }
+private fun PButton(label: String, primary: Boolean = false, color: Color? = null, enabled: Boolean = true, onClick: () -> Unit) =
+    if (primary) Button(onClick = onClick, enabled = enabled) { Text(label, maxLines = 1) }
+    else FilledTonalButton(onClick = onClick, enabled = enabled) { Text(label, maxLines = 1, color = color ?: Color.Unspecified) }
 
 // ---- the Android page ----
 
@@ -87,7 +86,7 @@ fun AndroidSection(core: Core, v: Int) {
 
     // Pairing from here (we're the guest): the code to compare.
     peer.link.pair?.let { p ->
-        MacCard(tr("Pairing with {name}", "name" to p.name)) {
+        SettingsGroup(tr("Pairing with {name}", "name" to p.name)) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 when (p.phase) {
                     "code", "waiting" -> {
@@ -109,10 +108,10 @@ fun AndroidSection(core: Core, v: Int) {
     // what both phones can do while it holds the session.
     if (peer.connected) {
         val name = peer.peerName
-        MacCard(name, action = { TextButton(onClick = { peer.disconnect() }) { Text(tr("Disconnect"), color = pal.bad, fontSize = 14.sp) } }) {
-            MacRow(tr("Connected"), listOfNotNull(peer.peerModel.ifEmpty { null }, if (peer.role == "host") tr("Incoming connection") else tr("Outgoing connection")).joinToString(" · "), true)
-            peer.busyLine?.let { MacRow(it, "") }
-            MacRow(tr("Pages"), tr("Overview, Screen, Files and other pages now apply to {name}. Pages it doesn’t support are hidden while connected.", "name" to name))
+        SettingsGroup(name, action = { TextButton(onClick = { peer.disconnect() }) { Text(tr("Disconnect"), color = MaterialTheme.colorScheme.error, fontSize = 14.sp) } }) {
+            SettingsRow(tr("Connected"), listOfNotNull(peer.peerModel.ifEmpty { null }, if (peer.role == "host") tr("Incoming connection") else tr("Outgoing connection")).joinToString(" · "), true)
+            peer.busyLine?.let { SettingsRow(it, "") }
+            SettingsRow(tr("Pages"), tr("Overview, Screen, Files and other pages now apply to {name}. Pages it doesn’t support are hidden while connected.", "name" to name))
         }
     }
 
@@ -122,14 +121,14 @@ fun AndroidSection(core: Core, v: Int) {
     val now = System.currentTimeMillis()
     var looking by remember { mutableStateOf(false) }
     LaunchedEffect(looking) { if (looking) { kotlinx.coroutines.delay(1500); looking = false } }
-    MacCard(tr("Phones, tablets and TVs"), action = {
+    SettingsGroup(tr("Phones, tablets and TVs"), action = {
         @Suppress("UNUSED_EXPRESSION") v // capture the revision in this remembered content
         if (peer.on) TextButton(onClick = { looking = true; Thread { runCatching { core.discovery.probe() } }.start() }, enabled = !looking) {
-            Text(if (looking) tr("Looking…") else tr("Refresh"), color = pal.accent, fontSize = 14.sp)
+            Text(if (looking) tr("Looking…") else tr("Refresh"), color = MaterialTheme.colorScheme.primary, fontSize = 14.sp)
         }
     }) {
         @Suppress("UNUSED_EXPRESSION") v // capture the revision in this remembered content
-        SwitchRow(tr("Connect with Android"), if (peer.on) tr("Discoverable by nearby phones and tablets with TwinDesk") else tr("Off: hidden from other phones"), peer.on, first = true) { peer.setOn(it) }
+        SettingsSwitchRow(tr("Connect with Android"), if (peer.on) tr("Discoverable by nearby phones and tablets with TwinDesk") else tr("Off: hidden from other phones"), peer.on, first = true) { peer.setOn(it) }
         if (peer.on) for (f in near) {
             val isPaired = peer.isPaired(f.id)
             val here = peer.connected && peer.peerId == f.id
@@ -156,7 +155,7 @@ fun AndroidSection(core: Core, v: Int) {
                 PButton(tr("Forget"), color = pal.muted) { peer.forget(h.id) }
             }
         }
-        if (peer.on && near.isEmpty() && paired.isEmpty()) MacRow(tr("Looking for phones…"), tr("Open TwinDesk on the other phone, on the same Wi-Fi network or hotspot."))
+        if (peer.on && near.isEmpty() && paired.isEmpty()) SettingsRow(tr("Looking for phones…"), tr("Open TwinDesk on the other phone, on the same Wi-Fi network or hotspot."))
     }
 }
 

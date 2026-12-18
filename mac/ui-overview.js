@@ -29,7 +29,7 @@ UI.tab({
     const ipRow = UI.row(tr('Connect by address'), '', [ipInput, ipBtn], { literal: true });
 
     // ---- nearby ----
-    const discRow = UI.row('', '', [], { literal: true });
+    const discRow = UI.row(tr('Can’t look for computers on this network.'), '', [], { literal: true });
     const discFix = UI.button(tr('Allow'), () => api.allowPermission('localNetwork'), 'small');
     discRow.querySelector('.controls').append(discFix);
     const foundList = el('div');
@@ -46,17 +46,15 @@ UI.tab({
 
     // ---- hero ----
     const WHERE = { driving: 'You’re using {name}', driven: '{name} is using {me}' };
-    const linkLine = el('div', { class: 'hero-link' }, [el('span', { class: 'hero-pulse' })]);
     const linkText = el('div', { class: 'hero-link-text' });
     const peerName = el('div', { class: 'hero-name', attrs: { 'data-literal': '' } });
     const macName = el('div', { class: 'hero-name', attrs: { 'data-literal': '' } });
     const peerDev = el('div', { class: 'device pc' });
     const status = el('div', { class: 'hero-status', attrs: { 'data-literal': '' } });
-    // The session: Disconnect it (a phone or a computer); Connect again to the Mac we're a guest of
-    // after one, or Take over while another device has it.
-    const discBtn = UI.button(tr('Disconnect'), () => api.disconnect(), 'small');
-    const againBtn = UI.button(tr('Connect'), () => api.connectAgain(), 'small primary');
-    const sessionBtns = el('div', { class: 'hero-actions' }, [againBtn, discBtn]);
+    // The session: one action, the one that applies. Disconnect it (a phone or a computer);
+    // Connect again to the Mac we're a guest of after one, or Take over while another device has it.
+    const sessionBtn = UI.button(tr('Connect'), () => api.connectAgain(), 'small primary');
+    const sessionBtns = el('div', { class: 'hero-actions' }, [sessionBtn]);
     // A session on Bluetooth: onto a direct Wi-Fi link on request, until Back to Bluetooth.
     const wifiBtn = UI.button(tr('Connect with Wi-Fi Direct'), () => api.netWifi(!wifiOn), 'small');
     let wifiOn = false;
@@ -66,7 +64,7 @@ UI.tab({
     const hero = el('div', { class: 'card hero' }, [
       el('div', { class: 'hero-devices' }, [
         el('div', { class: 'hero-device' }, [el('div', { class: 'device mac' }), macName]),
-        el('div', { class: 'hero-mid' }, [linkLine, linkText]),
+        el('div', { class: 'hero-mid' }, [linkText]),
         el('div', { class: 'hero-device' }, [peerDev, peerName]),
       ]),
       status,
@@ -76,7 +74,7 @@ UI.tab({
 
     // ---- permissions missing after Setup (it shows only once): a row here, the switches in General ----
     const PERMS = [['screen', 'Screen Recording', (p) => p.screen !== 'granted'], ['accessibility', 'mac.accessibility', (p) => !p.accessibility], ['inputMonitoring', 'Input Monitoring', (p) => p.inputMonitoring === false]];
-    const permRow = UI.row('', '', [UI.button(tr('Open General'), () => UI.go('general'), 'small primary')], { literal: true });
+    const permRow = UI.row(tr('Permissions'), '', [UI.button(tr('Open General'), () => UI.go('general'), 'small primary')], { literal: true });
     const permCard = UI.card('', [permRow]);
 
     // ---- a connected phone's wireless debugging (shared/ui-adb.js) and pairing by QR code (shared/ui-qrpair.js) ----
@@ -257,7 +255,6 @@ UI.tab({
         UI.deviceParts.iosPic(peerDev, ph.info || {}, UI.deviceParts.iosPreview(ph, ph.connected?.id), 70);
       } else if (UI.phoneWall && p.phone) { if (peerDev.style.getPropertyValue('--phone-wall') !== UI.phoneWall) peerDev.style.setProperty('--phone-wall', UI.phoneWall); }
       else peerDev.style.removeProperty('--phone-wall');
-      linkLine.className = `hero-link ${c ? 'up' : ''}`;
       const connecting = ['connecting', 'reconnecting'].includes(g.status.state);
       setText(linkText, c ? `${c.rttMs != null ? `${c.rttMs} ms, ` : ''}${UI.via(s)}`
         : s.pairing || gp ? tr('Pairing…') : connecting ? tr('Connecting…') : tr('Not connected'));
@@ -276,10 +273,13 @@ UI.tab({
       const gStopped = !c && g.hosts.length && g.status.state === 'stopped';
       const gBusy = !c && g.hosts.length && !gStopped && g.status.busy;
       if (!bad && (gStopped || gBusy)) status.textContent = tr('{status}.', { status: tr(gStopped ? g.status.message || 'Disconnected' : gBusy) });
-      setHidden(discBtn, !c);
-      setHidden(againBtn, !(gStopped || gBusy));
-      setText(againBtn, gBusy || (gStopped && g.status.message) ? tr('Take over') : tr('Connect'));
-      setHidden(sessionBtns, discBtn.hidden && againBtn.hidden);
+      // One action at a time: Disconnect a live link, else Connect or Take over the Mac we're a guest of.
+      const session = c ? { label: tr('Disconnect'), run: () => api.disconnect() }
+        : gStopped || gBusy ? { label: gBusy || (gStopped && g.status.message) ? tr('Take over') : tr('Connect'), run: () => api.connectAgain() }
+          : null;
+      setHidden(sessionBtn, !session);
+      setHidden(sessionBtns, !session);
+      if (session) { setText(sessionBtn, session.label); sessionBtn.classList.toggle('primary', !c); sessionBtn.onclick = session.run; }
       status.classList.toggle('bad', !!bad);
       const n = s.net || {};
       wifiOn = (n.why || []).includes('user') || !!n.linked; // made for the screen or files too
