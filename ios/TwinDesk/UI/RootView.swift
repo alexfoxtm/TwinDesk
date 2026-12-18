@@ -235,8 +235,9 @@ struct RootView: View {
 
     @ViewBuilder
     private var layout: some View {
-        // The iPad uses a dedicated split view. The phone's TabView adapts its own navigation.
-        if UIDevice.current.userInterfaceIdiom == .pad && width == .regular {
+        // Regular width uses the split view; compact uses the tabs. The width class, not the idiom:
+        // a Plus or Max iPhone in landscape is regular too, and a fold moves between them.
+        if width == .regular {
             split
         } else {
             phoneLayout
