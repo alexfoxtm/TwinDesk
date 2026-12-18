@@ -1,5 +1,16 @@
 # Changelog
 
+## [TwinDesk fork 3.3.4 (200)](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-200)
+
+### Fixed
+
+- #151 The live installer treated an unreadable phone answer as a physical device. The automatic path and --device accept only ro.kernel.qemu of 0 or false. Empty, unknown, 1, true, a failed read, missing adb, only emulators, or two non-emulator devices refuse before anything is installed. --dry-run and --no-install skip that check.
+- #152 docs/tests.md names node --test for the seven Run headers that already say it: shared/test/ui-media.js, shared/test/ui-hub.js, mac/test/rtt-send.js, mac/test/peer-held-owner.test.js, mac/test/pcs-rtt.js, mac/test/control-visible.js, and mac/test/clip-skip-apps.test.js. Those headers stayed. The workflow run list and skip case stayed.
+
+### Changed
+
+- This cut is fork build 200. The marketing version stays 3.3.4. The Android phone versionCode is 100200.
+
 ## [TwinDesk fork 3.3.4 (199)](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-199)
 
 ### Fixed

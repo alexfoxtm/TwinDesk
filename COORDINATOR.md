@@ -26,7 +26,7 @@ gh pr list --state open
 gh release list --limit 5
 ```
 
-As of 2026-12-18 the cut in progress is milestone **3.3.4 (199)**. The shared suite on `ccaf0765` is green. Issues #146 and #147 have landed. There is no open issue. Close the milestone only after the prerelease `v3.3.4-199` exists. With no open bug and no release work, run the bug hunt. Do not staff work in another repository.
+As of 2026-12-18 the cut in progress is milestone **3.3.4 (200)**. The shared suite on `68ef2205` is green. Issues #151 and #152 have landed. There is no open issue. Close the milestone only after the prerelease `v3.3.4-200` exists. With no open bug and no release work, run the bug hunt. Do not staff work in another repository.
 
 | Label | Meaning |
 | --- | --- |
