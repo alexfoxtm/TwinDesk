@@ -145,7 +145,8 @@ jobs:
       # Every mac/test suite except the ones the Ubuntu job already runs and
       # the ones that stay local: mirror-toolbar-electron.js, which needs a real
       # Electron install, and wake-watch.js, which runs with plain node. Each
-      # suite runs as plain node, the way its header names it.
+      # suite runs as plain node, including the ones whose header says
+      # node --test.
       - name: Mac test suites
         run: |
           fail=0
