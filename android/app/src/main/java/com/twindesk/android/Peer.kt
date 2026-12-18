@@ -997,7 +997,7 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
         "ask" -> {
             val what = m.str("what", 20)
             if (what in listOf("messages", "media", "files")) main.post {
-                val i = Intent(ctx, PermActivity::class.java).putExtra("what", what).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                val i = Intent(ctx, PermActivity::class.java).putExtra("what", what).putExtra("asker", peerName).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 if (android.provider.Settings.canDrawOverlays(ctx) || MainActivity.shown) runCatching { ctx.startActivity(i) } else Notify.hubAsk(ctx, what, peerName)
             }
             JSONObject().put("ok", true)

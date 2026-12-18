@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -71,6 +73,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -118,7 +121,13 @@ object Modern { var on = true }
 
 object Look {
     val THEMES = listOf("system", "light", "dark")
-    val ACCENTS = listOf(0xFF0A84FF, 0xFF5E5CE6, 0xFFBF5AF2, 0xFFFF375F, 0xFFFF453A, 0xFFFF9F0A, 0xFF30D158, 0xFF00C7BE, 0xFF8E8E93)
+    // Each accent with the name TalkBack says for its swatch (the circle alone has no text).
+    private val ACCENT_LIST = listOf(
+        0xFF0A84FFL to "Blue", 0xFF5E5CE6L to "Indigo", 0xFFBF5AF2L to "Purple", 0xFFFF375FL to "Pink", 0xFFFF453AL to "Red",
+        0xFFFF9F0AL to "Orange", 0xFF30D158L to "Green", 0xFF00C7BEL to "Teal", 0xFF8E8E93L to "Grey",
+    )
+    val ACCENTS = ACCENT_LIST.map { it.first }
+    fun accentName(c: Long): String = if (c == 0L) "System" else ACCENT_LIST.firstOrNull { it.first == c }?.second ?: "Accent"
     const val FALLBACK = 0xFF0A84FF
     var theme by androidx.compose.runtime.mutableStateOf("system")
     var accent by androidx.compose.runtime.mutableStateOf(0L) // 0: the system's
@@ -388,16 +397,24 @@ fun AppearanceCard() {
             Text(tr("System uses this phone’s wallpaper colours"), color = pal.muted, fontSize = 12.5.sp)
             val ctx = androidx.compose.ui.platform.LocalContext.current
             val sys = Look.system(ctx, isSystemInDarkTheme())
-            Row(Modifier.padding(top = 10.dp).horizontalScroll(androidx.compose.foundation.rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.padding(top = 10.dp).horizontalScroll(androidx.compose.foundation.rememberScrollState()).selectableGroup(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 for (c in listOf(0L) + Look.ACCENTS) {
                     val color = if (c == 0L) sys else Color(c)
                     val on = Look.accent == c
+                    val name = tr(Look.accentName(c))
+                    // The circle stays 26 dp; the touch target and the TalkBack stop are 48 dp.
                     Box(
-                        Modifier.size(26.dp).clip(CircleShape)
-                            .border(BorderStroke(2.dp, if (on) color else Color.Transparent), CircleShape).padding(4.dp).clip(CircleShape)
-                            .background(if (c == 0L) Brush.sweepGradient(listOf(color, color, color.copy(alpha = 0.45f), color.copy(alpha = 0.45f))) else SolidColor(color))
-                            .clickable { Look.pickAccent(c) },
-                    )
+                        Modifier.size(48.dp)
+                            .selectable(selected = on, role = Role.RadioButton, onClick = { Look.pickAccent(c) })
+                            .semantics { contentDescription = name },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            Modifier.size(26.dp).clip(CircleShape)
+                                .border(BorderStroke(2.dp, if (on) color else Color.Transparent), CircleShape).padding(4.dp).clip(CircleShape)
+                                .background(if (c == 0L) Brush.sweepGradient(listOf(color, color, color.copy(alpha = 0.45f), color.copy(alpha = 0.45f))) else SolidColor(color)),
+                        )
+                    }
                 }
             }
         }
@@ -411,17 +428,18 @@ fun LanguageCard(core: Core) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
             Text(tr("Language"), color = pal.text, fontSize = 15.sp)
             Text(tr("The language TwinDesk uses on this phone"), color = pal.muted, fontSize = 12.5.sp)
-            // A list, not segments: five names don't fit side by side on a phone.
-            Column(Modifier.padding(top = 10.dp).fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(pal.trackOff).padding(2.dp)) {
+            // A list, not segments: five names don't fit side by side on a phone. Each row is a
+            // radio button for TalkBack, at least 48 dp tall; the flag and the tick are decoration.
+            Column(Modifier.padding(top = 10.dp).fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(pal.trackOff).padding(2.dp).selectableGroup()) {
                 for ((code, label) in I18n.LANGUAGES) {
                     val on = I18n.lang == code
-                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).background(if (on) pal.card else Color.Transparent)
-                        .clickable { core.setLanguage(code) }.padding(horizontal = 12.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(6.dp)).background(if (on) pal.card else Color.Transparent)
+                        .selectable(selected = on, role = Role.RadioButton) { core.setLanguage(code) }.padding(horizontal = 12.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
                         I18n.FLAGS[code]?.let { flag ->
-                            Text(flag, fontSize = 18.sp, modifier = Modifier.padding(end = 10.dp))
+                            Text(flag, fontSize = 18.sp, modifier = Modifier.padding(end = 10.dp).clearAndSetSemantics {})
                         }
                         Text(label, color = if (on) pal.text else pal.muted, fontSize = 14.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal, modifier = Modifier.weight(1f))
-                        if (on) Text("✓", color = pal.accent, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        if (on) Text("✓", color = pal.accent, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clearAndSetSemantics {})
                     }
                 }
             }

@@ -199,4 +199,11 @@ for (const css of ['mac/control-pages.css', 'mac/mesh/control-pages.css']) {
   assert.ok(!text.includes('#page-clipboard .clip-menu'), `${css} does not scope the menu under the page`);
 }
 
+// An empty size is still a named cell for a screen reader (#260).
+state.clipboard.history = [{ historyId: 9, at: 400, dir: 'in', from: 'Phone', text: 'no size' }];
+render(state);
+const sizeCell = dom.byClass(rowsEl.children[0], 'clip-size');
+assert.strictEqual(sizeCell.textContent, '—', 'an empty size shows a dash');
+assert.strictEqual(sizeCell.attrs['aria-label'], 'No size', 'an empty size cell has a name');
+
 console.log('clipboard-page-table: no intro card, a labelled master row, a sortable Recent table with the keyboard, and a body-level row menu');

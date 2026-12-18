@@ -216,6 +216,10 @@ class PcView extends EventEmitter {
       useContentSize: true,
       fullscreenable: true,
       fullscreen: !!this.cfg.fullScreen,
+      // The hover bar (pcview.html #bar) is the top row: the traffic lights line up with it,
+      // as in the main window's 52 pt toolbar.
+      titleBarStyle: 'hiddenInset',
+      trafficLightPosition: { x: 18, y: 18 },
       webPreferences: {
         preload: path.join(__dirname, 'preload-pcview.js'),
         contextIsolation: true,
@@ -257,6 +261,13 @@ class PcView extends EventEmitter {
         this.status = 'off';
         this.emit('change');
       }
+    });
+    // hiddenInset hides the title bar, so the hover bar is the window's drag handle; its buttons
+    // stay clickable, and the picture keeps every other pixel for input.
+    win.webContents.on('did-finish-load', () => {
+      // The page resets every button property with `all: unset`, so the opt-out is important.
+      win.webContents.insertCSS('#bar { -webkit-app-region: drag; } #bar button { -webkit-app-region: no-drag !important; }')
+        .catch((error) => console.log(`[pcview] drag region: ${error.message}`));
     });
     win.loadFile(path.join(__dirname, 'pcview.html'), { query: { language: this._i18n().locale, title: pcName, titleKey: name ? '' : 'PC' } });
   }

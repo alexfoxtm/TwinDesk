@@ -183,19 +183,24 @@ class FileShelf {
     const win = new BrowserWindow({
       x: Math.round(area.x + area.width - width - Math.min(16, area.width - width)),
       y: Math.round(area.y + Math.min(16, area.height - height)), width, height,
-      show: false, title: this.t('File Shelf'), resizable: false, minimizable: false, maximizable: false,
+      show: false, title: this.t('File Shelf'), type: 'panel', resizable: false, minimizable: false, maximizable: false,
       fullscreenable: false, skipTaskbar: true, alwaysOnTop: true,
-      backgroundColor: nativeTheme?.shouldUseDarkColors === false ? '#f5f5f7' : '#202124', titleBarStyle: 'hiddenInset',
+      titleBarStyle: 'hiddenInset',
       webPreferences: { preload: path.join(__dirname, 'preload-file-shelf.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
     });
     this.win = win;
     this.lastSent = '';
     const contentsId = win.webContents.id;
     shelves.set(contentsId, this);
+    // The window's CSS uses the system colours; this tells the open page which appearance the
+    // main process resolved, so a light/dark switch while it is open reaches it too.
+    const onTheme = () => { if (!win.isDestroyed()) win.webContents.send('file-shelf:theme', { dark: nativeTheme.shouldUseDarkColors }); };
+    nativeTheme.on('updated', onTheme);
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     win.webContents.on('will-navigate', event => event.preventDefault());
     win.once('ready-to-show', () => { if (this.win === win && !win.isDestroyed()) win.show(); });
     win.once('closed', () => {
+      nativeTheme.removeListener('updated', onTheme);
       shelves.delete(contentsId);
       if (this.win === win) this.win = null;
       this._publish();
