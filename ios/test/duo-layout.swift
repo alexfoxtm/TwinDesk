@@ -9,7 +9,8 @@ struct DuoLayoutTest {
         bleed()
         fit()
         guide()
-        print("duo-layout: window shape, edge bleed, media fit and guide height passed")
+        foldInset()
+        print("duo-layout: window shape, edge bleed, media fit, guide height and fold inset passed")
     }
 
     static func expect(_ condition: Bool, _ message: String) {
@@ -66,6 +67,34 @@ struct DuoLayoutTest {
                "more than the allowed crop fits")
         expect(MediaFit.fills(content: CGSize(width: 16, height: 9), pane: CGSize(width: 16, height: 9), maxCrop: 0),
                "an exact match fills with no crop allowed")
+    }
+
+    static func foldInset() {
+        let window = CGSize(width: 844, height: 390)
+        // A vertical fold nearer the left: the right side is wider.
+        let leftBand = CGRect(x: 200, y: 0, width: 24, height: 390)
+        let keepRight = FoldInset.insets(in: window, avoiding: leftBand)
+        expect(keepRight == EdgeInsets(top: 0, leading: 224, bottom: 0, trailing: 0),
+               "a vertical fold keeps the wider right side, inset by the frame's far edge")
+        // The region's margins are only the gutter inside the frame: this inset must not clear it.
+        let marginsOnly = EdgeInsets(top: 8, leading: 8, bottom: 8, trailing: 8)
+        expect(keepRight != marginsOnly && keepRight.leading >= leftBand.maxX,
+               "the inset comes from the frame, not the margins")
+        // A vertical fold nearer the right: the left side is wider.
+        let rightBand = CGRect(x: 620, y: 0, width: 24, height: 390)
+        expect(FoldInset.insets(in: window, avoiding: rightBand) == EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 224),
+               "a vertical fold keeps the wider left side")
+        // Right to left: the region is fixed, while EdgeInsets follows the layout direction.
+        expect(FoldInset.insets(in: window, avoiding: leftBand, direction: .rightToLeft) ==
+               EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 224),
+               "under right-to-left the inset is trailing")
+        // A tabletop fold is horizontal: the taller side is kept.
+        let tabletop = CGRect(x: 0, y: 180, width: 844, height: 24)
+        expect(FoldInset.insets(in: window, avoiding: tabletop) == EdgeInsets(top: 204, leading: 0, bottom: 0, trailing: 0),
+               "a tabletop fold keeps the taller bottom side")
+        // No usable frame or window: nothing to clear.
+        expect(FoldInset.insets(in: window, avoiding: .null) == EdgeInsets(), "a null frame clears nothing")
+        expect(FoldInset.insets(in: .zero, avoiding: leftBand) == EdgeInsets(), "no window clears nothing")
     }
 
     static func guide() {
