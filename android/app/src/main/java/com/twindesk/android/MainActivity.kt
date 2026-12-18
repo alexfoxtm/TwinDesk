@@ -1173,6 +1173,8 @@ internal fun ComputerCard(core: Core, name: String) {
     }
 }
 
+private val ROW_PAD = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 0.dp)
+
 // The computer's own actions (Ring, Lock, Sleep) as Material 3 tonal buttons of equal width; each
 // is a 48 dp target by Material's own minimum.
 @Composable
