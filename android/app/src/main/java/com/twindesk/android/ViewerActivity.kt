@@ -334,7 +334,7 @@ internal fun ViewerFrame(
     }
 
     val folded = LocalWindowHinge.current.value?.splitsWindow == true
-    FoldLayout(Modifier.background(Color.Black).windowInsetsPadding(WindowInsets.displayCutout),
+    FoldLayout(Modifier.background(ViewerBackdrop).windowInsetsPadding(WindowInsets.displayCutout),
         content = {
             AndroidView(factory = { host.view.also { (it.parent as? android.view.ViewGroup)?.removeView(it) } }, modifier = Modifier.fillMaxSize())
             pictureOverlay()

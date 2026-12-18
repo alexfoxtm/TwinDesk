@@ -24,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.layout.positionOnScreen
 import androidx.compose.ui.platform.ComposeView
@@ -64,6 +65,8 @@ class FoldLayoutTest {
     fun peerPictureMeasuresTheSurfaceToTheFrameItIsGiven() {
         Robolectric.buildActivity(ComponentActivity::class.java).setup().use { controller ->
             val frame = PeerPictureFrame(controller.get())
+            // The bands around the picture are the app's backdrop, not pure black.
+            assertEquals(ViewerBackdrop.toArgb(), (frame.background as android.graphics.drawable.ColorDrawable).color)
             val surface = SurfaceView(controller.get())
             frame.addView(surface, FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT, Gravity.CENTER))

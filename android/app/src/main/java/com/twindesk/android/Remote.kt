@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -267,7 +266,7 @@ open class RemoteActivity : ComponentActivity() {
                     "pad" -> RemotePadPaneMin
                     else -> Dp.Unspecified
                 }
-                FoldLayout(Modifier.background(Color(0xFF0B0B0D)).then(insets), useControlsPane = true, controlsPaneMin = paneMin, content = {
+                FoldLayout(Modifier.background(ViewerBackdrop).then(insets), useControlsPane = true, controlsPaneMin = paneMin, content = {
                     AndroidView({ h.view }, Modifier.fillMaxSize())
                 })
             }

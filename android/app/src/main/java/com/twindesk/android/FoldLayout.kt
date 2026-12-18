@@ -17,6 +17,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
@@ -45,6 +46,10 @@ internal data class WindowHinge(
 }
 
 internal data class FoldPanes(val content: IntRect, val controls: IntRect)
+
+// The app's backdrop behind a picture that does not fill its window (the bands around a
+// 16:10 computer on a squarer screen). The Remote's existing dark, not pure black.
+internal val ViewerBackdrop = Color(0xFF0B0B0D)
 
 internal fun WindowHinge?.panes(windowOrigin: IntOffset, width: Int, height: Int): FoldPanes? {
     if (this == null || !splitsWindow) return null

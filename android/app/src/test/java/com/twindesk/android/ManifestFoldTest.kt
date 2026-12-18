@@ -51,6 +51,14 @@ class ManifestFoldTest {
         assertTrue("no write found at all", hits.isNotEmpty())
     }
 
+    // The viewer page's own backdrop behind object-fit: contain, the same dark as the frame.
+    @Test
+    fun viewerPageHasNoBlackBackground() {
+        val css = File(appDir(), "src/main/assets/web/viewer.css").readText()
+        assertFalse("viewer.css still paints #000", Regex("background[^;{}]*#000\\b").containsMatchIn(css))
+        assertTrue(css.contains("background: #0b0b0d"))
+    }
+
     private fun appDir(): File {
         var dir: File? = File(System.getProperty("user.dir") ?: "")
         repeat(8) {

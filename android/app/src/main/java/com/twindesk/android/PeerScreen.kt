@@ -52,6 +52,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.unit.IntRect
@@ -1015,6 +1016,11 @@ internal class PeerPictureFrame(context: Context) : FrameLayout(context) {
     var videoWidth = 0
     var videoHeight = 0
 
+    init {
+        // The bands around a picture that does not fill the frame are the app's backdrop.
+        setBackgroundColor(ViewerBackdrop.toArgb())
+    }
+
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
         val fitted = fittedPlayerSize(measuredWidth, measuredHeight, videoWidth, videoHeight) ?: return
@@ -1045,7 +1051,7 @@ class PeerViewActivity : ComponentActivity(), SurfaceHolder.Callback {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        frame = PeerPictureFrame(this).apply { setBackgroundColor(Color.BLACK) }
+        frame = PeerPictureFrame(this)
         view = SurfaceView(this)
         label = TextView(this).apply { setTextColor(Color.WHITE); textSize = 16f; gravity = Gravity.CENTER; setPadding(48, 48, 48, 48) }
         frame.addView(view, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT, Gravity.CENTER))
@@ -1053,7 +1059,7 @@ class PeerViewActivity : ComponentActivity(), SurfaceHolder.Callback {
         val fold = FoldWindow(this)
         val rail = MirrorRail(this) { view }
         setContent { fold.Content {
-            FoldLayout(Modifier.background(androidx.compose.ui.graphics.Color.Black).safeDrawingPadding(), content = {
+            FoldLayout(Modifier.background(ViewerBackdrop).safeDrawingPadding(), content = {
                 AndroidView({ frame }, Modifier.fillMaxSize().onGloballyPositioned {
                     val origin = it.positionInWindow()
                     val left = origin.x.roundToInt()
