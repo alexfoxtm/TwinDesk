@@ -378,7 +378,8 @@ function boot(shell, options) {
     art: () => within('.feature-art'),
     body: () => within('.page-body'),
     gate: () => within('.note.bad.hub-top'),
-    masterSwitch: () => within('.page-head .switch'),
+    masterRow: () => within('.page-body .row'),
+    masterSwitch: () => within('.page-body .row .switch'),
     openButton() {
       const gate = shellApi.gate();
       if (!gate) return null;
@@ -410,18 +411,33 @@ function assertRecovery(shell) {
 for (const shell of ['direct', 'mesh']) {
   const label = shell === 'mesh' ? 'Multi-device' : 'Direct';
 
-  test(`${label} first run, Screen Recording allowed: the introduction stands in for the settings`, async () => {
+  test(`${label} first run, Screen Recording allowed: the introduction sits below the settings`, async () => {
     const s = boot(shell, { permission: 'granted' });
     await s.settle();
     if (shell === 'direct') {
       assert.equal(s.art().hidden, false, 'the first-use introduction is shown');
-      assert.equal(s.body().hidden, true, 'the settings are replaced by it');
+      assert.equal(s.body().hidden, false, 'the settings are not replaced by it');
+      const children = s.page().children;
+      assert.ok(children.indexOf(s.art()) > children.indexOf(s.body()), 'the introduction is below the controls');
     } else {
       assert.equal(s.art(), null, 'Multi-device\'s Share screen has no introduction');
       assert.equal(s.body().hidden, false, 'its settings are shown');
     }
     assert.equal(s.masterSwitch().disabled, false, 'the sharing switch can be turned on');
     assert.deepEqual(s.errors, []);
+  });
+
+  test(`${label}: the master switch is a labelled row, not an unlabelled header control`, async () => {
+    const s = boot(shell, { permission: 'granted' });
+    await s.settle();
+    assert.equal(s.within('.page-head .switch'), null, 'the header carries no switch');
+    const row = s.masterRow();
+    assert.ok(row, 'the switch has a row at the top of the page');
+    const sw = s.masterSwitch();
+    assert.ok(sw, 'the row holds the switch');
+    const text = row.querySelector('.label').textContent.trim();
+    assert.ok(text, 'the row has a visible label');
+    assert.equal(sw.getAttribute('aria-label'), text, 'the switch is named by that label');
   });
 
   test(`${label} first run, Screen Recording denied: the introduction gives way to the refusal and its button`, async () => {

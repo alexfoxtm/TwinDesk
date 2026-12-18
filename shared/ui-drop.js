@@ -42,7 +42,7 @@
     icon: 'message',
     color: 'linear-gradient(#ffcc00, #ff9500)',
     desc: tr('Share messages, links, pictures and files with connected devices.'),
-    master: { get: (s) => !!(s.drop && s.drop.on), set: (v) => call({ do: 'set', on: v }) },
+    master: { label: tr('Drop'), get: (s) => !!(s.drop && s.drop.on), set: (v) => call({ do: 'set', on: v }) },
     badge: (s) => (s.drop && s.drop.on ? (s.drop.unread ? String(s.drop.unread) : 'on') : ''),
     build(body) {
       const { el } = UI;

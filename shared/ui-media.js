@@ -26,7 +26,7 @@ UI.tab({
   desc: tr('See your phone’s photos and videos and copy them here.'),
   for: ['android', 'ios'], // a phone's: Android, iPhone or iPad (shared/ui-kinds.js)
   wifiOnly: true, // pictures are too big for Bluetooth: Connect with Wi-Fi Direct on top, nothing loads
-  master: { get: (s) => !!(s.hub && s.hub.media), set: (v) => UI.api.hub({ do: 'set', what: 'media', on: v }) },
+  master: { label: tr('Phone photos'), get: (s) => !!(s.hub && s.hub.media), set: (v) => UI.api.hub({ do: 'set', what: 'media', on: v }) },
   badge: (s) => (s.hub && s.hub.media ? 'on' : ''),
   build(body, page) {
     const { el } = UI;

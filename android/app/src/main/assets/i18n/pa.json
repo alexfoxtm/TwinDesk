@@ -223,6 +223,7 @@
   "Choose files, then paste them anywhere on {name} with ⌃⌥V": "ਫ਼ਾਈਲਾਂ ਚੁਣੋ, ਫਿਰ ⌃⌥V ਨਾਲ {name} ’ਤੇ ਕਿਤੇ ਵੀ ਪੇਸਟ ਕਰੋ",
   "Choose who receives this": "Choose who receives this",
   "Choose your Mac in Android’s companion-device approval.": "Choose your Mac in Android’s companion-device approval.",
+  "Choose who receives this": "ਚੁਣੋ ਕਿ ਇਹ ਕਿਸ ਨੂੰ ਮਿਲੇ",
   "Choose…": "ਚੁਣੋ…",
   "Clear": "ਸਾਫ਼ ਕਰੋ",
   "Clear All": "ਸਭ ਸਾਫ਼ ਕਰੋ",
@@ -409,6 +410,7 @@
   "Done": "ਹੋ ਗਿਆ",
   "Done. {name} is paired with this {device}’s wireless debugging.": "Done. {name} is paired with this {device}’s wireless debugging.",
   "Don’t ask again": "ਫਿਰ ਨਾ ਪੁੱਛੋ",
+  "Double-tap {hotkey} on {name} to bring the pointer back.": "ਪੁਆਇੰਟਰ ਵਾਪਸ ਲਿਆਉਣ ਲਈ {name} ’ਤੇ {hotkey} ਦੋ ਵਾਰ ਟੈਪ ਕਰੋ।",
   "Double-tap on {name} to turn cursor sharing on or off. You can change it in TwinDesk on {name}.": "ਕਰਸਰ ਸਾਂਝਾ ਕਰਨਾ ਚਾਲੂ ਜਾਂ ਬੰਦ ਕਰਨ ਲਈ {name} ’ਤੇ ਦੋ ਵਾਰ ਟੈਪ ਕਰੋ। ਤੁਸੀਂ {name} ’ਤੇ TwinDesk ਵਿੱਚ ਬਦਲ ਸਕਦੇ ਹੋ।",
   "Double-tap {hotkey} on {name} to bring the pointer back.": "Double-tap {hotkey} on {name} to bring the pointer back.",
   "Down": "ਹੇਠਾਂ",
@@ -1714,5 +1716,12 @@
   "{what} requires Wi-Fi Direct or the same Wi-Fi network. You’re connected over Bluetooth.": "{what} ਲਈ Wi-Fi Direct ਜਾਂ ਇੱਕੋ Wi-Fi ਨੈੱਟਵਰਕ ਚਾਹੀਦਾ ਹੈ। ਤੁਸੀਂ Bluetooth ਰਾਹੀਂ ਜੁੜੇ ਹੋ।",
   "‹ Back": "‹ ਪਿੱਛੇ",
   "‹ Up": "‹ ਉੱਪਰ",
-  "⌘ works as Ctrl, so ⌘C copies and ⌘V pastes": "⌘ Ctrl ਵਾਂਗ ਕੰਮ ਕਰਦਾ ਹੈ, ਇਸ ਲਈ ⌘C ਕਾਪੀ ਕਰਦਾ ਹੈ ਅਤੇ ⌘V ਪੇਸਟ ਕਰਦਾ ਹੈ"
+  "⌘ works as Ctrl, so ⌘C copies and ⌘V pastes": "⌘ Ctrl ਵਾਂਗ ਕੰਮ ਕਰਦਾ ਹੈ, ਇਸ ਲਈ ⌘C ਕਾਪੀ ਕਰਦਾ ਹੈ ਅਤੇ ⌘V ਪੇਸਟ ਕਰਦਾ ਹੈ",
+  "Allow {feature}?": "{feature} ਦੀ ਆਗਿਆ ਦੇਣੀ ਹੈ?",
+  "Answer, make and end calls on your computer.": "ਆਪਣੇ ਕੰਪਿਊਟਰ 'ਤੇ ਕਾਲਾਂ ਦਾ ਜਵਾਬ ਦਿਓ, ਕਾਲ ਕਰੋ ਅਤੇ ਖ਼ਤਮ ਕਰੋ।",
+  "Check this phone’s Bluetooth pairing with your computer, so call sound can play there.": "ਆਪਣੇ ਕੰਪਿਊਟਰ ਨਾਲ ਇਸ ਫ਼ੋਨ ਦੀ ਬਲੂਟੂਥ ਪੇਅਰਿੰਗ ਜਾਂਚੋ, ਤਾਂ ਜੋ ਕਾਲ ਦੀ ਆਵਾਜ਼ ਉੱਥੇ ਚੱਲ ਸਕੇ।",
+  "Read and send your texts on your computer.": "ਆਪਣੇ ਕੰਪਿਊਟਰ 'ਤੇ ਆਪਣੇ ਸੁਨੇਹੇ ਪੜ੍ਹੋ ਅਤੇ ਭੇਜੋ।",
+  "Show and copy your photos and videos on your computer.": "ਆਪਣੇ ਕੰਪਿਊਟਰ 'ਤੇ ਆਪਣੀਆਂ ਫ਼ੋਟੋਆਂ ਅਤੇ ਵੀਡੀਓ ਦਿਖਾਓ ਅਤੇ ਕਾਪੀ ਕਰੋ।",
+  "You turned this on in TwinDesk.": "ਤੁਸੀਂ ਇਹ TwinDesk ਵਿੱਚ ਚਾਲੂ ਕੀਤਾ।",
+  "{name} asked for this.": "{name} ਨੇ ਇਹ ਮੰਗਿਆ।"
 }

@@ -112,7 +112,7 @@
     heading: 'twindesk.local (TwinDesk Web)', // the page's title; the sidebar keeps TwinDesk Web
     desc: 'Use an iPhone, iPad or any device with a web browser with this computer: no app to install. Pair it once with the QR code.',
     color: 'linear-gradient(#5ac8fa, #007aff)',
-    master: { get: (s) => !!W(s).cfg.on, set: (v) => api().webSet({ on: v }) },
+    master: { label: tr('Open TwinDesk Web'), get: (s) => !!W(s).cfg.on, set: (v) => api().webSet({ on: v }) },
     badge: (s) => (W(s).running ? (W(s).devices.some((d) => d.online) ? 'on' : '') : ''),
     build(body) {
       const err = el('div', { class: 'note warn', hidden: true });

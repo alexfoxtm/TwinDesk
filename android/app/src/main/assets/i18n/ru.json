@@ -152,7 +152,7 @@
   "Choose a folder on {name} first.": "Сначала выберите папку на {name}.",
   "Choose an action": "Выберите действие",
   "Choose files, then paste them anywhere on {name} with ⌃⌥V": "Выберите файлы, затем вставьте их в любом месте на {name} с помощью ⌃⌥V",
-  "Choose who receives this": "Выберите, кто это получит",
+  "Choose who receives this": "Выберите получателя",
   "Choose…": "Выбрать…",
   "Clear": "Очистить",
   "Clear this list": "Очистить список",
@@ -276,6 +276,7 @@
   "Documents": "Документы",
   "Done": "Готово",
   "Done. {name} is paired with this {device}’s wireless debugging.": "Готово. {name} сопряжён с отладкой по Wi-Fi этого {device}.",
+  "Double-tap {hotkey} on {name} to bring the pointer back.": "Дважды нажмите {hotkey} на {name}, чтобы вернуть указатель.",
   "Double-tap on {name} to turn cursor sharing on or off. You can change it in TwinDesk on {name}.": "Дважды нажмите на {name}, чтобы включить или выключить общий курсор. Это можно изменить в TwinDesk на {name}.",
   "Double-tap {hotkey} on {name} to bring the pointer back.": "Дважды нажмите {hotkey} на {name}, чтобы вернуть указатель.",
   "Down": "Вниз",
@@ -1714,5 +1715,12 @@
   "{count} days ago": "{count} дн. назад",
   "Not seen yet": "Ещё не появлялся",
   "Disconnected just now": "Только что отключено",
-  "From an earlier pairing": "Из прежнего сопряжения"
+  "From an earlier pairing": "Из прежнего сопряжения",
+  "Allow {feature}?": "Разрешить «{feature}»?",
+  "Answer, make and end calls on your computer.": "Отвечать, звонить и завершать вызовы на компьютере.",
+  "Check this phone’s Bluetooth pairing with your computer, so call sound can play there.": "Проверить сопряжение этого телефона с компьютером по Bluetooth, чтобы звук звонков воспроизводился там.",
+  "Read and send your texts on your computer.": "Читать и отправлять сообщения на компьютере.",
+  "Show and copy your photos and videos on your computer.": "Показывать и копировать фото и видео на компьютере.",
+  "You turned this on in TwinDesk.": "Вы включили это в TwinDesk.",
+  "{name} asked for this.": "{name} запросил это."
 }

@@ -133,7 +133,7 @@
   "Choose": "選擇",
   "Choose an action": "選擇操作",
   "Choose files, then paste them anywhere on {name} with ⌃⌥V": "選擇檔案，然後用 ⌃⌥V 貼上到 {name} 上的任意位置",
-  "Choose who receives this": "選擇誰接收",
+  "Choose who receives this": "選擇由誰接收",
   "Choose…": "選擇…",
   "Clear": "清除",
   "Clear this list": "清除此清單",
@@ -253,6 +253,7 @@
   "Do not disturb": "勿擾模式",
   "Documents": "文件",
   "Done": "完成",
+  "Double-tap {hotkey} on {name} to bring the pointer back.": "在 {name} 上按兩下 {hotkey} 即可讓游標返回。",
   "Double-tap on {name} to turn cursor sharing on or off. You can change it in TwinDesk on {name}.": "在 {name} 上按兩下即可開關游標共用。你可以在 {name} 上的 TwinDesk 中更改。",
   "Double-tap {hotkey} on {name} to bring the pointer back.": "在 {name} 上連按兩下 {hotkey} 以取回指標。",
   "Down": "向下",
@@ -1714,5 +1715,12 @@
   "{count} days ago": "{count} 天前",
   "Not seen yet": "尚未出現",
   "Disconnected just now": "剛剛中斷連線",
-  "From an earlier pairing": "來自先前的配對"
+  "From an earlier pairing": "來自先前的配對",
+  "Allow {feature}?": "允許{feature}？",
+  "Answer, make and end calls on your computer.": "在電腦上接聽、撥打和結束通話。",
+  "Check this phone’s Bluetooth pairing with your computer, so call sound can play there.": "檢查此手機與電腦的藍牙配對，以便在那裡播放通話音效。",
+  "Read and send your texts on your computer.": "在電腦上讀取和傳送簡訊。",
+  "Show and copy your photos and videos on your computer.": "在電腦上檢視和複製你的相片和影片。",
+  "You turned this on in TwinDesk.": "你在 TwinDesk 中開啟了此功能。",
+  "{name} asked for this.": "{name} 請求了此功能。"
 }

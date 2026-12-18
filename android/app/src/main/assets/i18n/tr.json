@@ -276,6 +276,7 @@
   "Documents": "Belgeler",
   "Done": "Bitti",
   "Done. {name} is paired with this {device}’s wireless debugging.": "Tamam. {name}, bu {device} üzerindeki kablosuz hata ayıklamayla eşleştirildi.",
+  "Double-tap {hotkey} on {name} to bring the pointer back.": "İşaretçiyi geri getirmek için {name} üzerinde {hotkey} tuşuna iki kez basın.",
   "Double-tap on {name} to turn cursor sharing on or off. You can change it in TwinDesk on {name}.": "İmleç paylaşımını açıp kapatmak için {name} üzerinde iki kez basın. Bunu {name} üzerindeki TwinDesk’ten değiştirebilirsiniz.",
   "Double-tap {hotkey} on {name} to bring the pointer back.": "{name} üzerinde {hotkey} tuşuna iki kez dokunun, imleç geri gelsin.",
   "Down": "Aşağı",
@@ -1714,5 +1715,12 @@
   "{count} days ago": "{count} gün önce",
   "Not seen yet": "Henüz görülmedi",
   "Disconnected just now": "Az önce bağlantı kesildi",
-  "From an earlier pairing": "Önceki eşleşmeden"
+  "From an earlier pairing": "Önceki eşleşmeden",
+  "Allow {feature}?": "{feature} izin verilsin mi?",
+  "Answer, make and end calls on your computer.": "Bilgisayarınızda aramaları yanıtlayın, yapın ve sonlandırın.",
+  "Check this phone’s Bluetooth pairing with your computer, so call sound can play there.": "Bu telefonun bilgisayarınızla Bluetooth eşleşmesini denetleyin, böylece arama sesi orada çalınabilir.",
+  "Read and send your texts on your computer.": "Kısa mesajlarınızı bilgisayarınızda okuyun ve gönderin.",
+  "Show and copy your photos and videos on your computer.": "Fotoğraflarınızı ve videolarınızı bilgisayarınızda gösterin ve kopyalayın.",
+  "You turned this on in TwinDesk.": "Bunu TwinDesk'te sen açtın.",
+  "{name} asked for this.": "{name} bunu istedi."
 }
