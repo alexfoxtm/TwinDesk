@@ -242,3 +242,5 @@ except `device_update_status`.
   sockets.
 - `tools/twindesk-mcp/api-file.test.js`: the default `local-api.json` path is the fork's profile, not
   MacShare's, and `MACSHARE_PROFILE` and `TWINDESK_API_FILE` still override it.
+- `tools/twindesk-mcp/protocol.test.js`: a stdin line of `null` gets an error reply and the server
+  stays up for the ping after it. It reads no Local API key.
