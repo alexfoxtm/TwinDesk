@@ -1,5 +1,15 @@
 # Changelog
 
+## [TwinDesk fork 3.3.4 (198)](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-198)
+
+### Fixed
+
+- #143 Android TV test list omits FileResumeTest. `docs/tests.md` now names AboutVersionTest, FileResumeTest, and ViewerInputTest. Those are the three tests in `android-tv/app/src/test`. The coverage row was already correct. No Gradle run. No workflow edit.
+
+### Changed
+
+- This cut is fork build 198. The marketing version stays 3.3.4. The Android phone versionCode is 100198.
+
 ## [TwinDesk fork 3.3.4 (197)](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-197)
 
 ### Fixed
