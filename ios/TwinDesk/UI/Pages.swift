@@ -602,7 +602,11 @@ enum Awake {
 
 // The window held sideways (the gamepad, the touchpad's Rotate) and back.
 enum Orientation {
-    private static var scene: UIWindowScene? { UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first }
+    // The scene in front, then any: a fold can leave one scene and another in the list.
+    static var scene: UIWindowScene? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        return scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
+    }
 
     static func landscape() { request(.landscape) }
     static func portrait() { request(.portrait) }
@@ -611,6 +615,14 @@ enum Orientation {
     static func lockAsNow() { request(scene?.interfaceOrientation.isLandscape == true ? .landscape : .portrait) }
     // The window's size as it is now: the full Deck waits on it to turn before drawing its tiles.
     static var size: CGSize { scene?.keyWindow?.bounds.size ?? scene?.coordinateSpace.bounds.size ?? .zero }
+    // The window's pixels, for a policy that asks the computer to stream at this device's size:
+    // its points times its display scale, then the scene's own screen. No scene: zero.
+    static var pixels: CGSize {
+        guard let s = scene else { return .zero }
+        if let w = s.keyWindow { return CGSize(width: w.bounds.width * w.traitCollection.displayScale,
+                                              height: w.bounds.height * w.traitCollection.displayScale) }
+        return s.screen.nativeBounds.size
+    }
     // The app's allowed orientations (AppDelegate): what was last asked for. A window that refused
     // a turn puts this back, so it is never an orientation the window did not take.
     static var mask: UIInterfaceOrientationMask { ask.mask }

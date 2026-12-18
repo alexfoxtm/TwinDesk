@@ -268,7 +268,11 @@ final class Screen: Feature {
         let measures = ScreenStart.measuresPane(foldAware: foldAware, extendFill: extendFill)
         let measuredViewport = keepCapture ? advertisedViewport :
             (measures && viewerViewport.width > 0 && viewerViewport.height > 0 ? viewerViewport : nil)
-        let px = measuredViewport ?? UIScreen.main.nativeBounds.size
+        let px = measuredViewport ?? Orientation.pixels
+        guard px.width > 0, px.height > 0 else {
+            NSLog("TwinDesk: no window to measure: the screen policy waits")
+            return
+        }
         let nativeAspect = measuredViewport != nil && core.host?.os == "mac"
         var policy = msg("screen.policy", ["accept": true, "width": Int(nativeAspect ? px.width : max(px.width, px.height)),
                                            "height": Int(nativeAspect ? px.height : min(px.width, px.height)), "full": true])

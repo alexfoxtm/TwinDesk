@@ -45,15 +45,17 @@ final class PhoneInfo: Feature {
     private var observers: [NSObjectProtocol] = []
     private var lastScreen: (w: Int, h: Int)?
 
-    static func screen() -> (w: Int, h: Int) {
-        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        let size = scenes.first?.screen.bounds.size ?? UIScreen.main.bounds.size
+    // The window in points, then the scene's own screen. Neither: nothing to report.
+    static func screen() -> (w: Int, h: Int)? {
+        let measured = Orientation.size
+        let size = measured != .zero ? measured : (Orientation.scene?.screen.bounds.size ?? .zero)
+        guard size.width > 0, size.height > 0 else { return nil }
         return (Int(size.width.rounded()), Int(size.height.rounded()))
     }
 
     private func sendIfTurned() {
         let b = PhoneInfo.screen()
-        if let l = lastScreen, l.w == b.w, l.h == b.h { return }
+        if let l = lastScreen, let b, l.w == b.w, l.h == b.h { return }
         send()
     }
 
@@ -84,10 +86,11 @@ final class PhoneInfo: Feature {
             "caps": Modules.isOn(.camera, core.store) && core.link.supportsCapture ? Capture.capabilities : [String](), // cam.capture is answered (Capture.swift)
         ])
         if level >= 0 { m["battery"] = Int(level * 100) }
-        // The screen in points, the way round it is now (dpi 160: the computers read points as Android's dp)
+        // The screen in points, the way round it is now (dpi 160: the computers read points as Android's dp).
+        // No window to measure: leave the display out rather than report a made-up size.
         let b = PhoneInfo.screen()
         lastScreen = b
-        m["display"] = ["w": b.w, "h": b.h, "rot": b.w > b.h ? 1 : 0, "dpi": 160]
+        if let b { m["display"] = ["w": b.w, "h": b.h, "rot": b.w > b.h ? 1 : 0, "dpi": 160] }
         m["charging"] = d.batteryState == .charging || d.batteryState == .full
         core.send(m)
     }
