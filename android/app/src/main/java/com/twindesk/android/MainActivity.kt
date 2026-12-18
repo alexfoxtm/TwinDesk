@@ -105,7 +105,6 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.boundsInWindow
@@ -404,15 +403,12 @@ internal fun App(core: Core, resumed: Int, focusGains: State<Int>) {
         MainActivity.openTab.value = null
     }
     val hinge = LocalWindowHinge.current.value
-    val folded = hinge?.splitsWindow == true
-    val book = folded && hinge.vertical
-    val config = LocalConfiguration.current
-    val mediumWidth = config.screenWidthDp >= 600
-    val wide = !folded && mediumWidth && config.screenHeightDp >= 480
+    val windowClass = LocalWindowClass.current
     // A book fold gives the controls pane a full-height side, so the sidebar lives there. A tabletop
     // fold keeps the bottom bar in the lower pane. Width, not the device model, decides the rest.
-    val sideNav = wide || book
-    val showDock = sideNav || (folded && mediumWidth)
+    val sideNav = shellNav(windowClass, hinge) == ShellNav.Sidebar
+    val book = sideNav && hinge?.splitsWindow == true && hinge.vertical
+    val showDock = windowClass.width != WidthClass.Compact
     val history = rememberSaveable(saver = listSaver(
         save = { entries -> entries.map { (page, overflow) -> if (overflow) "+${page.name}" else page.name } },
         restore = { values -> androidx.compose.runtime.mutableStateListOf<Pair<Tab, Boolean>>().apply {
@@ -562,10 +558,13 @@ internal fun App(core: Core, resumed: Int, focusGains: State<Int>) {
                         waiting = core.host == null && !core.peer.connected && (core.link.pair != null || core.link.state == "connecting"),
                     )
                 }
-                Box(Modifier.weight(1f).fillMaxWidth()) {
+                // An expanded window caps the page column so rows don't stretch across 1000+ dp.
+                val capPage = windowClass.width == WidthClass.Expanded && !windowClass.compactHeight
+                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = if (capPage) Alignment.TopCenter else Alignment.TopStart) {
                     pageState.SaveableStateProvider(if (more) "more" else tab.name) {
-                        if (more) CoreUpdates(core) { version -> MoreList(core, version, BOTTOM, Modifier.fillMaxSize()) { go(it, false) } }
-                        else Page(core, resumed, tab, Modifier.fillMaxSize()) { if (shown(core, it)) go(it, false) }
+                        val pageModifier = if (capPage) Modifier.widthIn(max = 840.dp).fillMaxSize() else Modifier.fillMaxSize()
+                        if (more) CoreUpdates(core) { version -> MoreList(core, version, BOTTOM, pageModifier) { go(it, false) } }
+                        else Page(core, resumed, tab, pageModifier) { if (shown(core, it)) go(it, false) }
                     }
                 }
                 if (showDock) AuroraCommandBar(
@@ -1721,8 +1720,10 @@ private fun ScreenPage(core: Core, v: Int) {
 @Composable
 private fun PaneSegments(content: @Composable androidx.compose.material3.SingleChoiceSegmentedButtonRowScope.() -> Unit) {
     BoxWithConstraints {
+        // Pane width on purpose, not the window class: in a book fold the pane is narrower than
+        // the window, and the row must fit where it is drawn.
         SingleChoiceSegmentedButtonRow(
-            modifier = if (maxWidth < 600.dp) Modifier.fillMaxWidth() else Modifier,
+            modifier = if (maxWidth < WIDTH_MEDIUM_DP.dp) Modifier.fillMaxWidth() else Modifier,
             content = content,
         )
     }

@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
@@ -104,11 +105,53 @@ internal class FoldWindow(activity: ComponentActivity) {
 
     @Composable
     fun Content(content: @Composable () -> Unit) {
-        CompositionLocalProvider(LocalWindowHinge provides hinge, content = content)
+        val configuration = LocalConfiguration.current
+        CompositionLocalProvider(
+            LocalWindowHinge provides hinge,
+            LocalWindowClass provides windowClass(configuration.screenWidthDp, configuration.screenHeightDp),
+            content = content,
+        )
     }
 }
 
 internal val LocalWindowHinge = staticCompositionLocalOf<State<WindowHinge?>> { mutableStateOf(null) }
+
+// The activity window's size class (multi-window included: it is the window LocalConfiguration
+// describes). These are WindowSizeClass's breakpoints from window 1.3.0.
+internal const val WIDTH_MEDIUM_DP = 600
+internal const val WIDTH_EXPANDED_DP = 840
+internal const val HEIGHT_COMPACT_DP = 480
+
+internal enum class WidthClass { Compact, Medium, Expanded }
+
+internal data class WindowClass(val width: WidthClass, val compactHeight: Boolean)
+
+internal fun windowClass(widthDp: Int, heightDp: Int): WindowClass = WindowClass(
+    when {
+        widthDp < WIDTH_MEDIUM_DP -> WidthClass.Compact
+        widthDp < WIDTH_EXPANDED_DP -> WidthClass.Medium
+        else -> WidthClass.Expanded
+    },
+    heightDp < HEIGHT_COMPACT_DP,
+)
+
+internal val LocalWindowClass = staticCompositionLocalOf { windowClass(0, 0) }
+
+// Which navigation a window gets. The hinge wins: a book fold gives the sidebar a full-height side,
+// a tabletop keeps the bottom bar in the lower pane. Otherwise a wide enough window gets the
+// sidebar unless it is short (a phone in landscape).
+internal enum class ShellNav { Sidebar, Bottom }
+
+internal fun shellNav(cls: WindowClass, hinge: WindowHinge?): ShellNav {
+    val split = hinge?.takeIf { it.splitsWindow }
+    return when {
+        split?.vertical == true -> ShellNav.Sidebar
+        split != null -> ShellNav.Bottom
+        cls.compactHeight -> ShellNav.Bottom
+        cls.width == WidthClass.Compact -> ShellNav.Bottom
+        else -> ShellNav.Sidebar
+    }
+}
 
 internal enum class FlatControls { Bottom, Start }
 
