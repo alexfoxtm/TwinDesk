@@ -370,6 +370,7 @@ function publishState() {
     sendScreenState();
     if (web?.hub.screen.video) web.hub.refreshScreen();
     if (win && !win.isDestroyed()) win.webContents.send('state', state);
+    if (settingsWin && settingsWin.isOpen()) settingsWin.send('state', state); // the Settings window's pages
     updateTray();
 }
 
@@ -684,7 +685,7 @@ function applyAppMenu(model) {
   const template = appMenu.build(model, {
     isPackaged: app.isPackaged,
     about: () => goTab('about'),
-    settings: () => goTab('general'), // the Settings window is #238; until then, the General page
+    settings: () => openSettingsWindow(),
     sendFiles: () => actions.chooseSendFiles(),
     help: () => shell.openExternal(appMenu.HELP_URL),
     reportIssue: () => shell.openExternal(appMenu.ISSUE_URL),
@@ -695,6 +696,24 @@ function applyAppMenu(model) {
   if (key === appMenuKey) return;
   appMenuKey = key;
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+// Settings (#238): its own window, opened with Command-comma, one per run. The pane is remembered
+// (settings.ui.settingsPane); the menu can ask for one.
+let settingsWin = null;
+function openSettingsWindow(pane) {
+  if (!settingsWin) {
+    settingsWin = require('../settings-window.js').createSettingsWindow({
+      preload: path.join(__dirname, 'preload-control.js'),
+      getSettings: () => settings,
+      getLanguage: () => i18n.locale, // the window reads it from ?language=, as the main window does
+      t,
+      background: () => (nativeTheme.shouldUseDarkColors ? '#1e1e1f' : '#f2f2f5'),
+      onReady: () => pushState(), // the settings pages need the whole state
+    });
+  }
+  settingsWin.open(pane);
+  pushState();
 }
 
 function updateTray() {
@@ -735,6 +754,7 @@ function updateTray() {
     lookAgain: () => actions.refreshDiscovery(),
     update: updates && updates.status.available ? { label: t('TwinDesk {version} available…', { version: updates.status.latest }), click: showUpdateWindow } : null,
     open: showWindow,
+    settings: () => openSettingsWindow(), // Settings… ⌘, opens its own window (#238)
     fileShelf: () => actions.showFileShelf(),
     log: () => require('../../shared/applog.js').open(),
     quit: () => app.quit(),
@@ -1604,7 +1624,16 @@ app.whenReady().then(() => {
   setupWeb();
   actions = setupIpc({ getControlWindow: () => win, iosScreen: (pid) => { const k = mesh.known().find((x) => x.id === pid); svc.phoneViews.openCable(pid, (k && k.name) || (k && k.os === P.OS.ANDROID ? 'Phone' : 'iPhone')); }, dbg: () => dbg, applyLocalApi, devctl: () => devctl, chats: () => chats, consent: () => consent, edges: () => edges, pairSync: () => pairSync, termNames: () => termNames, mgr: () => mgr, padShare: () => padShare, unlocker: () => unlocker,
     syncAction: (f, dir, on) => SYNC_ACTIONS[f] && SYNC_ACTIONS[f](dir, on), // the matrix: the selected device's cell is the settings
-    state, settings, pushState, onLanguage: changeLanguage, onLook: applyLook, t, server: peer, pairing, discovery, link: links, ...svc, hub, layoutSync, autoJoin, phoneHub: loadHub, showFileShelf, login, refreshPermissions, updates, proximityLock });
+    state, settings, pushState, onLanguage: changeLanguage, onLook: applyLook, t, server: peer, pairing, discovery, link: links, ...svc, hub, layoutSync, autoJoin, phoneHub: loadHub, showFileShelf, openSettingsWindow,
+    // From the Settings window: bring the main window forward, on a page or for the tour.
+    showMainWindow: (tab) => { if (tab) goTab(tab); else showWindow(); },
+    showTour: (what) => {
+      showWindow();
+      if (!win || win.isDestroyed()) return;
+      if (win.webContents.isLoading()) win.webContents.once('did-finish-load', () => !win.isDestroyed() && win.webContents.send('tour', what));
+      else win.webContents.send('tour', what);
+    },
+    login, refreshPermissions, updates, proximityLock });
   tray = new Tray(nativeImage.createFromPath(path.join(__dirname, '..', 'assets', 'trayTemplate.png'))); // "Template": macOS tints it
   hud = new Hud(() => settings);
   for (const f of folderQueue.splice(0)) shareFolder(f); // Share this folder from Finder, before this was up
@@ -2116,6 +2145,15 @@ function setupWeb() {
 }
 
 app.on('activate', showWindow);
+// Command-comma opens Settings (#238) from any window, before a menu exists or when the focused
+// window's menu has no Settings item.
+app.on('web-contents-created', (_e, contents) => {
+  contents.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown' || !input.meta || input.control || input.alt || input.key !== ',') return;
+    event.preventDefault();
+    openSettingsWindow();
+  });
+});
 app.on('window-all-closed', () => {}); // keep running in the menu bar
 app.on('will-quit', () => {
   svc?.iosSign?.close();

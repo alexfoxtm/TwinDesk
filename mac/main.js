@@ -268,7 +268,9 @@ function pushState() {
     // No window on screen: destroyed, hidden, minimized or covered. The snapshots
     // below are only for that window. The tray, the screen message,
     // the lock key, file shortcuts and pair sync still run. Lock view already ran.
-    if (!(win && !win.isDestroyed() && controlWatch.watching(win))) {
+    // The Settings window is a window too: while it is open, build the state it shows.
+    const settingsOpen = !!(settingsWin && settingsWin.isOpen());
+    if (!(win && !win.isDestroyed() && controlWatch.watching(win)) && !settingsOpen) {
       if (discovery) state.found = discovery.list();
       const c = peer && peer.current;
       state.client = c ? { id: c.deviceId, name: c.name, os: c.os, role: c.role, address: c.address, rttMs: c.rttMs, transport: c.transport || 'ip', embedded: !!c.embeddedPeer && peer.outbound?.(c) === c.ws } : null;
@@ -402,6 +404,7 @@ function pushState() {
     const sendState = controlWatch.watching(win);
     controlWatch.mark(win);
     if (sendState && win && !win.isDestroyed()) win.webContents.send('state', state);
+    if (settingsOpen) settingsWin.send('state', state); // its own pages, when the main window is not the one on screen
     updateTray();
   });
 }
@@ -760,6 +763,24 @@ function showFileShelf() {
   ensureFileShelf()?.show();
 }
 
+// Settings (#238): its own window, opened with Command-comma or the app menu's Settings…, one per
+// run. The pane is remembered (settings.ui.settingsPane); the menu can ask for one.
+let settingsWin = null;
+function openSettingsWindow(pane) {
+  if (!settingsWin) {
+    settingsWin = require('./settings-window.js').createSettingsWindow({
+      preload: path.join(__dirname, 'preload-control.js'),
+      getSettings: () => settings,
+      getLanguage: () => i18n.locale, // the window reads it from ?language=, as the main window does
+      t,
+      background: () => controlChrome().backgroundColor,
+      onReady: () => pushState(), // the settings pages need the whole state, not a window snapshot
+    });
+  }
+  settingsWin.open(pane);
+  pushState();
+}
+
 function updateTrayTitle() {
   if (!tray) return;
   const title = menuBarTitle({
@@ -787,7 +808,7 @@ function applyAppMenu(model) {
   const template = appMenu.build(model, {
     isPackaged: app.isPackaged,
     about: () => goTab('about'),
-    settings: () => goTab('general'), // the Settings window is #238; until then, the General page
+    settings: () => openSettingsWindow(),
     sendFiles: () => actions.chooseSendFiles(),
     help: () => shell.openExternal(appMenu.HELP_URL),
     reportIssue: () => shell.openExternal(appMenu.ISSUE_URL),
@@ -854,6 +875,7 @@ function updateTray() {
     rezume: rezumeItems(),
     fileShelf: () => actions.showFileShelf(),
     open: showWindow,
+    settings: () => openSettingsWindow(), // Settings… ⌘, opens its own window (#238)
     quit: () => app.quit(),
   };
   tray.setContextMenu(Menu.buildFromTemplate(trayMenu.template(model)));
@@ -1661,6 +1683,15 @@ app.whenReady().then(() => {
     ...svc,
     hub: loadHub,
     showFileShelf,
+    openSettingsWindow,
+    // From the Settings window: bring the main window forward, on a page or for the tour.
+    showMainWindow: (tab) => { if (tab) goTab(tab); else showWindow(); },
+    showTour: (what) => {
+      showWindow();
+      if (!win || win.isDestroyed()) return;
+      if (win.webContents.isLoading()) win.webContents.once('did-finish-load', () => !win.isDestroyed() && win.webContents.send('tour', what));
+      else win.webContents.send('tour', what);
+    },
     login,
     refreshPermissions,
     updates,
@@ -2271,6 +2302,15 @@ function goTab(tab) {
 
 app.on('second-instance', showWindow);
 app.on('activate', showWindow);
+// Command-comma opens Settings (#238) from any window, before a menu exists or when the focused
+// window's menu has no Settings item (the Multi-device app builds none yet).
+app.on('web-contents-created', (_e, contents) => {
+  contents.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown' || !input.meta || input.control || input.alt || input.key !== ',') return;
+    event.preventDefault();
+    openSettingsWindow();
+  });
+});
 app.on('window-all-closed', () => {}); // keep running in the menu bar
 app.on('will-quit', () => {
   svc?.iosSign?.close();

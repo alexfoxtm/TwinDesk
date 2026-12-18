@@ -983,6 +983,23 @@ function setupIpc(ctx) {
     openSettings(kind) {
       if (SETTINGS_URLS[kind]) shell.openExternal(SETTINGS_URLS[kind]);
     },
+    // The Settings window (#238): open it, on a pane when one is named.
+    openSettingsWindow(pane) {
+      if (ctx.openSettingsWindow) ctx.openSettingsWindow(typeof pane === 'string' ? pane : '');
+    },
+    // The pane it reopens on: remembered across runs.
+    setSettingsPane(pane) {
+      if (typeof pane !== 'string' || !pane || settings.ui.settingsPane === pane) return;
+      settings.ui.settingsPane = pane;
+      save();
+    },
+    // A page of the main window, from the Settings window (its Debug card, the tour).
+    showMainWindow(tab) {
+      if (ctx.showMainWindow) ctx.showMainWindow(typeof tab === 'string' ? tab : '');
+    },
+    tour(what) {
+      if (ctx.showTour) ctx.showTour(what === 'news' ? 'news' : 'start');
+    },
     relaunch() {
       app.relaunch();
       app.quit(); // not exit: before-quit sends the cursor home and lets the helper release input

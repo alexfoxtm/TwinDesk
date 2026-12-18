@@ -149,6 +149,9 @@
   // goes back to the sidebar's own.
   function show(id, user) {
     id = UI.pick(ALIAS[id] || id); // the version for the device in session (shared/ui-kinds.js)
+    // General and Multi-device are the Settings window's now (#238): open it instead of showing
+    // them here. Search, the tour and a saved tab still name them, so they keep working.
+    if ((id === 'general' || id === 'multi') && api.openSettingsWindow) return void api.openSettingsWindow(id);
     const want = views.get(id);
     if (want && want.def.web && !UI.webDev) id = 'web';
     else if (want && !want.def.web && !UI.WEB_KEEP.includes(want.def.id)) UI.webDev = null; // TwinDesk Web, AirPlay, General, About: both
@@ -501,6 +504,7 @@
   $('pair-deny').onclick = () => (bannerMode === 'guest' ? api.cancelGuestPair() : api.pairRespond(false));
   PairPop.attach($('banner'), $('pair-allow')); // the popup over the window, Allow there presses this one
   window.addEventListener('macshare-go', (e) => { ensureAllBuilt(); show(e.detail, true); }); // search results and the tour (UI.go)
+  api.onTour?.((what) => { if (window.Tour) (what === 'news' ? Tour.news() : Tour.start()); }); // from the Settings window
   if (api.onGo) api.onGo((tab) => { // menu bar and a notification: the page they name, and the rest, before the jump
     if (!(typeof tab === 'string' && views.has(ALIAS[tab] || tab))) return;
     ensureAllBuilt();
