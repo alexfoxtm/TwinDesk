@@ -27,10 +27,17 @@ async function main() {
       try {
         const r = await cdp.evaluate(inst.conn, page.sessionId, `(() => {
           const side = document.getElementById('sidebar');
+          const content = document.getElementById('content');
+          let bar = document.querySelector('.au-topbar');
+          const made = !bar;
+          if (!bar) { bar = document.createElement('div'); bar.className = 'au-topbar'; content.prepend(bar); }
           const shown = getComputedStyle(side).display;
+          const toolbarShown = getComputedStyle(bar).paddingLeft;
           side.hidden = true; // what mac/ui-start.js and mac/mesh/ui-start.js do for ⌃⌘S
           const hidden = getComputedStyle(side).display;
+          const toolbarHidden = getComputedStyle(bar).paddingLeft;
           side.hidden = false;
+          if (made) bar.remove();
           // The author rule the window carries: an author display on #sidebar must not win.
           let rule = false;
           for (const sheet of document.styleSheets) {
@@ -40,11 +47,13 @@ async function main() {
               if (r.selectorText && /#sidebar\\[hidden\\]/.test(r.selectorText) && /display:\\s*none/.test(r.style.cssText)) rule = true;
             }
           }
-          return { shown, hidden, rule };
+          return { shown, hidden, rule, toolbarShown, toolbarHidden };
         })()`);
         assert.notEqual(r.shown, 'none', `${file}: the sidebar starts shown`);
         assert.equal(r.hidden, 'none', `${file}: a hidden sidebar is not shown (display was ${r.hidden})`);
         assert.ok(r.rule, `${file}: the window has its own #sidebar[hidden] { display: none } rule`);
+        assert.notEqual(r.toolbarShown, '78px', `${file}: the toolbar starts at the page gutter`);
+        assert.equal(r.toolbarHidden, '78px', `${file}: hiding the sidebar insets the toolbar clear of the window controls (was ${r.toolbarHidden})`);
       } finally {
         await inst.conn.send('Target.closeTarget', { targetId: page.targetId }).catch(() => {});
       }

@@ -36,6 +36,9 @@
 .au-shell #sidebar > :not(#side-scroll) { flex: none; }
 /* ⌃⌘S (mac/app-menu.js): the hidden attribute wins over the display above. */
 .au-shell #sidebar[hidden] { display: none; }
+/* The traffic lights stay at the window's top-left while the sidebar is hidden: keep the toolbar's
+   title and controls clear of them (they were clear because the sidebar was there). */
+.au-shell #sidebar[hidden] ~ #content .au-topbar { padding-inline-start: 78px; }
 .au-shell #side-scroll {
   flex: 1 1 auto;
   min-height: 0;
