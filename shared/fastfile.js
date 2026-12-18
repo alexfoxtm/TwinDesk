@@ -791,6 +791,9 @@ function streamReady(out) {
 // o.progress?(f, n); o.restart?(f) -> drop a partial the sender did not resume.
 // The control message and the data connection are separate sockets: a proposed resume waits here
 // for file.resume (or its restart) instead of shortening the file to the ranges that came later.
+// When no answer comes within RESUME_WAIT_MS, f.resumeTimedOut is set before o.restart(f): the
+// engine then takes every range from 0, so a later file.resume must not put the resume back on.
+// mac/drop.js _resume is the one receiver of file.resume on the Mac, and it reads this flag.
 const RESUME_WAIT_MS = 3000;
 function waitForResume(f) {
   return new Promise((resolve) => {
@@ -798,7 +801,7 @@ function waitForResume(f) {
     const timer = setTimeout(() => {
       const i = f.resumeWaiters.indexOf(done);
       if (i >= 0) f.resumeWaiters.splice(i, 1);
-      resolve(false);
+      resolve(null); // no answer in time (a "no" from file.resume resolves false)
     }, RESUME_WAIT_MS);
     if (timer.unref) timer.unref();
     (f.resumeWaiters || (f.resumeWaiters = [])).push(done);
@@ -814,9 +817,12 @@ function receiverHook(o) {
       if (f.out && !(await streamReady(f.out))) return null; // its own open goes first: the engine's doesn't truncate
       if (!live() || find(id) !== f || f.got || f.seq) return null;
       if (f.proposed && !f.resumeOk) {
-        const ok = await waitForResume(f);
+        const ok = await waitForResume(f); // null: no file.resume within RESUME_WAIT_MS
         if (!live() || find(id) !== f) return null;
-        if (!ok && !f.resumeOk && o.restart) o.restart(f);
+        if (!ok && !f.resumeOk && o.restart) {
+          if (ok === null) f.resumeTimedOut = true; // set before the restart empties the file
+          o.restart(f);
+        }
       }
       f.fx2 = true;
       if (f.have && f.have.length && !f.rangeHashes) f.rangeHashes = f.have.slice();
