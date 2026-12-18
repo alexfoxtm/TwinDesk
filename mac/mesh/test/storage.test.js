@@ -14,8 +14,11 @@ const base = require('../../store.js');
 const store = require('../store.js');
 
 let dir = null;
+const tempDirs = [];
+process.on('exit', () => { for (const d of tempDirs) fs.rmSync(d, { recursive: true, force: true }); });
 function reset(init = {}) {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'twindesk-mesh-store-'));
+  tempDirs.push(dir);
   store.init(dir);
   for (const [k, v] of Object.entries(init)) fs.writeFileSync(path.join(dir, k), JSON.stringify(v));
 }
