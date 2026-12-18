@@ -271,7 +271,6 @@ struct RootView: View {
                 }
             }
             .modifier(TabBarGlass())
-            .modifier(DuoTabSidebar())
         } else {
             // Only the open tab is drawn; each keeps its pages (AppUI's paths).
             Group {
@@ -436,22 +435,6 @@ private struct PairPrompts: ViewModifier {
 private struct TabBarGlass: ViewModifier {
     func body(content: Content) -> some View {
         if #available(iOS 26.0, *) { content.tabBarMinimizeBehavior(.onScrollDown) } else { content }
-    }
-}
-
-private struct DuoTabSidebar: ViewModifier {
-    @Environment(\.duoHinge) private var hinge
-
-    func body(content: Content) -> some View {
-        #if compiler(>=6.4.1)
-        if #available(iOS 27.1, *), UIDevice.current.userInterfaceIdiom == .phone {
-            // Keep the same tabs and stacks mounted as the system changes their placement.
-            let inner = hinge == .flat || hinge == .partial
-            content.tabViewStyle(.sidebarAdaptable).defaultTabBarPlacement(inner ? .sidebar : .tabBar)
-        } else { content }
-        #else
-        content
-        #endif
     }
 }
 
