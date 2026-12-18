@@ -866,7 +866,9 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
                 put(MediaStore.Downloads.IS_PENDING, 1)
             }
             val uri = ctx.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: throw IllegalStateException("no space")
-            val f = InFile(id, name, size, batchId, uri, ctx.contentResolver.openOutputStream(uri)!!)
+            // The row is pending and hidden until its stream is published: no stream, no row.
+            val out = try { ctx.contentResolver.openOutputStream(uri)!! } catch (e: Exception) { runCatching { ctx.contentResolver.delete(uri, null, null) }; throw e }
+            val f = InFile(id, name, size, batchId, uri, out)
             inFiles[id] = f
             send(msg("f.accept", "id" to id))
             if (role == "guest") xfer.execute { get(f) }
