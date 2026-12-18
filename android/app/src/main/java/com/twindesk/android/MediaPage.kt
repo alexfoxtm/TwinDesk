@@ -77,22 +77,6 @@ fun MediaPage(core: Core, v: Int) {
     if (tab == "play") PlayTab(core, name) else DevicesTab(core, name)
 }
 
-// Two or more tabs in a pill, the selected one filled (TwinDesk's segmented control). Each is a
-// tab, so TalkBack says which one is chosen.
-@Composable
-private fun Segments(items: List<Pair<String, String>>, selected: String, onPick: (String) -> Unit) {
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(50)).background(pal.chip).padding(4.dp)) {
-        for ((id, label) in items) {
-            val on = id == selected
-            Box(
-                Modifier.weight(1f).heightIn(min = 38.dp).clip(RoundedCornerShape(50)).background(if (on) pal.card else Color.Transparent)
-                    .selectable(selected = on, role = Role.Tab) { onPick(id) },
-                contentAlignment = Alignment.Center,
-            ) { Text(label, color = if (on) pal.text else pal.muted, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium, fontSize = 14.sp, modifier = Modifier.padding(vertical = 8.dp)) }
-        }
-    }
-}
-
 @Composable
 private fun PlayTab(core: Core, name: String) {
     val v = core.version.collectAsState().value

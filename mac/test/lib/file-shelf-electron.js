@@ -16,7 +16,7 @@ class Window extends EventEmitter {
     Object.assign(this.webContents, { id: ++windowId, mainFrame: {}, send() {}, setWindowOpenHandler() {}, startDrag(item) { dragged.push(item); } });
     this.visible = false;
   }
-  loadFile() { this.emit('ready-to-show'); return Promise.resolve(); }
+  loadFile(...args) { this.loaded = args; this.emit('ready-to-show'); return Promise.resolve(); }
   isDestroyed() { return this.destroyed; }
   isVisible() { return this.visible; }
   show() { this.shown = true; this.visible = true; }

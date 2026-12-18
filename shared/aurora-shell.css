@@ -34,6 +34,11 @@
   background-image: linear-gradient(170deg, transparent 40%, #8a5cff13);
 }
 .au-shell #sidebar > :not(#side-scroll) { flex: none; }
+/* ⌃⌘S (mac/app-menu.js): the hidden attribute wins over the display above. */
+.au-shell #sidebar[hidden] { display: none; }
+/* The traffic lights stay at the window's top-left while the sidebar is hidden: keep the toolbar's
+   title and controls clear of them (they were clear because the sidebar was there). */
+.au-shell #sidebar[hidden] ~ #content .au-topbar { padding-inline-start: 78px; }
 .au-shell #side-scroll {
   flex: 1 1 auto;
   min-height: 0;
@@ -103,9 +108,6 @@
   text-overflow: ellipsis;
 }
 .au-shell #nav li.gap:has(> .au-group-label) { margin-top: 14px; }
-
-/* The New pills are marketing in a navigation list (#236 1.9): gone here, in the tree too. */
-.au-shell #sidebar .new-pill { display: none !important; }
 
 /* Device rows and the Devices section: one row shape and one selection highlight (#236 1.10). */
 .au-me, .au-dev {

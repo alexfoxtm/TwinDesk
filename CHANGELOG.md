@@ -1,5 +1,27 @@
 # Changelog
 
+## [TwinDesk fork 3.3.4 (212)](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-212)
+
+### Fixed
+
+- #220 A release with no Mac download is no longer offered. v3.3.4-212 publishes the signed disk image and its checksum.
+- #236 The Mac window remembers its frame, and the sidebar is a source list.
+- #237 The menu bar hides the sidebar, and the toolbar keeps a 78 pt inset so the window controls stay off the title.
+- #238 Settings opens in its own window, in the app's language.
+- #239 Connection rows are titled, and feature rows are switches.
+- #240 The Clipboard page drops the intro card and lists Recent as a table.
+- #242 The pairing question is an alert, and the notification toast is a named control.
+- #227 Android colour and type come from a Material 3 scheme, and the picked accent stays the accent.
+- #228 Connection and About use Material 3 rows, switches, and menus.
+- #229 The compact bar has at most five destinations, and Back returns to the start page.
+- #232 One screen mode is marked, and the pointer line is stated once.
+
+### Known issues
+
+- #241, #230, #233, and #234 are still in review and are not in this build.
+- The Mac is still on 203 and the Galaxy is still on 204. This cut was not installed because those locks were held.
+- The signature is Apple Development, not Developer ID.
+
 ## [TwinDesk fork 3.3.4 (203)](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-203)
 
 ### Fixed

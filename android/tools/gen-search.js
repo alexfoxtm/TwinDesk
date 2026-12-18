@@ -22,8 +22,8 @@ const set = (a) => `setOf(${a.map(q).join(', ')})`;
 // {device}, filled with the fixed word "phone", is, and its entry passes the same word. Overview
 // and Connection both render OverviewPage, and Overview is walked first, so these labels are
 // skipped there and filed on the page that shows them: Connection for most, General for the USB
-// status row, Remote for the USB note. An untitled MacCard or ConnectionGroup, or one whose first
-// argument is not a tr("...") literal, clears the current group.
+// status row, Remote for the USB note. An untitled MacCard, or one whose first argument is not a
+// tr("...") literal, clears the current group.
 const SRC = path.join(__dirname, '..', 'app', 'src', 'main', 'java', 'com', 'twindesk', 'android');
 // Composables that render only on Connection (pairing, nearby computers, the Android section, the
 // Doctor and its details). Labels are inline on OverviewPage, or in a composable General shares.
@@ -201,11 +201,11 @@ function close(code, i) {
   return code.length;
 }
 
-// The title of the MacCard or ConnectionGroup whose block holds index in a function body, or ''
-// for none or an untitled one.
+// The title of the MacCard whose block holds index in a function body, or '' for none or an
+// untitled one.
 function cardAt(body, index) {
   let card = '';
-  const re = /\b(MacCard|ConnectionGroup)\s*(\(|\{)/g;
+  const re = /\bMacCard\s*(\(|\{)/g;
   let m;
   while ((m = re.exec(body))) {
     let open, title = '';
@@ -268,14 +268,14 @@ function settings(already, code = source()) {
       const body = fns[f];
       walked.push([page, body]);
       let card = '';
-      const re = /\b(MacCard|SwitchRow|MacRow|ConnectionGroup|ConnectionSwitchRow|ConnectionRow)\s*(\(|\{)/g;
+      const re = /\b(MacCard|SwitchRow|MacRow)\s*(\(|\{)/g;
       let m;
       while ((m = re.exec(body))) {
-        if (m[2] === '{') { if (m[1] === 'MacCard' || m[1] === 'ConnectionGroup') card = ''; continue; }
+        if (m[2] === '{') { if (m[1] === 'MacCard') card = ''; continue; }
         const at = {};
         const title = trArg(body, m.index + m[0].length, at);
         const args = title !== null && body.startsWith(PHONE + ')', at.end) ? PHONE : '';
-        if (m[1] === 'MacCard' || m[1] === 'ConnectionGroup') { card = title === null ? '' : title; if (title !== null) add(title, page, '', args); }
+        if (m[1] === 'MacCard') { card = title === null ? '' : title; if (title !== null) add(title, page, '', args); }
         else if (title !== null) add(title, page, card, args);
       }
       for (const c of body.matchAll(/\b([A-Z][A-Za-z0-9]*)\(/g)) if (fns[c[1]] && !visited.has(c[1])) queue.push(c[1]);

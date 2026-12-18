@@ -9,7 +9,8 @@
 //       popup: {checked, set}, screen: [{label, checked, set} | {sep: true}], clipboard: {checked, set},
 //       sound: {checked, set}, drag: {checked, set}, shortcuts: {label, checked, set},
 //       found: [{label, click}], byAddress(), lookAgain(), again?: {label, click},
-//       disconnect?: {label, click}, update?: {label, click}, windowsBack?: {label, click}, fileShelf?(), open(), quit(),
+//       disconnect?: {label, click}, update?: {label, click}, windowsBack?: {label, click}, fileShelf?(), open(),
+//       settings?(), quit(), // settings: the Settings window (Mac); without it, open()
 //       rezume?: [{label, click}] (Continue …, Send … to: shared/rezume.js),
 //       off?: [module ids] (General › Modules, shared/modules.js: their items aren't there)}
 'use strict';
@@ -29,7 +30,7 @@ function connectTo(m, t) {
   };
 }
 
-// The menus by kind, the same in the tray and the Mac's own menu bar (appMenu).
+// The menus by kind, the same in the tray and the Mac's own menu bar (mac/app-menu.js Device).
 // short: the Mac's menu bar, where the names sit side by side ("Mouse & Keyboard").
 const on = (m, id) => !(m.off || []).includes(id); // General › Modules
 function kinds(m, t, short = false) {
@@ -95,7 +96,7 @@ function appMenu(m) {
       ...(m.connected && on(m, 'cursor') ? [check(t('Cursor Sharing'), m.shared)] : []),
       sep,
       ...(m.update ? [m.update] : []),
-      { label: t('Settings…'), accelerator: 'CmdOrCtrl+,', click: m.open },
+      { label: t('Settings…'), accelerator: 'CmdOrCtrl+,', click: m.settings || m.open },
       sep,
       { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' },
       sep,
@@ -108,4 +109,4 @@ function appMenu(m) {
   return [app, ...menus, ...rezume, { role: 'windowMenu' }];
 }
 
-module.exports = { template, appMenu };
+module.exports = { template, kinds, appMenu };
