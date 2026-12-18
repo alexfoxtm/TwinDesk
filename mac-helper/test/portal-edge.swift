@@ -1,4 +1,5 @@
 // TwinDesk — Copyright (C) 2026 pengusto. GPL-3.0, see LICENSE.
+// Run: swiftc -o "$TMPDIR/portal-edge" Sources/macshare-helper/PortalEdge.swift Sources/macshare-helper/Screens.swift test/portal-edge.swift && "$TMPDIR/portal-edge"
 import CoreGraphics
 
 @main
