@@ -1,4 +1,5 @@
 // TwinDesk — Copyright (C) 2026 pengusto. GPL-3.0, see LICENSE.
+// Run: swiftc -o "$TMPDIR/emergency-shortcut" Sources/macshare-helper/EmergencyShortcut.swift Sources/macshare-helper/KeyCodes.swift test/emergency-shortcut.swift && "$TMPDIR/emergency-shortcut"
 import CoreGraphics
 
 @main

@@ -1,4 +1,5 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
+// Run: swiftc -o "$TMPDIR/mission-control-key" Sources/macshare-helper/KeyCodes.swift test/mission-control-key.swift && "$TMPDIR/mission-control-key"
 // F3 on an Apple keyboard (Mission Control) has a name, so it crosses to the other device instead
 // of being swallowed; F3 with Fn stays F3.
 import CoreGraphics

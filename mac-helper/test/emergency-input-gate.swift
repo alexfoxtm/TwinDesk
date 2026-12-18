@@ -1,4 +1,5 @@
 // TwinDesk — Copyright (C) 2026 pengusto. GPL-3.0, see LICENSE.
+// Run: swiftc -o "$TMPDIR/emergency-input-gate" Sources/macshare-helper/EmergencyInputGate.swift test/emergency-input-gate.swift && "$TMPDIR/emergency-input-gate"
 @main
 struct EmergencyInputGateTest {
   static func main() {

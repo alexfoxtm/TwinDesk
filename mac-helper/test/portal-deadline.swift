@@ -1,4 +1,5 @@
 // TwinDesk — Copyright (C) 2026 pengusto. GPL-3.0, see LICENSE.
+// Run: swiftc -o "$TMPDIR/portal-deadline" Sources/macshare-helper/PortalDeadline.swift test/portal-deadline.swift && "$TMPDIR/portal-deadline"
 @main
 struct PortalDeadlineTest {
   static func main() {

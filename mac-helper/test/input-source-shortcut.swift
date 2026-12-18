@@ -1,4 +1,7 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
+// Run: printf 'enum InputSources { static func selectableCount() -> Int { 2 } }\n' > "$TMPDIR/input-sources-stub.swift" && \
+//   swiftc -o "$TMPDIR/input-source-shortcut" Sources/macshare-helper/InputSourceShortcut.swift \
+//   "$TMPDIR/input-sources-stub.swift" test/input-source-shortcut.swift && "$TMPDIR/input-source-shortcut"
 
 @main
 struct InputSourceShortcutTest {

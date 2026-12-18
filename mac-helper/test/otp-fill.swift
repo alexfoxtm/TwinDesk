@@ -1,4 +1,5 @@
 // TwinDesk — GPL-3.0, see LICENSE.
+// Run: swiftc -o "$TMPDIR/otp-fill" Sources/macshare-helper/OtpFill.swift test/otp-fill.swift && "$TMPDIR/otp-fill"
 // Pure unit tests for mac-helper OtpFillPolicy target validation and matching.
 import ApplicationServices
 
