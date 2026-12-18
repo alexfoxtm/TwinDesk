@@ -320,7 +320,7 @@ function preloadSource(file, invoke) {
       window.addEventListener('error', (e) => window.__preErrors.push(String(e.message)));
       const invoke = ${JSON.stringify(invoke || {})};
       const ipcRenderer = {
-        send() {}, removeListener() {},
+        send(ch) { (window.__sent = window.__sent || []).push(ch); }, removeListener() {},
         invoke(ch) { return Promise.resolve(invoke[ch]); },
         on() {}, once() {},
       };
@@ -429,6 +429,83 @@ async function popupCase(conn, mode, state, rowLabel, name, selector) {
   return problems;
 }
 
+// The pairing request: a modal alert over the window that names the phone, shows the code,
+// starts on Allow, keeps the keyboard, closes on Escape and gives focus back.
+async function pairAlertCase(conn) {
+  const problems = [];
+  const state = merge(clone(STATE), { pairing: { name: 'Synthetic phone', code: '123456', allowed: false, confirmed: false } });
+  const page = await openPage(conn, pathToFileUrl(path.join(REPO, 'mac/control.html')), `${BRIDGE}\nwindow.__STATE = ${JSON.stringify(state)};`);
+  try {
+    await wait(conn, page.sessionId, 300);
+    if (!(await cdp.evaluate(conn, page.sessionId, `!!document.querySelector('.pair-pop')`))) return ['Pairing alert: did not open'];
+    const ax = await axOf(conn, page.sessionId, '.pair-pop');
+    if (!ax || ax.role !== 'alertdialog') problems.push(`Pairing alert: role is ${ax && ax.role}, not alertdialog`);
+    if (!ax || !ax.name.trim()) problems.push('Pairing alert: no accessible name');
+    const view = await cdp.evaluate(conn, page.sessionId, `(() => {
+      const p = document.querySelector('.pair-pop');
+      const buttons = p ? [...p.querySelectorAll('button')] : [];
+      const allow = buttons.find((b) => b.textContent === 'Allow');
+      return {
+        text: p ? p.textContent : '',
+        buttons: buttons.map((b) => b.textContent),
+        allowIsActive: !!allow && document.activeElement === allow,
+        active: document.activeElement ? document.activeElement.tagName + (document.activeElement.id ? '#' + document.activeElement.id : '') : 'none',
+      };
+    })()`);
+    if (!view.text.includes('Synthetic phone')) problems.push('Pairing alert: does not name the phone');
+    if (!view.text.includes('123 456')) problems.push('Pairing alert: does not show the code');
+    if (!view.buttons.includes('Allow')) problems.push('Pairing alert: no Allow');
+    if (!view.allowIsActive) problems.push(`Pairing alert: focus is on ${view.active}, not Allow`);
+    for (const shift of [false, false, false, true]) {
+      await cdp.key(conn, page.sessionId, 'Tab', shift ? { shift: true } : undefined);
+      const inside = await cdp.evaluate(conn, page.sessionId, `(() => { const p = document.querySelector('.pair-pop'); return !!p && p.contains(document.activeElement); })()`);
+      if (!inside) { problems.push(`Pairing alert: ${shift ? 'Shift+' : ''}Tab left it`); break; }
+    }
+    await cdp.key(conn, page.sessionId, 'Escape');
+    await wait(conn, page.sessionId);
+    if (await cdp.evaluate(conn, page.sessionId, `!!document.querySelector('.pair-pop')`)) problems.push('Pairing alert: Escape did not close it');
+    const back = await cdp.evaluate(conn, page.sessionId, `(() => { const a = document.activeElement; return a && a !== document.body && a.isConnected ? (a.id || a.tagName) : 'none'; })()`);
+    if (back === 'none') problems.push('Pairing alert: focus was not returned');
+  } finally {
+    await conn.send('Target.closeTarget', { targetId: page.targetId }).catch(() => {});
+  }
+  return problems;
+}
+
+// The notification toast: its text is a named keyboard button that opens it, and its progress
+// is a named progress bar with its value, not only a width.
+async function notifToastCase(conn) {
+  const problems = [];
+  const w = WINDOWS.find((x) => x.file === 'shared/notifpop.html');
+  const invoke = { 'notifpop:get': { title: 'Hello', body: 'From the phone', appName: 'Test', app: 'Test', actions: ['Open'], reply: true, code: '', live: { v: 3, max: 10 } } };
+  const page = await openPage(conn, pathToFileUrl(path.join(REPO, w.file)) + WINDOW_QUERY, preloadSource(w.preload, invoke));
+  try {
+    await wait(conn, page.sessionId, 200);
+    const view = await cdp.evaluate(conn, page.sessionId, `(() => {
+      const m = document.getElementById('main');
+      const l = document.getElementById('live');
+      return {
+        tab: m.tabIndex, role: m.getAttribute('role'), name: m.getAttribute('aria-label') || '',
+        live: { role: l.getAttribute('role'), name: l.getAttribute('aria-label') || '', now: l.getAttribute('aria-valuenow') },
+      };
+    })()`);
+    if (view.tab < 0) problems.push('Notification toast: its text is not a keyboard stop');
+    if (view.role !== 'button') problems.push('Notification toast: its text is not a button');
+    if (!view.name.trim()) problems.push('Notification toast: its open button has no name');
+    if (view.live.role !== 'progressbar') problems.push('Notification toast: the progress bar has no role');
+    if (!view.live.name) problems.push('Notification toast: the progress bar has no name');
+    if (view.live.now !== '3') problems.push(`Notification toast: the progress bar reads ${view.live.now}, not 3`);
+    await cdp.evaluate(conn, page.sessionId, `(() => { window.__sent = []; document.getElementById('main').focus(); })()`);
+    await cdp.key(conn, page.sessionId, 'Enter');
+    await wait(conn, page.sessionId, 100);
+    const sent = await cdp.evaluate(conn, page.sessionId, `window.__sent || []`);
+    if (!sent.includes('notifpop:open')) problems.push('Notification toast: Enter did not open it');
+  } finally {
+    await conn.send('Target.closeTarget', { targetId: page.targetId }).catch(() => {});
+  }
+  return problems;
+}
+
 async function overlayContracts(conn) {
   const problems = [];
   const page = await openPage(conn, pathToFileUrl(path.join(REPO, 'mac/mesh/control.html')), `${BRIDGE}\nwindow.__STATE = ${JSON.stringify(STATE)};`);
@@ -508,6 +585,22 @@ async function main() {
     }
     assert.deepStrictEqual(overlays, [], 'an overlay names itself, holds focus, closes on Escape and returns it');
     console.log('mac-window-a11y: ok (Search, the Multi-device warning and the mesh managers warning: named, focus held, Escape, focus back)');
+
+    const pair = await pairAlertCase(conn);
+    if (pair.length) {
+      console.log(`mac-window-a11y: ${pair.length} pairing alert problem(s)`);
+      for (const line of pair) console.log('  ' + line);
+    }
+    assert.deepStrictEqual(pair, [], 'the pairing request is a named alert that keeps the keyboard');
+    console.log('mac-window-a11y: ok (the pairing alert: named, code shown, Allow default, Escape, focus back)');
+
+    const toast = await notifToastCase(conn);
+    if (toast.length) {
+      console.log(`mac-window-a11y: ${toast.length} notification toast problem(s)`);
+      for (const line of toast) console.log('  ' + line);
+    }
+    assert.deepStrictEqual(toast, [], 'the notification toast is reachable and says what it is');
+    console.log('mac-window-a11y: ok (the notification toast: a named keyboard button, a named progress bar)');
   } finally {
     await cdp.close(inst);
   }

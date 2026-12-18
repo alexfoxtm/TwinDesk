@@ -74,6 +74,7 @@ function run({ win, controlWatch }) {
     pairSync: { check() { calls.push('pair'); } },
     sendScreenState() { calls.push('screen'); },
     updateTray() { calls.push('tray'); },
+    settingsWin: { isOpen: () => false, send() {} }, // no Settings window in these cases
     require: (id) => require(path.join(__dirname, '..', id)),
   };
   if (slot.win && !slot.win.webContents) slot.win.webContents = { send(ch, body) { sent.push([ch, body]); } };
@@ -215,6 +216,7 @@ function runRtt({ win, controlWatch }) {
     pairSync: { check() { calls.push('pair'); } },
     sendScreenState() { calls.push('screen'); },
     updateTray() { calls.push('tray'); },
+    settingsWin: { isOpen: () => false, send() {} }, // no Settings window in these cases
     process: { env: {} },
     require: (id) => require(path.join(__dirname, '..', id)),
   };

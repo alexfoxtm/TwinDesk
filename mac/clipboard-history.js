@@ -89,6 +89,13 @@ function pinHistoryItem(history, request) {
   });
 }
 
+// Take one row out of Recent, named by its local ID. A request that names no row leaves it alone.
+function removeHistoryItem(history, request) {
+  if (!request || !Number.isSafeInteger(request.id)) return history;
+  const kept = history.filter((h) => h[historyId] !== request.id);
+  return kept.length === history.length ? history : kept;
+}
+
 function restoreHistory(current, merged, size) {
   const pinnedText = new Set(current.filter((h) => h.pinned && !h.image).map((h) => h.text));
   return trimHistory(merged.filter((h) => h.pinned || !pinnedText.has(h.text)), size);
@@ -99,4 +106,4 @@ function clearUnpinned(history) {
   return history.filter((item) => item.pinned);
 }
 
-module.exports = { trimHistory, rememberHistory, historyTextTruncated, historyItemView, historyCopyItem, historyOpenItem, pinHistoryItem, pinLimitReached, restoreHistory, clearUnpinned };
+module.exports = { trimHistory, rememberHistory, historyTextTruncated, historyItemView, historyCopyItem, historyOpenItem, pinHistoryItem, removeHistoryItem, pinLimitReached, restoreHistory, clearUnpinned };

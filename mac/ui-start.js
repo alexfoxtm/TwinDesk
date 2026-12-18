@@ -116,8 +116,7 @@
     if (wifiNote) page.append(wifiNote.el);
     page.classList.toggle('free', FeatureArt.FREE.includes(def.id)); // works with nothing connected: its switches stay blue
     // Until it's turned on, an introduction in place of the settings (shared/feature-art.js).
-    // A page whose controls are the point (Files) can opt out with featureArt: false, as the
-    // Multi-device shell already allows: its one-line description is the whole explanation.
+    // featureArt: false opts a page out (Files): its one-line description is the explanation.
     const art = def.featureArt !== false && FeatureArt.has(def.id) ? FeatureArt.create(def.id, {
       color: def.color,
       keep: !def.master, // without a switch at the top, an introduction once
@@ -151,6 +150,9 @@
   // goes back to the sidebar's own.
   function show(id, user) {
     id = UI.pick(ALIAS[id] || id); // the version for the device in session (shared/ui-kinds.js)
+    // General and Multi-device are the Settings window's now (#238): open it instead of showing
+    // them here. Search, the tour and a saved tab still name them, so they keep working.
+    if ((id === 'general' || id === 'multi') && api.openSettingsWindow) return void api.openSettingsWindow(id);
     const want = views.get(id);
     if (want && want.def.web && !UI.webDev) id = 'web';
     else if (want && !want.def.web && !UI.WEB_KEEP.includes(want.def.id)) UI.webDev = null; // TwinDesk Web, AirPlay, General, About: both
@@ -503,10 +505,24 @@
   $('pair-deny').onclick = () => (bannerMode === 'guest' ? api.cancelGuestPair() : api.pairRespond(false));
   PairPop.attach($('banner'), $('pair-allow')); // the popup over the window, Allow there presses this one
   window.addEventListener('macshare-go', (e) => { ensureAllBuilt(); show(e.detail, true); }); // search results and the tour (UI.go)
+  api.onTour?.((what) => { if (window.Tour) (what === 'news' ? Tour.news() : Tour.start()); }); // from the Settings window
   if (api.onGo) api.onGo((tab) => { // menu bar and a notification: the page they name, and the rest, before the jump
     if (!(typeof tab === 'string' && views.has(ALIAS[tab] || tab))) return;
     ensureAllBuilt();
     show(tab, true);
+  });
+  // The menu bar's shortcuts (⌘1…⌘9, ⌘F, ⌃⌘S): mac/app-menu.js sends them here.
+  if (api.onMenu) api.onMenu((cmd) => {
+    if (!cmd || typeof cmd !== 'object') return;
+    if (cmd.cmd === 'search') return void UI.search?.();
+    if (cmd.cmd === 'sidebar') { const side = $('sidebar'); side.hidden = !side.hidden; return; }
+    if (cmd.cmd !== 'index') return;
+    const n = Number(cmd.n);
+    if (!Number.isInteger(n) || n < 1 || n > 9) return;
+    ensureAllBuilt();
+    const ids = [...views.values()].filter(({ navBtn }) => navBtn.parentElement && !navBtn.parentElement.hidden)
+      .map(({ def }) => def.id);
+    if (ids[n - 1]) show(ids[n - 1], true);
   });
 
   // ↑/↓ move between tabs while the sidebar has focus.

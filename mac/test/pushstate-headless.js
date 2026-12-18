@@ -90,6 +90,8 @@ function run({ win }) {
     pairSync: { check() { calls.push('pair'); } },
     sendScreenState() { calls.push('screen'); },
     updateTray() { calls.push('tray'); },
+    settingsWin: { isOpen: () => false, send() {} }, // no Settings window in these cases
+
     require: (id) => require(path.join(__dirname, '..', id)),
   };
   const attach = (w) => {
