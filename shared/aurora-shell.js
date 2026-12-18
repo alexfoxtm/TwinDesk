@@ -1,5 +1,7 @@
 // DuoDesk — Aurora shell. Based on TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // Adapted from DuoDesk (Copyright (C) 2026 0xCodez), 50125ca0. See THIRD_PARTY_NOTICES.
+// The Mac window's shell: one toolbar row (page title, connection status, search), a source-list
+// sidebar with unique group headings, and a sidebar width the person can drag and keep (#236).
 'use strict';
 
 (() => {
@@ -12,7 +14,57 @@
   const pages = $('pages');
   const devices = [$('phones'), $('pcs'), $('webdevs')].filter(Boolean);
   const mac = !!content.querySelector('.drag-strip');
-  document.documentElement.classList.add('au-shell');
+  const Groups = window.SidebarGroups; // shared/sidebar-groups.js: the group headings, unique
+  const root = document.documentElement;
+  root.classList.add('au-shell');
+
+  // --- Sidebar width: drag the divider, arrow keys on it, double-click back to 220. Kept per
+  // person in this window's storage, like the rest of its layout preferences. ---
+  const WIDTH = { min: 200, max: 320, def: 220 };
+  const widthOf = (n) => Math.min(WIDTH.max, Math.max(WIDTH.min, Math.round(n) || WIDTH.def));
+  let sideWidth = WIDTH.def;
+  try { sideWidth = widthOf(Number(localStorage.getItem('td.side.width'))); } catch (_) { /* the default */ }
+  const grip = el('div', {
+    class: 'au-grip',
+    attrs: {
+      role: 'separator', 'aria-orientation': 'vertical', 'aria-label': t('Resize sidebar'),
+      'aria-valuemin': String(WIDTH.min), 'aria-valuemax': String(WIDTH.max), tabindex: '0',
+    },
+  });
+  sidebar.append(grip);
+  const setWidth = (w) => {
+    sideWidth = widthOf(w);
+    root.style.setProperty('--au-side-w', `${sideWidth}px`);
+    grip.setAttribute('aria-valuenow', String(sideWidth));
+  };
+  const keepWidth = () => { try { localStorage.setItem('td.side.width', String(sideWidth)); } catch (_) { /* this session */ } };
+  setWidth(sideWidth);
+  grip.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    const startX = e.clientX;
+    const startW = sideWidth;
+    grip.setPointerCapture(e.pointerId);
+    const move = (ev) => setWidth(startW + ev.clientX - startX);
+    const up = () => {
+      grip.removeEventListener('pointermove', move);
+      grip.removeEventListener('pointerup', up);
+      keepWidth();
+    };
+    grip.addEventListener('pointermove', move);
+    grip.addEventListener('pointerup', up);
+    e.preventDefault();
+  });
+  grip.addEventListener('dblclick', () => { setWidth(WIDTH.def); keepWidth(); });
+  grip.addEventListener('keydown', (e) => {
+    const step = e.shiftKey ? 32 : 8;
+    if (e.key === 'ArrowLeft') setWidth(sideWidth - step);
+    else if (e.key === 'ArrowRight') setWidth(sideWidth + step);
+    else if (e.key === 'Home') setWidth(WIDTH.min);
+    else if (e.key === 'End') setWidth(WIDTH.max);
+    else return;
+    e.preventDefault();
+    keepWidth();
+  });
 
   // Keep the real sidebar nodes and handlers, including Arrange and the Multi-device fold.
   let sideScroll = $('side-scroll');
@@ -21,58 +73,51 @@
     nav.before(sideScroll);
     sideScroll.append(...devices, nav);
   }
-  const localName = el('strong', { attrs: { 'data-literal': '' } });
-  sidebar.append(el('div', { class: 'au-me' }, [
-    icon('display'), el('span', {}, [localName, el('small', { text: t('This computer') })]),
-  ]));
 
-  // Use the live status node itself so pairing, identity changes and route labels stay authoritative.
-  const peer = $('peer-text').parentElement;
-  const title = el('span', { class: 'au-title', attrs: { 'data-literal': '' } });
-  const topbar = el('div', { class: 'au-topbar' }, [title, peer]);
-  content.prepend(topbar);
-
-  const command = el('button', {
-    class: 'au-command',
-    attrs: { type: 'button', 'aria-haspopup': 'dialog', 'aria-keyshortcuts': mac ? 'Meta+K' : 'Control+K' },
-  }, [icon('search'), el('span', { text: t('Search settings and features') }), el('kbd', { text: mac ? '⌘ K' : 'Ctrl K' })]);
-  command.onclick = () => UI.search();
-  const dock = el('div', { class: 'au-dock' }, [command]);
-  content.append(dock);
-
-  const grid = el('div', { class: 'au-devs' });
-  const home = el('section', { class: 'au-home', attrs: { 'aria-labelledby': 'au-devices-title' } }, [
-    el('h2', { id: 'au-devices-title', text: t('Devices') }), grid,
-  ]);
-  const add = el('button', { class: 'au-dev au-add', attrs: { type: 'button' } }, [
-    icon('link'), el('span', { text: t('Pair a device') }),
-  ]);
-  add.onclick = () => UI.go('connection');
-
-  const groups = {
-    messages: 'Phone', calls: 'Phone', media: 'Phone', papps: 'Phone',
-    mirror: 'Display', 'mac-pc': 'Display', 'pc-mac': 'Display', receive: 'Display', share: 'Display', apps: 'Display',
-    cursor: 'Input', keyboard: 'Input', remote: 'Input', deck: 'Input',
-    activity: 'Sharing', clipboard: 'Sharing', notifications: 'Sharing', files: 'Sharing', pfiles: 'Sharing', mount: 'Sharing',
-    audio: 'Media', camera: 'Media', rezume: 'Media', terminal: 'Media',
-  };
   const setText = (node, value) => { if (node.textContent !== value) node.textContent = value; };
   const visible = (node) => node.isConnected && !node.closest('[hidden], [inert]');
   const actionable = (tile) => visible(tile) && !tile.disabled && tile.getAttribute('aria-disabled') !== 'true';
 
-  function labelGroups() {
-    if (UI.navCustom()) return;
-    for (const gap of nav.querySelectorAll(':scope > .gap:not(.rule)')) {
-      let name = '';
-      for (let li = gap.nextElementSibling; li && !li.matches('.gap, .sep'); li = li.nextElementSibling) {
-        if (li.hidden) continue;
-        name = groups[li.querySelector('.nav-item')?.dataset.base];
-        if (name) break;
-      }
-      name = name ? t(name) : '';
-      if ((gap.dataset.auLabel || '') !== name) gap.dataset.auLabel = name;
-    }
-  }
+  // This Mac as a normal row in the Devices section, not a card at the bottom of the sidebar (#236
+  // 1.13): the name is shown once, under "This Mac", and only when it says something new.
+  const thisName = el('small');
+  const thisMac = el('div', { class: 'au-dev au-this', attrs: { 'data-literal': '' } }, [
+    icon('display'), el('span', {}, [el('strong', { text: t('This Mac') }), thisName]),
+  ]);
+  const renderLocal = (state) => {
+    const name = state?.device?.name || state?.macName || '';
+    setText(thisName, name && name !== t('This Mac') && name !== t('This computer') ? name : '');
+  };
+  UI.api.onState(renderLocal);
+
+  // The live status node itself, so pairing, identity changes and route labels stay authoritative.
+  const peer = $('peer-text')?.parentElement || null;
+  const title = el('span', { class: 'au-title', attrs: { 'data-literal': '' } });
+  // Search belongs in the toolbar, not floating over the page (#236 1.12). ⌘F opens it; ⌘K stays
+  // as the alias shared/ui-search.js already handles.
+  const command = el('button', {
+    class: 'au-command',
+    attrs: { type: 'button', 'aria-haspopup': 'dialog', 'aria-keyshortcuts': mac ? 'Meta+F' : 'Control+F', title: t('Search settings and features') },
+  }, [icon('search'), el('span', { class: 'au-command-text', text: t('Search settings and features') }), el('kbd', { text: mac ? '⌘F' : 'Ctrl F' })]);
+  command.onclick = () => UI.search();
+  const topbar = el('div', { class: 'au-topbar' }, [title, ...(peer ? [peer] : []), command]);
+  content.prepend(topbar);
+  window.addEventListener('keydown', (e) => {
+    if ((!e.metaKey && !e.ctrlKey) || e.altKey || e.shiftKey || e.repeat) return;
+    if (e.key.toLowerCase() !== 'f') return;
+    if (e.target?.closest?.('[data-recording]')) return;
+    e.preventDefault();
+    UI.search();
+  });
+
+  const grid = el('div', { class: 'au-devs', attrs: { role: 'list' } });
+  const home = el('section', { class: 'au-home', attrs: { 'aria-labelledby': 'au-devices-title' } }, [
+    el('h2', { id: 'au-devices-title', text: t('Devices') }), grid,
+  ]);
+  const add = el('button', { class: 'au-dev au-add', attrs: { type: 'button', role: 'listitem' } }, [
+    icon('link'), el('span', { text: t('Pair a device') }),
+  ]);
+  add.onclick = () => UI.go('connection');
 
   // Mirror the already-rendered tiles by node identity. A replaced or disabled tile cannot act,
   // even if its replacement uses the same display name. Only the existing handler selects or connects.
@@ -83,7 +128,7 @@
     const sub = el('small');
     const node = el(enabled ? 'button' : 'div', {
       class: 'au-dev',
-      attrs: { 'data-literal': '', ...(enabled ? { type: 'button' } : {}) },
+      attrs: { 'data-literal': '', role: 'listitem', ...(enabled ? { type: 'button' } : {}) },
     }, [icon(kind), el('span', {}, [name, sub]), el('span', { class: 'au-dot', attrs: { 'aria-hidden': 'true' } })]);
     if (enabled) node.onclick = () => {
       if (visible(home) && actionable(tile)) tile.click();
@@ -91,14 +136,69 @@
     return { node, name, sub, enabled };
   }
 
-  const renderLocal = (state) => setText(localName, state?.device?.name || state?.macName || t('This computer'));
-  UI.api.onState(renderLocal);
+  // One heading per group, drawn from the group's own name, never twice (shared/sidebar-groups.js).
+  function labelGroups() {
+    if (UI.navCustom()) return;
+    const gaps = [...nav.querySelectorAll(':scope > .gap:not(.rule)')];
+    const groups = gaps.map((gap) => {
+      const bases = [];
+      for (let li = gap.nextElementSibling; li && !li.matches('.gap, .sep'); li = li.nextElementSibling) {
+        if (li.hidden) continue;
+        const base = li.querySelector('.nav-item')?.dataset.base;
+        if (base) bases.push(base);
+      }
+      return bases;
+    });
+    const labels = Groups ? Groups.labelsFor(groups) : [];
+    gaps.forEach((gap, i) => {
+      const name = labels[i] ? t(labels[i]) : '';
+      if ((gap.dataset.auLabel || '') !== name) gap.dataset.auLabel = name;
+      let label = gap.querySelector('.au-group-label');
+      if (!name) {
+        if (label) label.remove();
+        return;
+      }
+      if (!label) {
+        label = el('span', { class: 'au-group-label', attrs: { role: 'heading', 'aria-level': '2' } });
+        gap.append(label);
+      }
+      if (label.textContent !== name) label.textContent = name;
+    });
+  }
+
+  // A cut label keeps its full text as a tooltip, so a narrow sidebar never hides what a row is.
+  function labelNav() {
+    for (const button of nav.querySelectorAll('.nav-item')) {
+      const label = button.querySelector('.label');
+      if (label && button.title !== label.textContent) button.title = label.textContent;
+    }
+  }
+
+  // Home/End and type-select join the ↑/↓ the window already handles (mac/ui-start.js).
+  nav.setAttribute('aria-orientation', 'vertical');
+  nav.addEventListener('keydown', (e) => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const items = [...nav.querySelectorAll('.nav-item')].filter(visible);
+    const at = items.indexOf(document.activeElement);
+    if (at < 0) return;
+    let next = null;
+    if (e.key === 'Home') next = items[0];
+    else if (e.key === 'End') next = items[items.length - 1];
+    else if (e.key.length === 1 && /\S/.test(e.key)) {
+      const k = e.key.toLowerCase();
+      next = items.find((b, i) => i > at && (b.textContent || '').trim().toLowerCase().startsWith(k))
+        || items.find((b) => (b.textContent || '').trim().toLowerCase().startsWith(k));
+    } else return;
+    e.preventDefault();
+    if (next) next.focus();
+  });
 
   function render() {
     renderLocal(UI.state);
     labelGroups();
+    labelNav();
     const page = pages.querySelector(':scope > .page:not([hidden])');
-    dock.hidden = topbar.hidden = pages.hidden || !page;
+    topbar.hidden = pages.hidden || !page;
     if (!page || pages.hidden) return;
 
     const id = page.id.slice('page-'.length);
@@ -106,7 +206,7 @@
     const label = nav.querySelector('.nav-item.active .label');
     setText(title, label?.textContent || t(def?.title || 'TwinDesk'));
     title.title = title.textContent;
-    peer.title = $('peer-text').textContent;
+    if (peer) peer.title = $('peer-text').textContent;
 
     const base = def && UI.baseOf(def);
     if (!['connection', 'overview', 'wd-overview'].includes(base)) {
@@ -133,6 +233,7 @@
       card.node.classList.toggle('selected', tile.matches('.active, .selected'));
       return card.node;
     });
+    nodes.unshift(thisMac);
     if (base !== 'connection') nodes.push(add);
     if (nodes.length !== grid.children.length || nodes.some((node, index) => node !== grid.children[index])) {
       grid.replaceChildren(...nodes);
@@ -150,7 +251,7 @@
   const sideChanges = { childList: true, subtree: true, characterData: true, attributes: true,
     attributeFilter: ['class', 'hidden', 'inert', 'disabled', 'aria-disabled', 'title'] };
   observer.observe(sideScroll, sideChanges);
-  observer.observe(peer, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class'] });
+  if (peer) observer.observe(peer, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class'] });
   observer.observe(pages, { attributes: true, attributeFilter: ['hidden'] });
   const observePages = () => {
     for (const page of pages.children) observer.observe(page, { attributes: true, attributeFilter: ['hidden'] });
