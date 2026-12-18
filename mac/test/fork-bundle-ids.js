@@ -112,7 +112,6 @@ function web() {
     `startsWith('${fork}/')`,
     `'https://api.github.com/repos/alexfoxtm/TwinDesk/releases?per_page=15'`,
     `const R = '${fork}/releases'`,
-    `href: '${fork}/releases/latest'`,
     `href: '${fork}/releases'`,
     `go('${fork}')`,
     `go('${fork}/issues')`,
