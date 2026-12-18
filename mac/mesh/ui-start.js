@@ -729,6 +729,18 @@
   PairPop.attach($('banner'), $('pair-allow')); // the popup over the window, Allow there presses this one
   window.addEventListener('macshare-go', (e) => show(e.detail, true));
   if (api.onGo) api.onGo((tab) => typeof tab === 'string' && views.has(tab) && show(tab, true));
+  // The menu bar's shortcuts (⌘1…⌘9, ⌘F, ⌃⌘S): mac/app-menu.js sends them here.
+  if (api.onMenu) api.onMenu((cmd) => {
+    if (!cmd || typeof cmd !== 'object') return;
+    if (cmd.cmd === 'search') return void UI.search?.();
+    if (cmd.cmd === 'sidebar') { const side = $('sidebar'); side.hidden = !side.hidden; return; }
+    if (cmd.cmd !== 'index') return;
+    const n = Number(cmd.n);
+    if (!Number.isInteger(n) || n < 1 || n > 9) return;
+    const ids = [...views.values()].filter(({ navBtn }) => navBtn.parentElement && !navBtn.parentElement.hidden)
+      .map(({ def }) => def.id);
+    if (ids[n - 1]) show(ids[n - 1], true);
+  });
 
   // ↑/↓ move between tabs while the sidebar has focus.
   nav.addEventListener('keydown', (e) => {

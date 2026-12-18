@@ -29,7 +29,7 @@ function connectTo(m, t) {
   };
 }
 
-// The menus by kind, the same in the tray and the Mac's own menu bar (appMenu).
+// The menus by kind, the same in the tray and the Mac's own menu bar (mac/app-menu.js Device).
 // short: the Mac's menu bar, where the names sit side by side ("Mouse & Keyboard").
 const on = (m, id) => !(m.off || []).includes(id); // General › Modules
 function kinds(m, t, short = false) {
@@ -81,31 +81,4 @@ function template(m) {
   ];
 }
 
-// The Mac's menu bar while TwinDesk's window is in front: the app menu, the tray's menus by kind
-// with short names (only Connection while nothing is connected) and Window. No Edit menu: its
-// shortcuts (copy, paste, undo, select all…) are hidden items of the app menu, which still work.
-function appMenu(m) {
-  const t = m.t || ((text) => text);
-  const app = {
-    label: 'TwinDesk',
-    submenu: [
-      { label: m.status, enabled: false },
-      ...(m.again ? [m.again] : []),
-      ...(m.home ? [{ label: t('Bring Mouse and Keyboard Back'), click: m.home }] : []),
-      ...(m.connected && on(m, 'cursor') ? [check(t('Cursor Sharing'), m.shared)] : []),
-      sep,
-      ...(m.update ? [m.update] : []),
-      { label: t('Settings…'), accelerator: 'CmdOrCtrl+,', click: m.open },
-      sep,
-      { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' },
-      sep,
-      { label: t('Quit TwinDesk'), accelerator: 'CmdOrCtrl+Q', click: m.quit },
-      ...['undo', 'redo', 'cut', 'copy', 'paste', 'pasteAndMatchStyle', 'delete', 'selectAll'].map((role) => ({ role, visible: false, acceleratorWorksWhenHidden: true })),
-    ],
-  };
-  const menus = m.connected ? kinds(m, t, true) : [{ label: t('Connection'), submenu: [connectTo(m, t)] }];
-  const rezume = m.connected && m.rezume && m.rezume.length && on(m, 'rezume') ? [{ label: 'ReZume', submenu: m.rezume }] : [];
-  return [app, ...menus, ...rezume, { role: 'windowMenu' }];
-}
-
-module.exports = { template, appMenu };
+module.exports = { template, kinds };

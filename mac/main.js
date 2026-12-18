@@ -51,8 +51,9 @@ let modulesAtStart = [];
 const Engines = require('../shared/engines.js'); // General › Advanced › Engines in use
 const { lanType } = require('../shared/lantype.js'); // Wi-Fi or Ethernet for Overview (#140)
 const path = require('path');
-const { app, ipcMain, BrowserWindow, Tray, Menu, nativeImage, nativeTheme, systemPreferences, Notification, dialog, globalShortcut } = require('electron');
+const { app, ipcMain, BrowserWindow, Tray, Menu, nativeImage, nativeTheme, systemPreferences, Notification, dialog, globalShortcut, shell } = require('electron');
 const Look = require('../shared/look.js');
+const contextMenu = require('./context-menu.js'); // right-click in a text field, every window
 const { RttSend } = require('./rtt-send.js'); // the ping time alone: not a whole-state push
 
 // Electron names its macOS Keychain item "<app name> Safe Storage" and its logs ~/Library/Logs/<app name>.
@@ -98,7 +99,7 @@ const { wifiQuiet } = require('../shared/blepolicy.js'); // module level below r
 // these load right after it instead of before it: same total work, but the renderer is already
 // loading while they evaluate. Every use below is in a function that runs after loadLater();
 // a use before it would throw (a `let` in its temporal dead zone), never silently read undefined.
-let wakePace, P, Pick, CL, trayMenu, menuBarTitle, nowPlayingTrack, Discovery, interfaces, Link, Peer, Server, Pairing,
+let wakePace, P, Pick, CL, trayMenu, appMenu, menuBarTitle, nowPlayingTrack, Discovery, interfaces, Link, Peer, Server, Pairing,
   startServices, directSession, setupIpc, TABS, installProximityLock, login, Hud, PairSync, Phone,
   PhoneBridge, Wired, PhoneViews, PhoneDrive, Updates, installedVersion, BleHost, BleLook, NetLink;
 function loadLater() {
@@ -107,6 +108,7 @@ function loadLater() {
   Pick = require('../shared/screen-pick.js');
   CL = require('../shared/cursorlock.js');
   trayMenu = require('../shared/traymenu.js');
+  appMenu = require('./app-menu.js'); // the Mac's menu bar (Menu.setApplicationMenu)
   ({ menuBarTitle, nowPlayingTrack } = require('./menu-bar-title.js'));
   ({ Discovery, interfaces } = require('./discovery'));
   ({ Link } = require('./link'));
@@ -727,6 +729,7 @@ function applyShelfWatch() {
 // while nothing is connected. Set again only when what it shows changes: a menu replaced while it's open closes (or its click
 // goes nowhere). The ping time is not in it: it is sent alone, without a state push (mac/rtt-send.js).
 let trayKey = '';
+let appMenuKey = '';
 let trayPct = '';
 let lastTrayTitle = '';
 // Kept for the whole run, not just while its window is open: the edge mark follows Recent too.
@@ -755,6 +758,34 @@ function updateTrayTitle() {
   if (title === lastTrayTitle) return;
   tray.setTitle(title, { fontType: 'monospacedDigit' });
   lastTrayTitle = title;
+}
+
+// The Mac's menu bar (mac/app-menu.js): rebuilt only when what it shows changes, since a menu
+// replaced while it is open closes.
+function sendMenu(cmd) {
+  showWindow();
+  const w = win;
+  if (!w || w.isDestroyed()) return;
+  const send = () => { if (!w.isDestroyed()) w.webContents.send('menu', cmd); };
+  if (w.webContents.isLoading && w.webContents.isLoading()) w.webContents.once('did-finish-load', send);
+  else send();
+}
+
+function applyAppMenu(model) {
+  const template = appMenu.build(model, {
+    isPackaged: app.isPackaged,
+    about: () => goTab('about'),
+    settings: () => goTab('general'), // the Settings window is #238; until then, the General page
+    sendFiles: () => actions.chooseSendFiles(),
+    help: () => shell.openExternal(appMenu.HELP_URL),
+    reportIssue: () => shell.openExternal(appMenu.ISSUE_URL),
+    openLogs: () => require('../shared/applog.js').open(),
+    send: sendMenu,
+  });
+  const key = JSON.stringify(template);
+  if (key === appMenuKey) return;
+  appMenuKey = key;
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
 function updateTray() {
@@ -814,7 +845,7 @@ function updateTray() {
     quit: () => app.quit(),
   };
   tray.setContextMenu(Menu.buildFromTemplate(trayMenu.template(model)));
-  Menu.setApplicationMenu(Menu.buildFromTemplate(trayMenu.appMenu(model))); // the same items in the menu bar
+  applyAppMenu(model);
 }
 
 // The first session, either way, waits for the helper's input lane (kvm.laneReady), so it's native
@@ -843,6 +874,11 @@ app.whenReady().then(() => {
   Object.assign(state, { macName: id.macName, macId: id.macId, fp: id.fp, version: app.getVersion(), about: aboutInfo(app) });
   console.log(`[main] ${id.macName} (${id.macId}) fp ${id.fp}`);
 
+  // Right-click in any window's text field: the standard edit menu (mac/context-menu.js).
+  app.on('web-contents-created', (_e, contents) => {
+    if (contents.getType && contents.getType() === 'devtools') return; // its own menu
+    contextMenu.attach(contents, { Menu });
+  });
   // The window starts loading here, as soon as its inputs exist (settings, the language and the
   // module filter). The rest of this function is main-process wiring the renderer cannot observe
   // synchronously: IPC is a queue answered when the loop turns, and pushState is setImmediate.

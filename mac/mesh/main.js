@@ -41,7 +41,7 @@
 const { lanType } = require('../../shared/lantype.js'); // Wi-Fi or Ethernet for Overview (#140)
 const FolderMenu = require('../../shared/foldermenu.js'); // the file manager's Share this folder
 const path = require('path');
-const { app, ipcMain, BrowserWindow, Tray, Menu, nativeImage, nativeTheme, systemPreferences, Notification, dialog, globalShortcut } = require('electron');
+const { app, ipcMain, BrowserWindow, Tray, Menu, nativeImage, nativeTheme, systemPreferences, Notification, dialog, globalShortcut, shell } = require('electron');
 
 // ../main.js has set the command-line switches (WebRTC, autoplay) and the user data folder before handing over.
 if (!app.requestSingleInstanceLock()) {
@@ -52,6 +52,8 @@ if (!app.requestSingleInstanceLock()) {
 const P = require('../../shared/protocol.js');
 const CL = require('../../shared/cursorlock.js');
 const trayMenu = require('../../shared/traymenu.js');
+const appMenu = require('../app-menu.js'); // the Mac's menu bar (Menu.setApplicationMenu)
+const contextMenu = require('../context-menu.js'); // right-click in a text field
 const I18n = require('../../shared/i18n.js');
 const Look = require('../../shared/look.js');
 const { RttSend } = require('../rtt-send.js'); // the ping time alone: not a whole-state push
@@ -101,6 +103,7 @@ let win = null;
 let dropRoom = null;
 let sharedFolderSettings = null;
 let tray = null;
+let appMenuKey = '';
 let lockKey = null; // the cursor lock key at home (shared/cursorlock.js)
 let jumpKeys = null; // jump shortcuts at home (shared/jumpkeys.js)
 let rzKey = null; // the ReZume shortcut at home: a second GlobalJumps, for Send to
@@ -654,6 +657,34 @@ function showFileShelf() {
   ensureFileShelf()?.show();
 }
 
+// The Mac's menu bar (mac/app-menu.js): rebuilt only when what it shows changes, since a menu
+// replaced while it is open closes.
+function sendMenu(cmd) {
+  showWindow();
+  const w = win;
+  if (!w || w.isDestroyed()) return;
+  const send = () => { if (!w.isDestroyed()) w.webContents.send('menu', cmd); };
+  if (w.webContents.isLoading && w.webContents.isLoading()) w.webContents.once('did-finish-load', send);
+  else send();
+}
+
+function applyAppMenu(model) {
+  const template = appMenu.build(model, {
+    isPackaged: app.isPackaged,
+    about: () => goTab('about'),
+    settings: () => goTab('general'), // the Settings window is #238; until then, the General page
+    sendFiles: () => actions.chooseSendFiles(),
+    help: () => shell.openExternal(appMenu.HELP_URL),
+    reportIssue: () => shell.openExternal(appMenu.ISSUE_URL),
+    openLogs: () => require('../../shared/applog.js').open(),
+    send: sendMenu,
+  });
+  const key = JSON.stringify(template);
+  if (key === appMenuKey) return;
+  appMenuKey = key;
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
 function updateTray() {
   if (!tray) return;
   const c = state.client;
@@ -663,7 +694,7 @@ function updateTray() {
   tray.setToolTip(c ? `TwinDesk Fork: ${c.name}` : 'TwinDesk Fork');
   const found = (state.found || []).filter((d) => !c || d.id !== c.id);
   const other = c ? name : t('Other Computer');
-  tray.setContextMenu(Menu.buildFromTemplate(trayMenu.template({
+  const model = {
     off: modulesAtStart, // General › Modules: menus of modules that are off aren't there
     t,
     connected: !!c,
@@ -687,6 +718,7 @@ function updateTray() {
     drag: { checked: settings.files.dragEdge !== false, set: (on) => actions.setFiles({ dragEdge: on }) },
     shortcuts: { label: t('Copy and Paste Files ({copy}, {paste})', { copy: CL.keysLabel(settings.files.copyKeys, 'mac'), paste: CL.keysLabel(settings.files.pasteKeys, 'mac') }), checked: settings.files.shortcuts !== false, set: (on) => actions.setFiles({ shortcuts: on }) },
     found: found.map((d) => ({ label: `${d.name} (${d.os === 'mac' ? 'Mac' : d.os === 'linux' ? 'Linux' : 'PC'})`, click: () => actions.pairWith(d.id) })),
+    disconnect: c ? { label: P.isPhoneOs(c.os) ? t('Disconnect Phone') : t('Disconnect {name}', { name }), click: () => actions.disconnect() } : null,
     byAddress: () => { actions.setTab('connection'); showWindow(); },
     lookAgain: () => actions.refreshDiscovery(),
     update: updates && updates.status.available ? { label: t('TwinDesk {version} available…', { version: updates.status.latest }), click: showUpdateWindow } : null,
@@ -694,7 +726,9 @@ function updateTray() {
     fileShelf: () => actions.showFileShelf(),
     log: () => require('../../shared/applog.js').open(),
     quit: () => app.quit(),
-  })));
+  };
+  tray.setContextMenu(Menu.buildFromTemplate(trayMenu.template(model)));
+  applyAppMenu(model);
 }
 
 app.whenReady().then(() => {
@@ -1607,6 +1641,11 @@ app.whenReady().then(() => {
     // The device it came from (dropset.js: b.from), not the selected one.
     const from = b.from ? hub.sessions.get(b.from) : null;
     if (b.kind === 'send') hud.show('driven', { key: b.files === 1 ? 'Received {count} file from {name}' : 'Received {count} files from {name}', vars: { count: b.files, name: from ? from.displayName() : peer.current ? peer.current.name : { key: 'the other computer' } } });
+  });
+  // Right-click in any window's text field: the standard edit menu (mac/context-menu.js).
+  app.on('web-contents-created', (_e, contents) => {
+    if (contents.getType && contents.getType() === 'devtools') return; // its own menu
+    contextMenu.attach(contents, { Menu });
   });
   createWindow();
   refreshPermissions();
