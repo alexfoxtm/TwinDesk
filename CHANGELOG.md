@@ -1,5 +1,17 @@
 # Changelog
 
+## [TwinDesk fork 3.3.4 (197)](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-197)
+
+### Fixed
+
+- #136 The sourceless extra-key row no longer claims a cleanup that is not in the tree. The allowlist now equals each catalog's extras: zh-TW 4, pt-BR 78, he 67, pa 6. `shared/test/i18n.js` fails both an unlisted extra and a stale allowlist entry. No language-catalog keys were deleted.
+- #137 Two helper tests now have a `// Run:` header, and `key-flags` runs. `portal-edge` compiles `PortalEdge.swift` and `Screens.swift` only, then runs. `crossing-modifier` compiles `CrossingModifier.swift` only, then runs. `key-flags` still compiles `KeyCodes.swift` and now runs `/tmp/key-flags`.
+- #138 The iOS share-session fixture now has a runner. `ios/test/run-share-session.py` compiles `ShareSession.swift` and the fixture with `swiftc -swift-version 5` and runs it. The doc names `python3 ios/test/run-share-session.py`. It runs outside hosted CI. No workflow file was edited.
+
+### Changed
+
+- This cut is fork build 197. The marketing version stays 3.3.4. The Android phone versionCode is 100197.
+
 ## [TwinDesk fork 3.3.4 (196)](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-196)
 
 ### Fixed
