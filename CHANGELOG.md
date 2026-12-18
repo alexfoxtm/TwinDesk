@@ -1,5 +1,18 @@
 # Changelog
 
+## [TwinDesk fork 3.3.4 (202)](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-202)
+
+### Fixed
+
+- #163 twindesk-mcp looked for local-api.json under the upstream MacShare profile. apiFile() in tools/twindesk-mcp/server.js now defaults to ~/Library/Application Support/io.github.alexfoxtm.twindesk/local-api.json, the folder mac/store.js writes. TWINDESK_API_FILE still returns first. MACSHARE_PROFILE still selects the profile folder and loses when both are set. tools/twindesk-mcp/api-file.test.js compares paths only and does not read the file.
+- #164 PRIVACY.md told a fork user to delete the upstream data folder. It now names ~/Library/Application Support/io.github.alexfoxtm.twindesk and ~/Library/Logs/AlexfoxtmTwinDesk.
+- #165 A later English copy of "Show fewer" and "Show {count} more" in de, es, ru, tr, zh-CN, and zh-TW overrode the translation. Those later copies are gone. The six portal keys still exist once per catalog, and en.js keeps one copy. shared/test/i18n-duplicate-keys.js fails on a repeated key. pa.js is untouched.
+- #166 An unexpected exit of macshare-calls left the call dead. The exit handler in mac/callaudio.js calls the existing bounded _retry() when the session was not stopped. stop() nulls the process first, so a requested stop does not start the helper again. shared/test/call-audio-respawn.js covers that. No Apple framework file changed.
+
+### Changed
+
+- This cut is fork build 202. The marketing version stays 3.3.4. The Android phone versionCode is 100202.
+
 ## [TwinDesk fork 3.3.4 (201)](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-201)
 
 ### Fixed
