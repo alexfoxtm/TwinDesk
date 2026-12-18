@@ -71,17 +71,23 @@ const en = require('../lang/en.js');
 assert.ok(Object.keys(en).length > 50, 'the first pages have real translations');
 const placeholders = (s) => (s.match(/\{\w+\}|%(?:\d+\$)?[@dsif]/g) || []).sort();
 // A catalog may translate UI strings before en.js lists them, but only the
-// exact keys recorded here: an unlisted extra fails, so it is added on purpose
-// with its translation reviewed, never by silently extending an exemption.
+// exact keys recorded here: an unlisted extra fails, and a recorded key that
+// is not an extra of that catalog fails too, so it is added on purpose with
+// its translation reviewed and removed once it is no longer extra.
 const extraKeyAllowlist = require('./i18n-extra-keys.json');
 const unlistedExtraKeys = (locale, keys) => {
   const allowed = new Set(extraKeyAllowlist[locale] || []);
   return keys.filter((key) => !allowed.has(key));
 };
+const staleAllowlistKeys = (locale, keys) => {
+  const extras = new Set(keys);
+  return (extraKeyAllowlist[locale] || []).filter((key) => !extras.has(key));
+};
 for (const locale of I18n.LANGUAGES.filter((l) => l !== 'en')) {
   const catalog = require(`../lang/${locale}.js`);
   const extraKeys = Object.keys(catalog).filter((key) => !Object.hasOwn(en, key));
   assert.deepStrictEqual(unlistedExtraKeys(locale, extraKeys), [], `${locale} has no unlisted extra keys`);
+  assert.deepStrictEqual(staleAllowlistKeys(locale, extraKeys), [], `${locale} allowlist has no stale entries`);
   for (const [key, text] of Object.entries(en)) {
     assert.ok(typeof catalog[key] === 'string' && catalog[key].trim(), `${locale} translation for ${key}`);
     assert.deepStrictEqual(placeholders(catalog[key]), placeholders(text), `${locale} placeholders for ${key}`);
@@ -91,10 +97,15 @@ for (const locale of I18n.LANGUAGES.filter((l) => l !== 'en')) {
     assert.deepStrictEqual(placeholders(catalog[key]), placeholders(key), `${locale} placeholders for ${key}`);
   }
 }
-// The guard is not vacuous: a key outside the allowlist is refused, and a
-// catalog with no allowlist entry allows no extra at all.
+// The guard is not vacuous: a key outside the allowlist is refused, a stale
+// allowlist entry is refused, and a catalog with no allowlist entry allows no
+// extra at all and has no stale entry.
 assert.deepStrictEqual(unlistedExtraKeys('zh-TW', ['A key nobody listed']), ['A key nobody listed']);
 assert.deepStrictEqual(unlistedExtraKeys('de', ['A key nobody listed']), ['A key nobody listed']);
+const zhTWAllowlist = extraKeyAllowlist['zh-TW'];
+assert.ok(zhTWAllowlist.length > 0, 'zh-TW has allowlisted extra keys');
+assert.deepStrictEqual(staleAllowlistKeys('zh-TW', zhTWAllowlist.slice(1)), [zhTWAllowlist[0]]);
+assert.deepStrictEqual(staleAllowlistKeys('de', []), []);
 
 const browser = vm.createContext({});
 for (const name of [...I18n.LANGUAGES.map((l) => `lang/${l}.js`), 'i18n.js']) {
