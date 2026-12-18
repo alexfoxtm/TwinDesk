@@ -12,6 +12,8 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
@@ -225,7 +227,6 @@ open class RemoteActivity : ComponentActivity() {
             owner
         } else null
         mode = when (val m = intent.getStringExtra("mode")) { "gamepad", "voice", "air", "present" -> m; else -> "pad" }
-        if (mode == "gamepad") requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         // Voice typing keeps the system bars, and the page sits inside them and above the keyboard
         // (edge to edge is enforced, so by the insets: below), its box and keys in sight while
@@ -241,9 +242,9 @@ open class RemoteActivity : ComponentActivity() {
             when (ev) {
                 "close" -> finish()
                 // The touchpad's Rotate: sideways and back (the gamepad is always sideways).
-                "rotate" -> requestedOrientation =
+                "rotate" -> OrientationPolicy.user(this,
                     if (resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE) ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
-                    else ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE
+                    else ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE)
                 "keyboard" -> host?.keyboard(true)
                 "padReset" -> Core.get(this).remote.resetPad() // the gamepad's Keys › Reset
                 "keyboardOff" -> host?.keyboard(false)
@@ -253,6 +254,11 @@ open class RemoteActivity : ComponentActivity() {
         val fold = FoldWindow(this)
         setContent {
             fold.Content {
+                // The gamepad is held sideways on the cover screen; the inner screen keeps its own
+                // shape (the hold is automatic, so OrientationPolicy drops it there).
+                LaunchedEffect(mode, LocalConfiguration.current.smallestScreenWidthDp) {
+                    if (mode == "gamepad") OrientationPolicy.hold(this@RemoteActivity, ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)
+                }
                 val insets = if (mode == "voice") Modifier.safeDrawingPadding()
                     else Modifier.windowInsetsPadding(WindowInsets.displayCutout)
                 // Gamepad, air, and present stay in the lower pane: they are not this chrome.

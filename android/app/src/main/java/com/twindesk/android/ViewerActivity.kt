@@ -63,6 +63,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -295,7 +296,7 @@ class ViewerActivity : ComponentActivity() {
     @Composable
     private fun ViewerConnectionEffect(core: Core) {
         val revision by core.version.collectAsState()
-        LaunchedEffect(revision) {
+        LaunchedEffect(revision, LocalConfiguration.current.smallestScreenWidthDp) {
             readComputerVolume(core)
             // A singleTask viewer is reused after the connected computer changes. Reapply the
             // rail's choice with the host rule: a lock stays on the picture it was taken on (a
@@ -305,7 +306,10 @@ class ViewerActivity : ComponentActivity() {
             val auto = prefs.getBoolean(ViewerOrientation.AUTO, true)
             val orientation = ViewerOrientation.apply(requestedOrientation, core.host?.os, auto,
                 prefs.getInt(ViewerOrientation.LOCKED, 0))
-            if (requestedOrientation != orientation) requestedOrientation = orientation
+            // Auto on is the computer's hold, dropped on the inner screen; Auto off is the person's
+            // own lock, kept on every screen.
+            if (auto) OrientationPolicy.hold(this@ViewerActivity, orientation)
+            else OrientationPolicy.user(this@ViewerActivity, orientation)
         }
     }
 }

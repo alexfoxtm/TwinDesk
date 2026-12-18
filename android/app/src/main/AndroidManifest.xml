@@ -157,7 +157,6 @@
             android:label="@string/label_deck"
             android:theme="@style/Theme.TwinDesk"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation"
-            android:screenOrientation="sensorLandscape"
             android:windowSoftInputMode="adjustResize" />
 
         <!-- The Remote page: this device as the computer's touchpad and keyboard, or gamepad. -->
@@ -177,14 +176,14 @@
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation"
             android:windowSoftInputMode="adjustResize" />
 
-        <!-- The Deck full screen (Deck.kt): held landscape unless the computer's Deck says portrait. -->
+        <!-- The Deck full screen (Deck.kt): the landscape hold (unless the computer's Deck says
+             portrait) is applied at runtime on the cover screen only. -->
         <activity
             android:name=".DeckActivity"
             android:exported="false"
             android:label="@string/label_deck"
             android:theme="@style/Theme.TwinDesk"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation"
-            android:screenOrientation="sensorLandscape"
             android:windowSoftInputMode="adjustResize"
             android:launchMode="singleTask" />
 

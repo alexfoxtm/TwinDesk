@@ -78,7 +78,9 @@ class MirrorRail(
         activity.addContentView(root, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         root.isClickable = false
         show(prefs.getBoolean("shown", false))
-        setAuto(prefs.getBoolean(ViewerOrientation.AUTO, true))
+        // attach() runs inside onCreate, where an orientation write would fight the window that
+        // is still being set up. The first rule applies after the overlay is laid out.
+        overlay.post { setAuto(prefs.getBoolean(ViewerOrientation.AUTO, true)) }
     }
 
     private fun button(glyph: String, onClick: () -> Unit) = TextView(activity).apply {
@@ -140,7 +142,11 @@ class MirrorRail(
         val chosen = if (orient != null) orient.invoke(on)
         else if (on) ActivityInfo.SCREEN_ORIENTATION_FULL_USER
         else ActivityInfo.SCREEN_ORIENTATION_LOCKED
-        if (chosen != null) activity.requestedOrientation = chosen
+        // Auto on is a hold (dropped on a Fold's inner screen). Auto off is the person's own lock,
+        // kept on every screen.
+        if (chosen != null) {
+            if (on) OrientationPolicy.hold(activity, chosen) else OrientationPolicy.user(activity, chosen)
+        }
         rotateBtn?.alpha = if (on) 1f else 0.5f
         rotateBtn?.text = if (on) "⟳" else "🔒"
         val label = if (on) tr("Auto-rotate is on: the screen turns with this phone") else tr("Auto-rotate is off: the screen stays as it is")

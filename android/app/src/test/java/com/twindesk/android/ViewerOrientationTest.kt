@@ -3,13 +3,20 @@ package com.twindesk.android
 
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
+import androidx.activity.ComponentActivity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 private data class FoldRow(val os: String?, val shown: Int, val foldedTo: Int, val expected: Int)
 private data class AutoRow(val os: String?, val locked: Int, val expected: Int?)
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], manifest = Config.NONE)
 class ViewerOrientationTest {
     private val portrait = Configuration.ORIENTATION_PORTRAIT
     private val landscape = Configuration.ORIENTATION_LANDSCAPE
@@ -75,5 +82,34 @@ class ViewerOrientationTest {
             AutoRow("", landscape, null),
         )
         for (row in rows) assertEquals("auto on ${row.os}", row.expected, ViewerOrientation.requested(row.os, auto = true, locked = row.locked))
+    }
+
+    // The inner screen (smallest width 600 dp and up) keeps whatever shape it has: an automatic
+    // hold is dropped there, the cover screen keeps it.
+    @Test
+    fun anAutomaticHoldIsDroppedOnTheInnerScreen() {
+        val wants = listOf(
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE,
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT,
+            ActivityInfo.SCREEN_ORIENTATION_FULL_USER,
+            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED,
+        )
+        for (want in wants) {
+            assertEquals("sw 599", want, OrientationPolicy.forWindow(want, 599))
+            assertEquals("sw 600", ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED, OrientationPolicy.forWindow(want, 600))
+            assertEquals("sw 840", ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED, OrientationPolicy.forWindow(want, 840))
+        }
+    }
+
+    // Auto off is the person's own choice, so it is passed through unchanged on the inner screen.
+    @Test
+    fun aPersonsLockIsKeptOnTheInnerScreen() {
+        Robolectric.buildActivity(ComponentActivity::class.java).setup().use { controller ->
+            val a = controller.get()
+            for (want in listOf(ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT, ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE)) {
+                OrientationPolicy.user(a, want)
+                assertEquals(want, a.requestedOrientation)
+            }
+        }
     }
 }

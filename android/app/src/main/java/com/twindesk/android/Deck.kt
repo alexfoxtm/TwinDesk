@@ -27,6 +27,7 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -730,15 +731,15 @@ open class DeckActivity : ComponentActivity() {
         fun open(ctx: Context, page: String = "") = ctx.startActivity(Intent(ctx, DeckActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("page", page))
     }
 
+    // The hold is automatic, so OrientationPolicy keeps it on the cover screen only.
     private fun hold(portrait: Boolean) {
         val want = if (portrait) ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        if (requestedOrientation != want) requestedOrientation = want
+        OrientationPolicy.hold(this, want)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val core = Core.get(this)
-        hold(core.deck.portrait)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         wallpaper(core.deck.wallpaper)
@@ -755,8 +756,8 @@ open class DeckActivity : ComponentActivity() {
                 // Disconnected, or the computer took the Deck away: closed.
                 if (core.host == null || !core.deck.offered) LaunchedEffect(Unit) { delay(1500); if (core.host == null || !core.deck.offered) finish() }
                 val folded = LocalWindowHinge.current.value?.splitsWindow == true
-                LaunchedEffect(core.deck.portrait, folded) {
-                    if (folded) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_FULL_USER
+                LaunchedEffect(core.deck.portrait, folded, LocalConfiguration.current.smallestScreenWidthDp) {
+                    if (folded) OrientationPolicy.hold(this@DeckActivity, ActivityInfo.SCREEN_ORIENTATION_FULL_USER)
                     else hold(core.deck.portrait)
                 }
                 LaunchedEffect(core.deck.wallpaper, core.deck.lookBlur) { wallpaper(core.deck.wallpaper) }
