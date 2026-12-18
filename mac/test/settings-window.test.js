@@ -37,11 +37,11 @@ test('without a Settings window the item still opens the main window', () => {
   assert.deepEqual(opened, ['main']);
 });
 
-test('one Settings window, reopened on the pane asked for', () => withElectron(() => {
+test('one Settings window, reopened on the pane asked for, in the app’s language', () => withElectron(() => {
   const { createSettingsWindow } = require('../settings-window.js');
   const preload = '/tmp/preload-control.js';
   const settings = { ui: { settingsPane: 'network' } };
-  const w = createSettingsWindow({ preload, getSettings: () => settings, t: (text) => text });
+  const w = createSettingsWindow({ preload, getSettings: () => settings, getLanguage: () => 'de', t: (text) => text });
   assert.equal(w.isOpen(), false, 'nothing before the first open');
 
   const first = w.open();
@@ -49,8 +49,8 @@ test('one Settings window, reopened on the pane asked for', () => withElectron((
   assert.equal(first.opts.title, 'Settings');
   assert.equal(first.opts.resizable, false, 'a Settings window has one size');
   assert.equal(first.opts.webPreferences.preload, preload);
-  assert.deepEqual(first.loaded, [path.join(__dirname, '..', 'settings.html'), { query: { pane: 'network' } }],
-    'its own page, on the remembered pane');
+  assert.deepEqual(first.loaded, [path.join(__dirname, '..', 'settings.html'), { query: { pane: 'network', language: 'de' } }],
+    'its own page, on the remembered pane, in the current language (not English by default)');
 
   const sent = [];
   first.webContents.send = (channel, payload) => sent.push([channel, payload]);
@@ -62,6 +62,6 @@ test('one Settings window, reopened on the pane asked for', () => withElectron((
   assert.equal(w.isOpen(), false);
   const third = w.open();
   assert.notEqual(third, first, 'a new one after it closed');
-  assert.deepEqual(third.loaded, [path.join(__dirname, '..', 'settings.html'), { query: { pane: 'devices' } }],
-    'the last pane used in this run');
+  assert.deepEqual(third.loaded, [path.join(__dirname, '..', 'settings.html'), { query: { pane: 'devices', language: 'de' } }],
+    'the last pane used in this run, still in the app’s language');
 }));

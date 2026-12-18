@@ -11,7 +11,7 @@ const WIDTH = 760;
 const HEIGHT = 600;
 
 // One window per app run: opening it again shows the same one, on the pane asked for.
-// opts: { preload, getSettings?, t?, background?() }
+// opts: { preload, getSettings?, getLanguage?(), t?, background?() }
 function createSettingsWindow(opts) {
   let win = null;
   let pane = '';
@@ -20,6 +20,8 @@ function createSettingsWindow(opts) {
     return (ui && ui.settingsPane) || 'general';
   };
   const current = () => pane || saved();
+  // mac/i18n.js reads ?language=. Without it the window is English whatever the app's language is.
+  const language = () => (opts.getLanguage && opts.getLanguage()) || 'en';
 
   function open(next) {
     if (typeof next === 'string' && next) pane = next;
@@ -56,7 +58,7 @@ function createSettingsWindow(opts) {
       if (opts.onReady) opts.onReady(); // a fresh state for the new window
     });
     win.on('closed', () => { win = null; });
-    win.loadFile(path.join(__dirname, 'settings.html'), { query: { pane: current() } })
+    win.loadFile(path.join(__dirname, 'settings.html'), { query: { pane: current(), language: language() } })
       .catch(() => { if (win && !win.isDestroyed()) win.close(); });
     return win;
   }

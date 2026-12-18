@@ -768,6 +768,7 @@ function openSettingsWindow(pane) {
     settingsWin = require('./settings-window.js').createSettingsWindow({
       preload: path.join(__dirname, 'preload-control.js'),
       getSettings: () => settings,
+      getLanguage: () => i18n.locale, // the window reads it from ?language=, as the main window does
       t,
       background: () => controlChrome().backgroundColor,
       onReady: () => pushState(), // the settings pages need the whole state, not a window snapshot
