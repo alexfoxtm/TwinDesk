@@ -1,7 +1,6 @@
 {
   " (optional)": "（可選）",
   " and {count} more": " 等另外 {count} 個",
-  " · It connected to this phone": " · 對方連線到了這臺手機",
   " · tap to copy": " · 點按複製",
   "1 file": "1 個檔案",
   "1 item": "1 項",
@@ -134,6 +133,7 @@
   "Choose": "選擇",
   "Choose an action": "選擇操作",
   "Choose files, then paste them anywhere on {name} with ⌃⌥V": "選擇檔案，然後用 ⌃⌥V 貼上到 {name} 上的任意位置",
+  "Choose who receives this": "選擇由誰接收",
   "Choose…": "選擇…",
   "Clear": "清除",
   "Clear this list": "清除此清單",
