@@ -6,7 +6,7 @@ Marketing version stays 3.3.4. The version number is the fork build in `ios/Fork
 
 From fork build 189 on (Aleksandr, 2026-12-17 9:05 AM ET), the prerelease notes name each feature and fix with its issue number, plus known issues and install notes. Landed issues are closed with `status:done`. Leftovers move to the next milestone before this milestone closes. `CHANGELOG.md` is updated in the same cut. Aleksandr mirrors the release to Notion after it.
 
-From 2026-12-17, after the 189 cut, Aleksandr limited TwinDesk to bug fixes and stability releases. No new feature development. [3.3.4 (190)](https://github.com/alexfoxtm/TwinDesk/milestone/14) shipped with [#53](https://github.com/alexfoxtm/TwinDesk/issues/53): an interrupted file on iPhone now resumes instead of starting over at byte 0. [3.3.4 (191)](https://github.com/alexfoxtm/TwinDesk/milestone/15) ships [#82](https://github.com/alexfoxtm/TwinDesk/issues/82), [#83](https://github.com/alexfoxtm/TwinDesk/issues/83), [#84](https://github.com/alexfoxtm/TwinDesk/issues/84), [#90](https://github.com/alexfoxtm/TwinDesk/issues/90), and [#91](https://github.com/alexfoxtm/TwinDesk/issues/91). The next milestone is not open. Take the next bug from it when it is.
+From 2026-12-17, after the 189 cut, Aleksandr limited TwinDesk to bug fixes and stability releases. No new feature development. [3.3.4 (190)](https://github.com/alexfoxtm/TwinDesk/milestone/14) shipped with [#53](https://github.com/alexfoxtm/TwinDesk/issues/53): an interrupted file on iPhone now resumes instead of starting over at byte 0. [3.3.4 (191)](https://github.com/alexfoxtm/TwinDesk/milestone/15) shipped [#82](https://github.com/alexfoxtm/TwinDesk/issues/82), [#83](https://github.com/alexfoxtm/TwinDesk/issues/83), [#84](https://github.com/alexfoxtm/TwinDesk/issues/84), [#90](https://github.com/alexfoxtm/TwinDesk/issues/90), and [#91](https://github.com/alexfoxtm/TwinDesk/issues/91). [3.3.4 (192)](https://github.com/alexfoxtm/TwinDesk/milestone/16) ships [#95](https://github.com/alexfoxtm/TwinDesk/issues/95) through [#100](https://github.com/alexfoxtm/TwinDesk/issues/100). The next milestone is not open. Take the next bug from it when it is.
 
 From 2026-12-17, an unblocked release is cut, built, and installed without a separate approval. That begins once the current milestone's fixes have a review accept and have landed, and the product suite is green. Then tag `v3.3.4-<build>`, publish the prerelease, build, install, read the installed build back, and notify the GitHub to Notion release sync. 190 shipped this way with [#53](https://github.com/alexfoxtm/TwinDesk/issues/53) as `v3.3.4-190`.
 
@@ -189,3 +189,16 @@ Bug fixes and stability only. No new features. The marketing version stays 3.3.4
 | [#84](https://github.com/alexfoxtm/TwinDesk/issues/84) | Mac restarts and then stalls a large resumed file when the phone answers late | done |
 | [#90](https://github.com/alexfoxtm/TwinDesk/issues/90) | Forgetting a phone holds the Mac 30 s against paired computers | done |
 | [#91](https://github.com/alexfoxtm/TwinDesk/issues/91) | Forget leaves a phone's Disconnect alert on the Mac | done |
+
+## [3.3.4 (192)](https://github.com/alexfoxtm/TwinDesk/milestone/16)
+
+Bug fixes and stability only. No new features. The marketing version stays 3.3.4. Fork build 192. The shared suite on `10391de0` passed on Node 22.24.0 (`pass=477`, `fail=0`, `check_bad=0`). `shared/test/mic-socket.test.js` resolves `electron` from a stub outside the checkout and replaces that module before load. [#95](https://github.com/alexfoxtm/TwinDesk/issues/95) accepts an Android phone's authenticated Mesh ingress when the Mac's link is the outbound socket, and a stale delivery still changes nothing. [#96](https://github.com/alexfoxtm/TwinDesk/issues/96) through [#100](https://github.com/alexfoxtm/TwinDesk/issues/100) update Mac tests that still expected the old socket behavior. No device was installed from this commit.
+
+| Issue | What | Status |
+| --- | --- | --- |
+| [#95](https://github.com/alexfoxtm/TwinDesk/issues/95) | Multi-device drops an Android phone's messages on its Mesh ingress when the Mac's link is outbound | done |
+| [#96](https://github.com/alexfoxtm/TwinDesk/issues/96) | camshare-replaced-socket test slices the Drive callback | done |
+| [#97](https://github.com/alexfoxtm/TwinDesk/issues/97) | build-app-stale fixture has no Punjabi locale | done |
+| [#98](https://github.com/alexfoxtm/TwinDesk/issues/98) | iPhone mirror test predates the live-socket guard | done |
+| [#99](https://github.com/alexfoxtm/TwinDesk/issues/99) | Mesh deck-apps test expects a fallback socket to clear the primary grant | done |
+| [#100](https://github.com/alexfoxtm/TwinDesk/issues/100) | kvm-portal-return phone stub has no live socket | done |

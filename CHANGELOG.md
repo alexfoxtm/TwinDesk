@@ -1,5 +1,20 @@
 # Changelog
 
+## [TwinDesk fork 3.3.4 (192)](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-192)
+
+### Fixed
+
+- #95 In Multi-device, an Android phone's messages on its authenticated Mesh ingress are accepted when the Mac's live link is a different outbound socket. A replaced, released, closed, or detached socket still changes nothing.
+- #96 The CamShare replaced-socket test slices the CamShare callback, not the Drive callback that now comes first.
+- #97 The Mac packaging fixture includes the Punjabi locale the build copies.
+- #98 The iPhone mirror-state test sends on the live socket. Another socket of the same iPhone delivers nothing.
+- #99 A screen opt-in on a fallback socket leaves the primary Apps-row grant as it was.
+- #100 The portal-return test gives the phone stub a live socket, so a phone key still reaches the shared injector.
+
+### Changed
+
+- This cut is fork build 192. The marketing version stays 3.3.4. The Android phone versionCode is 100192.
+
 ## [TwinDesk fork 3.3.4 (191)](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-191)
 
 ### Fixed
