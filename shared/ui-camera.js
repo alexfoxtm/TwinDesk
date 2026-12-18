@@ -105,7 +105,7 @@
       Object.assign(img.style, { width: '100%', height: '100%', objectFit: 'contain', display: 'block' });
       const said = el('div', { attrs: { 'data-literal': '' } });
       Object.assign(said.style, { position: 'absolute', inset: '0', display: 'grid', placeItems: 'center', textAlign: 'center', padding: '0 24px', color: '#a1a1a6' });
-      const box = el('div', [img, said]);
+      const box = el('div', {}, [img, said]);
       Object.assign(box.style, { position: 'relative', aspectRatio: '16 / 9', background: '#000', borderRadius: '8px', overflow: 'hidden', margin: '12px' });
       let url = '';
       if (api.onCamPreview) {
