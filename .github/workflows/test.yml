@@ -32,13 +32,15 @@ jobs:
       # or WebSocket, so they stay local and do not count as passes here. The two
       # native lane tests print skipped and exit 0 when native/tdfast's example
       # peer is absent, and that peer is not in the tree, so they do not count
-      # either.
+      # either. localsend-android.js prints skipped and exits 0 without Java or
+      # the Kotlin compiler and org.json in Gradle's cache, so it stays local
+      # and is not coverage here without Gradle's Kotlin cache.
       - name: Shared tests
         run: |
           fail=0
           for f in shared/test/*.js; do
             case "$f" in
-              shared/test/movebench.js|shared/test/tdfast-interop.js|shared/test/inputlane-mesh-native.js|shared/test/i18n-mac-window.js|shared/test/i18n-player-window.js|shared/test/i18n-hud-window.js|shared/test/i18n-callpop-window.js|shared/test/kinds-mac-window.js|shared/test/deck-browser-focus.js|shared/test/mac-window-a11y.js) continue;;
+              shared/test/movebench.js|shared/test/tdfast-interop.js|shared/test/inputlane-mesh-native.js|shared/test/i18n-mac-window.js|shared/test/i18n-player-window.js|shared/test/i18n-hud-window.js|shared/test/i18n-callpop-window.js|shared/test/kinds-mac-window.js|shared/test/deck-browser-focus.js|shared/test/mac-window-a11y.js|shared/test/localsend-android.js) continue;;
             esac
             node "$f" > /tmp/out.txt 2>&1 || { fail=1; echo "::error file=$f::$f failed"; cat /tmp/out.txt; }
           done
