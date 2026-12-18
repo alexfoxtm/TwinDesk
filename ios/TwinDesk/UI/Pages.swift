@@ -136,7 +136,7 @@ struct ViewerScreen: View {
             let folded = panes != nil
             let measurement = ViewportUpdate(size: viewport, foldAware: folded || hinge != .unknown)
             ZStack(alignment: .top) {
-                Color.black.ignoresSafeArea()
+                Backdrop().environment(\.colorScheme, .dark).ignoresSafeArea()
                 if let h = host { WebPageView(host: h).foldHitPane(picture) }
                 if let n = note {
                     Text(n).font(.subheadline).foregroundStyle(.white).padding(.horizontal, 14).padding(.vertical, 8)
@@ -528,7 +528,7 @@ struct RemoteScreen: View {
         GeometryReader { geometry in
             let available = remotePane(mode, hinge: hinge, geometry: geometry)
             ZStack {
-                Color.black.ignoresSafeArea()
+                Backdrop().environment(\.colorScheme, .dark).ignoresSafeArea()
                 // The same WebView keeps its focus and input state as it moves below
                 // a tabletop hinge, up when the keyboard shrinks that pane, or into
                 // the cover display's safe area.

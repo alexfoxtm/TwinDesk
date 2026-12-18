@@ -393,7 +393,7 @@ struct PeerPhotosView: View {
         .onAppear { if items.isEmpty { load() } }
         .sheet(item: Binding(get: { viewing.map { Wrap(id: $0) } }, set: { viewing = $0?.id })) { w in
             ZStack {
-                Color.black.ignoresSafeArea()
+                Backdrop().environment(\.colorScheme, .dark).ignoresSafeArea()
                 ZStack {
                     if let b = big { Image(uiImage: b).resizable().scaledToFit() } else { ProgressView() }
                 }
@@ -611,9 +611,10 @@ struct PeerScreenView: View {
     var body: some View {
         let _ = core.tick
         ZStack {
-            Color.black.ignoresSafeArea()
+            Backdrop().environment(\.colorScheme, .dark).ignoresSafeArea()
             ZStack {
                 LayerView(layer: core.peer.screen.layer)
+                    .onGeometryChange(for: CGSize.self) { $0.size } action: { core.peer.screen.place(in: $0) }
                 if !core.peer.screenError.isEmpty {
                     Text(core.peer.screenError).foregroundStyle(.white).padding().background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 12))
                 } else if core.peer.screen.size == .zero {
