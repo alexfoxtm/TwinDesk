@@ -34,6 +34,8 @@
   background-image: linear-gradient(170deg, transparent 40%, #8a5cff13);
 }
 .au-shell #sidebar > :not(#side-scroll) { flex: none; }
+/* ⌃⌘S (mac/app-menu.js): the hidden attribute wins over the display above. */
+.au-shell #sidebar[hidden] { display: none; }
 .au-shell #side-scroll {
   flex: 1 1 auto;
   min-height: 0;
