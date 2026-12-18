@@ -6,7 +6,7 @@ Marketing version stays 3.3.4. The version number is the fork build in `ios/Fork
 
 From fork build 189 on (Aleksandr, 2026-12-17 9:05 AM ET), the prerelease notes name each feature and fix with its issue number, plus known issues and install notes. Landed issues are closed with `status:done`. Leftovers move to the next milestone before this milestone closes. `CHANGELOG.md` is updated in the same cut. Aleksandr mirrors the release to Notion after it.
 
-From 2026-12-17, after the 189 cut, Aleksandr limited TwinDesk to bug fixes and stability releases. No new feature development. [3.3.4 (190)](https://github.com/alexfoxtm/TwinDesk/milestone/14) shipped with [#53](https://github.com/alexfoxtm/TwinDesk/issues/53): an interrupted file on iPhone now resumes instead of starting over at byte 0. The current milestone is [3.3.4 (191)](https://github.com/alexfoxtm/TwinDesk/milestone/15). Take the next bug from it.
+From 2026-12-17, after the 189 cut, Aleksandr limited TwinDesk to bug fixes and stability releases. No new feature development. [3.3.4 (190)](https://github.com/alexfoxtm/TwinDesk/milestone/14) shipped with [#53](https://github.com/alexfoxtm/TwinDesk/issues/53): an interrupted file on iPhone now resumes instead of starting over at byte 0. [3.3.4 (191)](https://github.com/alexfoxtm/TwinDesk/milestone/15) ships [#82](https://github.com/alexfoxtm/TwinDesk/issues/82), [#83](https://github.com/alexfoxtm/TwinDesk/issues/83), [#84](https://github.com/alexfoxtm/TwinDesk/issues/84), [#90](https://github.com/alexfoxtm/TwinDesk/issues/90), and [#91](https://github.com/alexfoxtm/TwinDesk/issues/91). The next milestone is not open. Take the next bug from it when it is.
 
 From 2026-12-17, an unblocked release is cut, built, and installed without a separate approval. That begins once the current milestone's fixes have a review accept and have landed, and the product suite is green. Then tag `v3.3.4-<build>`, publish the prerelease, build, install, read the installed build back, and notify the GitHub to Notion release sync. 190 shipped this way with [#53](https://github.com/alexfoxtm/TwinDesk/issues/53) as `v3.3.4-190`.
 
@@ -177,3 +177,15 @@ Bug fixes and stability only. No new features. The marketing version stays 3.3.4
 | Issue | What | Status |
 | --- | --- | --- |
 | [#53](https://github.com/alexfoxtm/TwinDesk/issues/53) | iPhone resumes an interrupted file | done |
+
+## [3.3.4 (191)](https://github.com/alexfoxtm/TwinDesk/milestone/15)
+
+Bug fixes and stability only. No new features. The marketing version stays 3.3.4. Fork build 191. The shared suite on `fda9f5f1` passed on Node 22.24.0 (`pass=477`, `fail=0`, `check_bad=0`). `shared/test/mic-socket.test.js` resolves `electron` from a stub outside the checkout and replaces that module before load. [#82](https://github.com/alexfoxtm/TwinDesk/issues/82) corrects the docs that still called [#53](https://github.com/alexfoxtm/TwinDesk/issues/53) the open bug. [#83](https://github.com/alexfoxtm/TwinDesk/issues/83) removes an iPhone partial that is not continued within 24 hours, and a partial left by an earlier run. [#84](https://github.com/alexfoxtm/TwinDesk/issues/84) stops a late `file.resume` from stalling a file the Mac has already restarted. [#90](https://github.com/alexfoxtm/TwinDesk/issues/90) lets Forget drop the phone without a 30 second hold against paired computers. [#91](https://github.com/alexfoxtm/TwinDesk/issues/91) clears the phone's Disconnect alert on Forget. The hosted test workflow runs only when someone starts it.
+
+| Issue | What | Status |
+| --- | --- | --- |
+| [#82](https://github.com/alexfoxtm/TwinDesk/issues/82) | Release docs stop calling #53 the open bug | done |
+| [#83](https://github.com/alexfoxtm/TwinDesk/issues/83) | iPhone removes a cut-off received file that is never continued | done |
+| [#84](https://github.com/alexfoxtm/TwinDesk/issues/84) | Mac restarts and then stalls a large resumed file when the phone answers late | done |
+| [#90](https://github.com/alexfoxtm/TwinDesk/issues/90) | Forgetting a phone holds the Mac 30 s against paired computers | done |
+| [#91](https://github.com/alexfoxtm/TwinDesk/issues/91) | Forget leaves a phone's Disconnect alert on the Mac | done |

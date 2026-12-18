@@ -155,5 +155,5 @@ The person at each device confirms pairing and each feature switch. A paired pee
 ## 2.4 Status
 
 - Stage: fork maintenance. System docs for agents live in `docs/architecture.md`, `docs/permissions.md`, and `docs/tests.md`.
-- Fork build is 3.3.4 (190). Android versionCode is 100190. Tag `v3.3.4-190`.
-- The product suite on `29b37953` passed with pass=493, fail=0, check_bad=0.
+- Fork build is 3.3.4 (191). Android versionCode is 100191. Tag `v3.3.4-191`.
+- The shared suite on `fda9f5f1` passed on Node 22.24.0 with pass=477, fail=0, check_bad=0.

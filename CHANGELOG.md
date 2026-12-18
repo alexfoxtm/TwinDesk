@@ -1,5 +1,19 @@
 # Changelog
 
+## [TwinDesk fork 3.3.4 (191)](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-191)
+
+### Fixed
+
+- #83 An iPhone file that was cut off and never continued is removed after 24 hours. A launch also removes a partial left by an earlier run. A finished file stays.
+- #84 A `file.resume` that arrives after the Mac has already restarted the transfer does not stall the file. An answer of 0 keeps the bytes already written. The offset the phone proposed ends the transfer at once with "The resume answer came too late".
+- #90 Forgetting a phone no longer holds the Mac for 30 seconds against paired computers.
+- #91 Forgetting a phone clears its Disconnect alert on the Mac, in Direct and in Mesh.
+
+### Changed
+
+- #82 The release docs no longer call #53 the open bug. Build 190 shipped that fix.
+- This cut is fork build 191. The marketing version stays 3.3.4. The Android phone versionCode is 100191.
+
 ## [TwinDesk fork 3.3.4 (190)](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-190)
 
 ### Fixed
