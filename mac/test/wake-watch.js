@@ -10,6 +10,8 @@ const Module = require('node:module');
 const { test } = require('node:test');
 
 const realLoad = Module._load;
+// Keep the stub for the whole process: Clipboard builds ClipImages lazily, and
+// they require electron only when constructed.
 Module._load = function (request, parent, isMain) {
   if (request === 'electron') return {
     clipboard: { readText: async () => '', writeText: async () => {} },
@@ -21,7 +23,6 @@ Module._load = function (request, parent, isMain) {
 const { Clipboard } = require('../clipboard.js');
 const { Notifs } = require('../notifs.js');
 const Quiet = require('../../shared/quiet.js');
-Module._load = realLoad;
 
 function helper() {
   const h = new EventEmitter();
