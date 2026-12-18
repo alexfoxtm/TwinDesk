@@ -268,7 +268,7 @@ UI.tab({
         meshFolders,
         outbox ? outbox.card : null,
         ...(lan ? lan.els : []),
-        UI.card(I18n.t('Recent'), [listHead, list], { actions: [
+        UI.card(I18n.t('Recent'), [list], { actions: [
           UI.button(I18n.t('File Shelf'), () => api.showFileShelf(), 'small'),
           UI.button(I18n.t('Clear'), () => api.clearFiles(), 'small'),
         ] }),
@@ -453,7 +453,7 @@ UI.tab({
         return row;
       });
       for (let i = 0; i < rows.length; i++) rows[i].tabIndex = rows[i].dataset.histKey === activeKey || (!activeKey && i === 0) ? 0 : -1;
-      list.replaceChildren(...(rows.length ? rows : [UI.row(I18n.t('Nothing yet'), '')]));
+      list.replaceChildren(listHead, ...(rows.length ? rows : [UI.row(I18n.t('Nothing yet'), '')]));
       if (activeKey) {
         const again = histRows().find((r) => r.dataset.histKey === activeKey);
         if (again) again.focus();

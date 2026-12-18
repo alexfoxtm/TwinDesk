@@ -121,7 +121,7 @@ UI.tab({
     const status = el('div', { class: 'hint hub-fs-status', attrs: { 'data-literal': '' } });
     const live = el('div', { class: 'hub-fs-live', attrs: { 'data-literal': '', role: 'status', 'aria-live': 'polite' } });
     const announce = (text) => { live.textContent = text; };
-    const listCard = UI.card('', [listHead, list]);
+    const listCard = UI.card('', [list]); // the header row is the table's first row, drawn by paint()
     const browser = el('div', { class: 'hub-fs-browser', hidden: true }, [selBar, newRow, listCard, status, live]);
     const wrap = el('div', { class: 'hub-fs' }, [bar, browser]);
     // Shared folders work independently of the switch and All files access.
@@ -556,7 +556,7 @@ UI.tab({
         ? focusedRow._fsId : null;
       const editorIsNew = !!editing && paintedEditing !== editing;
       const takeEditorFocus = !!editing && (editorIsNew || !!(focused && focused._editor === editing));
-      list.replaceChildren(...items.map((it) => row(it, draft)));
+      list.replaceChildren(listHead, ...items.map((it) => row(it, draft)));
       const loading = !!asking && asking.pending && asking.path === cwd;
       if (!items.length) list.append(el('div', { class: 'hub-empty', text: loading ? tr('Loading…') : tr('This folder is empty') }));
       if (keepCheck && keepCheck.epoch === listEpoch

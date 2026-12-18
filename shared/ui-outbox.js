@@ -51,7 +51,7 @@
       el('span', { class: 'hist-col-name', attrs: { role: 'columnheader' }, text: t('Name') }),
       el('span', { class: 'hist-col-act', attrs: { role: 'columnheader' }, text: t('Actions') }),
     ]);
-    const card = UI.card(t('Waiting to send'), [head, list, keepRow], { cls: 'keep-on' });
+    const card = UI.card(t('Waiting to send'), [list, keepRow], { cls: 'keep-on' }); // the header is the table's first row
     const hintOf = (e) => `${e.state === 'paused' ? t('Paused') : t('Waiting for {device}', { device: e.peerName || t('the other device') })}, ${UI.ago(e.at)}`;
     const rowsOf = () => [...list.querySelectorAll('.hist-item')];
     const copyRow = (row) => {
@@ -81,7 +81,7 @@
       }
     };
     let key = '';
-    let hints = [];
+    let hints = new Map(); // entry id -> its age hint, so the header row does not shift the places
 
     const update = (f) => {
       if (!f) return;
@@ -93,12 +93,13 @@
         // their buttons and the focus stay; a hint whose text is unchanged is not written at all.
         for (let i = 0; i < box.length; i++) {
           const text = hintOf(box[i]);
-          if (hints[i] && hints[i].textContent !== text) hints[i].textContent = text;
+          const h = hints.get(box[i].id);
+          if (h && h.textContent !== text) h.textContent = text;
         }
         return;
       }
       key = k;
-      hints = [];
+      hints = new Map();
       list.hidden = !box.length;
       head.hidden = !box.length;
       // A redraw rebuilds the rows: keep the keyboard focus on the same action of the same entry,
@@ -118,7 +119,7 @@
       // Remove is on every row, waiting or paused, so its ordinals count every row.
       const rowLabels = ordinalLabels(box.map(fileOf), t);
       const rowLabelOf = new Map(box.map((e, i) => [e.id, rowLabels[i]]));
-      list.replaceChildren(...box.map((e, at) => {
+      list.replaceChildren(head, ...box.map((e, at) => {
         const resume = e.state === 'paused' ? UI.button(t('Resume'), () => api.resumeSend(e.id), 'small') : null;
         if (resume) {
           // Every Resume reads the same; the entry's file (or its place among equal ones) names it.
@@ -132,7 +133,7 @@
         remove.dataset.forgetSend = e.id;
         removes.set(e.id, remove);
         const hint = el('div', { class: 'hint', text: hintOf(e) });
-        hints.push(hint);
+        hints.set(e.id, hint);
         const row = el('div', { class: 'hist-item', attrs: { role: 'row' } }, [
           el('span', { class: 'hist-dir out', attrs: { role: 'cell', 'aria-hidden': 'true' } }, [UI.icon('up')]),
           el('div', { class: 'hist-text', attrs: { role: 'cell' } }, [

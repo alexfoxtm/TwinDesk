@@ -621,7 +621,7 @@ function mountOutbox(translate = I18n.t, ago = () => 'now') {
   const list = resumeAt(0).closest('.history');
   list.clientHeight = 60; // three 20-tall rows in view
   resumeAt(7).focus();
-  assert.equal(list.scrollTop, 100, 'focusing a Resume below the fold scrolls to it');
+  assert.equal(list.scrollTop, 120, 'focusing a Resume below the fold scrolls to it (the header row is the list’s first child)');
   list.scrollTop = 0;
   box.update({ outboxHours: 24, outbox: many.map((e, i) => (i === 7 ? entry('s7', { name: 'renamed.txt' }) : e)) });
   assert.equal(list.scrollTop, 0, 'an outbox redraw does not pull the scroll back to the focused Resume');
@@ -784,7 +784,7 @@ function mountOutbox(translate = I18n.t, ago = () => 'now') {
   const removeList = removeAt(0).closest('.history');
   removeList.clientHeight = 60; // three 20-tall rows in view
   removeAt(7).focus();
-  assert.equal(removeList.scrollTop, 100, 'focusing a Remove below the fold scrolls to it');
+  assert.equal(removeList.scrollTop, 120, 'focusing a Remove below the fold scrolls to it (the header row is the list’s first child)');
   removeList.scrollTop = 0;
   box.update({ outboxHours: 24, outbox: manyRemoves.map((e, i) => (i === 7 ? entry('k7', { at: 9 }) : e)) });
   assert.equal(removeList.scrollTop, 0, 'an outbox redraw does not pull the scroll back to the focused Remove');

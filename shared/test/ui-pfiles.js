@@ -275,7 +275,7 @@ function mountPfiles({ offline = false } = {}) {
   const browser = body.querySelector('.hub-fs-browser');
   const [selBar, , listCard, status, live] = browser.children;
   const list = listCard.card.children.find((n) => n.classList.contains('hub-fs-list'));
-  const listHead = listCard.card.children.find((n) => n.classList.contains('hub-fs-head'));
+  const listHead = list.children.find((n) => n.classList.contains('hub-fs-head'));
   const main = body.querySelector('.gear-main');
   const wrap = browser.parentNode;
   const crumbs = wrap.children[0].children[1];
@@ -621,7 +621,7 @@ test('navigation, refresh and device changes retire stale selection and pending 
   f.clickNode(f.rowByName('Sub').label);
   assert.deepEqual(f.asked.at(-1), { t: 'fs.list', path: 'Sub', hidden: false });
   assert.equal(f.rows().length, 0, 'the pending folder cannot show selectable rows from the previous folder');
-  assert.equal(f.list.children[0].textContent, 'Loading…');
+  assert.equal(f.list.children.find((n) => n.classList.contains('hub-empty')).textContent, 'Loading…');
   assert.equal(f.selBar.hidden, true);
 
   // Destination folder happens to contain same-named file 'b.txt': old anchor must NOT apply.
@@ -1274,7 +1274,7 @@ test('a late listing from a retired owner is not shown, and its rows cannot act 
   f.deliverList('', [{ name: 'Docs', dir: true }]);
   assert.equal(f.rowByName('Docs')?.label.textContent, 'Docs');
   f.deliverList('', []);
-  assert.equal(f.list.children[0].textContent, 'This folder is empty', 'an answered empty folder is not still loading');
+  assert.equal(f.list.children.find((n) => n.classList.contains('hub-empty')).textContent, 'This folder is empty', 'an answered empty folder is not still loading');
 });
 
 test('an armed Delete prompt is cleared when the owner retires before any paint', () => {

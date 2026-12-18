@@ -61,7 +61,7 @@ kbd.key { font: 12px -apple-system, sans-serif; padding: 2px 7px; border-radius:
 .hist-text .hint { color: var(--muted); font-size: 12px; }
 /* Recent files and the outbox as tables: the header row over the rows, aligned with them. */
 .hist-head { display: flex; align-items: center; gap: 12px; padding: 4px 14px 6px; font-size: 11px; font-weight: 600;
-  color: var(--muted); border-bottom: 1px solid var(--row-line); }
+  color: var(--muted); border-bottom: 1px solid var(--row-line); position: sticky; top: 0; z-index: 1; background: var(--card); }
 .hist-head[hidden] { display: none; } /* the author display above would beat the UA [hidden] */
 .hist-col-dir { width: 24px; flex: none; }
 .hist-col-name { flex: 1; min-width: 0; }
