@@ -799,4 +799,4 @@ Ranked by what a miss exposes.
 
 No open items.
 
-The Android TV app's tests (AboutVersionTest, ViewerInputTest) are JVM tests in its own tree, and `altstore.json` deliberately describes the upstream 3.3.4 IPA (build 126), not the fork release. The Android Gradle test for diagnostic-log requests now runs in the hosted `android` job: `DiagnosticFilesTest.kt` calls `acceptsDiagnostic` and asserts refusal without an authenticated diagnostic pair, for Linux and Windows diagnostic roles, over wired ADB, and for an off-subnet Wi-Fi peer on API 29.
+The Android TV app's tests (AboutVersionTest, FileResumeTest, ViewerInputTest) are JVM tests in its own tree, and `altstore.json` deliberately describes the upstream 3.3.4 IPA (build 126), not the fork release. The Android Gradle test for diagnostic-log requests now runs in the hosted `android` job: `DiagnosticFilesTest.kt` calls `acceptsDiagnostic` and asserts refusal without an authenticated diagnostic pair, for Linux and Windows diagnostic roles, over wired ADB, and for an off-subnet Wi-Fi peer on API 29.
