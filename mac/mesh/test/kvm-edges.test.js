@@ -5,7 +5,7 @@
 // is seeded in the storage, as an earlier pairing would have left it) and says hello as an Android
 // device. The phone bridge is the real PhoneBridge with a fake adb (no adb here), a fake phone (its
 // screen size) and a fake scrcpy control (it records the pointer and key calls it gets).
-// Run with: node mac/test/kvm-edges.test.js  (NODE_PATH as in CI; electron is stubbed here)
+// Run with: node mac/mesh/test/kvm-edges.test.js  (NODE_PATH=mac/node_modules; electron is stubbed here)
 'use strict';
 
 // These record the k.mm each device's bus gets: input stays on the WSS (the input lane has its own test, kvm-lane.test.js).
