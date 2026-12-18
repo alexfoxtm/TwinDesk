@@ -52,10 +52,18 @@
       if (key) try { root.localStorage.setItem(key, position); } catch (_) {}
       measure();
     }
+    // The toolbar names the device, and so does the window (Mission Control, the Window menu): the
+    // renderer fills #title before this runs, and a language change may rewrite it.
+    function syncWindowTitle() {
+      const title = document.getElementById('title');
+      const name = title && typeof title.textContent === 'string' ? title.textContent.trim() : '';
+      if (name) document.title = name;
+    }
     function translate() {
       select.setAttribute('aria-label', i18n.t('Toolbar position'));
       select.title = i18n.t('Toolbar position');
       for (let i = 0; i < positions.length; i++) select.options[i].textContent = i18n.t(positions[i][1]);
+      syncWindowTitle();
     }
     select.onchange = () => apply(select.value);
     // Choosing a local layout must not send the selector's arrow/Return keys to the phone.
