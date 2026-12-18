@@ -1772,7 +1772,7 @@
       } else if (ME.os === 'android') {
         body.replaceChildren(
           share,
-          card('', [row(tr('TwinDesk for Android'), tr('Shares this phone’s screen and audio with {name}, and lets {name} control it.', { name }), [el('a', { class: 'btn small primary', href: 'https://github.com/alexfoxtm/TwinDesk/releases/latest', target: '_blank', rel: 'noopener', text: tr('Download') })])]),
+          card('', [row(tr('TwinDesk for Android'), tr('Shares this phone’s screen and audio with {name}, and lets {name} control it.', { name }), [el('a', { class: 'btn small primary', href: 'https://github.com/alexfoxtm/TwinDesk/releases', target: '_blank', rel: 'noopener', text: tr('Download') })])]),
           card(tr('Screen casting'), [el('ol', { class: 'steps' }, [
             el('li', { html: tr('Open Quick Settings and tap <b>Screen cast</b> (or Smart View).') }),
             el('li', {}, trNodes('Select {name}. Casting must be enabled in TwinDesk on the computer.', { name: el('b', { text: name }) })),
