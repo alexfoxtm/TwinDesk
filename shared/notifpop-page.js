@@ -59,7 +59,24 @@
       $('live').classList.toggle('ind', !!l.ind && !l.done);
       $('fill').style.width = l.ind && !l.done ? '' : (k * 100).toFixed(1) + '%';
       $('pct').textContent = l.done ? t('Done') : l.ind ? '' : Math.round(k * 100) + '%';
+      // A progress bar carries its value, not just its width: announced while it fills.
+      $('live').setAttribute('role', 'progressbar');
+      $('live').setAttribute('aria-label', t('Progress'));
+      if (l.max > 0 && !l.ind) {
+        $('live').setAttribute('aria-valuemin', '0');
+        $('live').setAttribute('aria-valuemax', String(l.max));
+        $('live').setAttribute('aria-valuenow', String(l.done ? l.max : l.v));
+        $('live').setAttribute('aria-valuetext', l.done ? t('Done') : Math.round(k * 100) + '%');
+      } else {
+        $('live').removeAttribute('aria-valuemin');
+        $('live').removeAttribute('aria-valuemax');
+        $('live').removeAttribute('aria-valuenow');
+        $('live').removeAttribute('aria-valuetext');
+      }
     }
+    // The text opens the notification (as a system one does): say so, and keep it a real button.
+    const openName = [st.title, st.app || st.from].filter(Boolean).join(' · ');
+    $('main').setAttribute('aria-label', openName ? `${t('Open')} ${openName}` : t('Open'));
     const row = $('buttons');
     const btns = [];
     if (st.code) {
@@ -137,6 +154,11 @@
     if (!$('replyBox').value.trim()) api.typing(false);
   });
   $('main').onclick = () => api.open();
+  $('main').onkeydown = (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    e.preventDefault();
+    api.open();
+  };
   $('x').onclick = (e) => { e.stopPropagation(); api.close(); };
   $('x').oncontextmenu = (e) => { e.preventDefault(); api.dismiss(); }; // right click: clear it on the phone too
   document.addEventListener('mouseenter', () => { api.hover(true); setOpen(true); });

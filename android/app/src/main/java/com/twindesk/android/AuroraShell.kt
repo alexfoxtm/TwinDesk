@@ -41,6 +41,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -199,8 +200,10 @@ internal fun linkStatus(core: Core): String {
     }
 }
 
+// The session status above the page. The page's own heading is its one title, so this bar never
+// repeats it.
 @Composable
-internal fun AuroraTopBar(title: String, peer: String, live: Boolean, waiting: Boolean, modifier: Modifier = Modifier) {
+internal fun AuroraTopBar(peer: String, live: Boolean, waiting: Boolean, modifier: Modifier = Modifier) {
     val edge = pal.edge
     Row(
         modifier.fillMaxWidth().heightIn(min = 48.dp)
@@ -208,14 +211,12 @@ internal fun AuroraTopBar(title: String, peer: String, live: Boolean, waiting: B
             .drawBehind {
                 drawLine(edge, Offset(0f, size.height), Offset(size.width, size.height), strokeWidth = 1.dp.toPx())
             }
-            .padding(horizontal = 16.dp, vertical = 6.dp),
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .testTag("shell-top-bar"),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text(
-            title, color = pal.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
+        Spacer(Modifier.weight(1f))
         Row(
             Modifier.widthIn(max = 220.dp).heightIn(min = 32.dp)
                 .clip(RoundedCornerShape(20.dp))

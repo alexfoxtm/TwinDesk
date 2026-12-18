@@ -14,7 +14,7 @@ const P = require('../../shared/protocol.js');
 const { Pool } = require('../../shared/mesh.js');
 const { Latest } = require('../../shared/clipsync.js');
 const { MeshClipImages, trimPictures } = require('../../shared/clipimage.js');
-const { trimHistory, rememberHistory, historyCopyItem, historyItemView, pinHistoryItem, pinLimitReached, restoreHistory, clearUnpinned } = require('../clipboard-history.js');
+const { trimHistory, rememberHistory, historyCopyItem, historyItemView, pinHistoryItem, removeHistoryItem, pinLimitReached, restoreHistory, clearUnpinned } = require('../clipboard-history.js');
 const { ingressOf, outboundOf } = require('../../shared/hub-route.js');
 const { bindSample, clipboardInfo, readSample, readFormats } = require('../clipboard-sample.js');
 const { isSkippedApp } = require('../skip-apps.js');
@@ -593,6 +593,14 @@ class Clip extends EventEmitter {
     const history = pinHistoryItem(this.history, request);
     if (history === this.history) return;
     this.history = trimHistory(history, this.cfg.historySize);
+    this._changed();
+  }
+
+  // Take one Recent row out, by its local ID (the Clipboard page's table).
+  removeHistory(request) {
+    const history = removeHistoryItem(this.history, request);
+    if (history.length === this.history.length) return;
+    this.history = history;
     this._changed();
   }
 

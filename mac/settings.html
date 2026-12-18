@@ -1,0 +1,41 @@
+<!doctype html>
+<!-- TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE. -->
+<!-- The Settings window (#238): toolbar tabs over one pane at a time. Not the main window. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:">
+  <title>Settings</title>
+  <link rel="stylesheet" href="control.css">
+  <link rel="stylesheet" href="../shared/ui-look.css">
+  <link rel="stylesheet" href="settings.css">
+  <script src="../shared/look-early.js"></script>
+</head>
+<body class="settings">
+  <header class="settings-toolbar">
+    <div id="settings-tabs" class="settings-tabs" role="tablist" aria-label="Settings"></div>
+  </header>
+  <main id="content">
+    <div id="pages"></div>
+  </main>
+
+  <script src="../shared/lang/en.js"></script>
+  <script src="../shared/lang/pick.js"></script>
+  <script src="../shared/i18n.js"></script>
+  <script src="i18n.js"></script>
+  <script src="../shared/protocol.js"></script>
+  <script src="control.js"></script>
+  <script src="../shared/ui-kinds.js"></script>
+  <script src="../shared/modules.js"></script>
+  <script src="../shared/app-font.js"></script>
+  <script src="../shared/ui-look.js"></script>
+  <script src="../shared/ui-nowplaying.js"></script>
+  <script src="../shared/ui-engines.js"></script>
+  <script src="../shared/ui-modules.js"></script>
+  <script src="../shared/ui-debug.js"></script>
+  <script src="../shared/ui-relay.js"></script>
+  <script src="../shared/ui-arrange.js"></script>
+  <script src="ui-general.js"></script>
+  <script src="settings-start.js"></script>
+</body>
+</html>

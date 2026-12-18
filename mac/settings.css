@@ -1,0 +1,64 @@
+/* TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE. */
+/* The Settings window (#238): a toolbar of tabs over one pane at a time. The main window's
+   sidebar and title bar are not here; control.css gives the cards and controls. */
+
+body.settings { flex-direction: column; }
+
+/* The toolbar runs up under the traffic lights (titleBarStyle: hiddenInset): its left padding
+   keeps the tabs clear of them, and the whole row drags the window. */
+.settings-toolbar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 52px;
+  padding: 0 20px;
+  background: var(--content); /* the window's own colour, following the theme */
+  -webkit-app-region: drag;
+}
+.settings-tabs {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 9px;
+  background: var(--nav-hover);
+  -webkit-app-region: no-drag;
+}
+.settings-tab {
+  height: 27px;
+  padding: 0 13px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--text);
+  font-size: 12.5px;
+  cursor: default;
+  outline: none;
+  white-space: nowrap;
+}
+.settings-tab:hover { background: var(--accent-soft); }
+.settings-tab.active { background: var(--card); box-shadow: 0 0.5px 2px rgba(0, 0, 0, 0.2); font-weight: 600; }
+.settings-tab:focus-visible { box-shadow: 0 0 0 3px var(--accent-soft); }
+
+/* One scrolling area, as in System Settings: the toolbar stays, the pane scrolls. */
+body.settings #content { background: var(--content); }
+body.settings #pages { padding: 8px 28px 28px; max-width: none; }
+.settings-pane { max-width: 620px; margin: 0 auto; }
+.settings-pane .sec-body { display: flex; flex-direction: column; }
+.settings-pane .card-wrap { margin-bottom: 18px; }
+.settings-pane .card-title { font-size: 12px; text-transform: none; }
+
+/* A turn-on or turn-off of Multi-device asks first: the app restarts. */
+.settings-confirm {
+  width: min(340px, calc(100vw - 48px));
+  border: 0;
+  border-radius: 12px;
+  padding: 18px;
+  background: var(--card);
+  color: var(--text);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.3);
+}
+.settings-confirm::backdrop { background: rgba(0, 0, 0, 0.25); }
+.settings-confirm h2 { margin: 0 0 6px; font-size: 14px; }
+.settings-confirm p { margin: 0 0 16px; color: var(--muted); }
+.settings-confirm .actions { display: flex; justify-content: flex-end; gap: 8px; }

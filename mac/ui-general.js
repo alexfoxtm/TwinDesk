@@ -9,6 +9,7 @@ UI.tab({
   desc: '',
   color: 'linear-gradient(#aeaeb2, #636366)',
   bottom: true,
+  navHidden: true, // the Settings window's (#238): the page stays for search and the tour
   badge: (s) => {
     const p = s.permissions;
     if (p && (p.screen !== 'granted' || !p.accessibility || p.inputMonitoring === false)) return '!';
@@ -143,47 +144,53 @@ UI.tab({
     const engines = UI.enginesRows(); // Engines in use, while connected (shared/ui-engines.js)
     const modules = UI.modulesCard ? UI.modulesCard() : { card: null, update() {} }; // General › Modules (shared/ui-modules.js; not in Multi-device)
     const debug = UI.debugCard?.();
-    const sections = UI.sections([
-      UI.card(t('Permissions'), [
+    // Each card names the Settings pane it belongs to (#238): the Settings window's toolbar tabs.
+    // The main window ignores it and shows one General page with every card.
+    const pane = (id, card) => { if (card && card.dataset) card.dataset.pane = id; return card; };
+    const cards = [
+      pane('permissions', UI.card(t('Permissions'), [
         ...perms.map((x) => x.row),
         UI.row(t('Restart TwinDesk'), t('If you’ve enabled access in System Settings and it still shows as missing, restart TwinDesk.'), [UI.button(t('Restart'), () => api.relaunch(), 'small')]),
-      ]),
-      UI.card(t('Startup'), [
+      ])),
+      pane('general', UI.card(t('Startup'), [
         UI.row(t('Open at login'), '', [loginSw]),
         UI.row(t('Keep the display awake'), '', [awakeSeg.el]),
         UI.row(t('Lock together'), t('This computer locks when another connected computer locks, and the other way round. On each computer'), [lockSw]),
-      ]),
-      UI.card(t('Security'), [
+      ])),
+      pane('general', UI.card(t('Security'), [
         UI.row(proximityLockLabel, t('If the last connected paired phone drops unexpectedly, you have 15 seconds to cancel before this Mac locks.'), [proximityLockSw]),
-      ]),
-      UI.card(t('Appearance'), [
+      ])),
+      pane('general', UI.card(t('Appearance'), [
         styleRow,
         themeRow,
         accentRow,
         fontRow,
         bigTextRow,
-        UI.arrangeRow ? UI.arrangeRow() : null,
+        // The sidebar's order is the main window's; Settings has no sidebar.
+        UI.settingsShell || !UI.arrangeRow ? null : UI.arrangeRow(),
         UI.row(t('Show a popup when switching'), t('When the mouse and keyboard move between devices'), [hudSw]),
         wallRow,
         media.el,
-      ]),
-      UI.card(t('Language'), [
+      ])),
+      pane('general', UI.card(t('Language'), [
         UI.row(t('Language'), t('Changing the language restarts TwinDesk.'), [language]),
-      ]),
-      UI.card(t('Tutorial'), [
-        UI.row(t('Tour of TwinDesk'), t('How to install TwinDesk on your other device, connect it, and what each page does.'), [UI.button(t('Show the tour'), () => window.Tour && Tour.start(), 'small')]),
-        UI.row(t('What’s new'), t('What came in this version.'), [UI.button(t('Show'), () => window.Tour && Tour.news(), 'small')]),
-      ]),
-      UI.card(t('Overview'), partRows),
-      UI.card(t('Network and Bluetooth'), [bleRow, blePcRow, bleWifiRow, fallbackRow, wakeRow, shareRow]),
-      UI.card(t('Tailscale'), [tailRow, tailHere, tailHow]),
-      ...(relayCard ? [relayCard.el] : []), // your own relay (shared/ui-relay.js)
-      UI.card(t('This computer'), [deviceRow, helperRow]),
-      UI.card(t('Connections'), [pingRow, apiRow, notifyRow]),
-      ...(modules.card ? [modules.card] : []),
-      UI.card(t('Advanced'), [protoRow, ...engines.rows]),
-      ...(debug ? [debug.card] : []),
-    ]);
+      ])),
+      pane('general', UI.card(t('Tutorial'), [
+        // In the main window the tour runs here; from the Settings window it asks the main window to run it.
+        UI.row(t('Tour of TwinDesk'), t('How to install TwinDesk on your other device, connect it, and what each page does.'), [UI.button(t('Show the tour'), () => (api.tour ? api.tour('start') : window.Tour && Tour.start()), 'small')]),
+        UI.row(t('What’s new'), t('What came in this version.'), [UI.button(t('Show'), () => (api.tour ? api.tour('news') : window.Tour && Tour.news()), 'small')]),
+      ])),
+      pane('general', UI.card(t('Overview'), partRows)),
+      pane('network', UI.card(t('Network and Bluetooth'), [bleRow, blePcRow, bleWifiRow, fallbackRow, wakeRow, shareRow])),
+      pane('network', UI.card(t('Tailscale'), [tailRow, tailHere, tailHow])),
+      relayCard ? pane('network', relayCard.el) : null, // your own relay (shared/ui-relay.js)
+      pane('general', UI.card(t('This computer'), [deviceRow, helperRow])),
+      pane('devices', UI.card(t('Connections'), [pingRow, apiRow, notifyRow])),
+      modules.card ? pane('advanced', modules.card) : null,
+      pane('advanced', UI.card(t('Advanced'), [protoRow, ...engines.rows])),
+      debug ? pane('advanced', debug.card) : null,
+    ].filter(Boolean);
+    const sections = UI.settingsShell ? UI.el('div', { class: 'sec-body' }, cards) : UI.sections(cards);
     body.append(sections);
 
     return (s) => {
@@ -199,7 +206,7 @@ UI.tab({
       accentRow.render(s.look);
       fontRow.render(s.look && s.look.font);
       bigTextRow.render(s.look && s.look.bigText);
-      sections.spy();
+      sections.spy?.(); // the section list is the main window's; the Settings window has toolbar tabs
       media.update(s);
       engines.update(s);
       modules.update(s);

@@ -93,7 +93,7 @@ class OverviewM3Test {
             withNodes({
                 Theme {
                     Column {
-                        AuroraTopBar(title = "Overview", peer = linkStatus(core), live = true, waiting = false)
+                        AuroraTopBar(peer = linkStatus(core), live = true, waiting = false)
                         AuroraDeviceColumn(core, 0) {}
                         SessionSummary(core, 0, showScreen = true)
                     }
