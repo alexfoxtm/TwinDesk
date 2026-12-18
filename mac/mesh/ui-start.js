@@ -67,24 +67,24 @@
     if (def.master) {
       master = UI.switch((v) => def.master.set(v), { label: tr(def.master.label || def.title), disabled: def.master.disabled === true }); // a function is looked at with the state (below)
     }
-    const pageSwitch = master && def.master.label
-      ? el('div', { class: 'controls' }, [el('span', { text: tr(def.master.label) }), master.el])
-      : master?.el;
-    page.append(el('header', { class: 'page-head' }, [titles, pageSwitch]));
+    page.append(el('header', { class: 'page-head' }, [titles]));
     // Over Bluetooth, a page that needs Wi-Fi (and doesn't move the session onto it) says so, with
     // the button that moves it there.
     const wifiNote = def.wifiOnly ? UI.wifiGate() : null;
     if (wifiNote) page.append(wifiNote.el);
     page.classList.toggle('free', FeatureArt.FREE.includes(def.id)); // works with nothing connected: its switches stay blue
-    // Until it's turned on, an introduction in place of the settings (shared/feature-art.js).
+    // Until it's turned on, an introduction below the settings (shared/feature-art.js).
     const art = def.featureArt !== false && FeatureArt.has(def.id) ? FeatureArt.create(def.id, {
       color: def.color,
       keep: !def.master, // without a switch at the top, an introduction once
       onDismiss: () => UI.state && renderPage(views.get(def.id), UI.state),
     }) : null;
-    if (art) page.append(art.el);
     const body = el('div', { class: 'page-body' });
+    // HIG 5.2: the master switch is a labelled row at the top of the page, not an unlabelled
+    // control in the header. Clipboard builds its own row (#240), so keep the same shape here.
+    if (master) body.append(UI.card('', [UI.row(tr(def.master.label || def.title), '', [master.el])], { cls: 'keep-on' }));
     page.append(body);
+    if (art) page.append(art.el); // HIG 5.1: below the controls, never above them
     pages.append(page);
     let render = () => {};
     try {
@@ -155,8 +155,7 @@
         if (v.def.master) off = !v.def.master.get(s);
       } catch (e) { /* its state isn't there yet */ }
       if (!off && v.art.seen) v.art.seen(); // turned on once: Share screen's introduction is done
-      v.art.set(off);
-      v.body.hidden = !v.art.el.hidden;
+      v.art.set(off); // below the settings it explains
     }
     if (v.devTag) { // the selected device's name on the sections that show its settings and data
       const n = v.def.deviceContext !== false && M.isScoped(v.def.id) && s.client ? s.client.name : '';

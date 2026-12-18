@@ -12,7 +12,7 @@ UI.tab({
   title: I18n.t('Keyboard'),
   desc: I18n.t('Type on whichever computer the pointer is on.'),
   color: 'linear-gradient(#d1d1d6, #8e8e93)',
-  master: { get: (s) => s.kvm && s.kvm.keyboard, set: (v) => UI.api.setKvm({ keyboard: v }) },
+  master: { label: I18n.t('Keyboard sharing'), get: (s) => s.kvm && s.kvm.keyboard, set: (v) => UI.api.setKvm({ keyboard: v }) },
   badge: (s) => (s.kvm && s.kvm.keyboard ? 'on' : ''),
   build(body) {
     const { el, api } = UI;

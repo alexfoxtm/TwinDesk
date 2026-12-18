@@ -10,7 +10,7 @@ UI.tab({
   title: I18n.t('Apps'),
   desc: I18n.t('Open apps from the other computer in their own windows.'),
   color: 'linear-gradient(#bf5af2, #5e5ce6)',
-  master: { get: (s) => !!((s.apps && s.apps.offer) || (s.papps && s.papps.on)), set: (v) => { UI.api.setApps({ offer: v }); UI.api.setPcApps({ on: v }); } },
+  master: { label: I18n.t('App sharing'), get: (s) => !!((s.apps && s.apps.offer) || (s.papps && s.papps.on)), set: (v) => { UI.api.setApps({ offer: v }); UI.api.setPcApps({ on: v }); } },
   badge: (s) => ((s.apps && s.apps.offer) || (s.papps && s.papps.on) ? 'on' : ''),
   build(body) {
     const { api, el } = UI;

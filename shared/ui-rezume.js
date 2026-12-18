@@ -100,6 +100,7 @@
     desc: tr('Pick up where you left off on your other device.'),
     badge: (s) => (s.rezume && s.rezume.on ? 'on' : ''),
     master: {
+      label: tr('ReZume'),
       get: (s) => !!(s.rezume && s.rezume.on),
       set: (v) => askWith(v) || UI.api.setReZume({ on: v }),
       disabled: (s) => !s.rezume,
