@@ -22,7 +22,7 @@ const set = (a) => `setOf(${a.map(q).join(', ')})`;
 // {device}, filled with the fixed word "phone", is, and its entry passes the same word. Overview
 // and Connection both render OverviewPage, and Overview is walked first, so these labels are
 // skipped there and filed on the page that shows them: Connection for most, General for the USB
-// status row, Remote for the USB note. An untitled MacCard, or one whose first argument is not a
+// status row, Remote for the USB note. An untitled group, or one whose first argument is not a
 // tr("...") literal, clears the current group.
 const SRC = path.join(__dirname, '..', 'app', 'src', 'main', 'java', 'com', 'twindesk', 'android');
 // Composables that render only on Connection (pairing, nearby computers, the Android section, the
@@ -31,6 +31,22 @@ const CONNECTION_ONLY = new Set(['NearbyComputers', 'PairComputer', 'AndroidSect
 const NOT_OVERVIEW_LABELS = new Set(['Switch to', 'USB cable only', 'TwinDesk Network', 'Bluetooth with computers', 'Not found on Wi-Fi yet', 'Connected over USB', 'Connected by USB, the fastest connection for games.']);
 // PeerPage is not a Tab.X -> Page() target. The Doctor walk files these on Connection.
 const ALSO_ON = [['Screen', 'Overview'], ['Messages', 'Overview']];
+
+// Every composable that draws a setting, named once. A group opens a titled block, a row is one
+// setting in it, and a switch row is a row whose control is a switch. Where each lives:
+// - Ui.kt (the Mac look-alikes): MacCard, MacRow, SwitchRow
+// - M3Ui.kt (Material 3): SettingsGroup, SettingsRow, SettingsSwitchRow
+// - AboutPage.kt: AboutSection, AboutRow, AboutSwitchRow
+// - MainActivity.kt (Connection): ConnectionGroup, ConnectionRow, ConnectionSwitchRow
+// A page's new component goes here. shared/test/search.js fails when one that draws settings is
+// left out, so a rename cannot silently drop its rows from Search.
+const SETTING_COMPOSABLES = {
+  groups: ['MacCard', 'SettingsGroup', 'AboutSection', 'ConnectionGroup'],
+  rows: ['MacRow', 'SettingsRow', 'AboutRow', 'ConnectionRow'],
+  switchRows: ['SwitchRow', 'SettingsSwitchRow', 'AboutSwitchRow', 'ConnectionSwitchRow'],
+};
+const GROUPS = new Set(SETTING_COMPOSABLES.groups);
+const SETTING_RE = '\\b(' + [...SETTING_COMPOSABLES.groups, ...SETTING_COMPOSABLES.rows, ...SETTING_COMPOSABLES.switchRows].join('|') + ')\\s*(\\(|\\{)';
 
 // The index of the / that ends the block comment at i (the / of /*), counting nested comments
 // (`/* a /* b */ c */` is one comment), or code.length when it never ends.
@@ -201,15 +217,15 @@ function close(code, i) {
   return code.length;
 }
 
-// The title of the MacCard whose block holds index in a function body, or '' for none or an
+// The title of the group whose block holds index in a function body, or '' for none or an
 // untitled one.
 function cardAt(body, index) {
   let card = '';
-  const re = /\bMacCard\s*(\(|\{)/g;
+  const re = new RegExp('\\b(' + SETTING_COMPOSABLES.groups.join('|') + ')\\s*(\\(|\\{)', 'g');
   let m;
   while ((m = re.exec(body))) {
     let open, title = '';
-    if (m[1] === '{') open = m.index + m[0].length - 1;
+    if (m[2] === '{') open = m.index + m[0].length - 1;
     else {
       open = body.indexOf('{', close(body, m.index + m[0].length - 1));
       title = trArg(body, m.index + m[0].length) || '';
@@ -268,14 +284,15 @@ function settings(already, code = source()) {
       const body = fns[f];
       walked.push([page, body]);
       let card = '';
-      const re = /\b(MacCard|SwitchRow|MacRow)\s*(\(|\{)/g;
+      const re = new RegExp(SETTING_RE, 'g');
       let m;
       while ((m = re.exec(body))) {
-        if (m[2] === '{') { if (m[1] === 'MacCard') card = ''; continue; }
+        const isGroup = GROUPS.has(m[1]);
+        if (m[2] === '{') { if (isGroup) card = ''; continue; }
         const at = {};
         const title = trArg(body, m.index + m[0].length, at);
         const args = title !== null && body.startsWith(PHONE + ')', at.end) ? PHONE : '';
-        if (m[1] === 'MacCard') { card = title === null ? '' : title; if (title !== null) add(title, page, '', args); }
+        if (isGroup) { card = title === null ? '' : title; if (title !== null) add(title, page, '', args); }
         else if (title !== null) add(title, page, card, args);
       }
       for (const c of body.matchAll(/\b([A-Z][A-Za-z0-9]*)\(/g)) if (fns[c[1]] && !visited.has(c[1])) queue.push(c[1]);
@@ -292,6 +309,31 @@ function settings(already, code = source()) {
     if (!hits.length) continue;
     const [page, body] = hits.find(([p]) => p === 'Connection') || hits[0];
     add(t, page, cardAt(body, body.indexOf(lit)));
+  }
+  return out;
+}
+
+// Every composable in the sources that draws a setting the way the walk reads one: a group takes a
+// title and content and writes the title, and a row takes a label and a hint and draws its own
+// control (trailing content or a switch). shared/test/search.js asserts each is in
+// SETTING_COMPOSABLES: a rename or a new page component that is left out drops its rows from
+// Search, and this is what makes that loud.
+function settingShapes(code = source()) {
+  const fns = functions(code);
+  const seen = new Set();
+  const out = [];
+  for (const m of code.matchAll(/\bfun\s+([A-Z][A-Za-z0-9_]*)\s*\(/g)) {
+    const name = m[1];
+    if (seen.has(name)) continue; // functions() keeps the first declaration
+    seen.add(name);
+    const open = m.index + m[0].length - 1;
+    const params = code.slice(open + 1, close(code, open));
+    const first = /^\s*(?:@\w+(?:\([^)]*\))?\s+)*(\w+)\s*:\s*String/.exec(params);
+    if (!first) continue;
+    const body = fns[name] || '';
+    const content = /@Composable\b[\s\S]*?->\s*Unit/.test(params);
+    if ((content && new RegExp('\\bText\\(\\s*' + first[1] + '\\b').test(body))
+      || (/\bhint\s*:\s*String\b/.test(params) && (content || /\bon\s*:\s*Boolean\b/.test(params)))) out.push(name);
   }
   return out;
 }
@@ -327,4 +369,4 @@ function make() {
 }
 
 if (require.main === module) fs.writeFileSync(OUT, make());
-module.exports = { make, OUT, settings, source };
+module.exports = { make, OUT, settings, source, SETTING_COMPOSABLES, settingShapes };
