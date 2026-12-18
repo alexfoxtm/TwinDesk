@@ -216,6 +216,9 @@ final class Updates {
         let w = Want(tag: Self.clean(tag), automatic: automatic, grant: grant)
         want = w
         guard !w.tag.isEmpty else { act(""); return }
+        // A tag that cannot be one URL path segment (iOS 16: URL(string:) refuses a space)
+        // names no release, so it acts with nothing instead of crashing in the lookup.
+        guard Self.pathTag(w.tag) else { act(""); return }
         if Self.installTarget(own: latest, ownDownload: download, mac: w.tag, current: current, installedBuild: currentBuild) == w.tag {
             deliver(w, installTag, act)
             return
@@ -364,6 +367,13 @@ final class Updates {
         var t = tag.trimmingCharacters(in: .whitespaces)
         if t.hasPrefix("v") || t.hasPrefix("V") { t.removeFirst() }
         return t
+    }
+
+    // A release tag is one URL path segment: a tag that would need escaping, or that carries a
+    // slash, cannot name a GitHub release.
+    private static func pathTag(_ tag: String) -> Bool {
+        !tag.isEmpty && !tag.contains("/")
+            && tag.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) == tag
     }
 
     private struct Version { let nums: [Int]; let pre: String; let build: Int? }
