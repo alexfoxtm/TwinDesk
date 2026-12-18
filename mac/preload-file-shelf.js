@@ -4,6 +4,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('fileShelf', {
   read: () => ipcRenderer.invoke('file-shelf:read'),
   onState: callback => ipcRenderer.on('file-shelf:state', (_event, state) => callback(state)),
+  onTheme: callback => ipcRenderer.on('file-shelf:theme', (_event, theme) => callback(theme)),
   reveal: id => ipcRenderer.send('file-shelf:reveal', id),
   drag: id => ipcRenderer.send('file-shelf:drag', id),
   close: () => ipcRenderer.send('file-shelf:close'),

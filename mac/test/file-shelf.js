@@ -6,8 +6,9 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
+const vm = require('node:vm');
 
-const { ipcMain, handles, revealed, dragged, withElectron } = require('./lib/file-shelf-electron.js');
+const { ipcMain, handles, revealed, dragged, nativeTheme, withElectron } = require('./lib/file-shelf-electron.js');
 const { FileShelf } = withElectron(() => require('../file-shelf.js'));
 const event = shelf => ({ sender: shelf.win.webContents, senderFrame: shelf.win.webContents.mainFrame });
 const read = shelf => handles.get('file-shelf:read')(event(shelf));
@@ -142,4 +143,47 @@ test('a received drop stops matching when its file birth time changes', (t) => {
     shelf.shutdown();
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('the shelf window is a system-coloured utility panel that follows appearance changes', () => {
+  const drop = new EventEmitter();
+  drop.recent = [];
+  const shelf = new FileShelf({ drop });
+  try {
+    shelf.show();
+    const { opts, webContents } = shelf.win;
+    assert.equal(opts.type, 'panel', 'the shelf is a utility panel');
+    assert.ok(!('backgroundColor' in opts), 'the background comes from the system, not chosen once at creation');
+    nativeTheme.shouldUseDarkColors = true;
+    nativeTheme.emit('updated');
+    assert.deepEqual(webContents.sent.at(-1), ['file-shelf:theme', { dark: true }], 'a switch while open reaches the window');
+    nativeTheme.shouldUseDarkColors = false;
+    nativeTheme.emit('updated');
+    assert.deepEqual(webContents.sent.at(-1), ['file-shelf:theme', { dark: false }]);
+    assert.equal(nativeTheme.listenerCount('updated'), 1, 'the open shelf listens once');
+    shelf.win.close();
+    assert.equal(nativeTheme.listenerCount('updated'), 0, 'closing the shelf stops listening');
+  } finally {
+    nativeTheme.shouldUseDarkColors = false;
+    shelf.shutdown();
+  }
+});
+
+test('the shelf page closes on Esc and takes the forwarded appearance', () => {
+  const listened = {};
+  const closed = [];
+  const themes = [];
+  const element = () => ({ textContent: '', hidden: false, replaceChildren() {}, querySelectorAll: () => [] });
+  const document = { documentElement: { style: {} }, activeElement: null, title: '', getElementById: () => element(), createElement: () => element() };
+  const window = {
+    fileShelf: { read: () => new Promise(() => {}), onState() {}, onTheme: callback => themes.push(callback), reveal() {}, drag() {}, close: () => closed.push('close') },
+    addEventListener: (name, callback) => { listened[name] = callback; },
+  };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../file-shelf-renderer.js'), 'utf8'), { window, document });
+  themes[0]({ dark: true });
+  assert.equal(document.documentElement.style.colorScheme, 'dark', 'the page takes the appearance the main process forwarded');
+  listened.keydown({ key: 'Enter' });
+  assert.deepEqual(closed, [], 'another key leaves the shelf open');
+  listened.keydown({ key: 'Escape' });
+  assert.deepEqual(closed, ['close'], 'Esc closes the shelf');
 });

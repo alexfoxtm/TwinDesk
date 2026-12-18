@@ -38,6 +38,9 @@ function render(state) {
   if (wanted) [...list.querySelectorAll('[data-id]')].find(element => element.dataset.id === wanted && element.dataset.action === action)?.focus();
 }
 api.onState(state => { serial++; render(state); });
+// The window is a system-coloured panel; pin its used scheme to the appearance the main
+// process resolved so a later light/dark switch applies to the open page as well.
+api.onTheme(theme => { document.documentElement.style.colorScheme = theme && theme.dark ? 'dark' : 'light'; });
 const initial = serial;
 api.read().then(state => { if (serial === initial) render(state); }).catch(() => {});
 window.addEventListener('keydown', event => { if (event.key === 'Escape') api.close(); });
