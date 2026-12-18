@@ -5,6 +5,7 @@
 // the direction cards ("Mac → Tablet") and the layout picker.
 package com.twindesk.android
 
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -48,6 +49,7 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
@@ -68,6 +70,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -82,6 +85,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
 
 // ---- colours (mac/control.css :root) ----
 
@@ -187,6 +191,19 @@ fun Theme(content: @Composable () -> Unit) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     Look.load(ctx)
     val dark = when (Look.theme) { "light" -> false; "dark" -> true; else -> isSystemInDarkTheme() }
+    // The window's own bars follow that same choice, not only the page. Dark picked on a light
+    // phone would otherwise keep dark status and navigation icons over the app's dark bar, and
+    // Light on a dark phone keeps white ones over the light bar. With System this is the phone's
+    // setting, so nothing changes there.
+    val view = LocalView.current
+    val window = LocalActivity.current?.window
+    SideEffect {
+        if (window == null) return@SideEffect
+        WindowCompat.getInsetsController(window, view).apply {
+            isAppearanceLightStatusBars = !dark
+            isAppearanceLightNavigationBars = !dark
+        }
+    }
     // Material 3 colour: the phone's own scheme on Android 12+, else one generated from the accent
     // seed. A picked accent seeds the same generator; "System" with no pick follows the wallpaper.
     // Only Material components read this scheme: the app's own drawing keeps pal.accent, the
