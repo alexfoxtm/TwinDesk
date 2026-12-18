@@ -70,17 +70,21 @@ class Phone extends EventEmitter {
     // Only the live ingress reaches the phone feature. Direct follows mac/input.js: the live session's
     // primary socket, or with no session an unreleased context (a resumed session's fallback socket is
     // not the primary). Mesh follows PHONE_INFO below: the current phone by device id, not object
-    // identity, and the same connection when both sides name one.
+    // identity, and the ingress the message really arrived on.
     const liveIngress = (ctx, ws) => {
       const current = server.current;
       if (server.route) {
         if (!ctx || !current || ctx.deviceId !== current.deviceId) return false;
-        if (!ctx.conn || !current.conn || ctx.conn === current.conn) return true;
-        // A Mesh view's conn is the socket the message arrived on (mesh/phones.js), while current.conn
-        // is the Mac's outbound link, so they differ whenever the phone dialled us. Such an ingress is
-        // not a replaced socket: ingressOf holds it only while it is still this session's link or
-        // context. A replaced, released or detached socket is no longer either, so it fails here.
-        return ingressOf(server.route.session, ctx.conn) === ctx.conn;
+        if (ctx.conn) {
+          // Route.deliver and mesh/phones.js set conn to the socket they checked. It is not the
+          // Mac's outbound link when the phone dialled us, so accept it when this session still
+          // holds it as its link or context; a replaced socket is no longer either.
+          return !current.conn || ctx.conn === current.conn || ingressOf(server.route.session, ctx.conn) === ctx.conn;
+        }
+        // Route.deliver also names an explicitly empty ingress (ingress = conn = null) for a
+        // replaced, released, closed or detached carrying socket: that delivery changes nothing.
+        // A context that never had a conn (an injected message) has no ingress field and still runs.
+        return !Object.hasOwn(ctx, 'ingress');
       }
       if (!current) return !ctx?.released;
       return !!ctx && ctx.ws === current.ws && (ws == null || ws === current.ws);

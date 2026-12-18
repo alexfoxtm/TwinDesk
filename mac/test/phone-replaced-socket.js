@@ -3,7 +3,8 @@
 // only from the live ingress. Direct follows mac/input.js: the live session's primary socket, and
 // with no session an unreleased context (a replaced or released one changes nothing, and a resumed
 // session's fallback socket is not the primary). Mesh follows phone.info's own rule: the current
-// phone by device id, not object identity, on the same connection when both sides name one.
+// phone by device id, not object identity, on the same connection when both sides name one, or on
+// the authenticated ingress that session still holds when the phone dialled us.
 // Offline: a stub server and stand-in contexts; no socket, phone, Electron or UI.
 // Run with: node mac/test/phone-replaced-socket.js
 'use strict';
@@ -21,13 +22,14 @@ Module._load = function (request, parent, isMain) {
 const { Phone } = require('../phone.js');
 Module._load = realLoad;
 const P = require('../../shared/protocol.js');
+const { Route } = require('../../shared/hub-route.js');
 
 const T = P.T;
 
 function fixture({ route = false } = {}) {
   const server = new EventEmitter();
   server.current = null;
-  if (route) server.route = { onState() {} };
+  if (route) server.route = route === true ? { onState() {} } : route;
   const phone = new Phone({ server, raw: {}, discovery: {}, pairing: {} });
   const seen = [];
   phone.on('info', (info) => seen.push(info.model));
@@ -92,25 +94,48 @@ function fixture({ route = false } = {}) {
   assert.deepStrictEqual(f.seen, ['same', 'no-conn'], 'a non-phone context delivers nothing in Mesh either');
 }
 
-// Mesh with a live session: the ingress the phone's message arrived on is not the outbound link,
-// and a socket the session no longer holds (replaced) delivers nothing.
+// Mesh with a live session, delivered the way Mesh really delivers (Route.deliver): the message
+// carries the socket it arrived on, which is not the Mac's outbound link, and a socket the session
+// has replaced, released, closed or detached is delivered with conn and ingress null and changes
+// nothing.
 {
   const ingress = { readyState: 1 };
-  const replaced = { readyState: 1 };
   const outbound = { readyState: 1 };
-  const f = fixture({ route: true });
-  f.server.route.session = { connected: true, hostUp: true, ctx: { ws: ingress, authed: true, released: false } };
+  const session = {
+    id: 'phone-a', peerOs: P.OS.ANDROID, role: 'guest', transport: 'ip', pairId: '', lastRx: 0,
+    connected: true, hostUp: true, linkUp: false, status: {},
+    ctx: { ws: ingress, authed: true, released: false },
+    displayName: () => 'Phone A',
+  };
+  const route = new Route({ sessions: { get: (id) => (id === session.id ? session : null) } }, () => session.id);
+  route.refresh();
+  // Route.deliver is synchronous: take the view it emits for this carrying socket.
+  const delivered = (sock) => {
+    let view = null;
+    route.once(`t:${T.PHONE_INFO}`, (_m, v) => { view = v; });
+    route.deliver({ t: T.PHONE_INFO, model: 'via-route' }, sock);
+    return view;
+  };
+  const f = fixture({ route });
   f.server.current = f.ctx('phone-a', {}, { conn: outbound });
 
-  f.info('ingress', f.ctx('phone-a', {}, { conn: ingress }));
-  assert.deepStrictEqual(f.seen, ['ingress'], 'an authenticated ingress of the current phone delivers beside the outbound link');
+  const live = delivered(ingress);
+  assert.equal(live.conn, ingress, 'the view carries the authenticated ingress, not the outbound link');
+  f.info('route-ingress', live);
+  assert.deepStrictEqual(f.seen, ['route-ingress'], 'an authenticated ingress of the current phone delivers beside the outbound link');
 
-  f.info('replaced', f.ctx('phone-a', {}, { conn: replaced }));
-  assert.deepStrictEqual(f.seen, ['ingress'], 'a replaced socket of the same phone delivers nothing');
-
-  f.server.route.session.ctx.released = true;
-  f.info('released', f.ctx('phone-a', {}, { conn: ingress }));
-  assert.deepStrictEqual(f.seen, ['ingress'], 'a released ingress delivers nothing');
+  for (const [label, sock] of [
+    ['replaced', { readyState: 1 }],
+    ['released', { readyState: 1, released: true }],
+    ['closed', { readyState: 3 }],
+    ['detached', { readyState: 1, detached: true }],
+  ]) {
+    const stale = delivered(sock);
+    assert.equal(stale.conn, null, `${label}: the delivery names no ingress`);
+    assert.equal(stale.ingress, null, `${label}: the delivery names no ingress`);
+    f.info(`route-${label}`, stale);
+    assert.deepStrictEqual(f.seen, ['route-ingress'], `a ${label} carrying socket delivers nothing`);
+  }
 }
 
 // isPhone is still required in Direct.
