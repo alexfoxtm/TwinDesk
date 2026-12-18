@@ -43,6 +43,7 @@ class CallAudio extends EventEmitter {
   start(phoneName) {
     this.stopped = false;
     if (phoneName) this.phoneName = phoneName;
+    clearTimeout(this.timer);
     if (!this.proc && !this._spawn()) return;
     this.tries = 0;
     this._send({ cmd: 'info' });
@@ -106,7 +107,9 @@ class CallAudio extends EventEmitter {
     p.on('exit', () => {
       if (this.proc !== p) return;
       this.proc = null;
-      if (!this.stopped) { this.error = 'stopped'; this._set('failed'); }
+      // Exited on its own (Apple's IOBluetooth raised in it): start it again, bounded as a
+      // dropped link is. stop() sets this.proc = null first, so a requested exit never lands here.
+      if (!this.stopped) { this.error = ''; this._retry(); }
     });
     p.on('error', (e) => console.log(`[calls] ${e.message}`));
     return true;
@@ -159,13 +162,19 @@ class CallAudio extends EventEmitter {
     this._send({ cmd: 'connect', id: d.id });
   }
 
-  // Dropped or refused (the phone busy with a car, or out of range): again a little later, a few times.
+  // Dropped, refused (the phone busy with a car, or out of range) or the helper gone: again a
+  // little later, a few times. A gone helper is started again first, so the info has somewhere to go.
   _retry() {
     if (this.stopped) return;
     const wait = RETRY_MS[this.tries++];
     this._set('failed');
     clearTimeout(this.timer);
-    if (wait) this.timer = setTimeout(() => !this.stopped && this._send({ cmd: 'info' }), wait);
+    if (wait) {
+      this.timer = setTimeout(() => {
+        if (this.stopped) return;
+        if (this.proc || this._spawn()) this._send({ cmd: 'info' });
+      }, wait);
+    }
   }
 
   _set(state) {
