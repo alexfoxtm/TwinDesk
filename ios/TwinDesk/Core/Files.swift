@@ -187,7 +187,9 @@ final class Files: Feature {
     private var pumping = false
 
     // An interrupted receive worth continuing: its complete leading ranges, by computer, relative
-    // path and size. The file stays in Received until it is resumed or dropped.
+    // path and size. The file stays in Received until it is resumed, dropped, or keptMs passes
+    // without a continuation (a day, as Android's KEPT_MS). kept lives in memory only, so a file
+    // an earlier run of the app kept cannot be continued: the launch sweep removes it.
     private struct Kept {
         let from: String, rel: String, size: Int64
         let url: URL
@@ -196,6 +198,50 @@ final class Files: Feature {
     }
     private var kept: [String: Kept] = [:]
     private static let keptMax = 8
+    static let keptMs: TimeInterval = 24 * 3600
+    var now: () -> Date = Date.init // the tests move the clock past keptMs
+
+    // Every receive in progress carries this run's mark, and a finished one loses it in end().
+    // A file that still has another run's mark was cut off in an earlier run, when kept was lost.
+    static let partialMark = "com.alexfoxtm.twindesk.partial"
+    static let runID = UUID().uuidString
+
+    static func markPartial(_ url: URL, run: String = runID) {
+        _ = run.withCString { setxattr(url.path, partialMark, $0, strlen($0), 0, XATTR_NOFOLLOW) }
+    }
+
+    static func unmarkPartial(_ url: URL) {
+        _ = removexattr(url.path, partialMark, XATTR_NOFOLLOW)
+    }
+
+    static func partialRun(_ url: URL) -> String? {
+        let n = getxattr(url.path, partialMark, nil, 0, 0, XATTR_NOFOLLOW)
+        guard n > 0 else { return nil }
+        var buf = [UInt8](repeating: 0, count: n)
+        guard getxattr(url.path, partialMark, &buf, n, 0, XATTR_NOFOLLOW) == n else { return nil }
+        return String(decoding: buf, as: UTF8.self)
+    }
+
+    // Remove the partial files an earlier run left under dir. Only a file with another run's mark
+    // goes: a finished file has no mark, and this run's partials may still be continued.
+    @discardableResult
+    static func sweepPartials(in dir: URL, run: String = runID) -> Int {
+        guard let e = FileManager.default.enumerator(at: dir, includingPropertiesForKeys: [.isRegularFileKey]) else { return 0 }
+        var removed = 0
+        for case let url as URL in e {
+            guard (try? url.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true,
+                  let mark = partialRun(url), mark != run else { continue }
+            if (try? FileManager.default.removeItem(at: url)) != nil { removed += 1 }
+        }
+        return removed
+    }
+
+    override init(_ core: Core) {
+        super.init(core)
+        // Documents holds Received and the folders fs.expect writes into (Hub.at stays inside it).
+        let documents = Self.receivedLocation.deletingLastPathComponent()
+        DispatchQueue.global(qos: .utility).async { Self.sweepPartials(in: documents) }
+    }
 
     private static func keptKey(_ from: String, _ rel: String, _ size: Int64) -> String {
         "\(from)\u{0}\(rel)\u{0}\(size)"
@@ -216,15 +262,21 @@ final class Files: Feature {
             try? FileManager.default.removeItem(at: f.url)
             return
         }
-        kept[key] = Kept(from: f.from, rel: f.rel, size: f.size, url: f.url, hashes: prefix.hashes, at: Date())
-        while kept.count > Self.keptMax, let oldest = kept.min(by: { $0.value.at < $1.value.at }) {
-            kept.removeValue(forKey: oldest.key)
-            try? FileManager.default.removeItem(at: oldest.value.url)
-        }
+        kept[key] = Kept(from: f.from, rel: f.rel, size: f.size, url: f.url, hashes: prefix.hashes, at: now())
+        pruneKept()
     }
 
     private func dropKept(_ key: String) {
         if let rec = kept.removeValue(forKey: key) { try? FileManager.default.removeItem(at: rec.url) }
+    }
+
+    // A kept file not continued within keptMs goes, and at most keptMax stay (oldest first).
+    private func pruneKept() {
+        let cutoff = now().addingTimeInterval(-Self.keptMs)
+        for (key, rec) in kept where rec.at < cutoff { dropKept(key) }
+        while kept.count > Self.keptMax, let oldest = kept.min(by: { $0.value.at < $1.value.at }) {
+            dropKept(oldest.key)
+        }
     }
 
     private(set) var receivedActivityRevision = 0
@@ -300,6 +352,7 @@ final class Files: Feature {
         advertisedRoute = nil
         fxBroken = false
         fx2Broken = false
+        pruneKept()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.flushShares() }
     }
 
@@ -443,6 +496,7 @@ final class Files: Feature {
         let from = core.link.host?.id ?? ""
         let relPath = rel.joined(separator: "/")
         let keptKey = Self.keptKey(from, relPath, size)
+        pruneKept()
         if let rec = kept.removeValue(forKey: keptKey) {
             if let proposal = Fx2.propose(rec.hashes, of: size), FileManager.default.fileExists(atPath: rec.url.path),
                let h = try? FileHandle(forUpdating: rec.url) {
@@ -479,6 +533,7 @@ final class Files: Feature {
             refuse(id, "not_allowed")
             return finished(batchId, false)
         }
+        Self.markPartial(target) // until end() checks it: a later run removes it if it is cut off
         incoming[id] = Incoming(id: id, batch: batchId, name: name, rel: relPath, size: size, url: target, handle: h, from: from)
         core.send(msg(Proto.T.fileAccept, ["id": id]))
         core.changed()
@@ -546,6 +601,7 @@ final class Files: Feature {
             core.send(msg(Proto.T.fileDone, ["id": f.id, "ok": false, "error": "checksum"]))
             return finished(f.batch, false)
         }
+        Self.unmarkPartial(f.url) // finished: no sweep may remove it
         dropKept(Self.keptKey(f.from, f.rel, f.size)) // an older partial is no longer needed
         core.send(msg(Proto.T.fileDone, ["id": f.id, "ok": true, "path": "TwinDesk/Received/\(f.rel)"]))
         finished(f.batch, true)
