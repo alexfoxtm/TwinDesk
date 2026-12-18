@@ -24,7 +24,7 @@ struct ActivityView: View {
         let _ = core.tick
         if !on {
             PageScroll(title: tr("Activity")) {
-                Toggle(tr("Activity"), isOn: $on).font(.headline).padding(14).glassCard()
+                Toggle(tr("Activity"), isOn: $on).font(.headline).glassCard()
                 Text(tr("Activity is off: nothing is read or listed. Turn it on with the switch at the top.")).font(.subheadline).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
             }
         } else {
@@ -57,7 +57,7 @@ struct ActivityView: View {
         let all = core.peerMode ? core.peer.activity : computerActivity()
         let list = Array((kind == "all" ? all : all.filter { $0.kind == kind }).prefix(200))
         return PageScroll(title: tr("Activity")) {
-            Toggle(tr("Activity"), isOn: $on).font(.headline).padding(14).glassCard()
+            Toggle(tr("Activity"), isOn: $on).font(.headline).glassCard()
             Text(tr("Clipboard, notifications and files, newest first.")).font(.subheadline).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
             Picker("", selection: $kind) {
                 Text(tr("All")).tag("all")

@@ -23,6 +23,14 @@ function grab(text, re, label) {
   return m[1];
 }
 
+// The Android card's download href, read from its own row so the Mac card's link beside it
+// cannot be mistaken for it.
+function androidDownload(web) {
+  const line = web.split('\n').find((l) => l.includes("tr('TwinDesk for Android')"));
+  assert.ok(line, 'Web Android app card');
+  return grab(line, /href: '([^']+)'/, 'Web Android app download');
+}
+
 // Every GitHub page URL the web app carries, and every repository it asks the GitHub API about.
 // A `startsWith` guard ends its prefix with a slash; it names the same page without it.
 function githubUrls(text) {
@@ -37,7 +45,7 @@ function facts(over = {}) {
     ipaApi: grab(web, /fetch\('(https:\/\/api\.github\.com\/repos\/[^']+\/releases\?per_page=15)'/, 'Web IPA lookup'),
     ipaCached: grab(web, /sessionStorage\.getItem\('twindesk\.web\.ipa'\);[\s\S]*?k\.startsWith\('([^']+)'\)/, 'Web IPA cache guard'),
     downloadsBase: grab(web, /const R = '([^']+)';/, 'Web download card base'),
-    androidDownload: grab(web, /href: '([^']+\/releases\/latest)'[^>]*text: tr\('Download'\)/, 'Web Android app download'),
+    androidDownload: androidDownload(web),
     aboutSourceText: grab(web, /row\(tr\('Source code'\), '([^']+)'/, 'Web About Source code row'),
     aboutSourceUrl: grab(web, /row\(tr\('Source code'\), '[^']+', \[chev\(\)\], go\('([^']+)'\)\)/, 'Web About Source code link'),
     aboutIssues: grab(web, /row\(tr\('Report a problem'\),[^\n]*go\('([^']+)'\)\)/, 'Web About issues link'),
@@ -52,14 +60,14 @@ function check(f) {
   assert.equal(f.ipaApi, FORK_API + '/releases?per_page=15', 'Web IPA lookup asks the fork for its releases');
   assert.equal(f.ipaCached, FORK + '/', 'a cached IPA is reused only when it is the fork’s');
   assert.equal(f.downloadsBase, FORK_RELEASES, 'Web download card hands out the fork’s releases');
-  assert.equal(f.androidDownload, FORK_RELEASES + '/latest', 'Web Android app download opens the fork');
+  assert.equal(f.androidDownload, FORK_RELEASES, 'Web Android app download opens the fork’s releases list, prereleases included');
   assert.equal(f.aboutSourceText, FORK_TEXT, 'Web About Source code row shows the fork');
   assert.equal(f.aboutSourceUrl, FORK, 'Web About Source code opens the fork');
   assert.equal(f.aboutIssues, FORK + '/issues', 'Web About Report a problem opens the fork');
   assert.equal(f.aboutLicence, UPSTREAM_LICENCE, 'Web About keeps the credited upstream licence');
   assert.equal(f.updaterFallback, FORK_RELEASES, 'the updater’s fallback opens the fork’s releases');
   assert.deepEqual(f.apiRepos, ['alexfoxtm'], 'Web asks the GitHub API only about the fork');
-  const allowed = new Set([FORK, FORK_RELEASES, FORK_RELEASES + '/latest', FORK + '/issues', UPSTREAM_LICENCE]);
+  const allowed = new Set([FORK, FORK_RELEASES, FORK + '/issues', UPSTREAM_LICENCE]);
   for (const url of f.webUrls) {
     assert.ok(allowed.has(url), `Web opens no upstream GitHub link except the credited licence: ${url}`);
   }
@@ -74,6 +82,7 @@ assert.throws(() => check({ ...real, ipaApi: 'https://api.github.com/repos/Inuka
 assert.throws(() => check({ ...real, ipaCached: UPSTREAM + '/' }), /cached/, 'a cached upstream IPA fails');
 assert.throws(() => check({ ...real, downloadsBase: UPSTREAM + '/releases' }), /fork/, 'upstream download card fails');
 assert.throws(() => check({ ...real, androidDownload: UPSTREAM + '/releases/latest' }), /fork/, 'upstream Android download fails');
+assert.throws(() => check({ ...real, androidDownload: FORK_RELEASES + '/latest' }), /prereleases included/, 'a Latest Android offer skips the fork prereleases');
 assert.throws(() => check({ ...real, aboutSourceText: 'github.com/InukaAsith/TwinDesk' }), /fork/, 'upstream Source code text fails');
 assert.throws(() => check({ ...real, aboutSourceUrl: UPSTREAM }), /fork/, 'upstream Source code link fails');
 assert.throws(() => check({ ...real, aboutIssues: UPSTREAM + '/issues' }), /fork/, 'upstream issues link fails');
