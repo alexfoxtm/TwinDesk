@@ -10,7 +10,7 @@ GitHub is the source of truth. Notion [T3 Development](https://app.notion.com/p/
 
 AppShare owns the iPhone Duo, the MJ iPad, and the Galaxy Fold. This coordinator does not drive those devices and does not open an AppShare issue.
 
-At the start of every session, fetch the open GitHub issues and pull requests. Fill a SubQ lane for every open bug fix and for release work that is not already on `main`. One issue, one worktree. A feature does not get a lane. The board was empty when 3.3.4 (198) was ready to cut. Fetch again before you decide it is still empty.
+At the start of every session, fetch the open GitHub issues and pull requests. Fill a SubQ lane for every open bug fix and for release work that is not already on `main`. One issue, one worktree. A feature does not get a lane. The board was empty when 3.3.4 (199) was ready to cut. Fetch again before you decide it is still empty.
 
 **Bug hunt on an empty board.** An empty board does not mean stop. Delegate one read-only Opus audit, `role: "design"`, of this repository: run the checks, read the crash and test logs, and compare the docs with the code. File at most five issues per pass. Each one is a bug with evidence: a failing check, a log line, steps that reproduce it, or a doc line the code contradicts, with `path:line`. No features and no guesses. Put them on the next stability milestone, one build above the latest published fork build as `status:planned`, mirror them to Notion, then run the normal loop and fill a lane for each. If the audit finds nothing, say so in one line and stop until the next session.
 
@@ -26,7 +26,7 @@ gh pr list --state open
 gh release list --limit 5
 ```
 
-As of 2026-12-18 the cut in progress is milestone **3.3.4 (198)**. The shared suite on `3eb918d8` is green. Issue #143 has landed. There is no open issue. Close the milestone only after the prerelease `v3.3.4-198` exists. With no open bug and no release work, run the bug hunt. Do not staff work in another repository.
+As of 2026-12-18 the cut in progress is milestone **3.3.4 (199)**. The shared suite on `ccaf0765` is green. Issues #146 and #147 have landed. There is no open issue. Close the milestone only after the prerelease `v3.3.4-199` exists. With no open bug and no release work, run the bug hunt. Do not staff work in another repository.
 
 | Label | Meaning |
 | --- | --- |

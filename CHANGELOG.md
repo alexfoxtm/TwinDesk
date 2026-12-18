@@ -1,5 +1,16 @@
 # Changelog
 
+## [TwinDesk fork 3.3.4 (199)](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-199)
+
+### Fixed
+
+- #146 Mac Camera page drops its picture and status line. `shared/ui-camera.js` now calls `el('div', {}, [img, said])`, so the picture and the status line are children. Both Mac windows load that page.
+- #147 wake-watch fails under the command its header names. The `electron` stub stays for the whole process. `node mac/test/wake-watch.js` exits 0 without Electron and without `NODE_PATH`. `mirror-toolbar-electron.js` still needs Electron. The macOS job still skips `wake-watch.js`. No workflow run list changed.
+
+### Changed
+
+- This cut is fork build 199. The marketing version stays 3.3.4. The Android phone versionCode is 100199.
+
 ## [TwinDesk fork 3.3.4 (198)](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-198)
 
 ### Fixed
