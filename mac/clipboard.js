@@ -10,7 +10,7 @@ const { clipboard } = require('electron');
 const { EventEmitter } = require('events');
 const P = require('../shared/protocol.js');
 const { ClipImages, trimPictures } = require('../shared/clipimage.js');
-const { trimHistory, rememberHistory, historyCopyItem, historyItemView, pinHistoryItem, pinLimitReached, restoreHistory, clearUnpinned } = require('./clipboard-history.js');
+const { trimHistory, rememberHistory, historyCopyItem, historyItemView, pinHistoryItem, removeHistoryItem, pinLimitReached, restoreHistory, clearUnpinned } = require('./clipboard-history.js');
 const { ClipQueue } = require('../shared/clipqueue.js');
 const { connectionOf } = require('../shared/asked-send.js');
 const { keysLabel } = require('../shared/cursorlock.js');
@@ -454,6 +454,14 @@ class Clipboard extends EventEmitter {
     const history = pinHistoryItem(this.history, request);
     if (history === this.history) return;
     this.history = trimHistory(history, this.cfg.historySize);
+    this.emit('change');
+  }
+
+  // Take one Recent row out, by its local ID (the Clipboard page's table).
+  removeHistory(request) {
+    const history = removeHistoryItem(this.history, request);
+    if (history.length === this.history.length) return;
+    this.history = history;
     this.emit('change');
   }
 
