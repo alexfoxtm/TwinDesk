@@ -19,7 +19,9 @@ const LayoutSync = require('../layout-sync.js');
 const { runTests } = require('./lib/run.js');
 const { node: baseNode, close, waitFor, pair, hello, memoryStorage } = require('./lib/mesh.js');
 
-store.init(fs.mkdtempSync(path.join(os.tmpdir(), 'twindesk-kvm-chain-')));
+const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'twindesk-kvm-chain-'));
+process.on('exit', () => fs.rmSync(tempDir, { recursive: true, force: true }));
+store.init(tempDir);
 
 const T = P.T;
 const TRIANGLE = [['A', 'B'], ['A', 'C'], ['B', 'C']];

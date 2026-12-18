@@ -16,6 +16,14 @@ const { runTests } = require('./lib/run.js');
 
 const MAC = path.resolve(__dirname, '..', '..');
 
+const tempDirs = [];
+process.on('exit', () => { for (const d of tempDirs) fs.rmSync(d, { recursive: true, force: true }); });
+function tempDir() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'twindesk-switch-'));
+  tempDirs.push(dir);
+  return dir;
+}
+
 // One start: electron stubbed (userData = dir), then mac/main.js. Prints the app files it loaded at
 // startup and again after the whenReady callback, which is the real startup path and runs
 // loadLater(). `ready: false` stops at startup, for the mesh handover whose own callback this is not.
@@ -58,7 +66,7 @@ const tests = [];
 const test = (name, fn) => tests.push([name, fn]);
 
 test('off (no multi.json): main.js loads nothing of the mesh, and the one-to-one app only once ready', () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'twindesk-switch-'));
+  const dir = tempDir();
   const { before, after, error } = start(dir);
   assert.ok(before.includes('mac/main.js'), 'mac/main.js loaded');
   assert.ok(!before.includes('mac/link.js'), 'mac/link.js waits for the window (loadLater), not startup');
@@ -68,7 +76,7 @@ test('off (no multi.json): main.js loads nothing of the mesh, and the one-to-one
 });
 
 test('off (on: false): the same', () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'twindesk-switch-'));
+  const dir = tempDir();
   fs.writeFileSync(path.join(dir, 'multi.json'), JSON.stringify({ on: false, layout: { rev: 3 } }));
   const { before, after } = start(dir);
   assert.deepStrictEqual(before.filter((f) => f.startsWith('mac/mesh/') || MESH_CORE.includes(f)), []);
@@ -76,7 +84,7 @@ test('off (on: false): the same', () => {
 });
 
 test('on: main.js hands over to mesh/main.js, which loads with all it requires', () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'twindesk-switch-'));
+  const dir = tempDir();
   fs.writeFileSync(path.join(dir, 'multi.json'), JSON.stringify({ on: true }));
   const { before } = start(dir, { ready: false });
   for (const f of ['mac/mesh/main.js', 'mac/mesh/hub.js', 'mac/mesh/server.js', 'mac/mesh/kvm.js', 'mac/mesh/ipc.js', 'mac/mesh/services.js', 'shared/mesh.js']) {

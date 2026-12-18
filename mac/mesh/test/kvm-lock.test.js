@@ -39,7 +39,9 @@ const store = require('../store.js');
 const { runTests } = require('./lib/run.js');
 const { node, close, waitFor, pair, linked, memoryStorage, hello } = require('./lib/mesh.js');
 
-store.init(fs.mkdtempSync(path.join(os.tmpdir(), 'twindesk-kvm-lock-')));
+const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'twindesk-kvm-lock-'));
+process.on('exit', () => fs.rmSync(tempDir, { recursive: true, force: true }));
+store.init(tempDir);
 
 const T = P.T;
 const NONE = { left: null, right: null, top: null, bottom: null };
