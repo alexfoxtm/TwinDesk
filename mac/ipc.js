@@ -815,6 +815,9 @@ function setupIpc(ctx) {
     pinHistory(request) {
       ctx.clipboard.pinHistory(request);
     },
+    removeHistory(request) {
+      if (request && typeof request === 'object') ctx.clipboard.removeHistory(request);
+    },
     // Recent's Open / Email / Call (shared/clipact.js): the row the page displayed, by its local
     // history ID, classified again from the app's own copy of the text.
     openClip(request) {
@@ -919,6 +922,23 @@ function setupIpc(ctx) {
     },
     openSettings(kind) {
       if (SETTINGS_URLS[kind]) shell.openExternal(SETTINGS_URLS[kind]);
+    },
+    // The Settings window (#238): open it, on a pane when one is named.
+    openSettingsWindow(pane) {
+      if (ctx.openSettingsWindow) ctx.openSettingsWindow(typeof pane === 'string' ? pane : '');
+    },
+    // The pane it reopens on: remembered across runs.
+    setSettingsPane(pane) {
+      if (typeof pane !== 'string' || !pane || settings.ui.settingsPane === pane) return;
+      settings.ui.settingsPane = pane;
+      save();
+    },
+    // A page of the main window, from the Settings window (its Debug card, the tour).
+    showMainWindow(tab) {
+      if (ctx.showMainWindow) ctx.showMainWindow(typeof tab === 'string' ? tab : '');
+    },
+    tour(what) {
+      if (ctx.showTour) ctx.showTour(what === 'news' ? 'news' : 'start');
     },
     relaunch() {
       app.relaunch();
@@ -1084,7 +1104,7 @@ function setupIpc(ctx) {
       if ((name === 'phoneOpenApp' || name === 'phoneAppMenu') && arg && Object.hasOwn(arg, 'profile')
           && !fromCurrentControl(event)) return;
       if (name === 'pinHistory' && !fromControl(event)) return;
-      if ((name === 'iosSign' || name === 'copyHistory' || name === 'openClip') && !fromCurrentControl(event)) return;
+      if ((name === 'iosSign' || name === 'copyHistory' || name === 'openClip' || name === 'removeHistory') && !fromCurrentControl(event)) return;
       fn(arg);
     });
   }  return actions;

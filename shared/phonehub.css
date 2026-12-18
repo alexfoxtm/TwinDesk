@@ -232,6 +232,13 @@
 
 /* ---------- Phone Files ---------- */
 .hub-fs[hidden], .hub-fs-sel[hidden], .hub-fs-new[hidden] { display: none; }
+/* The table's header row, over the list: the same columns as a file row (HIG › Lists and tables). */
+.hub-fs-head { display: flex; align-items: center; gap: 10px; padding: 4px 14px 6px; font-size: 11px; font-weight: 600; color: var(--muted);
+  border-bottom: 1px solid var(--row-line); position: sticky; top: 0; z-index: 1; background: var(--card); }
+.hub-fs-col-name { flex: 1; min-width: 0; }
+.hub-fs-col-actions { flex: none; }
+/* The row's first cell (the checkbox and the kind icon) keeps the row's own layout. */
+.hub-fs-lead { display: contents; }
 .hub-fs.over .card { box-shadow: 0 0 0 3px var(--accent-soft); border-color: var(--accent); }
 .hub-crumbs { display: flex; align-items: center; gap: 2px; min-width: 0; overflow: hidden; flex-wrap: wrap; }
 .hub-crumb {

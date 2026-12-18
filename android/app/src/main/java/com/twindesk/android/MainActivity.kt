@@ -37,6 +37,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.draganddrop.dragAndDropTarget
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -65,22 +66,23 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.SideEffect
@@ -96,7 +98,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
-import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -118,9 +119,11 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -311,6 +314,16 @@ private fun bottom(core: Core): List<Tab> = NavOrder.load(core.store)?.let { s -
     peerMode(core) -> listOf(Tab.Overview, Tab.Connection, Tab.Remote, Tab.Screen, Tab.Files).filter { peerShown(core, it) }.take(4)
     else -> listOf(Tab.Connection, Tab.Screen, Tab.Files, Tab.Clipboard)
 }
+// M3: a bottom bar shows at most five destinations, and More is one of them.
+internal const val BOTTOM_BAR_MAX = 5
+internal fun barPages(pages: List<Tab>, more: Boolean): List<Tab> = pages.take(BOTTOM_BAR_MAX - if (more) 1 else 0)
+
+// The app's start page: the connected computer's Overview, else Connection (where pairing is).
+internal fun startTab(connected: Boolean): Tab = if (connected) Tab.Overview else Tab.Connection
+
+// Back from anywhere but the start page returns there; from the start page it leaves the app.
+internal fun backToStart(current: Tab, more: Boolean, start: Tab): Boolean = more || current != start
+
 // Overview only while connected (elsewhere, Connection shows); with a phone, only what it can do.
 private fun shown(core: Core, t: Tab) = core.moduleOn(t.name.lowercase()) && // General › Modules (Modules.kt)
     (t != Tab.Deck || (core.host != null && core.deck.offered)) && // the computer has the Deck on
@@ -399,7 +412,7 @@ internal fun App(core: Core, resumed: Int, focusGains: State<Int>) {
     if (connected && !wasConnected && tab == Tab.Connection) tab = Tab.Overview
     wasConnected = connected
     if (!connected && tab == Tab.Overview) tab = Tab.Connection
-    if (tab !in shell.tabs) tab = if (connected) Tab.Overview else Tab.Connection // a page the other device can't do
+    if (tab !in shell.tabs) tab = startTab(connected) // a page the other device can't do
     @Suppress("UNUSED_EXPRESSION") NavOrder.version.intValue // redraw when arranged
     val BOTTOM = bottom(core).filter { core.moduleOn(it.name.lowercase()) } // General › Modules
     var more by rememberSaveable { mutableStateOf(false) }
@@ -414,14 +427,6 @@ internal fun App(core: Core, resumed: Int, focusGains: State<Int>) {
     val sideNav = shellNav(windowClass, hinge) == ShellNav.Sidebar
     val book = sideNav && hinge?.splitsWindow == true && hinge.vertical
     val showDock = windowClass.width != WidthClass.Compact
-    val history = rememberSaveable(saver = listSaver(
-        save = { entries -> entries.map { (page, overflow) -> if (overflow) "+${page.name}" else page.name } },
-        restore = { values -> androidx.compose.runtime.mutableStateListOf<Pair<Tab, Boolean>>().apply {
-            for (value in values) {
-                Tab.entries.firstOrNull { it.name == value.removePrefix("+") }?.let { add(it to value.startsWith("+")) }
-            }
-        } },
-    )) { androidx.compose.runtime.mutableStateListOf<Pair<Tab, Boolean>>() }
     val pageState = rememberSaveableStateHolder()
     // Ask once when wireless debugging turns off, unless this device opted out of the reminder.
     var adbAsked by rememberSaveable { mutableStateOf(false) }
@@ -528,14 +533,7 @@ internal fun App(core: Core, resumed: Int, focusGains: State<Int>) {
     }
     // A history's own view (History.kt): from its page or an Overview shortcut.
     History.view.value?.let { what -> return FoldLayout(content = { CoreUpdates(core) { HistoryScreen(core, it, what) } }) }
-    val go = { t: Tab, m: Boolean ->
-        if ((tab to more) != (t to m)) {
-            history.add(tab to more)
-            if (history.size > 40) history.removeAt(0)
-        }
-        tab = t
-        more = m
-    }
+    val go = { t: Tab, m: Boolean -> tab = t; more = m }
     if (Search.open.value) return FoldLayout(content = {
         CoreUpdates(core) { revision ->
             @Suppress("UNUSED_EXPRESSION") revision
@@ -544,10 +542,11 @@ internal fun App(core: Core, resumed: Int, focusGains: State<Int>) {
             }
         }
     })
-    androidx.activity.compose.BackHandler(enabled = history.isNotEmpty()) {
-        var back = history.removeAt(history.lastIndex)
-        while (!shown(core, back.first) && history.isNotEmpty()) back = history.removeAt(history.lastIndex)
-        if (shown(core, back.first)) { tab = back.first; more = back.second }
+    // Back goes to the start page, then leaves the app: it does not walk the tab history.
+    val start = startTab(connected)
+    androidx.activity.compose.BackHandler(enabled = backToStart(tab, more, start)) {
+        more = false
+        tab = start
     }
     FoldLayout(
         Modifier.background(pal.content).auroraCanvas(pal.text.luminance() > 0.5f).safeDrawingPadding(),
@@ -557,7 +556,6 @@ internal fun App(core: Core, resumed: Int, focusGains: State<Int>) {
                 CoreUpdates(core) { version ->
                     @Suppress("UNUSED_EXPRESSION") version
                     AuroraTopBar(
-                        title = if (more) tr("More") else navLabel(core, tab),
                         peer = linkStatus(core),
                         live = core.host != null || (core.host == null && core.peer.connected),
                         waiting = core.host == null && !core.peer.connected && (core.link.pair != null || core.link.state == "connecting"),
@@ -586,13 +584,14 @@ internal fun App(core: Core, resumed: Int, focusGains: State<Int>) {
                 CoreUpdates(core) { Sidebar(core, it, tab, book) { go(it, false) } }
             } else {
                 val active by remember(core, version) { derivedStateOf(structuralEqualityPolicy()) { version.value; Tab.entries.filter { isOn(core, it) }.toSet() } }
+                val bar = barPages(BOTTOM, more = true)
                 Box(Modifier.align(Alignment.BottomCenter)) {
                     PhoneBottomChrome(buildList {
-                        for (t in BOTTOM) add(BottomDest(
+                        for (t in bar) add(BottomDest(
                             if (t == Tab.Connection) tr("Connect") else tr(t.title),
                             t.icon, !more && tab == t, t in active,
                         ) { go(t, false) })
-                        add(BottomDest(tr("More"), Ico.more, more || tab !in BOTTOM, false) { go(tab, true) })
+                        add(BottomDest(tr("More"), Ico.more, more || tab !in bar, false) { go(tab, true) })
                     }, search = if (NavOrder.searchButton(core.store)) {
                         {
                             AuroraCommandBar(Modifier.size(48.dp), onClick = { Search.open.value = true }) {
@@ -657,6 +656,7 @@ private fun Devices(core: Core, v: Int, open: () -> Unit) {
 private fun MoreList(core: Core, v: Int, BOTTOM: List<Tab>, modifier: Modifier, go: (Tab) -> Unit) {
     @Suppress("UNUSED_EXPRESSION") v // redraw on every Core change (Compose skips unread parameters)
     Column(modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp)) {
+        PageHead(tr("More"), "")
         SearchField() // Search.kt
         MacCard {
             ordered(core).filter { it !in BOTTOM && shown(core, it) }.forEachIndexed { i, t ->
@@ -721,11 +721,6 @@ private fun Page(core: Core, resumed: Int, tab: Tab, modifier: Modifier, openTab
 @Composable
 private fun Primary(label: String, onClick: () -> Unit) = Button(onClick = onClick) { Text(label, maxLines = 1) }
 
-// A row of equal buttons (Ring, Lock, Sleep): tonal, as M3 groups secondary actions.
-@Composable
-private fun ChipButton(onClick: () -> Unit, modifier: Modifier, content: @Composable RowScope.() -> Unit) =
-    FilledTonalButton(onClick = onClick, modifier = modifier, content = content)
-
 @Composable
 private fun Secondary(label: String, color: Color = pal.text, onClick: () -> Unit) =
     FilledTonalButton(onClick = onClick) {
@@ -750,6 +745,7 @@ private fun OverviewPage(core: Core, v: Int, connection: Boolean, openTab: (Tab)
     val me = core.store.deviceName
     val ip = remember(v) { core.adb.address() } // this phone's Wi-Fi address, for pairing by address on the computer
     if (connection) PageHead(tr("Connection"), listOf(me, ip).filter { it.isNotEmpty() }.joinToString(" · "))
+    else PageHead(tr("Overview"), "")
 
     // The computer rang this phone: Stop here too (and on its notification).
     if (core.dev.ringing) Row(
@@ -757,7 +753,13 @@ private fun OverviewPage(core: Core, v: Int, connection: Boolean, openTab: (Tab)
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(tr("{name} is ringing this phone", "name" to (host?.name ?: tr("Your computer"))), color = pal.text, fontSize = 14.sp, modifier = Modifier.weight(1f))
-        Button(onClick = { core.dev.stopRing() }, colors = ButtonDefaults.buttonColors(containerColor = pal.bad, contentColor = Color.White), shape = RoundedCornerShape(8.dp)) { Text(tr("Stop")) }
+        FilledTonalButton(
+            onClick = { core.dev.stopRing() },
+            colors = ButtonDefaults.filledTonalButtonColors(
+                containerColor = MaterialTheme.colorScheme.errorContainer,
+                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+            ),
+        ) { Text(tr("Stop")) }
     }
     if (connection) core.invite?.let { inv ->
         Note(tr("{name} wants to pair with this {device}.", "name" to inv.name, "device" to "phone"))
@@ -1158,23 +1160,69 @@ internal fun ComputerCard(core: Core, name: String) {
         val batt = c.optInt("battery", -1)
         if (batt in 0..100) MacRow(batteryText(batt, c.optBoolean("charging")), tr("On {name}", "name" to name))
         val ringing = c.optBoolean("ringing")
-        Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (can.optBoolean("ring")) ChipButton({ core.dev.ask(if (ringing) "ringStop" else "ring") }, Modifier.weight(1f)) {
-                Text(if (ringing) tr("Stop") else tr("Ring"), color = if (ringing) pal.bad else pal.text, maxLines = 1)
-            }
-            if (can.optBoolean("lock")) ChipButton({ core.dev.ask("lock") }, Modifier.weight(1f)) { Text(tr("Lock"), color = pal.text, maxLines = 1) }
-            if (can.optBoolean("sleep")) ChipButton({ core.dev.ask("sleep") }, Modifier.weight(1f)) { Text(tr("Sleep"), color = pal.text, maxLines = 1) }
-        }
+        ComputerActions(
+            ring = can.optBoolean("ring"), lock = can.optBoolean("lock"), sleep = can.optBoolean("sleep"), ringing = ringing,
+            onRing = { core.dev.ask(if (ringing) "ringStop" else "ring") },
+            onLock = { core.dev.ask("lock") },
+            onSleep = { core.dev.ask("sleep") },
+        )
         var first = true
         if (can.optBoolean("bluetooth") && c.has("bluetooth")) { SwitchRow(tr("Bluetooth"), tr("On {name}", "name" to name), c.optBoolean("bluetooth"), first = first) { core.dev.ask("bluetooth", "on" to it) }; first = false }
         if (can.optBoolean("dnd") && c.has("dnd")) { SwitchRow(tr("Do not disturb"), tr("On {name}", "name" to name), c.optBoolean("dnd"), first = first) { core.dev.ask("dnd", "on" to it) }; first = false }
         if (can.optBoolean("volume") && c.has("volume")) {
             if (!first) Box(Modifier.padding(start = 16.dp).fillMaxWidth().height(1.dp).background(pal.line))
-            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-                Text(tr("Volume"), color = pal.text, fontSize = 15.sp)
-                MacSlider(c.optDouble("volume").toFloat(), 0f..1f, 0, { "${(it * 100).toInt()}%" }) { core.dev.ask("volume", "level" to it.toDouble()) }
-            }
+            VolumeControl(c.optDouble("volume").toFloat()) { core.dev.ask("volume", "level" to it.toDouble()) }
         }
+    }
+}
+
+private val ROW_PAD = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 0.dp)
+
+// The computer's own actions (Ring, Lock, Sleep) as Material 3 tonal buttons of equal width; each
+// is a 48 dp target by Material's own minimum.
+@Composable
+internal fun ComputerActions(
+    ring: Boolean, lock: Boolean, sleep: Boolean, ringing: Boolean,
+    onRing: () -> Unit, onLock: () -> Unit, onSleep: () -> Unit,
+) {
+    if (!ring && !lock && !sleep) return
+    Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (ring) FilledTonalButton(onClick = onRing, modifier = Modifier.weight(1f), contentPadding = ROW_PAD) {
+            Text(if (ringing) tr("Stop") else tr("Ring"), maxLines = 1)
+        }
+        if (lock) FilledTonalButton(onClick = onLock, modifier = Modifier.weight(1f), contentPadding = ROW_PAD) { Text(tr("Lock"), maxLines = 1) }
+        if (sleep) FilledTonalButton(onClick = onSleep, modifier = Modifier.weight(1f), contentPadding = ROW_PAD) { Text(tr("Sleep"), maxLines = 1) }
+    }
+}
+
+// The Overview's volume: the volume icon, the Material 3 slider (its handle in Material's 48 dp
+// touch target) and the value. It used to be a thin detached bar on a custom slider.
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun VolumeControl(level: Float, onDone: (Float) -> Unit) {
+    var v by remember(level) { mutableStateOf(level) }
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(Ico.audio, contentDescription = tr("Volume"), tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(24.dp))
+        val interaction = remember { MutableInteractionSource() }
+        Slider(
+            value = v,
+            onValueChange = { v = it },
+            valueRange = 0f..1f,
+            onValueChangeFinished = { onDone(v) },
+            interactionSource = interaction,
+            // Material's handle is drawn 44 dp tall; at 48 it is also the Android touch target.
+            thumb = { SliderDefaults.Thumb(interactionSource = interaction, thumbSize = DpSize(4.dp, 48.dp)) },
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            "${(v * 100).toInt()}%", color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.End,
+            modifier = Modifier.widthIn(min = 44.dp),
+        )
     }
 }
 
@@ -1192,7 +1240,7 @@ private fun UnlockCard(core: Core, name: String) {
         if (s == null || !s.on || !u.supported()) return
         MacCard(tr("Biometric unlock")) {
             MacRow(name, tr("Unlock {computer} with your fingerprint", "computer" to name), true) {
-                ChipButton({ u.on = true }, Modifier) { Text(tr("Turn on"), color = pal.text, maxLines = 1) }
+                FilledTonalButton(onClick = { u.on = true }) { Text(tr("Turn on"), maxLines = 1) }
             }
         }
         return
@@ -1209,7 +1257,7 @@ private fun UnlockCard(core: Core, name: String) {
             s.locked -> tr("Locked")
             else -> tr("Unlocked")
         }, true) {
-            if (s.on) ChipButton({ u.want() }, Modifier) { Text(tr("Unlock"), color = pal.text, maxLines = 1) }
+            if (s.on) FilledTonalButton(onClick = { u.want() }) { Text(tr("Unlock"), maxLines = 1) }
         }
         if (line.isNotEmpty()) Text(line, color = pal.muted, fontSize = 12.5.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
     }
@@ -1627,11 +1675,13 @@ private fun ScreenPage(core: Core, v: Int) {
         }
         if (s.remote) {
             if (modes.isNotEmpty()) MacRow(tr("Mode"), if ("extend" in modes) tr("Extend uses this {device} as a second display for {name}", "device" to "phone", "name" to name) else "") {
+                val shown = ExtendShape.shownMode(mode, displayId, modes)
                 PaneSegments {
                     modes.forEachIndexed { i, m ->
                         val label = if (m == "mirror") tr("Mirror") else tr("Extend")
-                        val selected = sharing && (mode == m || (m == "mirror" && mode == "custom" && displayId.isNotEmpty()))
-                        SegmentedButton(selected = selected, onClick = { if (!selected) s.control(share = true, mode = m) }, shape = SegmentedButtonDefaults.itemShape(i, modes.size)) { Text(label) }
+                        val selected = m == shown
+                        // Marked even while not sharing (the mode it will start in); tapping it then still starts.
+                        SegmentedButton(selected = selected, onClick = { if (!sharing || !selected) s.control(share = true, mode = m) }, shape = SegmentedButtonDefaults.itemShape(i, modes.size)) { Text(label) }
                     }
                 }
             }
@@ -1761,7 +1811,8 @@ private fun CursorPage(core: Core, v: Int) {
             !core.pointer.allowed -> tr("Allow “Show the pointer” in General to see the pointer from {name}.", "name" to name)
             !core.kvm.linked -> tr("Cursor sharing is off. Double-tap {hotkey} on {name} to turn it on.", "hotkey" to core.kvm.hotkey, "name" to name)
             paused -> tr("Cursor sharing is paused over Bluetooth. It resumes on Wi-Fi, or double-tap {hotkey} on {name} to turn it on.", "hotkey" to core.kvm.hotkey, "name" to name)
-            else -> tr("Move the pointer on {name} past the edge of its screen to control this {device}. Double-tap {hotkey} to return.", "name" to name, "device" to "phone", "hotkey" to core.kvm.hotkey)
+            // The page head already says how the pointer comes here: the note adds only the way back.
+            else -> tr("Double-tap {hotkey} on {name} to bring the pointer back.", "hotkey" to core.kvm.hotkey, "name" to name)
         },
         if (adbMissing || viaPhone && !core.input.on || !core.pointer.allowed) "warn" else "info",
     )
@@ -1777,7 +1828,8 @@ private fun CursorPage(core: Core, v: Int) {
     MacCard {
         @Suppress("UNUSED_EXPRESSION") v // capture the revision in this remembered content
         DirHead(name, false, me, true)
-        SwitchRow(tr("Use {name}’s mouse and keyboard on {me}", "name" to name, "me" to me), tr("Move the pointer past the edge of the screen"), core.sync.get("cursor", "in"), first = true) { core.sync.set("cursor", "in", it) }
+        // No hint: the page head already states the pointer instruction once.
+        SwitchRow(tr("Use {name}’s mouse and keyboard on {me}", "name" to name, "me" to me), "", core.sync.get("cursor", "in"), first = true) { core.sync.set("cursor", "in", it) }
         MacRow(tr("Control method"), when {
             core.input.via == "auto" && core.input.effective == "adb" -> tr("Auto: Full (ADB), wireless debugging is on")
             core.input.via == "auto" -> tr("Auto: Limited until wireless debugging is on")
@@ -2811,7 +2863,7 @@ private fun HeroCard(content: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
-private fun SessionSummary(core: Core, version: Int, showScreen: Boolean) {
+internal fun SessionSummary(core: Core, version: Int, showScreen: Boolean) {
     @Suppress("UNUSED_EXPRESSION") version
     val host = core.host
     val phone = core.peer.takeIf { host == null && it.connected }
@@ -2821,19 +2873,13 @@ private fun SessionSummary(core: Core, version: Int, showScreen: Boolean) {
         if (host != null) core.host?.id == host.id
         else core.host == null && core.peer.connected && core.peer.peerId == phoneId
     }
-    val status = if (host != null) {
-        listOfNotNull(tr("Connected"), tr(core.net.via), core.link.rttMs?.let { "$it ms" }).joinToString(" · ")
-    } else if (phone?.role == "host") {
-        tr("Connected") + tr(" · It connected to this phone")
-    } else tr("Phone · Connected")
 
+    // The session's status is written once, in the shell's top bar (linkStatus): the hero card
+    // used to say it again, and the sidebar's device card a third time.
     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(if (host != null) Ico.display else Ico.phone, null, tint = pal.text, modifier = Modifier.size(30.dp))
-            Column(Modifier.weight(1f)) {
-                Text(name, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = pal.text)
-                Text(status, fontSize = 14.sp, color = pal.muted)
-            }
+            Text(name, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = pal.text, modifier = Modifier.weight(1f))
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (showScreen && (host != null || phone?.can("screen") == true)) {
@@ -2858,13 +2904,13 @@ private fun SessionSummary(core: Core, version: Int, showScreen: Boolean) {
                             }
                         },
                         modifier = Modifier.heightIn(min = 48.dp),
-                    ) { Text(if (onWifi) tr("Back to Bluetooth") else tr("Connect with Wi-Fi Direct"), color = pal.text) }
+                    ) { Text(if (onWifi) tr("Back to Bluetooth") else tr("Connect with Wi-Fi Direct")) }
                 }
             }
             OutlinedButton(
                 onClick = { if (isCurrent()) { if (phone != null) phone.disconnect() else core.disconnect() } },
                 modifier = Modifier.heightIn(min = 48.dp),
-            ) { Text(tr("Disconnect"), color = pal.text) }
+            ) { Text(tr("Disconnect")) }
         }
     }
     // Wireless debugging not set up (or off): one line under Connected, with the way to fix it.

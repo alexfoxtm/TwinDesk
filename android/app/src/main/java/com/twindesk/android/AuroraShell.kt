@@ -41,6 +41,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -157,9 +158,11 @@ internal fun auroraDeviceColumns(widthDp: Float) = maxOf(1, (widthDp / 206f).toI
 
 internal fun auroraShowsPairCard(onConnection: Boolean) = !onConnection
 
+// The line under a device's name. A connected computer gets none: the top bar's status chip
+// already says how it is connected, and this card is the way to its Overview, with its dot.
 @Composable
 internal fun shellDeviceSubtitle(device: ShellDevice) = when (device.sub) {
-    DeviceSub.ConnectedVia -> listOfNotNull(tr(device.via), device.rttMs?.let { "$it ms" }).joinToString(" · ")
+    DeviceSub.ConnectedVia -> ""
     DeviceSub.PhoneConnected -> tr("Phone · Connected")
     DeviceSub.Connecting -> tr("Connecting…")
     DeviceSub.Requesting -> tr("Requesting connection…")
@@ -197,8 +200,10 @@ internal fun linkStatus(core: Core): String {
     }
 }
 
+// The session status above the page. The page's own heading is its one title, so this bar never
+// repeats it.
 @Composable
-internal fun AuroraTopBar(title: String, peer: String, live: Boolean, waiting: Boolean, modifier: Modifier = Modifier) {
+internal fun AuroraTopBar(peer: String, live: Boolean, waiting: Boolean, modifier: Modifier = Modifier) {
     val edge = pal.edge
     Row(
         modifier.fillMaxWidth().heightIn(min = 48.dp)
@@ -206,14 +211,12 @@ internal fun AuroraTopBar(title: String, peer: String, live: Boolean, waiting: B
             .drawBehind {
                 drawLine(edge, Offset(0f, size.height), Offset(size.width, size.height), strokeWidth = 1.dp.toPx())
             }
-            .padding(horizontal = 16.dp, vertical = 6.dp),
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .testTag("shell-top-bar"),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text(
-            title, color = pal.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
+        Spacer(Modifier.weight(1f))
         Row(
             Modifier.widthIn(max = 220.dp).heightIn(min = 32.dp)
                 .clip(RoundedCornerShape(20.dp))
@@ -280,7 +283,8 @@ internal fun AuroraDeviceCard(device: ShellDevice, modifier: Modifier = Modifier
         Icon(if (device.phone) Ico.phone else Ico.display, null, tint = pal.text, modifier = Modifier.size(17.dp))
         Column(Modifier.padding(start = 10.dp).weight(1f)) {
             Text(device.name, color = pal.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(shellDeviceSubtitle(device), color = pal.muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val sub = shellDeviceSubtitle(device)
+            if (sub.isNotEmpty()) Text(sub, color = pal.muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Dot(
             when {
