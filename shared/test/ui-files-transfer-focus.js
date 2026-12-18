@@ -580,6 +580,14 @@ function mountOutbox(translate = I18n.t, ago = () => 'now') {
   listRows()[0].listeners.keydown.forEach((fn) => fn({ key: 'ArrowDown', preventDefault() {} }));
   assert.equal(document.activeElement, listRows()[1], '↓ moves the keyboard and the tab stop');
   assert.deepEqual(listRows().map((r) => r.tabIndex), [-1, 0]);
+  // Enter on a row's own control is that control's: on Remove it never clicks the first button (Resume).
+  box.update({ outboxHours: 24, outbox: [entry('x1')] });
+  const removeX = buttons(box.card, 'Remove')[0];
+  const resumeBefore = resumed.length;
+  const forgetBefore = forgotten.length;
+  listRows()[0].listeners.keydown.forEach((fn) => fn({ key: 'Enter', target: removeX, preventDefault() {} }));
+  assert.equal(resumed.length, resumeBefore, 'Enter on Remove does not Resume');
+  assert.equal(forgotten.length, forgetBefore, 'the row handler does not click Remove either');
 
   box.update({ outboxHours: 24, outbox: [entry('o1')] });
   const first = resumeAt(0);

@@ -95,6 +95,9 @@ UI.tab({
       else if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).catch(() => {});
     };
     const histKeyDown = (e, row) => {
+      // Only the row itself: a key pressed on a control inside it (today its Show button, later
+      // a second one) is that control's own.
+      if (e.target && e.target !== row) return;
       if (e.altKey) return;
       if ((e.metaKey || e.ctrlKey) && String(e.key).toLowerCase() === 'c') { e.preventDefault(); copyHist(row); return; }
       const rows = histRows();

@@ -802,49 +802,81 @@ test('the file list is a table: a header row, row roles, and arrows, Return, Bac
   assert.deepEqual(rows.map((r) => r.getAttribute('role')), ['row', 'row', 'row']);
   assert.deepEqual(rows.map((r) => r.querySelector('.text').getAttribute('role')), ['cell', 'cell', 'cell']);
   assert.deepEqual(rows.map((r) => r.querySelector('.controls').getAttribute('role')), ['cell', 'cell', 'cell']);
-  // One tab stop for the table, on the first row.
-  assert.deepEqual(rows.map((r) => f.checkOf(r).tabIndex), [0, -1, -1]);
+  // One tab stop for the table, on the first row; the row's controls are not stops of their own.
+  assert.deepEqual(rows.map((r) => r.tabIndex), [0, -1, -1]);
+  assert.deepEqual(rows.map((r) => f.checkOf(r).tabIndex), [-1, -1, -1]);
 
   // ↓/↑ move the keyboard and the tab stop from row to row.
-  const a = f.checkOf(f.rowByName('a.txt'));
-  a.focus();
-  const down = f.pressRowKey(a, 'ArrowDown');
+  f.rowByName('a.txt').focus();
+  const down = f.pressRowKey(f.rowByName('a.txt'), 'ArrowDown');
   assert.equal(down.defaultPrevented, true);
-  assert.equal(f.document.activeElement, f.checkOf(f.rowByName('b.txt')));
-  assert.deepEqual(f.rows().map((r) => f.checkOf(r).tabIndex), [-1, -1, 0]);
-  f.pressRowKey(f.checkOf(f.rowByName('b.txt')), 'ArrowUp');
-  assert.equal(f.document.activeElement, a);
-  assert.deepEqual(f.rows().map((r) => f.checkOf(r).tabIndex), [-1, 0, -1]);
-  f.pressRowKey(a, 'Home');
-  assert.equal(f.document.activeElement, f.checkOf(f.rowByName('Docs')));
-  f.pressRowKey(f.checkOf(f.rowByName('Docs')), 'End');
-  assert.equal(f.document.activeElement, f.checkOf(f.rowByName('b.txt')));
+  assert.equal(f.document.activeElement, f.rowByName('b.txt'));
+  assert.deepEqual(f.rows().map((r) => r.tabIndex), [-1, -1, 0]);
+  f.pressRowKey(f.rowByName('b.txt'), 'ArrowUp');
+  assert.equal(f.document.activeElement, f.rowByName('a.txt'));
+  assert.deepEqual(f.rows().map((r) => r.tabIndex), [-1, 0, -1]);
+  f.pressRowKey(f.rowByName('a.txt'), 'Home');
+  assert.equal(f.document.activeElement, f.rowByName('Docs'));
+  f.pressRowKey(f.rowByName('Docs'), 'End');
+  assert.equal(f.document.activeElement, f.rowByName('b.txt'));
+
+  // Space is the row's selection toggle.
+  f.pressRowKey(f.rowByName('a.txt'), ' ');
+  assert.deepEqual(f.chosenNames(), ['a.txt']);
+  f.pressRowKey(f.rowByName('a.txt'), ' ');
+  assert.deepEqual(f.chosenNames(), []);
 
   // Return on a folder opens it.
-  const docs = f.checkOf(f.rowByName('Docs'));
-  docs.focus();
-  f.pressRowKey(docs, 'Enter');
+  f.rowByName('Docs').focus();
+  f.pressRowKey(f.rowByName('Docs'), 'Enter');
   assert.deepEqual(f.asked.at(-1), { t: 'fs.list', path: 'Docs', hidden: false });
 
   // ⌘C copies the chosen names, one per line.
   f.deliverList('Docs', [{ name: 'x.txt', dir: false }, { name: 'y.txt', dir: false }]);
   f.clickNode(f.rowByName('x.txt').label);
-  f.clickNode(f.checkOf(f.rowByName('y.txt')));
-  f.pressRowKey(f.checkOf(f.rowByName('y.txt')), 'c', { metaKey: true });
+  f.clickNode(f.rowByName('y.txt').label);
+  f.pressRowKey(f.rowByName('y.txt'), 'c', { metaKey: true });
   assert.deepEqual(f.copied, ['x.txt\ny.txt']);
-  f.pressRowKey(f.checkOf(f.rowByName('x.txt')), 'c', { ctrlKey: true });
+  f.pressRowKey(f.rowByName('x.txt'), 'c', { ctrlKey: true });
   assert.deepEqual(f.copied.at(-1), 'x.txt\ny.txt');
 
   // Backspace with nothing chosen sends nothing; with a choice it arms Delete, then applies it.
   const before = f.asked.length;
   f.clickNode(f.clearBtn);
-  f.pressRowKey(f.checkOf(f.rowByName('x.txt')), 'Backspace');
+  f.pressRowKey(f.rowByName('x.txt'), 'Backspace');
   assert.equal(f.asked.length, before, 'an empty selection is not deleted');
   f.clickNode(f.rowByName('x.txt').label);
-  f.pressRowKey(f.checkOf(f.rowByName('x.txt')), 'Backspace');
+  f.pressRowKey(f.rowByName('x.txt'), 'Backspace');
   assert.equal(f.deleteBtn.textContent, 'Delete x.txt?', 'the first Backspace asks');
-  f.pressRowKey(f.checkOf(f.rowByName('x.txt')), 'Backspace');
+  f.pressRowKey(f.rowByName('x.txt'), 'Backspace');
   assert.deepEqual(f.asked.at(-1), { t: 'fs.do', ref: 'fs1', a: 'delete', path: 'Docs', paths: ['Docs/x.txt'] });
+});
+
+test('a key in the Rename field or on its buttons stays the editor’s and never the row’s', async () => {
+  const f = mountPfiles();
+  f.deliverList('', [{ name: 'a.txt', dir: false }, { name: 'b.txt', dir: false }]);
+  f.clickNode(f.rowByName('a.txt').label); // one chosen
+  f.clickNode(f.renameBtn);
+  await f.tick();
+  const field = f.inputByLabel('New name');
+  assert.ok(field, 'the Rename field is open');
+  const asked = f.asked.length;
+  const copied = f.copied.length;
+  const focused = f.document.activeElement;
+  // Backspace edits the name; it does not arm Delete on the file being renamed.
+  f.pressRowKey(field, 'Backspace');
+  assert.equal(f.deleteBtn.textContent, 'Delete', 'Backspace in the field does not arm Delete');
+  // Arrows, Home and End move the caret; they do not move between rows.
+  for (const k of ['ArrowDown', 'ArrowUp', 'Home', 'End']) f.pressRowKey(field, k);
+  assert.equal(f.document.activeElement, focused, 'the keyboard stays in the field');
+  // Command-C copies the selected text; the row does not copy the file name.
+  f.pressRowKey(field, 'c', { metaKey: true });
+  assert.equal(f.copied.length, copied, 'Command-C in the field copies no file name');
+  // Enter on the editor's own buttons is theirs; the row's open or save never runs.
+  for (const text of ['Cancel', 'Rename']) {
+    f.pressRowKey(f.buttonInList(text), 'Enter');
+    assert.equal(f.asked.length, asked, `Enter on ${text} sends nothing through the row handler`);
+  }
 });
 
 test('Escape or Cancel closes an inline Rename or Move, sends nothing, keeps the choice and returns focus to its button', async () => {

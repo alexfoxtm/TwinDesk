@@ -352,8 +352,7 @@ UI.tab({
       if (i < 0) return;
       const to = key === 'Home' ? 0 : key === 'End' ? all.length - 1
         : Math.min(all.length - 1, Math.max(0, i + (key === 'ArrowDown' ? 1 : -1)));
-      const target = focusableOf(all[to]);
-      if (target) target.focus();
+      all[to].focus();
       setRoving();
     }
     // One tab stop for the table: the row the keyboard is on, else the last one it was on,
@@ -364,8 +363,11 @@ UI.tab({
       if (at < 0) at = all.findIndex((r) => r._fsName === activeRowName);
       if (at < 0 && all.length) at = 0;
       all.forEach((r, i) => {
-        const c = r.querySelector('input');
-        if (c) c.tabIndex = i === at ? 0 : -1;
+        // The row is the table's tab stop; its checkbox (and an editor's field) is a control
+        // inside it, reached from the row, not a second stop on its own.
+        r.tabIndex = i === at ? 0 : -1;
+        const c = r.querySelector('.hub-fs-check');
+        if (c) c.tabIndex = -1;
       });
       if (all[at]) activeRowName = all[at]._fsName;
     }
@@ -380,8 +382,11 @@ UI.tab({
     }
     // The keyboard of one row: ↑/↓/Home/End move, Return opens a folder or saves a file,
     // ⌫ deletes what is chosen, ⌘C copies. Space stays the checkbox's own.
-    function rowKeys(r, it) {
+    function rowKeys(r, it, check) {
       return (e) => {
+        // Only the row itself: a key pressed in a control inside it (the editor's field, its
+        // Rename or Cancel, a folder's Open, a file's Save, the checkbox) belongs to that control.
+        if (e.target && e.target !== r) return;
         if (e.altKey) return;
         const meta = e.metaKey || e.ctrlKey;
         if (meta) {
@@ -403,6 +408,11 @@ UI.tab({
           if (!chosen.size) return;
           e.preventDefault();
           deleteBtn.onclick();
+        } else if (e.key === ' ') {
+          // The row is the tab stop, so Space is its selection toggle (the checkbox's own key).
+          e.preventDefault();
+          check.checked = !check.checked;
+          if (typeof check.onchange === 'function') check.onchange();
         }
       };
     }
@@ -494,7 +504,7 @@ UI.tab({
       // the row's own layout. The name and hint are the second, the controls the third.
       r.prepend(el('span', { class: 'hub-fs-lead', attrs: { role: 'cell' } }, [check, UI.icon(it.dir ? 'folder' : 'doc', `hub-fs-ico${it.dir ? ' dir' : ''}`)]));
       check.addEventListener('focus', () => { activeRowName = it.name; setRoving(); });
-      r.addEventListener('keydown', rowKeys(r, it));
+      r.addEventListener('keydown', rowKeys(r, it, check));
       r._fsName = it.name; // identity for an in-place selection update, independent of the label
       // What focus may follow across a rebuild: the same device, folder, row and kind.
       r._fsId = { device: deviceKey(), folder: cwd, epoch: listEpoch, name: it.name, dir: !!it.dir };

@@ -61,6 +61,9 @@
       else if (typeof navigator !== 'undefined' && navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).catch(() => {});
     };
     const rowKey = (e, row) => {
+      // Only the row itself: a key pressed on Resume or Remove is that button's own (Enter on
+      // Remove must not click the first button, Resume).
+      if (e.target && e.target !== row) return;
       if (e.altKey) return;
       if ((e.metaKey || e.ctrlKey) && String(e.key).toLowerCase() === 'c') { e.preventDefault(); copyRow(row); return; }
       const all = rowsOf();
