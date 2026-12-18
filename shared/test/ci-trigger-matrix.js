@@ -8,19 +8,21 @@
 // path filter changes, so any intentional change updates EXPECTED_WORKFLOWS and AREAS here.
 // It never dispatches or runs a workflow.
 //
-// Current matrix (representative paths; build-android.yml and build-mac.yml are dispatch-only,
-// so they run in no row below and appear only in the workflow_dispatch probe):
+// Current matrix (representative paths; build-android.yml, build-mac.yml and test.yml are
+// dispatch-only, so they run in no row below and appear only in the workflow_dispatch probe):
 //
-//   area (only this path)     push to main                              pull request
-//   docs/**                   test.yml: shared, android, network        test.yml: shared, android, network
-//   shared/**                 test.yml: shared, android, network        test.yml: shared, android, network
-//   ios/**                    test.yml:* + build-ios.yml: build         test.yml:*
-//   android/** (outside web)  test.yml:*                                test.yml:*
-//   android/.../assets/web/** test.yml:* + build-ios.yml: build         test.yml:*
-//   network/**                test.yml:* + build-ios.yml: build         test.yml:*
-//   .github/workflows/        test.yml:* + build-ios.yml: build only    test.yml:*
-//     build-ios.yml           for that exact file                       (* = shared, android, network)
-//   .github/** (other)        test.yml:*                                test.yml:*
+//   area (only this path)     push to main                    pull request
+//   docs/**                   (no workflow)                  (no workflow)
+//   shared/**                 (no workflow)                  (no workflow)
+//   ios/**                    build-ios.yml: build          (no workflow)
+//   android/** (outside web)  (no workflow)                  (no workflow)
+//   android/.../assets/web/** build-ios.yml: build          (no workflow)
+//   network/**                build-ios.yml: build          (no workflow)
+//   .github/workflows/        build-ios.yml: build only     (no workflow)
+//     build-ios.yml           for that exact file
+//   .github/** (other)        (no workflow)                  (no workflow)
+//
+// test.yml runs on workflow_dispatch only, so no push or pull request reaches it.
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
@@ -174,8 +176,6 @@ const EXPECTED_WORKFLOWS = {
     name: 'Test',
     jobs: ['shared', 'android', 'network'],
     triggers: {
-      push: { branches: ['main'], paths: null, inputs: [] },
-      pull_request: { branches: null, paths: null, inputs: [] },
       workflow_dispatch: { branches: null, paths: null, inputs: [] },
     },
   },
@@ -218,7 +218,7 @@ for (const area of AREAS) {
       'build-android.yml': NO_JOBS,
       'build-ios.yml': area.pushIos ? BUILD_JOB : NO_JOBS,
       'build-mac.yml': NO_JOBS,
-      'test.yml': TEST_JOBS,
+      'test.yml': NO_JOBS,
     },
   });
   CASES.push({
@@ -228,11 +228,11 @@ for (const area of AREAS) {
       'build-android.yml': NO_JOBS,
       'build-ios.yml': NO_JOBS,
       'build-mac.yml': NO_JOBS,
-      'test.yml': TEST_JOBS,
+      'test.yml': NO_JOBS,
     },
   });
 }
-// Branch probes: push is branch-filtered, pull_request (in test.yml) is not.
+// Branch probes: build-ios.yml push is branch-filtered; test.yml is dispatch-only.
 CASES.push({
   label: 'push ios-native, only ios (ios/Example.swift)',
   event: { type: 'push', branch: 'ios-native', paths: ['ios/Example.swift'] },
@@ -264,11 +264,10 @@ for (const c of CASES) {
 // they describe where a path/branch filter misses a real input area, or where an
 // unfiltered workflow over-triggers.
 const FINDINGS = [
-  'build-ios.yml has no pull_request trigger: ios/**, network/** and android/app/src/main/assets/web/** PRs run test.yml (shared, android, network) but no xcode build job until a push to main/ios-native or a manual dispatch.',
-  'build-android.yml and build-mac.yml are workflow_dispatch-only: android/**, android-tv/**, mac/**, shared/** and network/** changes never auto-run their build jobs on push or PR; test.yml reads only part of those areas (android job: DiagnosticFilesTest only; shared job: node syntax/tests, no dist build).',
+  'build-ios.yml has no pull_request trigger: ios/**, network/** and android/app/src/main/assets/web/** PRs run no workflow at all until a push to main/ios-native or a manual dispatch.',
+  'build-android.yml, build-mac.yml and test.yml are workflow_dispatch-only: android/**, android-tv/**, mac/**, shared/** and network/** changes never auto-run their build or hosted test jobs on push or PR; test.yml\'s jobs read only part of those areas (android job: DiagnosticFilesTest only; shared job: node syntax/tests, no dist build).',
   'build-ios.yml push paths omit other files its build job reads on tag/manual runs (tools/build/release-guard.sh, mac/ios-developer-sign.js, mac/scripts/fork-build.sh, .node-version): a main push touching only those does not re-run the iOS build.',
-  'test.yml has no paths filter on push:main or pull_request, so docs-only and .github-only changes still run all of shared, android and network (over-trigger, not a miss).',
-  'build-ios.yml .github coverage is the single exact file .github/workflows/build-ios.yml, not .github/** generically; other .github/** changes trigger only test.yml.',
+  'build-ios.yml .github coverage is the single exact file .github/workflows/build-ios.yml, not .github/** generically; other .github/** changes trigger no workflow.',
 ];
 
 console.log('ci-trigger-matrix (push/pull_request/dispatch -> reachable jobs):');
