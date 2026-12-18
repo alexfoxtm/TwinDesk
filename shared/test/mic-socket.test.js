@@ -4,22 +4,22 @@
 'use strict';
 
 const assert = require('assert');
+const Module = require('module');
 
-// shared/mic.js requires electron at load. Stub it before the require: no window may open here.
-const electronPath = require.resolve('electron');
-require.cache[electronPath] = {
-  id: electronPath,
-  filename: electronPath,
-  loaded: true,
-  exports: {
+// shared/mic.js requires electron at load. Stub it through Module._load before the require, so
+// this runs in a checkout with no electron installed: no window may open here.
+const load = Module._load;
+Module._load = function (id, ...args) {
+  if (id === 'electron') return {
     BrowserWindow: class { constructor() { throw new Error('the test must not open a window'); } },
     ipcMain: { on() {} },
-  },
+  };
+  return load.call(this, id, ...args);
 };
 
 const P = require('../protocol.js');
 const { Mic } = require('../mic.js');
-delete require.cache[electronPath];
+Module._load = load;
 
 const A = { name: 'socket A' };
 const B = { name: 'socket B' };
