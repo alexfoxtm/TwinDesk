@@ -320,14 +320,15 @@ fun TilesCard(core: Core) {
 }
 
 // One tile: small (the icon over its name), wide (the icon beside its name and line) or large (the
-// icon big at the top, the name and its line at the bottom). On: the accent behind it, in white.
+// icon big at the top, the name and its line at the bottom). On: the primary container behind it.
 @Composable
 private fun TileView(d: Def, p: Tiles.Placed, cell: Dp, gap: Dp, editing: Boolean, selected: Boolean, missing: Boolean, modifier: Modifier, onTap: () -> Unit, onRemove: () -> Unit) {
     val dark = pal.text.luminance() > 0.5f
     val on = d.on()
-    val bg = if (on) pal.accent else if (dark) Color.White.copy(alpha = 0.07f) else Color.Black.copy(alpha = 0.04f)
-    val fg = if (on) Color.White else pal.text
-    val sub = if (on) Color.White.copy(alpha = 0.8f) else pal.muted
+    val scheme = MaterialTheme.colorScheme
+    val bg = if (on) scheme.primaryContainer else if (dark) Color.White.copy(alpha = 0.07f) else Color.Black.copy(alpha = 0.04f)
+    val fg = if (on) scheme.onPrimaryContainer else pal.text
+    val sub = if (on) scheme.onPrimaryContainer.copy(alpha = 0.8f) else pal.muted
     val w = cell * p.w + gap * (p.w - 1)
     val h = cell * p.h + gap * (p.h - 1)
     val state = d.state()
