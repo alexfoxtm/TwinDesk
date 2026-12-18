@@ -12,14 +12,12 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -259,7 +257,7 @@ open class RemoteActivity : ComponentActivity() {
                     if (mode == "gamepad") OrientationPolicy.hold(this@RemoteActivity, ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)
                 }
                 val insets = if (mode == "voice") Modifier.safeDrawingPadding()
-                    else Modifier.windowInsetsPadding(WindowInsets.displayCutout)
+                    else Modifier.windowInsetsPadding(FullScreenInsets)
                 // Gamepad, air, and present stay in the lower pane: they are not this chrome.
                 val paneMin = when (mode) {
                     "voice" -> RemoteVoicePaneMin

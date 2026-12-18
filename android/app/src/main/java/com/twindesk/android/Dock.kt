@@ -161,6 +161,10 @@ internal class DockShield {
 // switch is waiting or did not happen. onHide: told the moment the Dock dismisses, before the frame
 // that removes it, so the Apps client can drop its opening synchronously instead of waiting for a
 // later composition or a posted expiry.
+// The Dock's handle and tiles clear the bottom bar and also a side navigation bar or cutout in
+// landscape, not only the bottom one.
+internal val DockHandleInsets = WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal
+
 @Composable
 internal fun BoxScope.MacDock(
     state: MutableState<DockModel.Visibility>,
@@ -195,7 +199,7 @@ internal fun BoxScope.MacDock(
     } else if (items.isNotEmpty()) {
         DockHandle(
             Modifier.align(Alignment.BottomCenter).zIndex(3f)
-                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)),
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(DockHandleInsets)),
         ) { visibility = visibility.open(now()) }
     }
     AnimatedVisibility(
@@ -204,7 +208,7 @@ internal fun BoxScope.MacDock(
         exit = if (reduceMotion) ExitTransition.None else fadeOut() + slideOutVertically { it / 2 },
         modifier = Modifier.align(Alignment.BottomCenter).zIndex(4f)
             .padding(start = 12.dp, end = 12.dp, bottom = 10.dp)
-            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)),
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(DockHandleInsets)),
     ) {
         // A reversed entrance can still draw tiles even when both transition states are false.
         // Release this viewer's shield only when its content actually leaves composition.

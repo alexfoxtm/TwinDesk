@@ -5,8 +5,11 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.State
@@ -50,6 +53,13 @@ internal data class FoldPanes(val content: IntRect, val controls: IntRect)
 // The app's backdrop behind a picture that does not fill its window (the bands around a
 // 16:10 computer on a squarer screen). The Remote's existing dark, not pure black.
 internal val ViewerBackdrop = Color(0xFF0B0B0D)
+
+// What a full-screen picture keeps clear of: every side of the system bars (a side navigation
+// bar in landscape, the status bar) and the display cutout, each side independently. A hidden bar
+// gives 0, and a bar that is visible anyway (split screen, freeform, Samsung's taskbar) is padded.
+// The IME is not here: the controls pane reads it through controlsImeCover / controlsPaneMin.
+internal val FullScreenInsets: WindowInsets
+    @Composable get() = WindowInsets.systemBars.union(WindowInsets.displayCutout)
 
 internal fun WindowHinge?.panes(windowOrigin: IntOffset, width: Int, height: Int): FoldPanes? {
     if (this == null || !splitsWindow) return null

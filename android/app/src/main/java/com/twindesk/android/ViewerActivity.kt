@@ -333,8 +333,7 @@ internal fun ViewerFrame(
         else if (seenOn && s.autoOpened && s.state != null) close()
     }
 
-    val folded = LocalWindowHinge.current.value?.splitsWindow == true
-    FoldLayout(Modifier.background(ViewerBackdrop).windowInsetsPadding(WindowInsets.displayCutout),
+    FoldLayout(Modifier.background(ViewerBackdrop).windowInsetsPadding(FullScreenInsets),
         content = {
             AndroidView(factory = { host.view.also { (it.parent as? android.view.ViewGroup)?.removeView(it) } }, modifier = Modifier.fillMaxSize())
             pictureOverlay()
@@ -343,7 +342,8 @@ internal fun ViewerFrame(
             val p = it.positionInWindow()
             val left = p.x.roundToInt()
             val top = p.y.roundToInt()
-            rail.alignEdge(if (folded) IntRect(left, top, left + it.size.width, top + it.size.height) else null)
+            // The rail's handle sits inside the padded controls pane, not under the cutout.
+            rail.alignEdge(IntRect(left, top, left + it.size.width, top + it.size.height))
         },
         controls = content,
     )

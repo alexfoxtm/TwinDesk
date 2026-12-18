@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -84,6 +85,78 @@ class FoldLayoutTest {
             val tall = surface.height
             check(800, 481)
             assertTrue(surface.height < tall)
+        }
+    }
+
+    // Each side pads on its own (a left navigation bar in landscape, a top cutout), and the hinge
+    // maths still holds after the padding: neither pane crosses the band.
+    @Test
+    fun perSideInsetsPadAndKeepBothPanesOffTheBand() {
+        val hinge = mutableStateOf<WindowHinge?>(null)
+        Robolectric.buildActivity(ComponentActivity::class.java).setup().use { controller ->
+            val activity = controller.get()
+            val web = WebView(activity)
+            val toolbar = View(activity)
+            var picture: IntRect? = null
+            var controls: IntRect? = null
+            fun bounds(coordinates: LayoutCoordinates): IntRect {
+                val position = coordinates.positionInRoot()
+                val x = position.x.roundToInt()
+                val y = position.y.roundToInt()
+                return IntRect(x, y, x + coordinates.size.width, y + coordinates.size.height)
+            }
+            val compose = ComposeView(activity).apply {
+                setContent {
+                    CompositionLocalProvider(LocalWindowHinge provides hinge) {
+                        FoldLayout(
+                            modifier = Modifier.windowInsetsPadding(FullScreenInsets),
+                            useControlsPane = true,
+                            content = {
+                                AndroidView({ web }, Modifier.fillMaxSize().onGloballyPositioned { picture = bounds(it) })
+                            },
+                            controls = {
+                                AndroidView({ toolbar }, Modifier.fillMaxSize().onGloballyPositioned { controls = bounds(it) })
+                            },
+                        )
+                    }
+                }
+            }
+            activity.setContentView(compose)
+            controller.visible()
+            compose.createComposition()
+            val decor = activity.window.decorView
+            shadowOf(Looper.getMainLooper()).idle()
+            val bars = WindowInsetsCompat.Type.systemBars()
+            val cutout = WindowInsetsCompat.Type.displayCutout()
+            ViewCompat.dispatchApplyWindowInsets(compose.getChildAt(0), WindowInsetsCompat.Builder()
+                .setInsets(bars, Insets.of(48, 0, 0, 0)).setVisible(bars, true)
+                .setInsets(cutout, Insets.of(0, 24, 0, 0)).setVisible(cutout, true)
+                .build())
+            fun layout(value: WindowHinge?, width: Int, height: Int) {
+                hinge.value = value
+                Snapshot.sendApplyNotifications()
+                repeat(3) {
+                    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(40))
+                    compose.getChildAt(0).forceLayout()
+                    compose.forceLayout()
+                    decor.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                        View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY))
+                    decor.layout(0, 0, width, height)
+                    compose.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                        View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY))
+                    compose.layout(compose.left, compose.top, compose.left + width, compose.top + height)
+                }
+            }
+            layout(null, 800, 1000)
+            assertTrue("picture starts at ${picture!!.left}", picture!!.left >= 48)
+            assertTrue("picture starts at ${picture!!.top}", picture!!.top >= 24)
+            assertTrue("controls start at ${controls!!.left}", controls!!.left >= 48)
+            assertTrue("controls start at ${controls!!.top}", controls!!.top >= 24)
+            layout(WindowHinge(IntRect(390, 0, 410, 1000), true, true, true, true), 800, 1000)
+            for (pane in listOf(picture!!, controls!!)) {
+                assertTrue("$pane crosses the band", pane.right <= 390 || pane.left >= 410)
+            }
+            compose.disposeComposition()
         }
     }
 
