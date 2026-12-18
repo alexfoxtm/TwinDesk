@@ -27,6 +27,45 @@ struct FoldPanes: Equatable {
     }
 }
 
+// Pure layout helpers, shared by the app and the macOS fixture (no UIKit).
+enum WindowShape {
+    static func isWide(_ s: CGSize) -> Bool { s.width > s.height }
+}
+
+enum EdgeBleed {
+    // The window rectangle grown past the safe area only on the edges in `bleed`, each by its own
+    // inset. The origin keeps the -inset convention the viewer has always used.
+    static func rect(in size: CGSize, safe: EdgeInsets, bleed: Edge.Set) -> CGRect {
+        let left = bleed.contains(.leading) ? safe.leading : 0
+        let right = bleed.contains(.trailing) ? safe.trailing : 0
+        let top = bleed.contains(.top) ? safe.top : 0
+        let bottom = bleed.contains(.bottom) ? safe.bottom : 0
+        return CGRect(x: -left, y: -top, width: size.width + left + right, height: size.height + top + bottom)
+    }
+}
+
+enum MediaFit {
+    // True when aspect-fill crops at most `maxCrop` of the content's width or height.
+    static func fills(content: CGSize, pane: CGSize, maxCrop: CGFloat = 0.10) -> Bool {
+        guard content.width > 0, content.height > 0, pane.width > 0, pane.height > 0 else { return false }
+        let scale = max(pane.width / content.width, pane.height / content.height)
+        let drawn = CGSize(width: content.width * scale, height: content.height * scale)
+        let cropW = (drawn.width - pane.width) / drawn.width
+        let cropH = (drawn.height - pane.height) / drawn.height
+        return cropW <= maxCrop && cropH <= maxCrop
+    }
+}
+
+enum GuideFrame {
+    // The guide's device drawing: its width times the window's long-to-short ratio, clamped to the
+    // range today's sizes use. A window with no size keeps the tall default.
+    static func height(width: CGFloat, window: CGSize) -> CGFloat {
+        let short = min(window.width, window.height), long = max(window.width, window.height)
+        guard short > 0 else { return width * 1.62 }
+        return width * min(max(long / short, 1.2), 1.62)
+    }
+}
+
 extension View {
     // A stable placement modifier. Moving a pane changes the proposal to the existing view.
     func foldFrame(_ rect: CGRect) -> some View {
