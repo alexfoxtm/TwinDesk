@@ -1715,5 +1715,12 @@
   "{count} days ago": "{count} дн. назад",
   "Not seen yet": "Ещё не появлялся",
   "Disconnected just now": "Только что отключено",
-  "From an earlier pairing": "Из прежнего сопряжения"
+  "From an earlier pairing": "Из прежнего сопряжения",
+  "Allow {feature}?": "Разрешить «{feature}»?",
+  "Answer, make and end calls on your computer.": "Отвечать, звонить и завершать вызовы на компьютере.",
+  "Check this phone’s Bluetooth pairing with your computer, so call sound can play there.": "Проверить сопряжение этого телефона с компьютером по Bluetooth, чтобы звук звонков воспроизводился там.",
+  "Read and send your texts on your computer.": "Читать и отправлять сообщения на компьютере.",
+  "Show and copy your photos and videos on your computer.": "Показывать и копировать фото и видео на компьютере.",
+  "You turned this on in TwinDesk.": "Вы включили это в TwinDesk.",
+  "{name} asked for this.": "{name} запросил это."
 }

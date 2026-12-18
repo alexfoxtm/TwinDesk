@@ -845,15 +845,19 @@ private fun OverviewPage(core: Core, v: Int, connection: Boolean, openTab: (Tab)
     // The other paired computers, while connected: Switch (Take over when nearby) lets this one go and connects that one.
     if (connection && host != null) {
         val others = core.hosts().filter { it.id != host.id }
-        if (others.isNotEmpty()) MacCard(tr("Switch to")) {
-            others.forEachIndexed { i, h ->
+        if (others.isNotEmpty()) ConnectionGroup(tr("Switch to")) {
+            others.forEach { h ->
                 val near = core.isNear(h.id)
-                MacRow(h.name, if (near && !core.discovery.found.containsKey(h.id)) tr("Paired · Nearby over Bluetooth") else if (near) tr("Paired · Nearby") else tr("Paired · Not nearby"), i == 0) {
-                    Secondary(if (near) tr("Take over") else tr("Switch")) { core.switchTo(h) }
+                ConnectionRow(h.name, if (near && !core.discovery.found.containsKey(h.id)) tr("Paired · Nearby over Bluetooth") else if (near) tr("Paired · Nearby") else tr("Paired · Not nearby")) {
+                    ConnectionAction(if (near) tr("Take over") else tr("Switch")) { core.switchTo(h) }
                 }
             }
         }
-        MacCard { BleSwitch(core, tr("Allow Nearby devices permission in General"), first = true) }
+        ConnectionGroup {
+            ConnectionSwitchRow(tr("Bluetooth with computers"), bleHint(core, tr("Allow Nearby devices permission in General")), core.bleOn) {
+                core.store.setFlag("ble", it); core.changed()
+            }
+        }
     }
 
     if (connection && host == null) {
@@ -865,13 +869,12 @@ private fun OverviewPage(core: Core, v: Int, connection: Boolean, openTab: (Tab)
         AuroraDeviceGrid(core, v, onConnection = true, openOverview = { openTab(Tab.Overview) }, openConnection = { openTab(Tab.Connection) })
         WorkspaceColumns({
             EmbeddedNetworkCard(core, v, connection = true)
-            MacCard {
-                SwitchRow(
+            ConnectionGroup {
+                ConnectionSwitchRow(
                     tr("USB cable only"),
                     if (core.cableOnly) tr("Only the USB cable is used. Wi-Fi, Bluetooth, Wi-Fi Direct, Tailscale and TwinDesk Network stay suspended.")
                     else tr("Wi-Fi, Bluetooth and TwinDesk Network can connect as well."),
                     core.cableOnly,
-                    first = true,
                 ) { core.cableOnly = it }
             }
         }, {
@@ -908,45 +911,45 @@ private fun NearbyComputers(core: Core, version: Int) {
     val link = core.link
     var looking by remember { mutableStateOf(false) }
     LaunchedEffect(looking) { if (looking) { kotlinx.coroutines.delay(1500); looking = false } }
-    MacCard(tr("Nearby"), action = {
+    ConnectionGroup(tr("Nearby"), action = {
         TextButton(onClick = { looking = true; Thread { runCatching { core.discovery.probe() } }.start() }, enabled = !looking) {
-            Text(if (looking) tr("Looking…") else tr("Refresh"), color = pal.accent, fontSize = 14.sp)
+            Text(if (looking) tr("Looking…") else tr("Refresh"))
         }
     }) {
         val hosts = core.hosts()
         val nearby = core.nearby().filter { f -> hosts.none { it.id == f.id } }
-        if (core.peer.connected) MacRow(tr("Connected to {name}", "name" to core.peer.peerName), tr("Connecting to a computer ends the session with {name}", "name" to core.peer.peerName), true)
-        var first = !core.peer.connected
+        if (core.peer.connected) ConnectionRow(tr("Connected to {name}", "name" to core.peer.peerName), tr("Connecting to a computer ends the session with {name}", "name" to core.peer.peerName))
         for (h in hosts) {
             val near = core.isNear(h.id)
-            MacRow(h.name, if (link.state == "connecting" && link.host?.id == h.id) tr("Connecting…") else if (near && !core.discovery.found.containsKey(h.id)) tr("Paired · Nearby over Bluetooth") else if (near) tr("Paired · Nearby") else tr("Paired · Not nearby"), first) {
-                Secondary(tr("Forget"), pal.muted) { core.forget(h.id) }
+            ConnectionRow(h.name, if (link.state == "connecting" && link.host?.id == h.id) tr("Connecting…") else if (near && !core.discovery.found.containsKey(h.id)) tr("Paired · Nearby over Bluetooth") else if (near) tr("Paired · Nearby") else tr("Paired · Not nearby")) {
+                TextButton(onClick = { core.forget(h.id) }) { Text(tr("Forget"), color = pal.muted) }
                 // Nearby: Take over (a phone's hello takes the computer from whoever has it).
-                Primary(if (near) tr("Take over") else tr("Connect")) { core.connect(h) }
+                ConnectionAction(if (near) tr("Take over") else tr("Connect")) { core.connect(h) }
             }
-            first = false
         }
         for (f in nearby) {
-            MacRow(f.name, "${if (f.os == "mac") "Mac" else if (f.os == "linux") "Linux" else "PC"} · ${if (f.address.startsWith("ble:") || f.address.startsWith("blp:")) tr("Bluetooth") else f.address}", first) { Secondary(tr("Pair")) { core.pair(f) } }
-            first = false
+            ConnectionRow(f.name, "${if (f.os == "mac") "Mac" else if (f.os == "linux") "Linux" else "PC"} · ${if (f.address.startsWith("ble:") || f.address.startsWith("blp:")) tr("Bluetooth") else f.address}") {
+                ConnectionAction(tr("Pair")) { core.pair(f) }
+            }
         }
         if (hosts.isEmpty() && nearby.isEmpty()) {
-            MacRow(tr("Looking for computers…"), if (core.bleOn && core.ble.allowed()) tr("Open TwinDesk on your computer. Use the same Wi-Fi network, or turn on Bluetooth.") else tr("Open TwinDesk on your computer, on the same Wi-Fi network"), first)
+            ConnectionRow(tr("Looking for computers…"), if (core.bleOn && core.ble.allowed()) tr("Open TwinDesk on your computer. Use the same Wi-Fi network, or turn on Bluetooth.") else tr("Open TwinDesk on your computer, on the same Wi-Fi network"))
         }
-        BleSwitch(core, tr("Allow Nearby devices permission in General"))
+        ConnectionSwitchRow(tr("Bluetooth with computers"), bleHint(core, tr("Allow Nearby devices permission in General")), core.bleOn) {
+            core.store.setFlag("ble", it); core.changed()
+        }
     }
 }
 
 @Composable
 private fun PairComputer(core: Core, address: String, onAddress: (String) -> Unit) {
     val context = LocalContext.current
-    MacCard(tr("Pair a computer"), action = {
+    ConnectionGroup(tr("Pair a computer"), action = {
         TextButton(onClick = { scanQr(context) }, modifier = Modifier.heightIn(min = 48.dp)) {
-            Text(tr("Scan QR code"), color = pal.accent)
+            Text(tr("Scan QR code"))
         }
     }) {
-        MacRow(tr("Scan a QR code"), tr("On your computer, open Connection › Pair a phone with a QR code"), first = true)
-        Box(Modifier.padding(start = 16.dp).fillMaxWidth().height(1.dp).background(pal.line))
+        ConnectionRow(tr("Scan a QR code"), tr("On your computer, open Connection › Pair a phone with a QR code"))
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(address, onAddress, label = { Text(tr("Pair by address")) }, placeholder = { Text("192.168.1.20", color = pal.muted) }, singleLine = true, modifier = Modifier.weight(1f),
@@ -984,9 +987,7 @@ private fun EmbeddedNetworkCard(core: Core, version: Int, connection: Boolean = 
                 "needsLogin" -> Primary(tr("Sign in")) { network.start(true) }
             }
             if (status.state != "stopping") Box {
-                IconButton(onClick = { accountMenu = true }) {
-                    Icon(Ico.more, contentDescription = tr("Network account"), tint = pal.muted)
-                }
+                ConnectionMore(tr("Network account")) { accountMenu = true }
                 FoldDropdownMenu(expanded = accountMenu, onDismissRequest = { accountMenu = false }, inContentPane = true) {
                     if (connection && status.state == "running") DropdownMenuItem(
                         text = {
@@ -1021,7 +1022,7 @@ private fun EmbeddedNetworkCard(core: Core, version: Int, connection: Boolean = 
                     else -> tr("Offline")
                 }
                 MacRow(host.name, hint) {
-                    if (!current && core.canConnectEmbedded(host)) Secondary(tr("Connect")) { core.connectEmbedded(host) }
+                    if (!current && core.canConnectEmbedded(host)) ConnectionAction(tr("Connect")) { core.connectEmbedded(host) }
                 }
             }
         }
@@ -1047,9 +1048,9 @@ private fun LanBlockedNote() {
 @Composable
 private fun ConnectionDoctorCard(core: Core, version: Int, openTab: (Tab) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
-    MacCard {
-        MacRow(tr("Connection Doctor"), first = true) {
-            Secondary(if (expanded) tr("Hide") else tr("Show")) { expanded = !expanded }
+    ConnectionGroup {
+        ConnectionRow(tr("Connection Doctor")) {
+            TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) tr("Hide") else tr("Show")) }
         }
         if (expanded) ConnectionDoctorDetails(core, version, openTab)
     }
@@ -1081,10 +1082,10 @@ private fun ConnectionDoctorDetails(core: Core, version: Int, openTab: (Tab) -> 
         ConnectionCloseReason.PAUSED -> tr("Reconnect paused")
         null -> tr("No connection event recorded")
     }
-    MacRow(tr("Pairing"), selected?.let { tr("Paired · {name}", "name" to it.name) } ?: tr("No computer selected"))
-    MacRow(tr("Connection"), status)
+    ConnectionRow(tr("Pairing"), selected?.let { tr("Paired · {name}", "name" to it.name) } ?: tr("No computer selected"))
+    ConnectionRow(tr("Connection"), status)
     if (link.connected) {
-        MacRow(tr("Transport"), doctorTransport(core))
+        ConnectionRow(tr("Transport"), doctorTransport(core))
         val route = link.currentTrustedRoute()
         val check = link.roundTripCheck
         val view by check.view.collectAsState()
@@ -1099,16 +1100,16 @@ private fun ConnectionDoctorDetails(core: Core, version: Int, openTab: (Tab) -> 
         // The same ping/pong the heartbeat uses, on this exact socket: one Check at a time. Leaving
         // the card drops a waiting one; a paused app drops it too (MainActivity.onPause).
         DisposableEffect(Unit) { onDispose { link.dismissRoundTripCheck() } }
-        MacRow(tr("Round-trip time"), roundTrip) {
+        ConnectionRow(tr("Round-trip time"), roundTrip) {
             if (view.phase == RoundTripCheck.Phase.WAITING) CircularProgressIndicator(Modifier.size(18.dp), color = pal.accent, strokeWidth = 2.dp)
-            else if (canCheck) Secondary(tr("Check now")) { link.checkRoundTrip(route) }
+            else if (canCheck) TextButton(onClick = { link.checkRoundTrip(route) }) { Text(tr("Check now")) }
         }
     }
     if (selected != null) {
         val stamp = close?.let { android.text.format.DateFormat.getTimeFormat(LocalContext.current).format(java.util.Date(it.at)) }
-        MacRow(tr("Last connection event"), listOfNotNull(reason, stamp).joinToString(" · "))
+        ConnectionRow(tr("Last connection event"), listOfNotNull(reason, stamp).joinToString(" · "))
     }
-    MacRow(if (core.screen.viewing && core.screen.videoPlaying) tr("Stream") else tr("Last stream"),
+    ConnectionRow(if (core.screen.viewing && core.screen.videoPlaying) tr("Stream") else tr("Last stream"),
         core.screen.doctorSummary ?: tr("No stream measured on this connection"))
     ConnectionFeatureRows(core) { page ->
         val tab = when (page) {
@@ -1234,21 +1235,27 @@ private fun openCamera(ctx: android.content.Context) {
 
 // Bluetooth with computers (Overview and General, as on the computers): for one that isn't on this
 // network. Off by itself while the session is on the same Wi-Fi, on again when that drops (Core.bleTick).
+// The hint is shared with the Connection page's Material 3 row.
 @Composable
-private fun BleSwitch(core: Core, askHint: String, first: Boolean = false, revision: Int = 0) {
-    @Suppress("UNUSED_EXPRESSION") revision // General also refreshes after system Settings
-    @Suppress("UNUSED_VARIABLE") val v = core.version.collectAsState().value // redraw on Core changes (Compose skips it otherwise: same core); read here, so it subscribes
+private fun bleHint(core: Core, askHint: String): String {
     val ctx = LocalContext.current
     val name = them(core)
     val link = core.link
     val allowed = (Ble.permissions() + BleServe.permissions() + Direct.permission()).all { ctx.checkSelfPermission(it) == android.content.pm.PackageManager.PERMISSION_GRANTED }
-    SwitchRow(tr("Bluetooth with computers"), when {
+    return when {
         !core.bleOn -> tr("Off: only computers on this network or on USB")
         !core.ble.radioOn -> tr("Bluetooth is off on this {device}", "device" to "phone")
         !allowed -> askHint
         core.bleWifiOff && link.connected && core.net.via == "Wi-Fi" -> tr("Paused while on the same Wi-Fi as {name}; resumes if Wi-Fi drops", "name" to name)
         else -> tr("Connects to {name} when it isn’t on this network. Files and screens use a temporary Wi-Fi Direct link", "name" to name)
-    }, core.bleOn, first = first) { core.store.setFlag("ble", it); core.changed() }
+    }
+}
+
+@Composable
+private fun BleSwitch(core: Core, askHint: String, first: Boolean = false, revision: Int = 0) {
+    @Suppress("UNUSED_EXPRESSION") revision // General also refreshes after system Settings
+    @Suppress("UNUSED_VARIABLE") val v = core.version.collectAsState().value // redraw on Core changes (Compose skips it otherwise: same core); read here, so it subscribes
+    SwitchRow(tr("Bluetooth with computers"), bleHint(core, askHint), core.bleOn, first = first) { core.store.setFlag("ble", it); core.changed() }
 }
 
 // ---- Wi-Fi Direct ----
