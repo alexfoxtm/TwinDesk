@@ -46,6 +46,19 @@ class ExtendShapeTest {
         assertEquals("extend", ExtendShape.startMode(both, "custom", extendFill = true))
     }
 
+    // The Screen page marks the mode in use even while the Mac is not sharing, so the choice is
+    // visible before it starts. A real display pick reads as Mirror, and one segment is always marked.
+    @Test fun theScreenPageMarksOneMode() {
+        assertEquals("extend", ExtendShape.shownMode("extend", "", both))
+        assertEquals("mirror", ExtendShape.shownMode("mirror", "", both))
+        assertEquals("mirror", ExtendShape.shownMode("custom", "2", both))
+        assertEquals("mirror", ExtendShape.shownMode("custom", "", both))
+        assertEquals("mirror", ExtendShape.shownMode("", "", both))
+        assertEquals("mirror", ExtendShape.shownMode("extend", "", listOf("mirror")))
+        assertEquals("extend", ExtendShape.shownMode("mirror", "", listOf("extend")))
+        assertEquals("mirror", ExtendShape.shownMode("", "", emptyList()))
+    }
+
     @Test fun mirrorFillsByDefaultAndASavedScaleWins() {
         assertEquals("fill", ExtendShape.viewScale(""))
         assertEquals("fit", ExtendShape.viewScale("fit"))
