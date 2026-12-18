@@ -155,5 +155,5 @@ The person at each device confirms pairing and each feature switch. A paired pee
 ## 2.4 Status
 
 - Stage: fork maintenance. System docs for agents live in `docs/architecture.md`, `docs/permissions.md`, and `docs/tests.md`.
-- Tree build is 3.3.4 (210) so the theme, window, and Connection fixes can be told from build 209. Android versionCode is 100210. The published tag remains `v3.3.4-203`. The iPad is on 209. The Duo is on 209. The Galaxy is on 204.
+- Tree build is 3.3.4 (211) so the shell, components, alerts, and remote-screen fixes can be told from build 210. Android versionCode is 100211. The published tag remains `v3.3.4-203`. The iPad is on 209. The Duo is on 209. The Galaxy is on 204.
 - The shared suite on `a75a7ec2` passed on Node 22.24.0 with `NODE_PATH` set to the checkout's `mac/node_modules`, pass=479, fail=0, check_bad=0.
