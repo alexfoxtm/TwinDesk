@@ -50,7 +50,7 @@ The Routing section of `~/.t3/MODEL_LEDGER.md` lists the routes by kind of task,
 
 **Free route.** Requests on the free SubQ route have a daily limit and may be read by the vendor. Never put a signing key, a token, or `.env` contents in a SubQ task.
 
-**Review.** Astra 6.3 reviews first. Grok 4.7 reviews only when Astra is unavailable or has no room. `Risk: high` means pairing, a permission, the protocol, signing, or the release. A high-risk change also gets a second read-only review from a new Opus delegate, `role: "review"`, before it is called clean.
+**Review.** Delivery Manager, 2026-12-18 1:25 PM ET. SubQ always does the first pass: build and run the tests, and check the diff against the issue. A fail goes back to the writer. Then one paid review: Sonnet 5.5 on `claudeAgent`. Grok 4.7 on `cursor` only when `t3-quota` shows `claudeAgent` low. Two paid reviews (Sonnet and Grok), or Opus instead, only for networking, pairing, crypto, a release, signing, a deploy script, secrets, or a diff over about 400 lines. A UI-only pull request gets the first pass, one paid review, and device or simulator screenshots. After changes, only the reviewer who asked for them re-checks, and only the new commits. Do not run Grok and Sonnet together on an ordinary pull request.
 
 **Judgment calls.** The coordinator dispatches. For whether a milestone is ready to cut, two plans that conflict, abandoning an issue, or a disputed finding, delegate a read-only Opus task, `role: "design"`, and post its verdict on the issue. The person's gates do not change.
 
@@ -58,13 +58,12 @@ The Routing section of `~/.t3/MODEL_LEDGER.md` lists the routes by kind of task,
 | --- | --- | --- | --- |
 | Planner, Almatech | `claudeAgent` | `claude-opus-5-5` | `effort: high` |
 | Planner, 3205 | `claudeAgent_almatech` | `claude-opus-5-5` | `effort: high` |
-| Writer | `opencode` | `opencode/subq-savant-1.4-free` | `variant: high` |
-| Reviewer, Astra | `codex` | `gpt-6.3-astra` | `reasoningEffort: high` |
-| Reviewer, Grok Build | `cursor` | `grok-4.7` | `reasoning_effort: high`, `fastMode: false` |
-| Reviewer, Grok xAI | `acpRegistry_grok_xai` | `grok-4.7` | `reasoning_effort: high` |
+| Writer | `opencode` | `opencode-go/subq-savant-1.4-free` | `variant: high` |
+| Reviewer, Sonnet | `claudeAgent` | `claude-sonnet-5-5` | `effort: high` |
+| Reviewer, Grok Build | `cursor` | `grok-4.7` | `reasoning_effort: high`, `fastMode: false`. Only when `claudeAgent` is low, or as the second paid review on a high-risk diff. |
 | Escalation writer, Almatech | `claudeAgent` | `claude-sonnet-5-5` | `effort: high` |
 | Escalation writer, 3205 | `claudeAgent_almatech` | `claude-sonnet-5-5` | `effort: high` |
-| Second reviewer and judgment calls | `claudeAgent`, then `claudeAgent_almatech` | `claude-opus-5-5` | `effort: high` |
+| Second reviewer and judgment calls | `claudeAgent` | `claude-opus-5-5` | `effort: high`. Opus instead of the two paid reviews, only for the high-risk list. |
 
 Route by `providerInstanceId`, never by label. `claudeAgent` is the Almatech account. `claudeAgent_almatech` is the 3205 account, despite its name.
 
@@ -99,7 +98,7 @@ Alex does not sit at a gate (2026-12-17, evening). The factory decides, and ever
 
 1. **Next bug.** With an empty board, run the bug hunt in Standing orders. File only bugs with evidence. Do not invent one.
 2. **Plan.** Opus writes the plan before any code. A bug with a named check can go to the writer once that plan is on the issue. Anything that touches pairing, a permission, the protocol, or signing is `Risk: high`: a second Opus delegate that did not write the plan reads it and comments `approve`, or the change it needs, before the writer starts.
-3. **Merge.** The coordinator merges a pull request when all of these are true: the review is clean, a `Risk: high` change has its Opus second review, the check in the plan passes on the branch, and the branch merges without conflict. Merge the way `AGENTS.md` describes, or squash with `Fixes #<n>` if it does not say. Never force-push and never commit to `main` directly.
+3. **Merge.** The coordinator merges a pull request when all of these are true: the SubQ first pass has no blocking finding, the one paid review is clean, a high-risk change has its second paid review or its Opus review, a UI-only change has its device or simulator screenshots, the check in the plan passes on the branch, and the branch merges without conflict. Merge the way `AGENTS.md` describes, or squash with `Fixes #<n>` if it does not say. Never force-push and never commit to `main` directly.
 4. **Needs-human.** For an issue at `status:needs-human`, delegate a read-only Opus judgment call with the question and the options. Post its decision on the issue and continue. It stays `status:needs-human` only when the answer needs something no agent has: a password or an account, a purchase, a legal call, or a hand on a device.
 5. **Release.** Follow the unblocked-release rule in `AGENTS.md`. Merge finished approved branches before the cut. Close the milestone only after the prerelease exists. Marketing version stays 3.3.4 until `AGENTS.md` says otherwise. The next build number is one higher than the latest published fork build.
 6. **Money stays with Alex.** A paid route, a purchase, or anything that bills him is never decided here. Follow `~/.t3/MODEL_LEDGER.md`.
@@ -111,7 +110,7 @@ After round two with a material finding still open, hand the lane to Sonnet. Thr
 1. Take the highest open priority that is `status:planned`, or a stale `status:in-progress` issue with no open pull request.
 2. The issue needs a platform, a priority, a milestone, and a way to tell it is done. If one is missing, ask on the issue and set `status:needs-human`.
 3. After the plan gate, set `status:in-progress` and delegate one writer. Branch `issue-<n>-<slug>`. The writer opens a pull request that says `Fixes #<n>`, comments the check output, and stops.
-4. Set `status:in-review` and delegate the reviewer: Astra, or Grok if Astra is unavailable. `Risk: high` also gets the Opus second review. The lane's writer fixes material findings.
+4. Set `status:in-review` and delegate the SubQ first pass, then one paid review: Sonnet on `claudeAgent`, or Grok on `cursor` when `claudeAgent` is low. Add the second paid review, or Opus instead, only for the high-risk list in the Review paragraph. The lane's writer fixes material findings.
 5. When review is clean, follow the release rule in `AGENTS.md` for an unblocked cut. Mirror the milestone and the issues to Notion.
 
 ## Standing rules

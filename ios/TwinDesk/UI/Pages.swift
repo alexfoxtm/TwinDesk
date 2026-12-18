@@ -818,7 +818,9 @@ extension AudioView {
 struct RoutePicker: UIViewRepresentable {
     func makeUIView(context: Context) -> AVRoutePickerView {
         let v = AVRoutePickerView()
-        v.tintColor = .white
+        // The card behind it is light in light appearance and dark in dark: the glyph follows the
+        // label color, so a fixed white would vanish on the light card (issue #209).
+        v.tintColor = UIColor(TDColor.text)
         v.activeTintColor = UIColor(TDColor.accent)
         v.prioritizesVideoDevices = false
         return v
