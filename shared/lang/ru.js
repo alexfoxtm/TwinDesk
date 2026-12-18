@@ -908,6 +908,7 @@
   "No photos or videos": "Нет фото и видео",
   "No release notes provided for this version.": "Для этой версии нет примечаний к выпуску.",
   "No screenshots": "Нет снимков экрана",
+  "No size": "Нет размера",
   "No videos": "Нет видео",
   "Nobody nearby": "Поблизости никого",
   "None": "Нет",

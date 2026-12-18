@@ -900,6 +900,7 @@
   "No photos or videos": "Nenhuma foto ou vídeo",
   "No release notes provided for this version.": "Nenhuma nota de versão fornecida para esta versão.",
   "No screenshots": "Nenhuma captura de tela",
+  "No size": "Sem tamanho",
   "No videos": "Nenhum vídeo",
   "Nobody nearby": "Ninguém por perto",
   "None": "Nenhum",
