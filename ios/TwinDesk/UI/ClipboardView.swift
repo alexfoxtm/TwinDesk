@@ -5,6 +5,7 @@ import SwiftUI
 
 struct ClipboardView: View {
     @EnvironmentObject var core: Core
+    @Environment(\.pageWide) private var wide
 
     var body: some View {
         // PageScroll measures the page, so a wide iPad puts Recent beside the settings and a
@@ -42,29 +43,35 @@ struct ClipboardView: View {
                 }
                 .glassCard()
             } right: {
-                // History is the right column's own card, not a last settings card: with an
-                // empty Recent it is what a wide page shows beside the settings.
-                SectionTitle(text: tr("History"))
-                HistoryCard(what: "clip") // HistoryView.swift
-                if !core.clip.history.isEmpty {
-                    SectionTitle(text: tr("Recent"))
-                    VStack(spacing: 0) {
-                        ForEach(core.clip.history) { item in
-                            Button { core.clip.write(item.text) } label: {
-                                HStack(spacing: 12) {
-                                    Image(systemName: item.dir == "in" ? "arrow.down.circle.fill" : "arrow.up.circle.fill")
-                                        .foregroundStyle(item.dir == "in" ? .green : .blue)
-                                        .accessibilityHidden(true)
-                                    Text(item.text).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
-                                    Image(systemName: "doc.on.doc").foregroundStyle(.secondary).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 16) {
+                    // History is the right column's own card, not a last settings card: with an
+                    // empty Recent it is what a wide page shows beside the settings.
+                    SectionTitle(text: tr("History"))
+                    HistoryCard(what: "clip") // HistoryView.swift
+                    if !core.clip.history.isEmpty {
+                        SectionTitle(text: tr("Recent"))
+                        VStack(spacing: 0) {
+                            ForEach(core.clip.history) { item in
+                                Button { core.clip.write(item.text) } label: {
+                                    HStack(spacing: 12) {
+                                        Image(systemName: item.dir == "in" ? "arrow.down.circle.fill" : "arrow.up.circle.fill")
+                                            .foregroundStyle(item.dir == "in" ? .green : .blue)
+                                            .accessibilityHidden(true)
+                                        Text(item.text).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
+                                        Image(systemName: "doc.on.doc").foregroundStyle(.secondary).accessibilityHidden(true)
+                                    }
+                                    .padding(.vertical, 8).contentShape(Rectangle())
                                 }
-                                .padding(.vertical, 8).contentShape(Rectangle())
+                                .buttonStyle(.plain).hoverLift()
                             }
-                            .buttonStyle(.plain).hoverLift()
                         }
+                        .glassCard()
                     }
-                    .glassCard()
                 }
+                // Side by side, the split arrangement lays the two columns edge to edge, and
+                // the HISTORY title and the card's corner sat on the Send button's right end
+                // (issue #222). Keep the gutter the HStack layout gives; one column needs none.
+                .padding(.leading, wide ? 20 : 0)
             }
         }
     }
