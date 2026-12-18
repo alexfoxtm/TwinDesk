@@ -116,7 +116,7 @@
     if (wifiNote) page.append(wifiNote.el);
     page.classList.toggle('free', FeatureArt.FREE.includes(def.id)); // works with nothing connected: its switches stay blue
     // Until it's turned on, an introduction in place of the settings (shared/feature-art.js).
-    const art = FeatureArt.has(def.id) ? FeatureArt.create(def.id, {
+    const art = def.featureArt !== false && FeatureArt.has(def.id) ? FeatureArt.create(def.id, {
       color: def.color,
       keep: !def.master, // without a switch at the top, an introduction once
       onDismiss: () => UI.state && renderPage(views.get(def.id), UI.state),

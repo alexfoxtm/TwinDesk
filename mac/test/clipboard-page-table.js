@@ -112,21 +112,17 @@ const window = { ClipAct: { of: (text) => (text.startsWith('http') ? { kind: 'li
 vm.runInNewContext(fs.readFileSync(path.join(root, 'mac/ui-clipboard.js'), 'utf8'),
   { UI, I18n, window, document }, { filename: 'mac/ui-clipboard.js' });
 
-// The page as the shell builds it: a header with the master switch, the art element, the body.
+// The page as both shells build it: a section with a header (the master switch) and the body.
+// build(body, page) gets that section, never a { master, art } object.
 const header = node('header', { class: 'page-head' });
-const masterEl = node('input', { attrs: { role: 'switch', 'aria-label': 'Clipboard' } });
+const masterEl = node('input', { class: 'switch', attrs: { role: 'switch', 'aria-label': 'Clipboard' } });
 header.append(masterEl);
-const artEl = node('div', { class: 'feature-art' });
-let artShown = 0;
-const page = { master: { el: masterEl }, art: { el: artEl, set() { artShown++; } } };
 const body = node('div', { class: 'page-body' });
-const pageEl = node('section', {}, [header, artEl, body]);
-const render = tab.build(body, page);
+const pageEl = node('section', { class: 'page' }, [header, body]);
+const render = tab.build(body, pageEl);
 
-// 5.1: the introduction card is gone and its set() no longer brings it back.
-page.art.set(true);
-assert.strictEqual(artShown, 0, 'the Clipboard page opts out of the introduction card');
-assert.strictEqual(artEl.parentNode, null, 'the introduction card leaves the page');
+// 5.1: the tab opts out of the shell's introduction card, which Direct and Multi-device honour.
+assert.strictEqual(tab.featureArt, false, 'the Clipboard tab asks for no introduction card');
 assert.strictEqual(header.children.includes(masterEl), false, 'the master switch leaves the header');
 assert.strictEqual(masterEl.attrs['aria-label'], undefined, 'the row label names the switch');
 
@@ -191,4 +187,16 @@ const textTh = textHead.parentNode;
 assert.strictEqual(textTh.attrs['aria-sort'], 'ascending', 'the Text header reports its sort');
 assert.deepStrictEqual(rowsEl.children.map((r) => r.dataset.clipRow), ['2', '1', '3'], 'Text sorts A→Z');
 
-console.log('clipboard-page-table: no intro card, a labelled master row, and a sortable Recent table with the keyboard');
+// The row menu lives on the document body, and its styles are scoped there too.
+const lastRow = rowsEl.children.find((r) => r.dataset.clipRow === '2');
+lastRow.oncontextmenu({ preventDefault() {}, clientX: 12, clientY: 34 });
+const menu = dom.byClass(document.body, 'clip-menu');
+assert.ok(menu, 'right-click opens the row menu on the document body');
+assert.deepStrictEqual(menu.children.map((b) => b.textContent), ['Open', 'Copy', 'Pin', 'Remove'], 'the menu holds the row actions');
+for (const css of ['mac/control-pages.css', 'mac/mesh/control-pages.css']) {
+  const text = fs.readFileSync(path.join(root, css), 'utf8');
+  assert.ok(text.includes('body > .clip-menu {'), `${css} styles the body-level menu`);
+  assert.ok(!text.includes('#page-clipboard .clip-menu'), `${css} does not scope the menu under the page`);
+}
+
+console.log('clipboard-page-table: no intro card, a labelled master row, a sortable Recent table with the keyboard, and a body-level row menu');

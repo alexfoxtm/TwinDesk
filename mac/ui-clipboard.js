@@ -9,6 +9,7 @@ UI.tab({
   title: I18n.t('Clipboard'),
   desc: I18n.t('Copy on one computer, paste on the other.'),
   color: 'linear-gradient(#64d2ff, #30b0c7)',
+  featureArt: false, // no introduction card over the controls (HIG 5.1)
   master: { get: (s) => s.clipboard && s.clipboard.enabled, set: (v) => UI.api.setClipboard({ enabled: v }) },
   badge: (s) => (s.clipboard && s.clipboard.enabled ? 'on' : ''),
   build(body, page) {
@@ -73,15 +74,6 @@ UI.tab({
     const hist = UI.historyCard('clip');
     const grid = window.MeshMatrix ? MeshMatrix.create({ feature: 'clipboard', toggle: (id, f, dir, on) => api.setConsent(id, f, dir, on) }) : null;
 
-    // HIG 5.1: no introduction card over the controls. The page's one-line description stays under
-    // the title, and the settings are there from the start. The shell owns the art element; this
-    // page opts out of it (its set() is then a no-op and the body stays in view).
-    if (page && page.art) {
-      page.art.set = () => {};
-      const artEl = page.art.el;
-      if (artEl && artEl.parentNode && artEl.parentNode.removeChild) artEl.parentNode.removeChild(artEl);
-    }
-
     const feed = UI.feedPage(body, {
       kind: 'clip', feature: 'clipboard',
       pinClip: api.pinHistory,
@@ -106,12 +98,17 @@ UI.tab({
     });
 
     // HIG 5.2: the page's master switch keeps its place in the shell but moves into a labelled row,
-    // the first one on the page. Its aria-label goes so the row's visible label names it.
-    if (page && page.master && page.master.el) {
-      const sw = page.master.el;
-      if (sw.parentNode && sw.parentNode.removeChild) sw.parentNode.removeChild(sw);
-      if (sw.removeAttribute) sw.removeAttribute('aria-label');
-      body.prepend(UI.card('', [UI.row(t('Share clipboard'), '', [sw])], { cls: 'keep-on' }));
+    // the first one on the page. `page` is the page section the shell passes to build(), so the
+    // switch is found in its header. Its aria-label goes so the row's visible label names it.
+    const headEl = page && page.querySelector ? page.querySelector('.page-head') : null;
+    const masterSwitch = headEl && headEl.querySelector ? headEl.querySelector('.switch') : null;
+    if (masterSwitch) {
+      const holder = masterSwitch.parentNode;
+      if (holder && holder.removeChild) holder.removeChild(masterSwitch);
+      // The Mesh shell wraps a labelled master in .controls; an empty one is left over.
+      if (holder && holder.classList && holder.classList.contains('controls') && !holder.children.length && holder.parentNode) holder.parentNode.removeChild(holder);
+      if (masterSwitch.removeAttribute) masterSwitch.removeAttribute('aria-label');
+      body.prepend(UI.card('', [UI.row(t('Share clipboard'), '', [masterSwitch])], { cls: 'keep-on' }));
     }
 
     // ---- Recent as a table (HIG 5.3) ----
