@@ -134,7 +134,7 @@ struct PhonesSection: View {
         DenseCard(title: tr("Phones and tablets")) {
             if peer.on { Button { core.discovery.refresh() } label: { Image(systemName: "arrow.clockwise").frame(minWidth: 44, minHeight: 44) }.buttonStyle(.borderless).accessibilityLabel(tr("Look again")) }
         } content: {
-            ToggleRow(title: tr("Connect with phones"), detail: peer.on ? tr("Android phones and iPhones nearby with TwinDesk see this one, and it sees them") : tr("Off: other phones don’t see this one"), on: bind("peer.on"))
+            ToggleRow(title: tr("Connect with phones"), detail: peer.on ? tr("Android phones and iPhones nearby with TwinDesk see this one, and it sees them") : tr("Off: other phones don’t see this one"), on: bind("peer.on", false))
                 .padding(.vertical, 6)
             if peer.on {
                 if !peer.message.isEmpty || !peer.waitingFor.isEmpty {
@@ -170,8 +170,9 @@ struct PhonesSection: View {
         }
     }
 
-    private func bind(_ k: String) -> Binding<Bool> {
-        Binding(get: { _ = core.tick; return core.store.flag(k, true) }, set: { peer.set(k, $0) })
+    // d is the default the store accessor reads, so a switch never shows a value the feature does not have.
+    private func bind(_ k: String, _ d: Bool = true) -> Binding<Bool> {
+        Binding(get: { _ = core.tick; return core.store.flag(k, d) }, set: { peer.set(k, $0) })
     }
 }
 
