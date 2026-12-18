@@ -107,20 +107,24 @@ const send = (server, type, m, ctx) => server.emit(`t:${type}`, m, ctx);
 }
 
 // An iPhone is current: its own fresh view is accepted for the microphone and for mirror state on
-// its live socket only. Another iPhone, and an Android context, change nothing.
+// its live socket only. Another socket of the same iPhone, another iPhone, and an Android context,
+// change nothing.
 {
   const f = fixture();
-  const current = phoneCtx('iphone-a', P.OS.IOS);
+  const live = {}; // the socket the iPhone's session is on now
+  const current = { ...phoneCtx('iphone-a', P.OS.IOS), conn: live };
   f.server.current = current;
 
   mirror.length = 0;
-  send(f.server, P.T.PHONE_MIRROR_STATE, { on: true }, { ...current, conn: {} });
-  assert.equal(mirror.length, 1, 'the driven iPhone’s mirror state is delivered on its live socket');
   send(f.server, P.T.PHONE_MIRROR_STATE, { on: true }, { ...current });
+  assert.equal(mirror.length, 1, 'the driven iPhone’s mirror state is delivered on its live socket');
+  send(f.server, P.T.PHONE_MIRROR_STATE, { on: true }, { ...current, conn: {} });
+  assert.equal(mirror.length, 1, 'another socket of the same iPhone delivers no mirror state');
+  send(f.server, P.T.PHONE_MIRROR_STATE, { on: true }, { deviceId: current.deviceId, os: current.os });
   assert.equal(mirror.length, 1, 'an iPhone’s mirror state without its live socket changes nothing');
-  send(f.server, P.T.PHONE_MIRROR_STATE, { on: true }, { ...current, deviceId: 'iphone-b', conn: {} });
+  send(f.server, P.T.PHONE_MIRROR_STATE, { on: true }, { ...current, deviceId: 'iphone-b' });
   assert.equal(mirror.length, 1, 'another iPhone’s mirror state changes nothing');
-  send(f.server, P.T.PHONE_MIRROR_STATE, { on: true }, { os: P.OS.IOS, conn: {} });
+  send(f.server, P.T.PHONE_MIRROR_STATE, { on: true }, { os: P.OS.IOS, conn: live });
   assert.equal(mirror.length, 1, 'mirror state with no device id changes nothing');
 
   send(f.server, P.T.PHONE_MIC, { p: ['a'] }, { ...current });
