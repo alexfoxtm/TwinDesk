@@ -1,5 +1,16 @@
 # Changelog
 
+## [TwinDesk fork 3.3.4 (194)](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-194)
+
+### Fixed
+
+- #113 The Gate section names the suites hosted CI leaves out: the two Electron suites, every mac/mesh/test file except phones.test.js and autojoin.test.js, the tools/build fixtures other than release-guard.test.sh and local-build.test.sh, and the ios/test/run-*.py runners. The Ubuntu job's two build fixtures are named. The workflow file is unchanged.
+- #114 Thirteen covered rows moved from Proposed tests into Existing coverage. Quick Settings power tile stays proposed. Three Existing coverage rows that had the wrong number of cells now have six.
+
+### Changed
+
+- This cut is fork build 194. The marketing version stays 3.3.4. The Android phone versionCode is 100194.
+
 ## [TwinDesk fork 3.3.4 (193)](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-193)
 
 ### Fixed
