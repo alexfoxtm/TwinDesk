@@ -17,7 +17,10 @@ the history. It also pins PageScroll's breakpoint and stacking rules in Glass.
 What it cannot see: the rendered page, a real iPad, its fold, or live widths.
 The 1093 pt figure was measured from the 3:05 PM ET build 206 screenshot
 (2752 x 2064 px at 2x, the Send button spanning 311..825 pt of the 1376 pt
-window). Run from the repository root:
+window). Issue #222: side by side, the two columns touch (the split arrangement
+has no gap), so the HISTORY title and the History card's top-left corner sat on
+the Send button's right end. The right column now keeps a leading gutter while
+the page is wide; stacked, it stays flush. Run from the repository root:
 
     python3 ios/test/run-clipboard-columns.py
 """
@@ -81,6 +84,16 @@ def main():
           "the History card is not in the right column: with an empty Recent a wide page still reads as one column")
     check(history != -1 and (recent == -1 or history < recent),
           "the History card is inside the empty-history check, so the right column vanishes with no Recent items")
+
+    # Side by side the columns touch, so the right column needs its own gutter: without it
+    # the HISTORY title and the card's corner sit on the Send button (issue #222). On one
+    # column (stacked) the right side is below the settings and needs none.
+    if right != -1:
+        band = code[right:]
+        check(re.search(r"\.padding\(\.leading,\s*wide\s*\?", band) is not None,
+              "the right column has no leading gutter on a wide page, so the History card sits on the Send button")
+        check(re.search(r"@Environment\(\\\.pageWide\)", code) is not None,
+              "the Clipboard page does not read pageWide, so it cannot tell when the columns are side by side")
 
     # Glass.swift: the shared breakpoint, and stacked below it or at accessibility sizes.
     check(re.search(r"let twoColumnsAt: CGFloat = 900", glass) is not None,
