@@ -9,12 +9,11 @@ import android.view.View
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.draganddrop.dragAndDropSource
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.FlowRow
@@ -23,7 +22,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -33,10 +31,17 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.ButtonDefaults
@@ -53,13 +58,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draganddrop.DragAndDropTransferData
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -79,10 +82,11 @@ private object DropIco {
     val file = lineIcon("drop.file", "M5 2.5h6.5L15 6v11.5H5z M11.5 2.5V6H15")
 }
 
+// A null tint keeps Material 3's content colour, so a disabled action dims as the theme says.
 @Composable
-private fun IconBtn(icon: ImageVector, label: String, tint: Color, enabled: Boolean = true, onClick: () -> Unit) =
-    Box(Modifier.size(48.dp).clip(RoundedCornerShape(9.dp)).clickable(enabled = enabled, onClickLabel = label, onClick = onClick), contentAlignment = Alignment.Center) {
-        Icon(icon, label, tint = tint, modifier = Modifier.size(20.dp))
+private fun IconBtn(icon: ImageVector, label: String, tint: Color? = null, enabled: Boolean = true, onClick: () -> Unit) =
+    IconButton(onClick = onClick, enabled = enabled) {
+        if (tint == null) Icon(icon, label) else Icon(icon, label, tint = tint)
     }
 
 private fun bytes(n: Long) = if (n < 1024) "$n B" else if (n < 1048576) "%.1f KB".format(n / 1024.0) else "%.1f MB".format(n / 1048576.0)
@@ -95,6 +99,7 @@ private fun Modifier.dragFileOut(core: Core, uri: () -> Uri?): Modifier = dragAn
     DragAndDropTransferData(ClipData.newRawUri("TwinDesk", held), null, View.DRAG_FLAG_GLOBAL)
 })
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ColumnScope.DropPage(core: Core, v: Int) {
     @Suppress("UNUSED_EXPRESSION") v
@@ -116,36 +121,53 @@ fun ColumnScope.DropPage(core: Core, v: Int) {
     if (!destinationReady) Note(tr("Not connected"))
     Note(drop.note)
 
-    Column(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(18.dp)).background(pal.card).border(1.dp, pal.line, RoundedCornerShape(18.dp))) {
+    OutlinedCard(Modifier.fillMaxWidth().weight(1f)) {
         // Head: To, and the gear.
-        Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             if (settings) {
-                Text(tr("Devices"), fontWeight = FontWeight.SemiBold, color = pal.text, modifier = Modifier.weight(1f))
-                Text(tr("Done"), color = pal.accent, fontWeight = FontWeight.Medium, modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { settings = false }.padding(10.dp))
+                Text(tr("Devices"), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                TextButton(onClick = { settings = false }) { Text(tr("Done")) }
             } else {
-                Text(tr("To"), color = pal.muted, fontSize = 14.sp)
-                Box(Modifier.padding(start = 8.dp).weight(1f)) {
+                Box(Modifier.weight(1f)) {
                     val label = if (to == "*") tr("Everyone") else members.firstOrNull { it.id == to }?.name ?: tr("one device")
-                    Text("$label  ▾", color = pal.text, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { picking = true }.padding(horizontal = 8.dp, vertical = 8.dp))
-                    FoldDropdownMenu(picking, { picking = false }, inContentPane = true) {
+                    OutlinedTextField(
+                        value = label,
+                        onValueChange = {},
+                        readOnly = true,
+                        singleLine = true,
+                        label = { Text(tr("To")) },
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = picking) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    // The field only shows the choice; this layer takes the tap that opens the menu.
+                    // No ripple: a rectangle over the field's rounded outline would look wrong.
+                    Box(
+                        Modifier.matchParentSize().clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClickLabel = tr("Choose who receives this"),
+                        ) { picking = true },
+                    )
+                    // FoldDropdownMenu keeps the menu in the content pane when the window is folded.
+                    FoldDropdownMenu(expanded = picking, onDismissRequest = { picking = false }, inContentPane = true) {
                         DropdownMenuItem({ Text(tr("Everyone")) }, { to = "*"; picking = false })
                         for (m in members.filter { it.online }) DropdownMenuItem({ Text(m.name) }, { to = m.id; picking = false })
                     }
                 }
-                IconBtn(DropIco.gear, tr("Devices"), pal.muted) { settings = true; drop.ask() }
+                IconBtn(DropIco.gear, tr("Devices"), MaterialTheme.colorScheme.onSurfaceVariant) { settings = true; drop.ask() }
             }
         }
-        Box(Modifier.fillMaxWidth().heightIn(min = 1.dp).background(pal.line).padding(top = 1.dp))
+        HorizontalDivider()
         if (settings) DropSettings(core, drop) else DropThread(core, drop, items, Modifier.weight(1f))
         if (!settings) {
-            Box(Modifier.fillMaxWidth().background(pal.line).padding(top = 1.dp))
+            HorizontalDivider()
             Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconBtn(Ico.plus, tr("Attach files"), pal.accent, enabled = destinationReady) { pickedTo = to; pick.launch("*/*") }
-                BasicTextField(text, { text = it }, textStyle = TextStyle(color = pal.text, fontSize = 15.sp), cursorBrush = SolidColor(pal.accent), maxLines = 5,
-                    modifier = Modifier.weight(1f).padding(horizontal = 6.dp).clip(RoundedCornerShape(18.dp)).background(pal.trackOff.copy(alpha = 0.5f)).padding(horizontal = 12.dp, vertical = 9.dp),
-                    decorationBox = { inner -> Box { if (text.isEmpty()) Text(tr("Message"), color = pal.faint, fontSize = 15.sp); inner() } })
-                IconBtn(DropIco.send, tr("Send"), if (text.isBlank() || !destinationReady) pal.faint else pal.accent, enabled = text.isNotBlank() && destinationReady) {
+                IconBtn(Ico.plus, tr("Attach files"), enabled = destinationReady) { pickedTo = to; pick.launch("*/*") }
+                OutlinedTextField(
+                    text, { text = it }, placeholder = { Text(tr("Message")) }, maxLines = 5,
+                    modifier = Modifier.weight(1f).padding(horizontal = 6.dp),
+                )
+                IconBtn(DropIco.send, tr("Send"), enabled = text.isNotBlank() && destinationReady) {
                     if (drop.post(to, text)) text = ""
                 }
             }
@@ -171,47 +193,53 @@ private fun DropThread(core: Core, drop: Drop, items: List<Drop.Item>, modifier:
         items(items, key = { it.id }) { x ->
             val out = x.from == core.store.deviceId
             Row(Modifier.fillMaxWidth(), horizontalArrangement = if (out) Arrangement.End else Arrangement.Start) {
-                Column(Modifier.widthIn(max = 300.dp).clip(RoundedCornerShape(16.dp)).background(if (out) pal.accent else pal.trackOff)
-                    .clickable { open = if (open == x.id) null else x.id }.padding(horizontal = 11.dp, vertical = 7.dp)) {
-                    val fg = if (out) Color.White else pal.text
-                    val head = when {
-                        !out && x.to == "*" -> x.name
-                        !out -> tr("{name}, only to you", "name" to x.name)
-                        x.to != "*" -> tr("To {name}", "name" to (drop.members.firstOrNull { it.id == x.to }?.name ?: tr("one device")))
-                        else -> ""
-                    }
-                    if (head.isNotEmpty()) Text(head, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = fg.copy(alpha = 0.7f))
-                    x.file?.let { f ->
-                        if (f.image) drop.thumb(x)?.let { b ->
-                            Image(b.asImageBitmap(), f.name, contentScale = ContentScale.Fit, modifier = Modifier.padding(top = 4.dp).widthIn(max = 260.dp).heightIn(max = 260.dp).clip(RoundedCornerShape(10.dp)))
+                Surface(
+                    onClick = { open = if (open == x.id) null else x.id },
+                    shape = MaterialTheme.shapes.large,
+                    color = if (out) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.widthIn(max = 300.dp),
+                ) {
+                    Column(Modifier.padding(horizontal = 11.dp, vertical = 7.dp)) {
+                        val fg = if (out) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
+                        val head = when {
+                            !out && x.to == "*" -> x.name
+                            !out -> tr("{name}, only to you", "name" to x.name)
+                            x.to != "*" -> tr("To {name}", "name" to (drop.members.firstOrNull { it.id == x.to }?.name ?: tr("one device")))
+                            else -> ""
                         }
-                        Row(Modifier.padding(top = 4.dp).dragFileOut(core) { drop.uriOf(x) }, verticalAlignment = Alignment.CenterVertically) {
-                            Icon(DropIco.file, null, tint = fg, modifier = Modifier.size(22.dp))
-                            Column(Modifier.padding(start = 8.dp)) {
-                                Text(f.name, color = fg, fontWeight = FontWeight.Medium, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                Text(bytes(f.size), color = fg.copy(alpha = 0.75f), fontSize = 11.sp)
+                        if (head.isNotEmpty()) Text(head, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = fg.copy(alpha = 0.7f))
+                        x.file?.let { f ->
+                            if (f.image) drop.thumb(x)?.let { b ->
+                                Image(b.asImageBitmap(), f.name, contentScale = ContentScale.Fit, modifier = Modifier.padding(top = 4.dp).widthIn(max = 260.dp).heightIn(max = 260.dp).clip(RoundedCornerShape(10.dp)))
+                            }
+                            Row(Modifier.padding(top = 4.dp).dragFileOut(core) { drop.uriOf(x) }, verticalAlignment = Alignment.CenterVertically) {
+                                Icon(DropIco.file, null, tint = fg, modifier = Modifier.size(22.dp))
+                                Column(Modifier.padding(start = 8.dp)) {
+                                    Text(f.name, color = fg, fontWeight = FontWeight.Medium, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    Text(bytes(f.size), color = fg.copy(alpha = 0.75f), fontSize = 11.sp)
+                                }
                             }
                         }
-                    }
-                    if (x.text.isNotEmpty()) SelectionContainer { Text(x.text, color = fg, fontSize = 15.sp) }
-                    if (out && x.to != "*") Text(
-                        if (x.delivered) tr("Delivered") else tr("Awaiting receipt"),
-                        color = fg.copy(alpha = 0.8f), fontSize = 11.sp,
-                        modifier = Modifier.padding(top = 4.dp),
-                    )
-                    if (open == x.id) FlowRow(Modifier.padding(top = 4.dp)) {
-                        Text(DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(x.at)), fontSize = 11.sp, color = fg.copy(alpha = 0.75f), modifier = Modifier.padding(end = 4.dp))
-                        if (x.file != null) {
-                            IconBtn(DropIco.open, tr("Open"), fg) { drop.open(x) }
-                            IconBtn(DropIco.save, tr("Save to Downloads"), fg) { drop.save(x) }
-                        } else IconBtn(DropIco.copy, tr("Copy"), fg) { clip.setText(AnnotatedString(x.text)); drop.note(tr("Copied")) }
-                        IconBtn(DropIco.share, tr("Share"), fg) { drop.share(x) }
-                        if (out && x.to != "*" && !x.delivered) TextButton(
-                            onClick = { drop.retry(x.id) }, enabled = drop.canRetry(x),
-                            colors = ButtonDefaults.textButtonColors(contentColor = fg, disabledContentColor = fg.copy(alpha = 0.4f)),
-                        ) { Text(tr("Retry")) }
-                        IconBtn(DropIco.del, tr("Delete for me"), fg) { drop.del(x.id, false); open = null }
-                        if (out) IconBtn(DropIco.delAll, tr("Delete for everyone"), fg) { drop.del(x.id, true); open = null }
+                        if (x.text.isNotEmpty()) SelectionContainer { Text(x.text, color = fg, fontSize = 15.sp) }
+                        if (out && x.to != "*") Text(
+                            if (x.delivered) tr("Delivered") else tr("Awaiting receipt"),
+                            color = fg.copy(alpha = 0.8f), fontSize = 11.sp,
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
+                        if (open == x.id) FlowRow(Modifier.padding(top = 4.dp)) {
+                            Text(DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(x.at)), fontSize = 11.sp, color = fg.copy(alpha = 0.75f), modifier = Modifier.padding(end = 4.dp))
+                            if (x.file != null) {
+                                IconBtn(DropIco.open, tr("Open"), fg) { drop.open(x) }
+                                IconBtn(DropIco.save, tr("Save to Downloads"), fg) { drop.save(x) }
+                            } else IconBtn(DropIco.copy, tr("Copy"), fg) { clip.setText(AnnotatedString(x.text)); drop.note(tr("Copied")) }
+                            IconBtn(DropIco.share, tr("Share"), fg) { drop.share(x) }
+                            if (out && x.to != "*" && !x.delivered) TextButton(
+                                onClick = { drop.retry(x.id) }, enabled = drop.canRetry(x),
+                                colors = ButtonDefaults.textButtonColors(contentColor = fg, disabledContentColor = fg.copy(alpha = 0.4f)),
+                            ) { Text(tr("Retry")) }
+                            IconBtn(DropIco.del, tr("Delete for me"), fg) { drop.del(x.id, false); open = null }
+                            if (out) IconBtn(DropIco.delAll, tr("Delete for everyone"), fg) { drop.del(x.id, true); open = null }
+                        }
                     }
                 }
             }
@@ -229,20 +257,20 @@ private fun ColumnScope.DropSettings(core: Core, drop: Drop) {
         for (m in drop.members) {
             seen.add(m.id)
             val b = blocked.containsKey(m.id)
-            MacRow(m.name, if (b) tr("Blocked: its messages aren’t shown here") else if (m.online) tr("Connected") else tr("Not connected"), first = first) {
-                Text(if (b) tr("Unblock") else tr("Block"), color = pal.accent, modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { drop.block(m.id, !b, m.name) }.padding(8.dp))
+            SettingsRow(m.name, if (b) tr("Blocked: its messages aren’t shown here") else if (m.online) tr("Connected") else tr("Not connected"), first = first) {
+                TextButton(onClick = { drop.block(m.id, !b, m.name) }) { Text(if (b) tr("Unblock") else tr("Block")) }
             }
             first = false
         }
         for ((id, name) in blocked) if (id !in seen) {
-            MacRow(name, tr("Blocked: its messages aren’t shown here"), first = first) {
-                Text(tr("Unblock"), color = pal.accent, modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { drop.block(id, false, name) }.padding(8.dp))
+            SettingsRow(name, tr("Blocked: its messages aren’t shown here"), first = first) {
+                TextButton(onClick = { drop.block(id, false, name) }) { Text(tr("Unblock")) }
             }
             first = false
         }
-        if (first) MacRow(tr("No other devices yet"), if (core.host == null) tr("Connect to a computer: it brings in the other devices.") else tr("Phones and computers connected to this one join the conversation."), first = true)
-        MacRow(tr("Clear All"), tr("Removes every message from this phone only. The other devices keep theirs.")) {
-            Text(tr("Clear All"), color = pal.bad, modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { drop.clear() }.padding(8.dp))
+        if (first) SettingsRow(tr("No other devices yet"), if (core.host == null) tr("Connect to a computer: it brings in the other devices.") else tr("Phones and computers connected to this one join the conversation."), first = true)
+        SettingsRow(tr("Clear All"), tr("Removes every message from this phone only. The other devices keep theirs.")) {
+            TextButton(onClick = { drop.clear() }, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text(tr("Clear All")) }
         }
     }
 }

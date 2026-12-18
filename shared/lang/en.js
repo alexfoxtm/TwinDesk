@@ -910,6 +910,7 @@
   "No photos or videos": "No photos or videos",
   "No release notes provided for this version.": "No release notes for this version.",
   "No screenshots": "No screenshots",
+  "No size": "No size",
   "No videos": "No videos",
   "Nobody nearby": "No devices nearby",
   "None": "None",

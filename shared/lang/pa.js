@@ -848,6 +848,7 @@
   "No photos or videos": "ਕੋਈ ਫੋਟੋ ਜਾਂ ਵੀਡੀਓ ਨਹੀਂ",
   "No release notes provided for this version.": "ਇਸ ਵਰਜਨ ਲਈ ਕੋਈ ਰਿਲੀਜ਼ ਨੋਟ ਨਹੀਂ।",
   "No screenshots": "ਕੋਈ ਸਕ੍ਰੀਨਸ਼ਾਟ ਨਹੀਂ",
+  "No size": "ਆਕਾਰ ਨਹੀਂ",
   "No videos": "ਕੋਈ ਵੀਡੀਓ ਨਹੀਂ",
   "Nobody nearby": "ਨੇੜੇ ਕੋਈ ਡਿਵਾਈਸ ਨਹੀਂ",
   "None": "ਕੋਈ ਨਹੀਂ",
