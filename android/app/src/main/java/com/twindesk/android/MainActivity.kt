@@ -1631,11 +1631,13 @@ private fun ScreenPage(core: Core, v: Int) {
         }
         if (s.remote) {
             if (modes.isNotEmpty()) MacRow(tr("Mode"), if ("extend" in modes) tr("Extend uses this {device} as a second display for {name}", "device" to "phone", "name" to name) else "") {
+                val shown = ExtendShape.shownMode(mode, displayId, modes)
                 PaneSegments {
                     modes.forEachIndexed { i, m ->
                         val label = if (m == "mirror") tr("Mirror") else tr("Extend")
-                        val selected = sharing && (mode == m || (m == "mirror" && mode == "custom" && displayId.isNotEmpty()))
-                        SegmentedButton(selected = selected, onClick = { if (!selected) s.control(share = true, mode = m) }, shape = SegmentedButtonDefaults.itemShape(i, modes.size)) { Text(label) }
+                        val selected = m == shown
+                        // Marked even while not sharing (the mode it will start in); tapping it then still starts.
+                        SegmentedButton(selected = selected, onClick = { if (!sharing || !selected) s.control(share = true, mode = m) }, shape = SegmentedButtonDefaults.itemShape(i, modes.size)) { Text(label) }
                     }
                 }
             }
@@ -1765,7 +1767,8 @@ private fun CursorPage(core: Core, v: Int) {
             !core.pointer.allowed -> tr("Allow “Show the pointer” in General to see the pointer from {name}.", "name" to name)
             !core.kvm.linked -> tr("Cursor sharing is off. Double-tap {hotkey} on {name} to turn it on.", "hotkey" to core.kvm.hotkey, "name" to name)
             paused -> tr("Cursor sharing is paused over Bluetooth. It resumes on Wi-Fi, or double-tap {hotkey} on {name} to turn it on.", "hotkey" to core.kvm.hotkey, "name" to name)
-            else -> tr("Move the pointer on {name} past the edge of its screen to control this {device}. Double-tap {hotkey} to return.", "name" to name, "device" to "phone", "hotkey" to core.kvm.hotkey)
+            // The page head already says how the pointer comes here: the note adds only the way back.
+            else -> tr("Double-tap {hotkey} on {name} to bring the pointer back.", "hotkey" to core.kvm.hotkey, "name" to name)
         },
         if (adbMissing || viaPhone && !core.input.on || !core.pointer.allowed) "warn" else "info",
     )
@@ -1781,7 +1784,8 @@ private fun CursorPage(core: Core, v: Int) {
     MacCard {
         @Suppress("UNUSED_EXPRESSION") v // capture the revision in this remembered content
         DirHead(name, false, me, true)
-        SwitchRow(tr("Use {name}’s mouse and keyboard on {me}", "name" to name, "me" to me), tr("Move the pointer past the edge of the screen"), core.sync.get("cursor", "in"), first = true) { core.sync.set("cursor", "in", it) }
+        // No hint: the page head already states the pointer instruction once.
+        SwitchRow(tr("Use {name}’s mouse and keyboard on {me}", "name" to name, "me" to me), "", core.sync.get("cursor", "in"), first = true) { core.sync.set("cursor", "in", it) }
         MacRow(tr("Control method"), when {
             core.input.via == "auto" && core.input.effective == "adb" -> tr("Auto: Full (ADB), wireless debugging is on")
             core.input.via == "auto" -> tr("Auto: Limited until wireless debugging is on")
