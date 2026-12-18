@@ -109,9 +109,6 @@
 }
 .au-shell #nav li.gap:has(> .au-group-label) { margin-top: 14px; }
 
-/* The New pills are marketing in a navigation list (#236 1.9): gone here, in the tree too. */
-.au-shell #sidebar .new-pill { display: none !important; }
-
 /* Device rows and the Devices section: one row shape and one selection highlight (#236 1.10). */
 .au-me, .au-dev {
   display: flex;
