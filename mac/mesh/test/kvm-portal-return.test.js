@@ -1120,9 +1120,11 @@ test('finding 1: phone or web keys left in the shared injector do not satisfy th
     a.kvm.config();
 
     // Phone Remote holds KeyK and a web viewer holds MetaLeft on receiver B before KVM take begins.
-    const phoneServer = Object.assign(new EventEmitter(), { current: { os: 'android' }, sendToClient() {} });
+    const phoneSocket = { id: 'phone' };
+    const phoneCtx = { os: 'android', ws: phoneSocket };
+    const phoneServer = Object.assign(new EventEmitter(), { current: phoneCtx, sendToClient() {} });
     const phone = new PhoneRemote({ server: phoneServer, helper: b.helper, atHome: () => b.kvm.mode === 'home', getSettings: () => ({}) });
-    phoneServer.emit('t:' + T.REMOTE_KEY_DOWN, { code: 'KeyK' });
+    phoneServer.emit('t:' + T.REMOTE_KEY_DOWN, { code: 'KeyK' }, phoneCtx, phoneSocket);
     const web = new Input(new EventEmitter(), b.helper, { target: () => ({ bounds: { x: 0, y: 0, width: 2000, height: 1000 } }) },
       { webScreen: true, enabled: () => b.kvm.mode === 'home', swapKeys: () => false });
     web.server.emit('t:' + T.IN_KEY_DOWN, { t: T.IN_KEY_DOWN, code: 'MetaLeft' });

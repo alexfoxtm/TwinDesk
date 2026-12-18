@@ -56,7 +56,7 @@ function makeCheckout() {
     'web/index.html', 'web/viewer.js', 'android/app/src/main/assets/web/index.html']) {
     write(path.join(root, rel), 'fixture\n');
   }
-  for (const name of ['zh-Hans', 'zh-Hant', 'ru', 'tr', 'pt-BR', 'de', 'es', 'he']) {
+  for (const name of ['zh-Hans', 'zh-Hant', 'ru', 'tr', 'pt-BR', 'de', 'es', 'he', 'pa']) {
     write(path.join(mac, `locales/${name}.lproj/Localizable.strings`), '"" = "";\n');
   }
   // fetch-adb.sh exits early when the binary is already there.
@@ -193,7 +193,7 @@ function main() {
       fs.readdirSync(path.join(app, 'Contents/Resources'))
         .filter((name) => name.endsWith('.lproj')).sort(),
       [
-        'de.lproj', 'es.lproj', 'he.lproj', 'pt-BR.lproj',
+        'de.lproj', 'es.lproj', 'he.lproj', 'pa.lproj', 'pt-BR.lproj',
         'ru.lproj', 'tr.lproj', 'zh-Hans.lproj', 'zh-Hant.lproj',
       ], 'exactly the app locale directories');
     // Electron ships more locales than the app advertises; the build keeps the advertised

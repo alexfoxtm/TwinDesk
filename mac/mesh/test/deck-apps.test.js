@@ -137,15 +137,24 @@ test('a live Android viewer lists its Deck apps and switches the witnessed proce
   assert.strictEqual(h.acks()[0].ok, true);
 });
 
-test('an opt-in that arrived on the fallback socket grants nothing on the primary', async () => {
+test('an opt-in that arrived on the fallback socket changes nothing on the primary', async () => {
   const h = await live(harness());
+  const before = await h.list();
+  assert.ok(before, 'listed on the primary');
+  const epoch = h.st.policyEpoch;
+  const answered = h.results().length;
   h.ctx.alt = sock(h.sent);
   h.policy({}, h.ctx.alt);
   await tick();
-  assert.strictEqual(h.st.dockAppsViewer, false, 'no opt-in on this socket');
-  assert.strictEqual(h.apps.offered(), false);
-  assert.strictEqual(await h.list(), undefined, 'no rows');
-  assert.strictEqual(h.findApps(), 0);
+  assert.strictEqual(h.st.dockAppsViewer, true, 'the primary opt-in stays');
+  assert.strictEqual(h.st.policyEpoch, epoch, 'no policy change announced');
+  assert.strictEqual(h.apps.offered(), true);
+  assert.strictEqual(h.results().length, answered, 'the fallback opt-in answers nothing');
+  const after = await h.list();
+  assert.ok(after, 'still answered');
+  // The handles and the snapshot are minted per answer; everything else is the same answer.
+  const strip = ({ request, snapshot, apps, ...rest }) => ({ ...rest, apps: apps.map(({ handle, ...row }) => row) });
+  assert.deepStrictEqual(strip(after), strip(before), 'the same list answer');
 });
 
 test('A-B-A: an old opt-in is retired, and a fresh one on the returned socket readmits', async () => {
