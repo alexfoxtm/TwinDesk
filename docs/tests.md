@@ -194,6 +194,30 @@ python3 ios/test/run-files-resume.py
 
 The runner compiles the production `Fx2` resume helpers with the real `Proto.swift` and `Fx2.swift`; the fixture supplies `Link` and never connects. It checks a resumed send starts after the ranges the computer checked, a resumed receive is written at the answered offset, and a flipped byte, a different size, or another transfer's hashes starts at 0. It runs outside hosted CI.
 
+Run the offline iPhone BLE guard fixture on macOS from the repository root.
+
+```sh
+python3 ios/test/run-ble-guard.py
+```
+
+The runner compiles the production `BleGuard.swift`; the fixture checks a reverse invitation is accepted only for the saved computer while nothing is linked, and that a stale timeout cannot cancel a later connect attempt. It runs outside hosted CI.
+
+Run the offline iPhone Drop policy fixture on macOS from the repository root.
+
+```sh
+python3 ios/test/run-drop-policy.py
+```
+
+The runner compiles the production `DropPolicy.swift`; the fixture checks a valid relayed incoming item, explicit recipients and own history are accepted, and a wrong recipient, a malformed origin, an invalid time and an unknown device choice are refused. It runs outside hosted CI.
+
+Run the offline iPhone file share targets fixture on macOS from the repository root.
+
+```sh
+python3 ios/test/run-file-share-targets.py
+```
+
+The runner compiles the production `FileShareTarget.swift`; the fixture checks distinct eligible computer names are kept, trimmed and deduplicated, and malformed, oversized or untrusted advertisements are refused. It runs outside hosted CI.
+
 Run the offline iPhone incoming-share fixture on macOS from the repository root.
 
 ```sh
