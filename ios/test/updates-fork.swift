@@ -119,6 +119,14 @@ struct UpdatesForkTest {
         check(updates.latest == "3.3.4-168" && updates.download != nil, "the confirmed release is adopted")
         check(updates.installTag == "v3.3.4-168", "the signed install names the exact tag")
 
+        // A tag that cannot name a release: iOS 16's URL(string:) refuses the space, and the
+        // force unwrap used to crash. It acts with "" and asks GitHub nothing.
+        var bad: [String] = []
+        let beforeBad = pending.count
+        updates.wantUpdate(tag: "3.3.4 205") { bad.append($0) }
+        check(bad == [""], "a tag that cannot name a release acts with nothing")
+        check(pending.count == beforeBad, "a tag that cannot name a release asks GitHub nothing")
+
         // Invalidated: the answer after a cancel never acts.
         var dropped: [String] = []
         updates.wantUpdate(tag: "3.3.4-169") { dropped.append($0) }
