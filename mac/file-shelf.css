@@ -2,7 +2,7 @@
 /* A utility panel in the system's own window colours, so a later light/dark switch is followed. */
 :root {
   color-scheme: light dark;
-  --accent: #0a84ff;
+  --accent: light-dark(#0055c4, #7ab5ff);
   --muted: color-mix(in srgb, CanvasText 58%, Canvas);
   --line: color-mix(in srgb, CanvasText 15%, transparent);
   --fill: color-mix(in srgb, CanvasText 7%, transparent);

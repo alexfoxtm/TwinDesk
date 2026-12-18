@@ -154,6 +154,9 @@ test('the shelf window is a system-coloured utility panel that follows appearanc
     const { opts, webContents } = shelf.win;
     assert.equal(opts.type, 'panel', 'the shelf is a utility panel');
     assert.ok(!('backgroundColor' in opts), 'the background comes from the system, not chosen once at creation');
+    const css = fs.readFileSync(path.join(__dirname, '../file-shelf.css'), 'utf8');
+    // The pair measured for WCAG AA on the canvas and on the hover fill, in both appearances.
+    assert.match(css, /--accent:\s*light-dark\(#0055c4, #7ab5ff\)/, 'the accent is per scheme, not one fixed value');
     nativeTheme.shouldUseDarkColors = true;
     nativeTheme.emit('updated');
     assert.deepEqual(webContents.sent.at(-1), ['file-shelf:theme', { dark: true }], 'a switch while open reaches the window');
