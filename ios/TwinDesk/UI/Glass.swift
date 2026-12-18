@@ -407,6 +407,10 @@ struct CardHeader: View {
                 Text(title).font(.headline)
                 if let d = detail { Text(d).font(.caption).foregroundStyle(.secondary) }
             }
+            // A card's VStack measures this row again with only the height left beside its button
+            // and footer. A plain Text gives way there and clips the detail to one line with an
+            // ellipsis, though the card has room. Keep the text at its full height for the width.
+            .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
     }
