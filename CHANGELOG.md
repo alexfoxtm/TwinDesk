@@ -1,5 +1,17 @@
 # Changelog
 
+## [TwinDesk fork 3.3.4 (201)](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-201)
+
+### Fixed
+
+- #156 Multi-device welcomed a device forgotten while its hello waited on the fast-files wait. `closeDevice` in `mac/mesh/server.js` also matches an unauthenticated pending id and sets `released` before `fail`, so the queued welcome cannot commit. Forgetting a different device still lets that hello commit. No 1 second force-close was added.
+- #157 `shared/test/mic-socket.test.js` stubs `electron` through `Module._load`. `node shared/test/mic-socket.test.js` exits 0 with no `NODE_PATH` and no `electron` package.
+- #158 `docs/multi-device.md` names `mac/ui-multi.js` for the one-to-one tab and `mac/mesh/ui-multi.js` for the Mesh page. `shared/ui-multi.js` does not exist and is no longer named.
+
+### Changed
+
+- This cut is fork build 201. The marketing version stays 3.3.4. The Android phone versionCode is 100201.
+
 ## [TwinDesk fork 3.3.4 (200)](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-200)
 
 ### Fixed
