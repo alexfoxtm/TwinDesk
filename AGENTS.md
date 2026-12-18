@@ -155,5 +155,5 @@ The person at each device confirms pairing and each feature switch. A paired pee
 ## 2.4 Status
 
 - Stage: fork maintenance. System docs for agents live in `docs/architecture.md`, `docs/permissions.md`, and `docs/tests.md`.
-- Tree build is 3.3.4 (204) for the device-verification train. Android versionCode is 100204. The published tag remains `v3.3.4-203`.
+- Tree build is 3.3.4 (205) so the phones-switch fix can be told from the installed 204. Android versionCode is 100205. The published tag remains `v3.3.4-203`. 204 is on the iPad, Duo, and Galaxy.
 - The shared suite on `a75a7ec2` passed on Node 22.24.0 with `NODE_PATH` set to the checkout's `mac/node_modules`, pass=479, fail=0, check_bad=0.
