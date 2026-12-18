@@ -1,0 +1,116 @@
+// TwinDesk — GPL-3.0, see LICENSE.
+// The theme's colour pairs and type scale. The regression guarded here is white text on a light
+// accent (green, orange, teal were about 2:1), and a page title or row text that ignores the
+// Material 3 type scale.
+package com.twindesk.android
+
+import android.view.View
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Typography
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.unit.sp
+import java.io.File
+import java.time.Duration
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], manifest = Config.NONE)
+class ThemeTokensTest {
+    private fun settle() = shadowOf(android.os.Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+
+    private fun withCompose(content: @Composable () -> Unit, check: () -> Unit) {
+        Robolectric.buildActivity(ComponentActivity::class.java).setup().use { activity ->
+            // Robolectric leaves the window GONE even after it has focus.
+            val info = ReflectionHelpers.getField<Any>(activity.get().window.decorView, "mAttachInfo")
+            ReflectionHelpers.setField(info, "mWindowVisibility", View.VISIBLE)
+            activity.get().setContent(content = content)
+            settle()
+            check()
+        }
+    }
+
+    private fun contrast(a: Color, b: Color): Double {
+        val x = a.luminance().toDouble()
+        val y = b.luminance().toDouble()
+        return (maxOf(x, y) + 0.05) / (minOf(x, y) + 0.05)
+    }
+
+    // White on the light accents was about 2:1. onPrimary must come from the scheme, so every
+    // selectable accent keeps body text readable in both themes, while the app's own drawing keeps
+    // the accent the person picked: many call sites still draw white on pal.accent.
+    @Test fun schemePairsReadableAndPalAccentStaysThePickedAccent() {
+        try {
+            for (theme in listOf("light", "dark")) {
+                for (accent in Look.ACCENTS) {
+                    val (s, p) = themeAt(accent, theme)
+                    val name = "$theme accent ${accent.toString(16)}"
+                    val ratio = contrast(s.onPrimary, s.primary)
+                    assertTrue("$name is $ratio:1", ratio >= 4.5)
+                    assertEquals(name, Color(accent), p.accent)
+                    assertNotEquals("$name is the scheme primary", s.primary, p.accent)
+                }
+            }
+        } finally {
+            Look.accent = 0L
+            Look.theme = "system"
+        }
+    }
+
+    private fun themeAt(accent: Long, theme: String): Pair<ColorScheme, Palette> {
+        Look.load(RuntimeEnvironment.getApplication())
+        Look.theme = theme
+        Look.accent = accent
+        var scheme: ColorScheme? = null
+        var palette: Palette? = null
+        withCompose({ Theme { scheme = MaterialTheme.colorScheme; palette = pal } }) {}
+        return scheme!! to palette!!
+    }
+
+    // Typography was never provided, so every page drew the Material default scale.
+    @Test fun theThemeProvidesTheAppTypeScale() {
+        var type: Typography? = null
+        withCompose({ Theme { type = MaterialTheme.typography } }) {}
+        assertEquals(26.sp, type!!.headlineMedium.fontSize)
+        assertEquals(15.sp, type.bodyLarge.fontSize)
+        assertEquals(12.5.sp, type.bodyMedium.fontSize)
+    }
+
+    // A provided scale that the page title, row label and hint do not use would change nothing.
+    @Test fun thePageTitleAndRowsUseTheThemeType() {
+        val ui = File(appDir(), "src/main/java/com/twindesk/android/Ui.kt").readText()
+        assertTrue(ui.contains("Text(title, style = MaterialTheme.typography.headlineMedium"))
+        assertTrue(ui.contains("Text(label, color = pal.text, style = MaterialTheme.typography.bodyLarge"))
+        assertTrue(ui.contains("Text(hint, color = pal.muted, style = MaterialTheme.typography.bodyMedium"))
+    }
+
+    // Views, dialogs and the splash followed the platform's 2014 Material theme.
+    @Test fun theWindowThemeIsMaterial3DayNight() {
+        val xml = File(appDir(), "src/main/res/values/themes.xml").readText()
+        assertTrue(xml.contains("parent=\"Theme.Material3.DayNight.NoActionBar\""))
+    }
+
+    private fun appDir(): File {
+        var dir: File? = File(System.getProperty("user.dir") ?: "")
+        repeat(8) {
+            val current = dir ?: return@repeat
+            if (File(current, "proguard-rules.pro").isFile && File(current, "build.gradle.kts").isFile) return current
+            dir = current.parentFile
+        }
+        error("app module not found from ${System.getProperty("user.dir") ?: ""}")
+    }
+}

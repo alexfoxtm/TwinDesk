@@ -51,8 +51,9 @@ let modulesAtStart = [];
 const Engines = require('../shared/engines.js'); // General › Advanced › Engines in use
 const { lanType } = require('../shared/lantype.js'); // Wi-Fi or Ethernet for Overview (#140)
 const path = require('path');
-const { app, ipcMain, BrowserWindow, Tray, Menu, nativeImage, nativeTheme, systemPreferences, Notification, dialog, globalShortcut } = require('electron');
+const { app, ipcMain, BrowserWindow, Tray, Menu, nativeImage, nativeTheme, systemPreferences, Notification, dialog, globalShortcut, screen } = require('electron');
 const Look = require('../shared/look.js');
+const windowBounds = require('./window-bounds.js'); // where the main window was, across opens (#236)
 const { RttSend } = require('./rtt-send.js'); // the ping time alone: not a whole-state push
 
 // Electron names its macOS Keychain item "<app name> Safe Storage" and its logs ~/Library/Logs/<app name>.
@@ -601,14 +602,19 @@ function applyLook() {
 function createWindow() {
   if (quitting) return;
   const chrome = controlChrome();
+  // Where the window was the last time, on the display it belongs to now; a display that is
+  // gone moves it to the nearest one, and nothing saved keeps the default size, centred (#236).
+  const saved = windowBounds.restore(settings.ui.window, screen.getAllDisplays().map((d) => d.workArea));
   win = new BrowserWindow({
     width: 960,
     height: 650,
-    minWidth: 760,
-    minHeight: 520,
+    minWidth: windowBounds.MIN.width,
+    minHeight: windowBounds.MIN.height,
+    ...(saved || {}),
     title: 'TwinDesk',
     show: false,
     titleBarStyle: 'hiddenInset', // the sidebar runs up under the traffic lights
+    trafficLightPosition: { x: 18, y: 18 }, // vertically centred in the 52 pt toolbar row (shared/aurora-shell.css)
     vibrancy: chrome.vibrancy || undefined, // Glass: unset, as before (null in the constructor would differ)
     visualEffectState: 'active',
     backgroundColor: chrome.backgroundColor,
@@ -617,6 +623,12 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
     },
+  });
+  // Saved once the person stops moving or resizing it, and on hide or close: the next open,
+  // even after the idle five minutes destroy this window, comes back here.
+  windowBounds.track(win, (bounds) => {
+    settings.ui.window = bounds;
+    store.saveSettings(settings);
   });
   win.webContents.on('console-message', (e) => {
     if (e.level === 'warning' || e.level === 'error') console.log(`[window] ${e.level}: ${e.message}`);
