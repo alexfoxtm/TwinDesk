@@ -248,6 +248,8 @@ function reply(id, result, error) {
 }
 
 async function handle(msg) {
+  // Valid JSON that isn't a request object (null, a string, a number, an array): answer, don't throw.
+  if (msg === null || typeof msg !== 'object' || Array.isArray(msg)) return reply(null, null, { code: -32600, message: 'invalid request' });
   const { id, method, params } = msg;
   if (id === undefined) return; // a notification (initialized, cancelled): nothing to answer
   try {

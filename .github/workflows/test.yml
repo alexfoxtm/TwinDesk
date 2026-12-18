@@ -72,6 +72,7 @@ jobs:
       - name: TwinDesk MCP client test
         run: |
           node tools/twindesk-mcp/api-file.test.js
+          node tools/twindesk-mcp/protocol.test.js
           node tools/twindesk-mcp/test.js
 
       - name: Build contract fixtures
