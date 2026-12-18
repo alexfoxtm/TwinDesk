@@ -36,6 +36,15 @@ object ExtendShape {
         return if (mode == "mirror" && advertised.isNotEmpty()) Start(displayId = advertised) else Start(mode = mode)
     }
 
+    // The Mirror/Extend segment the Screen page marks. The Mac sends its mode even while it is not
+    // sharing, so the choice is visible before it starts. Mirroring a real display (mode custom with
+    // its displayId) reads as Mirror. A mode this Mac does not offer, or none yet, falls back to the
+    // first it offers, so exactly one segment is always selected.
+    fun shownMode(mode: String, displayId: String, offered: List<String>): String {
+        val current = if (mode == "custom" && displayId.isNotEmpty()) "mirror" else mode
+        return if (current in offered) current else offered.firstOrNull() ?: "mirror"
+    }
+
     // How the picture sits in the viewer when the Mac's display is not this pane's shape (Mirror of the
     // real screen, or slot 0 shaped by another device): Fill (no bars, pan to see the rest) unless this
     // viewer's own saved Fit or Actual. viewer.js keeps Fit for an app that sends no viewScale.

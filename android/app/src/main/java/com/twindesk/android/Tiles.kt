@@ -391,20 +391,6 @@ private fun Badge(d: Def, on: Boolean, size: Int, alpha: Float) {
 }
 
 @Composable
-private fun Segments(options: List<Pair<String, String>>, value: String, onPick: (String) -> Unit) {
-    val dark = pal.text.luminance() > 0.5f
-    Row(Modifier.clip(RoundedCornerShape(50)).background(if (dark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f)).padding(3.dp)) {
-        for ((k, label) in options) {
-            val on = k == value
-            Box(
-                Modifier.clip(RoundedCornerShape(50)).background(if (on) pal.accent else Color.Transparent)
-                    .selectable(selected = on, role = Role.Tab) { onPick(k) }.padding(horizontal = 14.dp, vertical = 7.dp),
-            ) { Text(label, color = if (on) Color.White else pal.text, fontSize = 13.5.sp, fontWeight = if (on) FontWeight.SemiBold else null) }
-        }
-    }
-}
-
-@Composable
 private fun RoundButton(icon: ImageVector, label: String, enabled: Boolean, onClick: () -> Unit) {
     val dark = pal.text.luminance() > 0.5f
     // The drawn circle stays 38dp; the touch area around it is the 48dp Android asks for.

@@ -62,6 +62,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.RowScope
@@ -707,29 +709,21 @@ private fun Page(core: Core, resumed: Int, tab: Tab, modifier: Modifier, openTab
     }
 }
 
-// The buttons in a row: one size everywhere, small enough that two fit beside a row's label
-// (larger ones went onto a line of their own under it).
-private val ROW_PAD = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 0.dp)
+// The buttons in a row: Material 3's own sizes and colours, so the theme's scheme decides them.
 
 @Composable
-private fun Primary(label: String, onClick: () -> Unit) = Button(onClick = onClick, colors = ButtonDefaults.buttonColors(containerColor = pal.accent, contentColor = Color.White),
-    shape = if (Modern.on) RoundedCornerShape(50) else RoundedCornerShape(8.dp), contentPadding = ROW_PAD, modifier = Modifier.height(if (Modern.on) 40.dp else 36.dp)) { Text(label, fontSize = 14.sp, maxLines = 1, fontWeight = if (Modern.on) FontWeight.SemiBold else null) }
+private fun Primary(label: String, onClick: () -> Unit) = Button(onClick = onClick) { Text(label, maxLines = 1) }
 
-// A row of equal buttons (Ring, Lock, Sleep): tonal pills on the phone, outlined on the tablet.
+// A row of equal buttons (Ring, Lock, Sleep): tonal, as M3 groups secondary actions.
 @Composable
 private fun ChipButton(onClick: () -> Unit, modifier: Modifier, content: @Composable RowScope.() -> Unit) =
-    if (Modern.on) Button(onClick = onClick, modifier = modifier.height(44.dp), shape = RoundedCornerShape(50), elevation = null,
-        colors = ButtonDefaults.buttonColors(containerColor = pal.chip, contentColor = pal.text), content = content)
-    else OutlinedButton(onClick = onClick, modifier = modifier, shape = RoundedCornerShape(8.dp), content = content)
+    FilledTonalButton(onClick = onClick, modifier = modifier, content = content)
 
 @Composable
 private fun Secondary(label: String, color: Color = pal.text, onClick: () -> Unit) =
-    // The phone: a tonal pill (the accent's soft tint, no outline); the tablet: outlined, as the Mac's.
-    if (Modern.on) Button(onClick = onClick, shape = RoundedCornerShape(50), contentPadding = ROW_PAD, modifier = Modifier.height(40.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = pal.chip, contentColor = if (color == pal.text) pal.text else color), elevation = null,
-    ) { Text(label, color = if (color == pal.text) pal.text else color, fontSize = 14.sp, maxLines = 1, fontWeight = FontWeight.Medium) }
-    else OutlinedButton(onClick = onClick, shape = RoundedCornerShape(8.dp),
-        contentPadding = ROW_PAD, modifier = Modifier.height(36.dp)) { Text(label, color = color, fontSize = 14.sp, maxLines = 1) }
+    FilledTonalButton(onClick = onClick) {
+        Text(label, maxLines = 1, color = if (color == pal.text) Color.Unspecified else color)
+    }
 
 @Composable
 private fun NotConnected(core: Core, v: Int) {
@@ -767,7 +761,7 @@ private fun OverviewPage(core: Core, v: Int, connection: Boolean, openTab: (Tab)
         }
     }
     if (connection) link.pair?.let { p ->
-        MacCard(tr("Pairing with {name}", "name" to p.name)) {
+        SettingsGroup(tr("Pairing with {name}", "name" to p.name)) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 when (p.phase) {
                     "code", "waiting" -> if (p.wired || p.qr) {
@@ -796,12 +790,11 @@ private fun OverviewPage(core: Core, v: Int, connection: Boolean, openTab: (Tab)
 
     val hasSession = host != null || core.peer.connected
     if (hasSession) {
-        if (Modern.on) HeroCard { SessionSummary(core, v, showScreen = !connection) }
-        else MacCard { SessionSummary(core, v, showScreen = !connection) }
+        SettingsGroup { SessionSummary(core, v, showScreen = !connection) }
     } else if (core.returning != null || link.state == "connecting" || link.message.isNotEmpty()) {
-        MacCard {
+        SettingsGroup {
             val pending = core.returning
-            MacRow(
+            SettingsRow(
                 pending?.name ?: link.host?.name ?: tr("Connection"),
                 when {
                     pending != null -> tr("Reconnecting…")
@@ -818,8 +811,8 @@ private fun OverviewPage(core: Core, v: Int, connection: Boolean, openTab: (Tab)
     // Discovery.lanBlocked must not warn either: Android is refusing the packets, and LanBlockedNote
     // below is the message for that state.
     if (connection && host != null && showUsbWifiHint(link.wired, core.discovery.running, host.id, core.discovery.list().map { it.id }, core.discovery.lanBlocked)) {
-        MacCard {
-            MacRow(
+        SettingsGroup {
+            SettingsRow(
                 tr("Not found on Wi-Fi yet"),
                 tr("Unplugging the cable loses {name} until you join the same Wi-Fi as {name}.", "name" to host.name),
                 first = true,
@@ -845,15 +838,15 @@ private fun OverviewPage(core: Core, v: Int, connection: Boolean, openTab: (Tab)
     // The other paired computers, while connected: Switch (Take over when nearby) lets this one go and connects that one.
     if (connection && host != null) {
         val others = core.hosts().filter { it.id != host.id }
-        if (others.isNotEmpty()) MacCard(tr("Switch to")) {
+        if (others.isNotEmpty()) SettingsGroup(tr("Switch to")) {
             others.forEachIndexed { i, h ->
                 val near = core.isNear(h.id)
-                MacRow(h.name, if (near && !core.discovery.found.containsKey(h.id)) tr("Paired · Nearby over Bluetooth") else if (near) tr("Paired · Nearby") else tr("Paired · Not nearby"), i == 0) {
+                SettingsRow(h.name, if (near && !core.discovery.found.containsKey(h.id)) tr("Paired · Nearby over Bluetooth") else if (near) tr("Paired · Nearby") else tr("Paired · Not nearby"), i == 0) {
                     Secondary(if (near) tr("Take over") else tr("Switch")) { core.switchTo(h) }
                 }
             }
         }
-        MacCard { BleSwitch(core, tr("Allow Nearby devices permission in General"), first = true) }
+        SettingsGroup { BleSwitch(core, tr("Allow Nearby devices permission in General"), first = true) }
     }
 
     if (connection && host == null) {
@@ -865,8 +858,8 @@ private fun OverviewPage(core: Core, v: Int, connection: Boolean, openTab: (Tab)
         AuroraDeviceGrid(core, v, onConnection = true, openOverview = { openTab(Tab.Overview) }, openConnection = { openTab(Tab.Connection) })
         WorkspaceColumns({
             EmbeddedNetworkCard(core, v, connection = true)
-            MacCard {
-                SwitchRow(
+            SettingsGroup {
+                SettingsSwitchRow(
                     tr("USB cable only"),
                     if (core.cableOnly) tr("Only the USB cable is used. Wi-Fi, Bluetooth, Wi-Fi Direct, Tailscale and TwinDesk Network stay suspended.")
                     else tr("Wi-Fi, Bluetooth and TwinDesk Network can connect as well."),
@@ -908,18 +901,18 @@ private fun NearbyComputers(core: Core, version: Int) {
     val link = core.link
     var looking by remember { mutableStateOf(false) }
     LaunchedEffect(looking) { if (looking) { kotlinx.coroutines.delay(1500); looking = false } }
-    MacCard(tr("Nearby"), action = {
+    SettingsGroup(tr("Nearby"), action = {
         TextButton(onClick = { looking = true; Thread { runCatching { core.discovery.probe() } }.start() }, enabled = !looking) {
             Text(if (looking) tr("Looking…") else tr("Refresh"), color = pal.accent, fontSize = 14.sp)
         }
     }) {
         val hosts = core.hosts()
         val nearby = core.nearby().filter { f -> hosts.none { it.id == f.id } }
-        if (core.peer.connected) MacRow(tr("Connected to {name}", "name" to core.peer.peerName), tr("Connecting to a computer ends the session with {name}", "name" to core.peer.peerName), true)
+        if (core.peer.connected) SettingsRow(tr("Connected to {name}", "name" to core.peer.peerName), tr("Connecting to a computer ends the session with {name}", "name" to core.peer.peerName), true)
         var first = !core.peer.connected
         for (h in hosts) {
             val near = core.isNear(h.id)
-            MacRow(h.name, if (link.state == "connecting" && link.host?.id == h.id) tr("Connecting…") else if (near && !core.discovery.found.containsKey(h.id)) tr("Paired · Nearby over Bluetooth") else if (near) tr("Paired · Nearby") else tr("Paired · Not nearby"), first) {
+            SettingsRow(h.name, if (link.state == "connecting" && link.host?.id == h.id) tr("Connecting…") else if (near && !core.discovery.found.containsKey(h.id)) tr("Paired · Nearby over Bluetooth") else if (near) tr("Paired · Nearby") else tr("Paired · Not nearby"), first) {
                 Secondary(tr("Forget"), pal.muted) { core.forget(h.id) }
                 // Nearby: Take over (a phone's hello takes the computer from whoever has it).
                 Primary(if (near) tr("Take over") else tr("Connect")) { core.connect(h) }
@@ -927,11 +920,11 @@ private fun NearbyComputers(core: Core, version: Int) {
             first = false
         }
         for (f in nearby) {
-            MacRow(f.name, "${if (f.os == "mac") "Mac" else if (f.os == "linux") "Linux" else "PC"} · ${if (f.address.startsWith("ble:") || f.address.startsWith("blp:")) tr("Bluetooth") else f.address}", first) { Secondary(tr("Pair")) { core.pair(f) } }
+            SettingsRow(f.name, "${if (f.os == "mac") "Mac" else if (f.os == "linux") "Linux" else "PC"} · ${if (f.address.startsWith("ble:") || f.address.startsWith("blp:")) tr("Bluetooth") else f.address}", first) { Secondary(tr("Pair")) { core.pair(f) } }
             first = false
         }
         if (hosts.isEmpty() && nearby.isEmpty()) {
-            MacRow(tr("Looking for computers…"), if (core.bleOn && core.ble.allowed()) tr("Open TwinDesk on your computer. Use the same Wi-Fi network, or turn on Bluetooth.") else tr("Open TwinDesk on your computer, on the same Wi-Fi network"), first)
+            SettingsRow(tr("Looking for computers…"), if (core.bleOn && core.ble.allowed()) tr("Open TwinDesk on your computer. Use the same Wi-Fi network, or turn on Bluetooth.") else tr("Open TwinDesk on your computer, on the same Wi-Fi network"), first)
         }
         BleSwitch(core, tr("Allow Nearby devices permission in General"))
     }
@@ -940,13 +933,12 @@ private fun NearbyComputers(core: Core, version: Int) {
 @Composable
 private fun PairComputer(core: Core, address: String, onAddress: (String) -> Unit) {
     val context = LocalContext.current
-    MacCard(tr("Pair a computer"), action = {
+    SettingsGroup(tr("Pair a computer"), action = {
         TextButton(onClick = { scanQr(context) }, modifier = Modifier.heightIn(min = 48.dp)) {
             Text(tr("Scan QR code"), color = pal.accent)
         }
     }) {
-        MacRow(tr("Scan a QR code"), tr("On your computer, open Connection › Pair a phone with a QR code"), first = true)
-        Box(Modifier.padding(start = 16.dp).fillMaxWidth().height(1.dp).background(pal.line))
+        SettingsRow(tr("Scan a QR code"), tr("On your computer, open Connection › Pair a phone with a QR code"), first = true)
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(address, onAddress, label = { Text(tr("Pair by address")) }, placeholder = { Text("192.168.1.20", color = pal.muted) }, singleLine = true, modifier = Modifier.weight(1f),
@@ -966,7 +958,6 @@ private fun EmbeddedNetworkCard(core: Core, version: Int, connection: Boolean = 
     val network = core.embeddedNetwork
     val status = network.status
     val context = LocalContext.current
-    var accountMenu by remember(status.state) { mutableStateOf(false) }
     val label = when (status.state) {
         "starting" -> tr("Starting…")
         "needsLogin" -> tr("Sign in to Tailscale")
@@ -977,35 +968,30 @@ private fun EmbeddedNetworkCard(core: Core, version: Int, connection: Boolean = 
         else -> if (status.logoutPending) tr("Signed out on this {device}. Tailscale couldn’t confirm removal.", "device" to "phone")
             else tr("Stopped")
     }
-    MacCard(tr("TwinDesk Network")) {
-        MacRow(label, first = true) {
+    SettingsGroup(tr("TwinDesk Network")) {
+        SettingsRow(label, first = true) {
             if (!core.cableOnly) when (status.state) {
                 "stopped", "error" -> Primary(tr("Start")) { network.start(false) }
                 "needsLogin" -> Primary(tr("Sign in")) { network.start(true) }
             }
-            if (status.state != "stopping") Box {
-                IconButton(onClick = { accountMenu = true }) {
-                    Icon(Ico.more, contentDescription = tr("Network account"), tint = pal.muted)
-                }
-                FoldDropdownMenu(expanded = accountMenu, onDismissRequest = { accountMenu = false }, inContentPane = true) {
-                    if (connection && status.state == "running") DropdownMenuItem(
-                        text = {
-                            Column {
-                                Text(tr("Pair a Mac"))
-                                Text(tr("Scan the TwinDesk Network pairing code shown on the Mac."), color = pal.muted, fontSize = 12.5.sp)
-                            }
-                        },
-                        onClick = { accountMenu = false; scanQr(context) },
-                    )
-                    if (status.state != "stopped") DropdownMenuItem(
-                        text = { Text(tr("Stop")) },
-                        onClick = { accountMenu = false; core.stopEmbedded(signOut = false) },
-                    )
-                    DropdownMenuItem(
-                        text = { Text(tr("Sign out")) },
-                        onClick = { accountMenu = false; core.stopEmbedded(signOut = true) },
-                    )
-                }
+            if (status.state != "stopping") MoreMenu(tr("Network account")) { dismiss ->
+                if (connection && status.state == "running") DropdownMenuItem(
+                    text = {
+                        Column {
+                            Text(tr("Pair a Mac"))
+                            Text(tr("Scan the TwinDesk Network pairing code shown on the Mac."), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    },
+                    onClick = { dismiss(); scanQr(context) },
+                )
+                if (status.state != "stopped") DropdownMenuItem(
+                    text = { Text(tr("Stop")) },
+                    onClick = { dismiss(); core.stopEmbedded(signOut = false) },
+                )
+                DropdownMenuItem(
+                    text = { Text(tr("Sign out")) },
+                    onClick = { dismiss(); core.stopEmbedded(signOut = true) },
+                )
             }
         }
         if (connection && status.state == "running") {
@@ -1020,7 +1006,14 @@ private fun EmbeddedNetworkCard(core: Core, version: Int, connection: Boolean = 
                     host.embeddedNode == null -> tr("Paired")
                     else -> tr("Offline")
                 }
-                MacRow(host.name, hint) {
+                val kind = when {
+                    current && core.link.connected -> "good"
+                    online -> "good"
+                    host.embeddedNode == null -> "muted"
+                    else -> "muted"
+                }
+                SettingsRow(host.name) {
+                    StatusChip(hint, kind)
                     if (!current && core.canConnectEmbedded(host)) Secondary(tr("Connect")) { core.connectEmbedded(host) }
                 }
             }
@@ -1047,8 +1040,8 @@ private fun LanBlockedNote() {
 @Composable
 private fun ConnectionDoctorCard(core: Core, version: Int, openTab: (Tab) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
-    MacCard {
-        MacRow(tr("Connection Doctor"), first = true) {
+    SettingsGroup {
+        SettingsRow(tr("Connection Doctor"), first = true) {
             Secondary(if (expanded) tr("Hide") else tr("Show")) { expanded = !expanded }
         }
         if (expanded) ConnectionDoctorDetails(core, version, openTab)
@@ -1081,10 +1074,10 @@ private fun ConnectionDoctorDetails(core: Core, version: Int, openTab: (Tab) -> 
         ConnectionCloseReason.PAUSED -> tr("Reconnect paused")
         null -> tr("No connection event recorded")
     }
-    MacRow(tr("Pairing"), selected?.let { tr("Paired · {name}", "name" to it.name) } ?: tr("No computer selected"))
-    MacRow(tr("Connection"), status)
+    SettingsRow(tr("Pairing"), selected?.let { tr("Paired · {name}", "name" to it.name) } ?: tr("No computer selected"))
+    SettingsRow(tr("Connection"), status)
     if (link.connected) {
-        MacRow(tr("Transport"), doctorTransport(core))
+        SettingsRow(tr("Transport"), doctorTransport(core))
         val route = link.currentTrustedRoute()
         val check = link.roundTripCheck
         val view by check.view.collectAsState()
@@ -1099,16 +1092,16 @@ private fun ConnectionDoctorDetails(core: Core, version: Int, openTab: (Tab) -> 
         // The same ping/pong the heartbeat uses, on this exact socket: one Check at a time. Leaving
         // the card drops a waiting one; a paused app drops it too (MainActivity.onPause).
         DisposableEffect(Unit) { onDispose { link.dismissRoundTripCheck() } }
-        MacRow(tr("Round-trip time"), roundTrip) {
+        SettingsRow(tr("Round-trip time"), roundTrip) {
             if (view.phase == RoundTripCheck.Phase.WAITING) CircularProgressIndicator(Modifier.size(18.dp), color = pal.accent, strokeWidth = 2.dp)
             else if (canCheck) Secondary(tr("Check now")) { link.checkRoundTrip(route) }
         }
     }
     if (selected != null) {
         val stamp = close?.let { android.text.format.DateFormat.getTimeFormat(LocalContext.current).format(java.util.Date(it.at)) }
-        MacRow(tr("Last connection event"), listOfNotNull(reason, stamp).joinToString(" · "))
+        SettingsRow(tr("Last connection event"), listOfNotNull(reason, stamp).joinToString(" · "))
     }
-    MacRow(if (core.screen.viewing && core.screen.videoPlaying) tr("Stream") else tr("Last stream"),
+    SettingsRow(if (core.screen.viewing && core.screen.videoPlaying) tr("Stream") else tr("Last stream"),
         core.screen.doctorSummary ?: tr("No stream measured on this connection"))
     ConnectionFeatureRows(core) { page ->
         val tab = when (page) {
@@ -1242,7 +1235,7 @@ private fun BleSwitch(core: Core, askHint: String, first: Boolean = false, revis
     val name = them(core)
     val link = core.link
     val allowed = (Ble.permissions() + BleServe.permissions() + Direct.permission()).all { ctx.checkSelfPermission(it) == android.content.pm.PackageManager.PERMISSION_GRANTED }
-    SwitchRow(tr("Bluetooth with computers"), when {
+    SettingsSwitchRow(tr("Bluetooth with computers"), when {
         !core.bleOn -> tr("Off: only computers on this network or on USB")
         !core.ble.radioOn -> tr("Bluetooth is off on this {device}", "device" to "phone")
         !allowed -> askHint
@@ -1628,11 +1621,13 @@ private fun ScreenPage(core: Core, v: Int) {
         }
         if (s.remote) {
             if (modes.isNotEmpty()) MacRow(tr("Mode"), if ("extend" in modes) tr("Extend uses this {device} as a second display for {name}", "device" to "phone", "name" to name) else "") {
+                val shown = ExtendShape.shownMode(mode, displayId, modes)
                 PaneSegments {
                     modes.forEachIndexed { i, m ->
                         val label = if (m == "mirror") tr("Mirror") else tr("Extend")
-                        val selected = sharing && (mode == m || (m == "mirror" && mode == "custom" && displayId.isNotEmpty()))
-                        SegmentedButton(selected = selected, onClick = { if (!selected) s.control(share = true, mode = m) }, shape = SegmentedButtonDefaults.itemShape(i, modes.size)) { Text(label) }
+                        val selected = m == shown
+                        // Marked even while not sharing (the mode it will start in); tapping it then still starts.
+                        SegmentedButton(selected = selected, onClick = { if (!sharing || !selected) s.control(share = true, mode = m) }, shape = SegmentedButtonDefaults.itemShape(i, modes.size)) { Text(label) }
                     }
                 }
             }
@@ -1762,7 +1757,8 @@ private fun CursorPage(core: Core, v: Int) {
             !core.pointer.allowed -> tr("Allow “Show the pointer” in General to see the pointer from {name}.", "name" to name)
             !core.kvm.linked -> tr("Cursor sharing is off. Double-tap {hotkey} on {name} to turn it on.", "hotkey" to core.kvm.hotkey, "name" to name)
             paused -> tr("Cursor sharing is paused over Bluetooth. It resumes on Wi-Fi, or double-tap {hotkey} on {name} to turn it on.", "hotkey" to core.kvm.hotkey, "name" to name)
-            else -> tr("Move the pointer on {name} past the edge of its screen to control this {device}. Double-tap {hotkey} to return.", "name" to name, "device" to "phone", "hotkey" to core.kvm.hotkey)
+            // The page head already says how the pointer comes here: the note adds only the way back.
+            else -> tr("Double-tap {hotkey} on {name} to bring the pointer back.", "hotkey" to core.kvm.hotkey, "name" to name)
         },
         if (adbMissing || viaPhone && !core.input.on || !core.pointer.allowed) "warn" else "info",
     )
@@ -1778,7 +1774,8 @@ private fun CursorPage(core: Core, v: Int) {
     MacCard {
         @Suppress("UNUSED_EXPRESSION") v // capture the revision in this remembered content
         DirHead(name, false, me, true)
-        SwitchRow(tr("Use {name}’s mouse and keyboard on {me}", "name" to name, "me" to me), tr("Move the pointer past the edge of the screen"), core.sync.get("cursor", "in"), first = true) { core.sync.set("cursor", "in", it) }
+        // No hint: the page head already states the pointer instruction once.
+        SwitchRow(tr("Use {name}’s mouse and keyboard on {me}", "name" to name, "me" to me), "", core.sync.get("cursor", "in"), first = true) { core.sync.set("cursor", "in", it) }
         MacRow(tr("Control method"), when {
             core.input.via == "auto" && core.input.effective == "adb" -> tr("Auto: Full (ADB), wireless debugging is on")
             core.input.via == "auto" -> tr("Auto: Limited until wireless debugging is on")
@@ -2845,7 +2842,6 @@ private fun SessionSummary(core: Core, version: Int, showScreen: Boolean) {
                         }
                     },
                     modifier = Modifier.heightIn(min = 48.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = pal.accent, contentColor = Color.White),
                 ) { Text(tr("Show screen")) }
             }
             if (host != null) {
@@ -2873,7 +2869,7 @@ private fun SessionSummary(core: Core, version: Int, showScreen: Boolean) {
     // Over Bluetooth: greyed out, it only works over Wi-Fi.
     val adbBle = core.link.ble
     if (host != null && !core.adb.paired && (adbBle || core.adb.setupNeeded || !core.adb.wifiDebugging)) Row(
-        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 14.dp).clip(RoundedCornerShape(8.dp)).background(if (Modern.on) pal.chip else if (adbBle) pal.line.copy(alpha = 0.35f) else pal.warn.copy(alpha = 0.12f)).padding(horizontal = 12.dp, vertical = 8.dp),
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 14.dp).clip(RoundedCornerShape(8.dp)).background(if (adbBle) pal.line.copy(alpha = 0.35f) else pal.warn.copy(alpha = 0.12f)).padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -2902,11 +2898,11 @@ private fun AboutPage(core: Core, v: Int) {
     val ctx = LocalContext.current
     val open = { url: String -> ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
     val u = core.updates
-    if (!BuildConfig.UPDATER) MacCard(tr("Updates")) {
-        MacRow("TwinDesk", tr("Version {current}. F-Droid installs new versions.", "current" to u.current), first = true)
-    } else MacCard(tr("Updates")) {
+    if (!BuildConfig.UPDATER) SettingsGroup(tr("Updates")) {
+        SettingsRow("TwinDesk", tr("Version {current}. F-Droid installs new versions.", "current" to u.current), first = true)
+    } else SettingsGroup(tr("Updates")) {
         @Suppress("UNUSED_EXPRESSION") v
-        MacRow(
+        SettingsRow(
             "TwinDesk",
             when {
                 u.checking -> tr("Checking…")
@@ -2931,24 +2927,24 @@ private fun AboutPage(core: Core, v: Int) {
             } else if (u.available) Primary(tr("Download")) { u.open() }
             if (!u.checking) Secondary(tr("Check now")) { u.checkNow() }
         }
-        if (u.installError.isNotEmpty()) MacRow(tr("Couldn’t update"), u.installError)
-        SwitchRow(tr("Check automatically"), tr("Looks for new releases on GitHub every few hours"), u.auto) { u.auto = it }
-        SwitchRow(tr("Install automatically"), tr("Downloads a new version and installs it when no computer is connected. Settings and permissions stay"), u.install) { u.install = it }
+        if (u.installError.isNotEmpty()) SettingsRow(tr("Couldn’t update"), u.installError)
+        SettingsSwitchRow(tr("Check automatically"), tr("Looks for new releases on GitHub every few hours"), u.auto) { u.auto = it }
+        SettingsSwitchRow(tr("Install automatically"), tr("Downloads a new version and installs it when no computer is connected. Settings and permissions stay"), u.install) { u.install = it }
     }
     if (BuildConfig.UPDATER) ForkUpdateCard(core, v)
-    MacCard(tr("Made by")) {
-        MacRow("Inuka Asith", "inukaasith.vercel.app", first = true) { Secondary(tr("Portfolio")) { open("https://inukaasith.vercel.app") } }
-        MacRow(tr("Source code"), "github.com/alexfoxtm/TwinDesk") { Secondary("GitHub") { open("https://github.com/alexfoxtm/TwinDesk") } }
-        MacRow(tr("Releases"), tr("Downloads for this fork")) { Secondary(tr("Open")) { open("https://github.com/alexfoxtm/TwinDesk/releases") } }
-        MacRow(tr("Upstream releases"), tr("InukaAsith/TwinDesk builds are a different app. They are not installed as updates.")) { Secondary(tr("Open")) { open("https://github.com/InukaAsith/TwinDesk/releases") } }
+    SettingsGroup(tr("Made by")) {
+        SettingsRow("Inuka Asith", "inukaasith.vercel.app", first = true) { Secondary(tr("Portfolio")) { open("https://inukaasith.vercel.app") } }
+        SettingsRow(tr("Source code"), "github.com/alexfoxtm/TwinDesk") { Secondary("GitHub") { open("https://github.com/alexfoxtm/TwinDesk") } }
+        SettingsRow(tr("Releases"), tr("Downloads for this fork")) { Secondary(tr("Open")) { open("https://github.com/alexfoxtm/TwinDesk/releases") } }
+        SettingsRow(tr("Upstream releases"), tr("InukaAsith/TwinDesk builds are a different app. They are not installed as updates.")) { Secondary(tr("Open")) { open("https://github.com/InukaAsith/TwinDesk/releases") } }
     }
-    MacCard(tr("License")) {
-        MacRow(tr("GNU General Public License v3"), tr("Free and open source. Copyright © 2026 inukaasith"), first = true) {
+    SettingsGroup(tr("License")) {
+        SettingsRow(tr("GNU General Public License v3"), tr("Free and open source. Copyright © 2026 inukaasith"), first = true) {
             Secondary(tr("Read")) { open("https://github.com/InukaAsith/TwinDesk/blob/main/LICENSE") }
         }
-        MacRow(tr("Screen, input and sound over wireless debugging"), "scrcpy-server (Apache-2.0)")
-        MacRow(tr("Network"), "OkHttp (Apache-2.0)")
-        MacRow(tr("Files with LocalSend-compatible apps"), "LocalSend Protocol v2.2. No LocalSend code is included. TwinDesk is not affiliated with LocalSend.")
+        SettingsRow(tr("Screen, input and sound over wireless debugging"), "scrcpy-server (Apache-2.0)")
+        SettingsRow(tr("Network"), "OkHttp (Apache-2.0)")
+        SettingsRow(tr("Files with LocalSend-compatible apps"), "LocalSend Protocol v2.2. No LocalSend code is included. TwinDesk is not affiliated with LocalSend.")
     }
     Text(tr("Crafted with ☕ and ❤️ in Sri Lanka 🇱🇰"), color = pal.muted, fontSize = 13.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
         modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 24.dp))
@@ -2970,8 +2966,8 @@ private fun ForkUpdateCard(core: Core, version: Int) {
         "ready" -> listOfNotNull(offered, update.error.takeIf { it.isNotEmpty() }).joinToString(" · ")
         else -> mac?.let { tr("On {name}", "name" to it.name) } ?: tr("Connect to your Mac to check for a fork update.")
     }
-    MacCard {
-        MacRow(tr("Update from your Mac"), hint, first = true) {
+    SettingsGroup {
+        SettingsRow(tr("Update from your Mac"), hint, first = true) {
             when (update.stage) {
                 "offered" -> Primary(tr("Download")) { update.download() }
                 "downloading" -> Secondary(tr("Cancel")) { update.cancel() }

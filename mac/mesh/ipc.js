@@ -896,6 +896,9 @@ function setupIpc(ctx) {
     pinHistory(request) {
       ctx.clipboard.pinHistory(request);
     },
+    removeHistory(request) {
+      if (request && typeof request === 'object') ctx.clipboard.removeHistory(request);
+    },
     // Recent's Open / Email / Call (shared/clipact.js): the row the page displayed, by its local
     // history ID, classified again from the app's own copy of the text.
     openClip(request) {
@@ -1173,7 +1176,7 @@ function setupIpc(ctx) {
     ipcMain.on(name, (event, arg) => {
       if ((name === 'deckSave' || name === 'deckTry') && !fromDeckWindow(event)) return;
       if (name === 'pinHistory' && !fromControl(event)) return;
-      if ((name === 'iosSign' || name === 'copyHistory' || name === 'openClip') && (!fromControl(event) || event.sender !== ctx.getControlWindow?.()?.webContents)) return;
+      if ((name === 'iosSign' || name === 'copyHistory' || name === 'openClip' || name === 'removeHistory') && (!fromControl(event) || event.sender !== ctx.getControlWindow?.()?.webContents)) return;
       fn(arg);
     });
   }
