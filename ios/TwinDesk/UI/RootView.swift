@@ -293,31 +293,32 @@ struct RootView: View {
         if case .page(let p) = t { ui.page = p }
     }
 
+    // The navigation containers span the window; each root view takes the fold's reserved margins.
     private func pageStack(_ p: Page) -> some View {
         NavigationStack(path: ui.path(.page(p))) {
             PageView(page: p)
+                .modifier(ReservedRegionClear())
                 .environment(\.branded, p == .overview) // the tab's own page only
                 .navigationDestination(for: Page.self) { q in
                     PageView(page: q).environment(\.branded, false)
                 }
         }
-        .modifier(FoldNavigationPane())
     }
 
     private func moreStack(_ tabs: [Page]) -> some View {
         NavigationStack(path: ui.path(.more)) {
             Sidebar(selection: nil, hiding: tabs)
+                .modifier(ReservedRegionClear())
                 .navigationDestination(for: Page.self) { p in PageView(page: p) }
         }
-        .modifier(FoldNavigationPane())
     }
 
     private var searchStack: some View {
         NavigationStack(path: ui.path(.search)) {
             SearchView()
+                .modifier(ReservedRegionClear())
                 .navigationDestination(for: Page.self) { p in PageView(page: p) }
         }
-        .modifier(FoldNavigationPane())
     }
 
     // Line icons in the bar, as Android's (the sidebar keeps the filled, coloured ones).
