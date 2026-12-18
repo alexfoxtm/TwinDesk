@@ -6,9 +6,9 @@ Marketing version stays 3.3.4. The version number is the fork build in `ios/Fork
 
 From fork build 189 on (Aleksandr, 2026-12-17 9:05 AM ET), the prerelease notes name each feature and fix with its issue number, plus known issues and install notes. Landed issues are closed with `status:done`. Leftovers move to the next milestone before this milestone closes. `CHANGELOG.md` is updated in the same cut. Aleksandr mirrors the release to Notion after it.
 
-From 2026-12-17, after the 189 cut, Aleksandr limited TwinDesk to bug fixes and stability releases. No new feature development. The current milestone is [3.3.4 (190)](https://github.com/alexfoxtm/TwinDesk/milestone/14). Its open bug is [#53](https://github.com/alexfoxtm/TwinDesk/issues/53): an interrupted file on iPhone starts over at byte 0.
+From 2026-12-17, after the 189 cut, Aleksandr limited TwinDesk to bug fixes and stability releases. No new feature development. [3.3.4 (190)](https://github.com/alexfoxtm/TwinDesk/milestone/14) shipped with [#53](https://github.com/alexfoxtm/TwinDesk/issues/53): an interrupted file on iPhone now resumes instead of starting over at byte 0. The current milestone is [3.3.4 (191)](https://github.com/alexfoxtm/TwinDesk/milestone/15). Take the next bug from it.
 
-From 2026-12-17, an unblocked release is cut, built, and installed without a separate approval. For 190 that begins once [#53](https://github.com/alexfoxtm/TwinDesk/issues/53) has a Grok 4.7 accept and has landed, and the product suite is green. Then tag `v3.3.4-190`, publish the prerelease, build, install, read the installed build back, and notify the GitHub to Notion release sync.
+From 2026-12-17, an unblocked release is cut, built, and installed without a separate approval. That begins once the current milestone's fixes have a review accept and have landed, and the product suite is green. Then tag `v3.3.4-<build>`, publish the prerelease, build, install, read the installed build back, and notify the GitHub to Notion release sync. 190 shipped this way with [#53](https://github.com/alexfoxtm/TwinDesk/issues/53) as `v3.3.4-190`.
 
 ## [3.3.4 (177)](https://github.com/alexfoxtm/TwinDesk/milestone/1)
 

@@ -16,6 +16,15 @@ const P = require('../protocol.js');
 const { FastFiles, receiverHook } = require('../fastfile.js');
 const { Fx2 } = require('../fx2.js');
 const { Engine, plan, PATH, HEADER } = require('../fx2-engine.js');
+const Module = require('module');
+// mac/drop.js under node, as shared/test/drop-async.js loads it: its _resume and _restart are what #84 checks.
+const loadModule = Module._load;
+Module._load = function (id, ...args) {
+  if (id === 'electron') return { shell: { showItemInFolder() {} }, screen: { getCursorScreenPoint: () => ({ x: 0, y: 0 }) } };
+  return loadModule.call(this, id, ...args);
+};
+const { Drop } = require('../../mac/drop.js');
+Module._load = loadModule;
 
 const T = P.T;
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fx2-'));
@@ -282,6 +291,49 @@ async function arrived(to, id, p) {
     const where = await p;
     assert.deepStrictEqual(where.have, f.have, 'the verified ranges reach the engine');
     assert.deepStrictEqual(restarts, []);
+  }
+
+  // #84: file.resume after the wait ran out (RESUME_WAIT_MS in shared/fastfile.js). The target has
+  // already restarted the file from 0 and handed the engine the plain path, so the engine asks for
+  // every range. The late answer must not put the resume back on: an off of 0 leaves the bytes the
+  // engine wrote, and the proposed offset ends the file at once (the sender skips what was emptied).
+  {
+    const proposed = ['a'.repeat(64)];
+    const late = (id) => {
+      const tmp = path.join(dir, `${id}.part`);
+      fs.writeFileSync(tmp, Buffer.alloc(1024, 7)); // the kept prefix
+      return { id, tmp, fd: fs.openSync(tmp, 'r+'), size: 4096, got: 0, seq: 0, proposed, expectedOff: 1024, pos: 1024, resumeOk: false, hash: crypto.createHash('sha256') };
+    };
+    const files = new Map([['late0', late('late0')], ['lateK', late('lateK')]]);
+    const aborted = [];
+    const drop = { active: files, _restart: Drop.prototype._restart, _abort: (id, why, tell) => aborted.push({ id, why, tell }) };
+    const hook = receiverHook({ find: (id) => files.get(id) || null, open: () => true, end() {}, fail() {}, restart: (t) => drop._restart(t) });
+    // The wait's timer is unref'd: without a ref'd handle node would exit here, silently and with 0.
+    const alive = setInterval(() => {}, 250);
+    try {
+      const [w0, wK] = await Promise.all([hook.target('late0', 4096, () => true), hook.target('lateK', 4096, () => true)]);
+      for (const [where, f] of [[w0, files.get('late0')], [wK, files.get('lateK')]]) {
+        assert.strictEqual(where, f.tmp, 'no file.resume in time: the engine gets the plain path, every range');
+        assert.strictEqual(fs.fstatSync(f.fd).size, 0, 'the restart emptied the kept prefix');
+        fs.writeSync(f.fd, Buffer.alloc(512, 9), 0, 512, 2048); // a range the engine wrote since
+      }
+    } finally {
+      clearInterval(alive);
+    }
+    // off 0: the sender sends every range, which is what the engine asks for. Nothing is truncated.
+    Drop.prototype._resume.call(drop, { id: 'late0', off: 0 });
+    const f0 = files.get('late0');
+    assert.strictEqual(fs.fstatSync(f0.fd).size, 2560, 'a late off 0 leaves the bytes the engine wrote');
+    assert.ok(!f0.resumeOk && !f0.have, 'late0: no resume');
+    assert.deepStrictEqual(aborted, [], 'a late off 0 does not end the file');
+    // The proposed offset: the sender will never send the emptied range. The file ends now, not after a stall.
+    Drop.prototype._resume.call(drop, { id: 'lateK', off: 1024 });
+    const fK = files.get('lateK');
+    assert.ok(!fK.resumeOk && !fK.have, 'the resume is not put back on an emptied file');
+    assert.deepStrictEqual(aborted, [{ id: 'lateK', why: 'The resume answer came too late', tell: true }]);
+    Drop.prototype._resume.call(drop, { id: 'lateK', off: 1024 });
+    assert.strictEqual(aborted.length, 1, 'a second answer changes nothing');
+    for (const f of files.values()) fs.closeSync(f.fd);
   }
 
   // An app without fx2 (an older one): welcome has no fx2, everything goes the fx way.

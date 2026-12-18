@@ -1848,9 +1848,20 @@ class Drop extends EventEmitter {
 
   // file.resume: the sender checked what we proposed and starts at off. Anything else (another
   // offset, or no message before the first byte) restarts the file from 0.
+  // After the fx2 wait ran out (shared/fastfile.js sets t.resumeTimedOut), the file is already
+  // emptied and the engine asks for every range, so the answer comes too late. An off of 0 is what
+  // the engine asks for: the file is left to the engine's writes and never truncated under them. The
+  // proposed offset means the sender will never send the emptied ranges: the file ends now instead of
+  // stalling. Its engine range hashes start with a hole, so no partial is kept and the next send
+  // starts at 0. The chunk path never sets the flag: its first byte decides (_chunk, t.checked).
   _resume(m) {
     const t = this.active.get(m.id);
     if (!t || !t.proposed || t.checked) return; // the first byte already decided
+    if (t.resumeTimedOut) {
+      t.checked = true;
+      if (Number(m.off) === t.expectedOff) this._abort(t.id, 'The resume answer came too late', true);
+      return;
+    }
     const ok = Number(m.off) === t.expectedOff;
     if (ok) {
       t.have = t.proposed;
