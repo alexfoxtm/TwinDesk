@@ -62,6 +62,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -83,6 +84,7 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.SideEffect
@@ -122,6 +124,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
@@ -1342,15 +1346,26 @@ private fun HubHead(core: Core, v: Int, what: String, title: String, desc: Strin
         perm == "none" -> Note(tr("{title} requires the full version of TwinDesk, as Android restricts downloaded apps from reading messages. Once wireless debugging is set up, install it from the Phone page on {name}. Your settings and pairings are kept.", "title" to title, "name" to name), "warn")
         !on -> Note(tr("Off. Turn it on on this phone or on {name}.", "name" to name))
         perm == "ask" -> {
-            Note(
-                when (what) {
-                    "files" -> tr("Allow All files access so {name} can browse this phone’s storage. ADB isn’t required.", "name" to name)
-                    "media" -> tr("Allow access to photos and videos so {name} can show them.", "name" to name)
-                    else -> tr("{title} needs {count} permissions. You’ll be asked once.", "title" to title, "count" to Hub.wanted(what).size)
-                },
-                "warn",
-            )
-            Row(Modifier.padding(bottom = 14.dp)) { Primary(tr("Allow")) { hub.askHere(what) } }
+            // One card, its action inside it: the notice and Allow were two blocks before.
+            Card(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        when (what) {
+                            "files" -> tr("Allow All files access so {name} can browse this phone’s storage. ADB isn’t required.", "name" to name)
+                            "media" -> tr("Allow access to photos and videos so {name} can show them.", "name" to name)
+                            else -> tr("{title} needs {count} permissions. You’ll be asked once.", "title" to title, "count" to Hub.wanted(what).size)
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        Primary(tr("Allow")) { hub.askHere(what) }
+                    }
+                }
+            }
         }
         perm == "partial" -> {
             Note(if (what == "media") tr("Only the photos you selected are shown on {name}.", "name" to name) else tr("Some {title} features need more permissions.", "title" to title))
@@ -1365,18 +1380,18 @@ private fun HubHead(core: Core, v: Int, what: String, title: String, desc: Strin
 private fun CallsPage(core: Core, v: Int) {
     val name = them(core)
     if (!HubHead(core, v, "calls", tr("Calls"), tr("Answer, make and end calls on {name}.", "name" to them(core)))) return
-    MacCard(tr("On {name}", "name" to name)) {
-        MacRow(tr("Answer and decline"), tr("Shows incoming calls on {name}", "name" to name), first = true)
-        MacRow(tr("Make calls"), tr("Use the keypad, contacts and recent calls on {name}", "name" to name))
+    SettingsGroup(tr("On {name}", "name" to name)) {
+        SettingsRow(tr("Answer and decline"), tr("Shows incoming calls on {name}", "name" to name), first = true)
+        SettingsRow(tr("Make calls"), tr("Use the keypad, contacts and recent calls on {name}", "name" to name))
     }
     // The computer as this phone's headset: paired over classic Bluetooth by the person, in Bluetooth
     // settings (TwinDesk doesn't pair them itself). Forget at the bottom.
     val hub = core.hub
-    if (hub.btAudio) MacCard(tr("Sound on {name}", "name" to name)) {
+    if (hub.btAudio) SettingsGroup(tr("Sound on {name}", "name" to name)) {
         val bt = hub.btState()
         val allowed = bt.optBoolean("allowed", true)
         val bonded = bt.optBoolean("bonded")
-        MacRow(
+        SettingsRow(
             tr("Bluetooth"),
             when {
                 !allowed -> tr("Allow Nearby devices permission to check the Bluetooth pairing with {name}", "name" to name)
@@ -1393,20 +1408,38 @@ private fun CallsPage(core: Core, v: Int) {
             if (!allowed) Primary(tr("Allow")) { hub.askHere("bt") }
             else if (hub.btKnown && !bonded && !bt.optBoolean("bonding")) Secondary(tr("Open Bluetooth settings")) { hub.btSettings() }
         }
-        var sure by remember { mutableStateOf(false) }
-        MacRow(tr("Forget"), tr("Removes the Bluetooth pairing between this phone and {name}, then opens Bluetooth settings", "name" to name)) {
-            TextButton(onClick = { if (sure) { sure = false; hub.forgetBt() } else { sure = true } }) { Text(if (sure) "Forget?" else tr("Forget"), color = pal.bad) }
-        }
+        CallsForgetRow(name) { hub.forgetBt() }
     }
+}
+
+// Calls › Forget asks first: the row opens the confirmation, and only its destructive action
+// forgets the pairing. Cancel, or a tap outside the dialog, keeps it.
+@Composable
+internal fun CallsForgetRow(name: String, onForget: () -> Unit) {
+    var asking by remember { mutableStateOf(false) }
+    val hint = tr("Removes the Bluetooth pairing between this phone and {name}, then opens Bluetooth settings", "name" to name)
+    SettingsRow(tr("Forget"), hint) {
+        TextButton(onClick = { asking = true }) { Text(tr("Forget"), color = MaterialTheme.colorScheme.error) }
+    }
+    if (asking) FoldAlertDialog(
+        onDismissRequest = { asking = false },
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        title = { Text(tr("Forget")) },
+        text = { Text(hint) },
+        confirmButton = {
+            TextButton(onClick = { asking = false; onForget() }) { Text(tr("Forget"), color = MaterialTheme.colorScheme.error) }
+        },
+        dismissButton = { TextButton(onClick = { asking = false }) { Text(tr("Cancel")) } },
+    )
 }
 
 @Composable
 private fun MessagesPage(core: Core, v: Int) {
     val name = them(core)
     if (!HubHead(core, v, "messages", tr("Messages"), tr("Read and send text messages on {name}.", "name" to them(core)))) return
-    MacCard(tr("On {name}", "name" to name)) {
-        MacRow(tr("Conversations"), tr("Texts and MMS pictures in Messages on {name}", "name" to name), first = true)
-        MacRow(tr("New texts"), tr("Shown as a badge in Messages on {name}", "name" to name))
+    SettingsGroup(tr("On {name}", "name" to name)) {
+        SettingsRow(tr("Conversations"), tr("Texts and MMS pictures in Messages on {name}", "name" to name), first = true)
+        SettingsRow(tr("New texts"), tr("Shown as a badge in Messages on {name}", "name" to name))
     }
 }
 
@@ -1415,11 +1448,11 @@ private fun PhotosPage(core: Core, v: Int) {
     val name = them(core)
     WifiGate(core, tr("Photos on {name}", "name" to name))
     if (HubHead(core, v, "media", tr("Photos"), tr("View and copy this phone’s photos and videos on {name}.", "name" to them(core)))) {
-        MacCard(tr("On {name}", "name" to name)) {
-            MacRow(tr("Photos, videos and screenshots"), tr("Newest first, in Photos on {name}", "name" to name), first = true)
-            MacRow(tr("Save"), tr("Saved to the Downloads folder on {name}", "name" to name))
+        SettingsGroup(tr("On {name}", "name" to name)) {
+            SettingsRow(tr("Photos, videos and screenshots"), tr("Newest first, in Photos on {name}", "name" to name), first = true)
+            SettingsRow(tr("Save"), tr("Saved to the Downloads folder on {name}", "name" to name))
             // Switched on on the computer (MediaAlerts.kt): said here while it is.
-            if (core.hub.mediaAlertsOn) MacRow(tr("New photos and videos"), tr("{name} shows a notification when the camera takes one. Only how many is sent, never the picture.", "name" to name))
+            if (core.hub.mediaAlertsOn) SettingsRow(tr("New photos and videos"), tr("{name} shows a notification when the camera takes one. Only how many is sent, never the picture.", "name" to name))
         }
     }
     PhotoBackupCard(core, v)
@@ -1443,9 +1476,10 @@ private fun PhotoBackupCard(core: Core, v: Int) {
         }
         pb.onPermissionResult(grants.isNotEmpty())
     }
-    MacCard(tr("Back up new camera photos")) {
+    // The section header repeated this row's own title; the row says it once.
+    SettingsGroup {
         @Suppress("UNUSED_EXPRESSION") v
-        SwitchRow(
+        SettingsSwitchRow(
             tr("Back up new camera photos"),
             pb.hint(name),
             pb.on(),
@@ -1476,10 +1510,11 @@ private fun PhotoBackupCard(core: Core, v: Int) {
 private fun FileAccessPage(core: Core, v: Int) {
     val name = them(core)
     WifiGate(core, tr("Phone Files on {name}", "name" to name))
-    if (HubHead(core, v, "files", tr("File access"), tr("Browse this phone’s storage on {name} and copy files in either direction.", "name" to them(core)))) MacCard(tr("On {name}", "name" to name)) {
-        MacRow(tr("Phone Files"), tr("Browse, upload, download, rename and delete files"), first = true)
-        MacRow(tr("Without ADB"), tr("Uses All files access instead of ADB. To use ADB, mount the phone on {name}.", "name" to name))
-        MacRow(tr("Connection"), tr("Works over USB, Wi-Fi and Wi-Fi Direct"))
+    if (HubHead(core, v, "files", tr("File access"), tr("Browse this phone’s storage on {name} and copy files in either direction.", "name" to them(core)))) SettingsGroup(tr("On {name}", "name" to name)) {
+        // Info only: no click, so no ripple and no chevron; a tappable row below has its button.
+        SettingsRow(tr("Phone Files"), tr("Browse, upload, download, rename and delete files"), first = true)
+        SettingsRow(tr("Without ADB"), tr("Uses All files access instead of ADB. To use ADB, mount the phone on {name}.", "name" to name))
+        SettingsRow(tr("Connection"), tr("Works over USB, Wi-Fi and Wi-Fi Direct"))
     }
     if (core.host != null) SharedFolders(core, v)
     FolderSyncCard(core, v)
@@ -1492,16 +1527,16 @@ private fun FolderSyncCard(core: Core, v: Int) {
     val fs = core.folderSync
     val name = them(core)
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri -> if (uri != null) fs.choose(uri) }
-    MacCard(tr("Folder sync")) {
-        SwitchRow(
+    SettingsGroup(tr("Folder sync")) {
+        SettingsSwitchRow(
             tr("Copy a folder to {name}", "name" to name),
             fs.hint(name),
             fs.on(),
             first = true,
             enabled = fs.tree() != null && fs.access(),
         ) { want -> fs.setOn(want) }
-        MacRow(tr("Folder"), fs.tree()?.lastPathSegment ?: tr("None")) { Secondary(tr("Choose…")) { pick.launch(null) } }
-        MacRow(
+        SettingsRow(tr("Folder"), fs.tree()?.lastPathSegment ?: tr("None")) { Secondary(tr("Choose…")) { pick.launch(null) } }
+        SettingsRow(
             tr("Progress"),
             tr("{copied} copied, {skipped} skipped", "copied" to fs.copied, "skipped" to fs.skipped),
         ) { Secondary(tr("Sync now")) { fs.syncNow() } }
@@ -1518,9 +1553,9 @@ private fun SharedFolders(core: Core, v: Int) {
     val name = them(core)
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri -> if (uri != null) sh.choose(uri) }
     val ble = core.link.ble
-    MacCard(tr("Shared folders")) {
+    SettingsGroup(tr("Shared folders")) {
         @Suppress("UNUSED_EXPRESSION") v // capture the revision in this remembered content
-        SwitchRow(
+        SettingsSwitchRow(
             tr("Share a folder with {name}", "name" to name),
             when {
                 !sh.allowed -> tr("Requires All files access")
@@ -1534,10 +1569,10 @@ private fun SharedFolders(core: Core, v: Int) {
             sh.setOn(it)
             if (it && !sh.allowed) core.hub.askHere("files")
         }
-        MacRow(tr("Folder"), sh.shown()) { Secondary(tr("Choose…")) { pick.launch(null) } }
+        SettingsRow(tr("Folder"), sh.shown()) { Secondary(tr("Choose…")) { pick.launch(null) } }
         val pc = sh.pc
         val pcServe = sh.pcServe
-        MacRow(
+        SettingsRow(
             tr("{name}’s shared folder", "name" to name),
             when {
                 ble && sh.opening -> tr("Connecting with Wi-Fi Direct…")
@@ -1550,7 +1585,11 @@ private fun SharedFolders(core: Core, v: Int) {
             @Suppress("UNUSED_EXPRESSION") v // the controls lambda is remembered separately
             if (pc != null) Primary(tr("Open")) { openPcShare(ctx) }
             else if (ble && sh.pcServe && !sh.opening) Primary(tr("Open")) { sh.openOverWifi() }
-            MacSwitch(pcServe, { sh.setPcServe(it) }, label = tr("{name}’s shared folder", "name" to name))
+            Switch(
+                checked = pcServe,
+                onCheckedChange = { sh.setPcServe(it) },
+                modifier = Modifier.semantics { contentDescription = tr("{name}’s shared folder", "name" to name) },
+            )
         }
     }
 }
@@ -1572,7 +1611,6 @@ fun openPcShare(ctx: android.content.Context) {
 // This device's camera on the computer (its Camera tab: phoneview.js openCamera, over wireless
 // debugging): its picture in TwinDesk there, and with Virtual camera on there, a camera every app
 // there can pick ("TwinDesk Camera").
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun CameraPage(core: Core, v: Int) {
     @Suppress("UNUSED_EXPRESSION") v // redraw on every Core change (Compose skips unread parameters)
@@ -1590,24 +1628,18 @@ private fun CameraPage(core: Core, v: Int) {
         onMaster = { adb.cameraOnComputer(it, facing) },
     )
     if (host == null) return NotConnected(core, v)
-    MacCard(tr("This camera on {name}", "name" to name)) {
-        MacRow(
+    SettingsGroup(tr("This camera on {name}", "name" to name)) {
+        SettingsRow(
             tr("Camera"),
             if (cam.on) tr("Switching may take a moment") else tr("Camera used when starting"),
             first = true,
-        ) {
-            SingleChoiceSegmentedButtonRow {
-                val sides = listOf("back" to tr("camera|Back"), "front" to tr("camera|Front"))
-                sides.forEachIndexed { i, (f, label) ->
-                    SegmentedButton(
-                        selected = shown == f,
-                        onClick = { facing = f; if (cam.on) adb.cameraOnComputer(true, f) },
-                        shape = SegmentedButtonDefaults.itemShape(i, sides.size),
-                    ) { Text(label) }
-                }
-            }
-        }
-        MacRow(
+        )
+        Segments(
+            listOf("back" to tr("camera|Back"), "front" to tr("camera|Front")),
+            shown,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp),
+        ) { f -> facing = f; if (cam.on) adb.cameraOnComputer(true, f) }
+        SettingsRow(
             tr("On {name}", "name" to name),
             when {
                 !canShow -> tr("Requires wireless debugging. Set it up from Overview.")
@@ -2456,16 +2488,16 @@ private fun SoundPage(core: Core, v: Int) {
     PageHead(tr("Sound"), tr("Play audio from one device on the other."))
     if (core.host == null) NotConnected(core, v)
     else WifiGate(core, tr("Sound"))
-    MacCard {
+    SettingsGroup {
         @Suppress("UNUSED_EXPRESSION") v // capture the revision in this remembered content
         DirHead(name, false, me, true)
-        SwitchRow(tr("Play {name}’s sound on this {device}", "name" to name, "device" to "phone"), if (core.macSound.playing) tr("Playing") else "", core.sync.get("audio", "in"), first = true) { core.sync.set("audio", "in", it) }
+        SettingsSwitchRow(tr("Play {name}’s sound on this {device}", "name" to name, "device" to "phone"), if (core.macSound.playing) tr("Playing") else "", core.sync.get("audio", "in"), first = true) { core.sync.set("audio", "in", it) }
     }
-    MacCard {
+    SettingsGroup {
         @Suppress("UNUSED_EXPRESSION") v // capture the revision in this remembered content
         DirHead(me, true, name, false)
-        SwitchRow(tr("Play {device}’s sound on {name}", "name" to name, "device" to "phone"), soundHint(core), core.sync.get("audio", "out"), first = true) { core.sync.set("audio", "out", it) }
-        SwitchRow(tr("Only on {name}", "name" to name), tr("Without wireless debugging, this phone turns its media volume down while its sound plays there, and back up after."), Quiet.on(core)) { Quiet.setOn(core, it) }
+        SettingsSwitchRow(tr("Play {device}’s sound on {name}", "name" to name, "device" to "phone"), soundHint(core), core.sync.get("audio", "out"), first = true) { core.sync.set("audio", "out", it) }
+        SettingsSwitchRow(tr("Only on {name}", "name" to name), tr("Without wireless debugging, this phone turns its media volume down while its sound plays there, and back up after."), Quiet.on(core)) { Quiet.setOn(core, it) }
         SoundStart(core)
     }
     Note(tr("Audio from screen sharing plays in the screen view. See Screen › Playback."))
@@ -2483,10 +2515,10 @@ private fun soundHint(core: Core) = when {
 private fun SoundStart(core: Core) {
     @Suppress("UNUSED_VARIABLE") val v = core.version.collectAsState().value // redraw on Core changes (Compose skips it otherwise: same core); read here, so it subscribes
     val ctx = LocalContext.current
-    if (core.mirror.wanted && !core.mirror.on) MacRow(tr("Show this screen"), core.mirror.error.ifEmpty { tr("Android asks once to share the screen") }) { Primary(tr("Start")) { core.sound.start(ctx) } }
-    else if (core.mirror.on) MacRow(tr("Screen shared"), tr("Close its window on the computer, or Stop, to end it.")) { Secondary(tr("Stop")) { core.sound.stop() } }
-    if (core.sound.wanted && !core.sound.on) MacRow(tr("Start the sound"), tr("Android asks for permission to capture audio")) { Primary(tr("Start")) { core.sound.start(ctx) } }
-    else if (core.sound.on) MacRow(tr("Captured sound"), if (Quiet.on(core)) tr("This phone stays quiet while it plays on the computer.") else tr("Audio also plays on this phone. Use wireless debugging to play it only on the computer.")) { Secondary(tr("Stop")) { core.sound.stop() } }
+    if (core.mirror.wanted && !core.mirror.on) SettingsRow(tr("Show this screen"), core.mirror.error.ifEmpty { tr("Android asks once to share the screen") }) { Primary(tr("Start")) { core.sound.start(ctx) } }
+    else if (core.mirror.on) SettingsRow(tr("Screen shared"), tr("Close its window on the computer, or Stop, to end it.")) { Secondary(tr("Stop")) { core.sound.stop() } }
+    if (core.sound.wanted && !core.sound.on) SettingsRow(tr("Start the sound"), tr("Android asks for permission to capture audio")) { Primary(tr("Start")) { core.sound.start(ctx) } }
+    else if (core.sound.on) SettingsRow(tr("Captured sound"), if (Quiet.on(core)) tr("This phone stays quiet while it plays on the computer.") else tr("Audio also plays on this phone. Use wireless debugging to play it only on the computer.")) { Secondary(tr("Stop")) { core.sound.stop() } }
 }
 
 // ---- General ----
