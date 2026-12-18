@@ -1713,5 +1713,12 @@
   "{count} days ago": "לפני {count} ימים",
   "Not seen yet": "טרם נראה",
   "Disconnected just now": "התנתק עכשיו",
-  "From an earlier pairing": "מהצימוד הקודם"
+  "From an earlier pairing": "מהצימוד הקודם",
+  "Allow {feature}?": "לאפשר {feature}?",
+  "Answer, make and end calls on your computer.": "לענות, לחייג ולסיים שיחות במחשב שלך.",
+  "Check this phone’s Bluetooth pairing with your computer, so call sound can play there.": "לבדוק את צימוד ה-Bluetooth של הטלפון עם המחשב, כדי שצליל השיחה יושמע שם.",
+  "Read and send your texts on your computer.": "לקרוא ולשלוח הודעות טקסט במחשב שלך.",
+  "Show and copy your photos and videos on your computer.": "להציג ולהעתיק את התמונות והסרטונים שלך במחשב.",
+  "You turned this on in TwinDesk.": "הפעלת את זה ב-TwinDesk.",
+  "{name} asked for this.": "{name} ביקש את זה."
 }

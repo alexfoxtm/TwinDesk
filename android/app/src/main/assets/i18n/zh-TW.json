@@ -1713,5 +1713,12 @@
   "{count} days ago": "{count} 天前",
   "Not seen yet": "尚未出現",
   "Disconnected just now": "剛剛中斷連線",
-  "From an earlier pairing": "來自先前的配對"
+  "From an earlier pairing": "來自先前的配對",
+  "Allow {feature}?": "允許{feature}？",
+  "Answer, make and end calls on your computer.": "在電腦上接聽、撥打和結束通話。",
+  "Check this phone’s Bluetooth pairing with your computer, so call sound can play there.": "檢查此手機與電腦的藍牙配對，以便在那裡播放通話音效。",
+  "Read and send your texts on your computer.": "在電腦上讀取和傳送簡訊。",
+  "Show and copy your photos and videos on your computer.": "在電腦上檢視和複製你的相片和影片。",
+  "You turned this on in TwinDesk.": "你在 TwinDesk 中開啟了此功能。",
+  "{name} asked for this.": "{name} 請求了此功能。"
 }

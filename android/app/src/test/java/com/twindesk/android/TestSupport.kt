@@ -2,12 +2,17 @@ package com.twindesk.android
 
 import android.app.Application
 import android.content.Context
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsPropertyKey
 import java.util.concurrent.CopyOnWriteArrayList
 import okhttp3.Request
 import okhttp3.WebSocket
 import okio.ByteString
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
+
+// A semantics property only when the node has it: SemanticsConfiguration.get throws otherwise.
+internal fun <T> SemanticsNode.prop(key: SemanticsPropertyKey<T>): T? = if (config.contains(key)) config[key] else null
 
 // Construct Core without starting its network listeners, background services or receivers.
 internal fun core(context: Context = RuntimeEnvironment.getApplication()): Core {

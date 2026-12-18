@@ -155,5 +155,5 @@ The person at each device confirms pairing and each feature switch. A paired pee
 ## 2.4 Status
 
 - Stage: fork maintenance. System docs for agents live in `docs/architecture.md`, `docs/permissions.md`, and `docs/tests.md`.
-- Tree build is 3.3.4 (214) so the share pages, the Clipboard size name, and the sidebar pills can be told from the installed 212. Android versionCode is 100214. The published tag is `v3.3.4-212`. The iPad is on 209. The Duo is on 209. The Galaxy is on 212. The Mac app is on 212.
+- Tree build is 3.3.4 (215) so a clean Mac package can be told from the mixed 214 package. Android versionCode is 100215. The published tag is `v3.3.4-212`. The iPad is on 209. The Duo is on 209. The Galaxy is on 214. The Mac app is on 212.
 - The shared suite on `a75a7ec2` passed on Node 22.24.0 with `NODE_PATH` set to the checkout's `mac/node_modules`, pass=479, fail=0, check_bad=0.

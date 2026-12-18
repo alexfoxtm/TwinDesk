@@ -1713,5 +1713,12 @@
   "{count} days ago": "hace {count} días",
   "Not seen yet": "Aún no visto",
   "Disconnected just now": "Desconectado ahora mismo",
-  "From an earlier pairing": "De un emparejamiento anterior"
+  "From an earlier pairing": "De un emparejamiento anterior",
+  "Allow {feature}?": "¿Permitir {feature}?",
+  "Answer, make and end calls on your computer.": "Responder, hacer y finalizar llamadas en tu computadora.",
+  "Check this phone’s Bluetooth pairing with your computer, so call sound can play there.": "Comprobar el emparejamiento Bluetooth de este teléfono con tu computadora, para que el sonido de las llamadas se reproduzca allí.",
+  "Read and send your texts on your computer.": "Leer y enviar tus mensajes de texto en tu computadora.",
+  "Show and copy your photos and videos on your computer.": "Mostrar y copiar tus fotos y videos en tu computadora.",
+  "You turned this on in TwinDesk.": "Lo activaste en TwinDesk.",
+  "{name} asked for this.": "{name} lo solicitó."
 }
