@@ -93,7 +93,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
-import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -308,6 +307,16 @@ private fun bottom(core: Core): List<Tab> = NavOrder.load(core.store)?.let { s -
     peerMode(core) -> listOf(Tab.Overview, Tab.Connection, Tab.Remote, Tab.Screen, Tab.Files).filter { peerShown(core, it) }.take(4)
     else -> listOf(Tab.Connection, Tab.Screen, Tab.Files, Tab.Clipboard)
 }
+// M3: a bottom bar shows at most five destinations, and More is one of them.
+internal const val BOTTOM_BAR_MAX = 5
+internal fun barPages(pages: List<Tab>, more: Boolean): List<Tab> = pages.take(BOTTOM_BAR_MAX - if (more) 1 else 0)
+
+// The app's start page: the connected computer's Overview, else Connection (where pairing is).
+internal fun startTab(connected: Boolean): Tab = if (connected) Tab.Overview else Tab.Connection
+
+// Back from anywhere but the start page returns there; from the start page it leaves the app.
+internal fun backToStart(current: Tab, more: Boolean, start: Tab): Boolean = more || current != start
+
 // Overview only while connected (elsewhere, Connection shows); with a phone, only what it can do.
 private fun shown(core: Core, t: Tab) = core.moduleOn(t.name.lowercase()) && // General › Modules (Modules.kt)
     (t != Tab.Deck || (core.host != null && core.deck.offered)) && // the computer has the Deck on
@@ -396,7 +405,7 @@ internal fun App(core: Core, resumed: Int, focusGains: State<Int>) {
     if (connected && !wasConnected && tab == Tab.Connection) tab = Tab.Overview
     wasConnected = connected
     if (!connected && tab == Tab.Overview) tab = Tab.Connection
-    if (tab !in shell.tabs) tab = if (connected) Tab.Overview else Tab.Connection // a page the other device can't do
+    if (tab !in shell.tabs) tab = startTab(connected) // a page the other device can't do
     @Suppress("UNUSED_EXPRESSION") NavOrder.version.intValue // redraw when arranged
     val BOTTOM = bottom(core).filter { core.moduleOn(it.name.lowercase()) } // General › Modules
     var more by rememberSaveable { mutableStateOf(false) }
@@ -411,14 +420,6 @@ internal fun App(core: Core, resumed: Int, focusGains: State<Int>) {
     val sideNav = shellNav(windowClass, hinge) == ShellNav.Sidebar
     val book = sideNav && hinge?.splitsWindow == true && hinge.vertical
     val showDock = windowClass.width != WidthClass.Compact
-    val history = rememberSaveable(saver = listSaver(
-        save = { entries -> entries.map { (page, overflow) -> if (overflow) "+${page.name}" else page.name } },
-        restore = { values -> androidx.compose.runtime.mutableStateListOf<Pair<Tab, Boolean>>().apply {
-            for (value in values) {
-                Tab.entries.firstOrNull { it.name == value.removePrefix("+") }?.let { add(it to value.startsWith("+")) }
-            }
-        } },
-    )) { androidx.compose.runtime.mutableStateListOf<Pair<Tab, Boolean>>() }
     val pageState = rememberSaveableStateHolder()
     // Ask once when wireless debugging turns off, unless this device opted out of the reminder.
     var adbAsked by rememberSaveable { mutableStateOf(false) }
@@ -525,14 +526,7 @@ internal fun App(core: Core, resumed: Int, focusGains: State<Int>) {
     }
     // A history's own view (History.kt): from its page or an Overview shortcut.
     History.view.value?.let { what -> return FoldLayout(content = { CoreUpdates(core) { HistoryScreen(core, it, what) } }) }
-    val go = { t: Tab, m: Boolean ->
-        if ((tab to more) != (t to m)) {
-            history.add(tab to more)
-            if (history.size > 40) history.removeAt(0)
-        }
-        tab = t
-        more = m
-    }
+    val go = { t: Tab, m: Boolean -> tab = t; more = m }
     if (Search.open.value) return FoldLayout(content = {
         CoreUpdates(core) { revision ->
             @Suppress("UNUSED_EXPRESSION") revision
@@ -541,10 +535,11 @@ internal fun App(core: Core, resumed: Int, focusGains: State<Int>) {
             }
         }
     })
-    androidx.activity.compose.BackHandler(enabled = history.isNotEmpty()) {
-        var back = history.removeAt(history.lastIndex)
-        while (!shown(core, back.first) && history.isNotEmpty()) back = history.removeAt(history.lastIndex)
-        if (shown(core, back.first)) { tab = back.first; more = back.second }
+    // Back goes to the start page, then leaves the app: it does not walk the tab history.
+    val start = startTab(connected)
+    androidx.activity.compose.BackHandler(enabled = backToStart(tab, more, start)) {
+        more = false
+        tab = start
     }
     FoldLayout(
         Modifier.background(pal.content).auroraCanvas(pal.text.luminance() > 0.5f).safeDrawingPadding(),
@@ -554,7 +549,6 @@ internal fun App(core: Core, resumed: Int, focusGains: State<Int>) {
                 CoreUpdates(core) { version ->
                     @Suppress("UNUSED_EXPRESSION") version
                     AuroraTopBar(
-                        title = if (more) tr("More") else navLabel(core, tab),
                         peer = linkStatus(core),
                         live = core.host != null || (core.host == null && core.peer.connected),
                         waiting = core.host == null && !core.peer.connected && (core.link.pair != null || core.link.state == "connecting"),
@@ -583,13 +577,14 @@ internal fun App(core: Core, resumed: Int, focusGains: State<Int>) {
                 CoreUpdates(core) { Sidebar(core, it, tab, book) { go(it, false) } }
             } else {
                 val active by remember(core, version) { derivedStateOf(structuralEqualityPolicy()) { version.value; Tab.entries.filter { isOn(core, it) }.toSet() } }
+                val bar = barPages(BOTTOM, more = true)
                 Box(Modifier.align(Alignment.BottomCenter)) {
                     PhoneBottomChrome(buildList {
-                        for (t in BOTTOM) add(BottomDest(
+                        for (t in bar) add(BottomDest(
                             if (t == Tab.Connection) tr("Connect") else tr(t.title),
                             t.icon, !more && tab == t, t in active,
                         ) { go(t, false) })
-                        add(BottomDest(tr("More"), Ico.more, more || tab !in BOTTOM, false) { go(tab, true) })
+                        add(BottomDest(tr("More"), Ico.more, more || tab !in bar, false) { go(tab, true) })
                     }, search = if (NavOrder.searchButton(core.store)) {
                         {
                             AuroraCommandBar(Modifier.size(48.dp), onClick = { Search.open.value = true }) {
@@ -654,6 +649,7 @@ private fun Devices(core: Core, v: Int, open: () -> Unit) {
 private fun MoreList(core: Core, v: Int, BOTTOM: List<Tab>, modifier: Modifier, go: (Tab) -> Unit) {
     @Suppress("UNUSED_EXPRESSION") v // redraw on every Core change (Compose skips unread parameters)
     Column(modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp)) {
+        PageHead(tr("More"), "")
         SearchField() // Search.kt
         MacCard {
             ordered(core).filter { it !in BOTTOM && shown(core, it) }.forEachIndexed { i, t ->
@@ -747,6 +743,7 @@ private fun OverviewPage(core: Core, v: Int, connection: Boolean, openTab: (Tab)
     val me = core.store.deviceName
     val ip = remember(v) { core.adb.address() } // this phone's Wi-Fi address, for pairing by address on the computer
     if (connection) PageHead(tr("Connection"), listOf(me, ip).filter { it.isNotEmpty() }.joinToString(" · "))
+    else PageHead(tr("Overview"), "")
 
     // The computer rang this phone: Stop here too (and on its notification).
     if (core.dev.ringing) Row(

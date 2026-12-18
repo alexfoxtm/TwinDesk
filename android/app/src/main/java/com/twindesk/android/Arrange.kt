@@ -47,7 +47,8 @@ import org.json.JSONObject
 object NavOrder {
     private const val KEY = "nav.order"
     const val MIN_BAR = 2
-    const val MAX_BAR = 5
+    // M3: five destinations at most in the bar, and More is the fifth.
+    const val MAX_BAR = 4
     val open = mutableStateOf(false) // the Arrange dialog
     val version = mutableIntStateOf(0) // bumped on a change: the bar and lists redraw
 
