@@ -52,7 +52,8 @@ It is off by default, and while it is off TwinDesk runs exactly the code it runs
 
 - `shared/mesh.js`, `intro.js`, `layout.js`, `kvm-edges.js`, `screen-mesh.js`, `sidebar-model.js`,
   `notif-guard.js`: the mesh core, plain JS for every platform. Tests in `shared/test/`.
-- `mac/multi.js` reads the mode switch. `shared/ui-multi.js` provides its tab.
+- `mac/multi.js` reads the mode switch. `mac/ui-multi.js` provides the one-to-one tab, and
+  `mac/mesh/ui-multi.js` the Mesh page's.
 - `mac/mesh/` contains the Mac mesh app, its IPC and links, pairing, clipboard, displays and renderers.
 - A file in `mesh/` named like one a folder up is its mesh version: when a fix there applies to both,
   make it in both.
