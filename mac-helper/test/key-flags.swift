@@ -1,6 +1,6 @@
 // TwinDesk — Copyright (C) 2026 pengusto. GPL-3.0, see LICENSE.
 // Injected keys carry the flags a Mac keyboard gives them, so Carbon hot keys such as Rectangle's
-// ⌃⌥↑ match. Run: swiftc -o /tmp/key-flags Sources/macshare-helper/KeyCodes.swift test/key-flags.swift
+// ⌃⌥↑ match. Run: swiftc -o /tmp/key-flags Sources/macshare-helper/KeyCodes.swift test/key-flags.swift && /tmp/key-flags
 import CoreGraphics
 
 @main

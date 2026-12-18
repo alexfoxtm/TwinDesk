@@ -1,4 +1,5 @@
 // TwinDesk — Copyright (C) 2026 pengusto. GPL-3.0, see LICENSE.
+// Run: swiftc -o "$TMPDIR/crossing-modifier" Sources/macshare-helper/CrossingModifier.swift test/crossing-modifier.swift && "$TMPDIR/crossing-modifier"
 import CoreGraphics
 
 @main
