@@ -82,6 +82,36 @@ struct UpdatesForkTest {
         check(Updates.ipa("https://github.com/alexfoxtm/TwinDesk/releases/download/v3.3.4-168/Other.ipa", tag: "3.3.4-168") == nil, "another IPA is not")
         check(Updates.ipa("https://github.com/alexfoxtm/TwinDesk/releases/download/v3.3.4-167/TwinDesk.ipa", tag: "3.3.4-168") == nil, "another release's IPA is not")
 
+        // ---- the update check reads the recent releases, prereleases included ----
+        // GitHub's Latest is an older build because the fork publishes every build as a
+        // prerelease. A stubbed answer lists Latest 172 and a newer prerelease 173 (and a draft
+        // 9999): the check must ask for the list, take 173, and keep its own IPA.
+        let checkCore = Core()
+        let checker = Updates(checkCore)
+        checker.installed = (version: "3.3.4", build: 172)
+        var checkAsked: [String] = []
+        func checkRelease(_ tag: String, prerelease: Bool = true, draft: Bool = false, assets: [String] = []) -> [String: Any] {
+            ["tag_name": tag, "draft": draft, "prerelease": prerelease,
+             "html_url": "https://github.com/alexfoxtm/TwinDesk/releases/tag/\(tag)",
+             "assets": assets.map { ["name": $0, "browser_download_url": "https://github.com/alexfoxtm/TwinDesk/releases/download/\(tag)/\($0)"] }]
+        }
+        checker.get = { req, done in
+            checkAsked.append(req.url?.absoluteString ?? "")
+            let list = [checkRelease("v3.3.4-172", prerelease: false),
+                        checkRelease("v3.3.4-173", assets: ["TwinDesk.ipa"]),
+                        checkRelease("v3.3.4-9999", draft: true, assets: ["TwinDesk.ipa"]),
+                        checkRelease("v3.3.4-171", assets: ["TwinDesk.ipa"])]
+            done(try! JSONSerialization.data(withJSONObject: list), 200, nil)
+            return nil
+        }
+        checker.checkNow()
+        check(checkAsked.count == 1 && checkAsked[0].hasPrefix("https://api.github.com/repos/alexfoxtm/TwinDesk/releases?per_page=")
+              && !checkAsked[0].contains("/releases/latest"), "the update check asks for the recent releases, not Latest")
+        check(checker.latest == "3.3.4-173" && checker.available, "a newer prerelease is offered over an older Latest")
+        check(checker.download?.absoluteString == "https://github.com/alexfoxtm/TwinDesk/releases/download/v3.3.4-173/TwinDesk.ipa",
+              "the offered prerelease keeps its own IPA")
+        check(!checker.noReleases, "a release list is not no releases")
+
         // ---- a managed update request: cold, invalidated, superseded, joined, wrong or older ----
         let core = Core()
         let updates = Updates(core)

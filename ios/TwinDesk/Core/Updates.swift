@@ -1,6 +1,7 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // Update check (Updates.kt on Android, shared/updates.js on the computers): asks GitHub for the
-// latest release of TwinDesk and compares its tag with this app's version. Nothing is installed
+// fork's recent releases (prereleases included, since every fork build is one) and compares the
+// newest tag with this app's version. Nothing is installed
 // here (the app is sideloaded): Download opens the release's IPA, or the release page, in Safari.
 //   store: updates.auto (on screen: a check at most every 6 hours; never a timer in the background,
 //   so it costs no battery), updates.notified (the last version a notification announced).
@@ -12,7 +13,9 @@ final class Updates {
     init(_ core: Core) { self.core = core }
 
     private static let repo = "alexfoxtm/TwinDesk"
-    private static let api = URL(string: "https://api.github.com/repos/\(repo)/releases/latest")!
+    // GitHub's Latest leaves out every prerelease, and the fork publishes each build as one: the
+    // recent releases are read instead (newest first), as the Mac does, and the newest is taken.
+    private static let api = URL(string: "https://api.github.com/repos/\(repo)/releases?per_page=30")!
     static let releases = URL(string: "https://github.com/\(repo)/releases")!
     private static let releasePrefix = "https://github.com/\(repo)/releases"
     private static let every: TimeInterval = 6 * 60 * 60
@@ -58,26 +61,28 @@ final class Updates {
         var req = URLRequest(url: Self.api, timeoutInterval: 20)
         req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         req.setValue("TwinDesk/\(current)", forHTTPHeaderField: "User-Agent")
-        URLSession.shared.dataTask(with: req) { [weak self] data, res, err in
-            DispatchQueue.main.async { self?.done(manual, data, res as? HTTPURLResponse, err) }
-        }.resume()
+        _ = request(req) { [weak self] data, status, err in self?.done(manual, data, status, err) }
     }
 
-    private func done(_ manual: Bool, _ data: Data?, _ res: HTTPURLResponse?, _ err: Error?) {
+    private func done(_ manual: Bool, _ data: Data?, _ status: Int?, _ err: Error?) {
         defer { checking = false; core.changed() }
-        guard err == nil, let res = res else {
+        guard err == nil, let status = status else {
             if manual { error = tr("Couldn’t reach GitHub") }
             return
         }
-        if res.statusCode == 404 {
+        if status == 404 {
             latest = ""; available = false; download = nil; releaseUrl = Self.releases; noReleases = true; checkedAt = Date()
             return
         }
-        guard res.statusCode == 200, let d = data, let r = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else {
-            if manual { error = res.statusCode == 403 ? tr("GitHub is busy, try again later") : tr("GitHub answered {code}", ["code": "\(res.statusCode)"]) }
+        guard status == 200, let d = data, let list = (try? JSONSerialization.jsonObject(with: d)) as? [[String: Any]] else {
+            if manual { error = status == 403 ? tr("GitHub is busy, try again later") : tr("GitHub answered {code}", ["code": "\(status)"]) }
             return
         }
-        guard let release = Self.read(r) else {
+        if list.isEmpty {
+            latest = ""; available = false; download = nil; releaseUrl = Self.releases; noReleases = true; checkedAt = Date()
+            return
+        }
+        guard let release = Self.newest(list, installedBuild: currentBuild) else {
             if manual { error = tr("The latest release has no version number") }
             return
         }
@@ -333,6 +338,19 @@ final class Updates {
             return forkURL(path)
         }.first
         return Release(tag: tag, exact: exact, download: download, page: forkURL(r["html_url"] as? String) ?? releases)
+    }
+
+    // The newest release of a list, prereleases included (they are the fork's normal releases).
+    // A draft is never offered, and a release whose tag is not a version is skipped. The list is
+    // newest first, but the tag itself decides: the greatest by this app's own comparison.
+    private static func newest(_ list: [[String: Any]], installedBuild: Int) -> Release? {
+        var best: Release?
+        for r in list where (r["draft"] as? Bool) != true {
+            guard let release = read(r) else { continue }
+            if let b = best, compare(release.tag, b.tag, installedBuild: installedBuild) <= 0 { continue }
+            best = release
+        }
+        return best
     }
 
     private func adopt(_ r: Release) {
