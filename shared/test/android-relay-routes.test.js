@@ -285,7 +285,20 @@ test('each main.js: only direct phones are offered, the state push is guarded, a
     assert.match(src, /os: 'ios' \}\)\) : \[\]\), \.\.\.\((svc && svc\.android \? svc\.android|android \? android)\.screens\(\) : \[\]\)\]/, os);
   }
   const mac = read('mac', 'mesh', 'main.js');
-  const ipcMac = mac.slice(mac.indexOf('actions = setupIpc({'), mac.indexOf('actions = setupIpc({') + 900);
+  // The whole setupIpc({ ... }) argument, to its matching brace: the Mac menus and Settings added
+  // keys past a fixed window, so a key passed late still counts (#261).
+  const at = mac.indexOf('actions = setupIpc({');
+  let depth = 0, quote = '', end = -1;
+  for (let i = at < 0 ? -1 : mac.indexOf('{', at); i >= 0 && i < mac.length && end < 0; i++) {
+    const c = mac[i];
+    if (quote) { if (c === '\\') i += 1; else if (c === quote) quote = ''; }
+    else if (c === '/' && mac[i + 1] === '/') { i = mac.indexOf('\n', i); if (i < 0) break; }
+    else if (c === '"' || c === "'" || c === '`') quote = c;
+    else if (c === '{') depth += 1;
+    else if (c === '}' && --depth === 0) end = i + 1;
+  }
+  assert.ok(at >= 0 && end > 0 && mac[end] === ')', 'mac setupIpc object found and closed');
+  const ipcMac = mac.slice(at, end);
   for (const k of ['iosScreen:', 'dbg:', 'applyLocalApi', 'devctl:', 'chats:', 'consent:', 'edges:', 'unlocker:', 'syncAction:', '...svc', 'phoneHub: loadHub', 'refreshPermissions', 'updates']) assert.ok(ipcMac.includes(k), `mac setupIpc ${k}`);
 });
 

@@ -19,13 +19,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -115,28 +111,23 @@ fun HistoryCard(core: Core, what: String) {
     val h = core.history
     val tile = if (what == "clip") "clipHistory" else "notifHistory"
     var pinned by remember { mutableStateOf(Tiles.has(core.store, tile)) }
-    MacCard(tr("History")) {
-        MacRow(
+    SettingsGroup(tr("History")) {
+        SettingsRow(
             if (what == "clip") tr("Clipboard history") else tr("Notification history"),
             tr("{count} items", "count" to (if (what == "clip") h.clip() else h.notifs()).size),
             first = true,
         ) {
-            Button(
-                onClick = { History.view.value = what }, shape = RoundedCornerShape(50), elevation = null,
-                colors = ButtonDefaults.buttonColors(containerColor = pal.chip, contentColor = pal.text),
-            ) { Text(tr("Open"), fontSize = 14.sp) }
+            TextButton(onClick = { History.view.value = what }) { Text(tr("Open")) }
         }
-        SwitchRow(tr("Keep history"), if (h.save) tr("Encrypted on this {device}, with a key only TwinDesk can use", "device" to "phone") else tr("Off: forgotten when TwinDesk quits"), h.save) { h.setSave(it) }
+        SettingsSwitchRow(tr("Keep history"), if (h.save) tr("Encrypted on this {device}, with a key only TwinDesk can use", "device" to "phone") else tr("Off: forgotten when TwinDesk quits"), h.save) { h.setSave(it) }
         if (h.save) {
-            MacRow(tr("Keep for"), tr("Older items are deleted"))
+            SettingsRow(tr("Keep for"), tr("Older items are deleted"))
             val opts = listOf(1 to tr("A day"), 7 to tr("A week"), 30 to tr("30 days"), 365 to tr("A year"))
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
-                opts.forEachIndexed { i, (d, label) ->
-                    SegmentedButton(selected = h.days == d, onClick = { h.setDays(d) }, shape = SegmentedButtonDefaults.itemShape(i, opts.size)) { Text(label, fontSize = 12.sp, maxLines = 1) }
-                }
+            Segments(opts.map { it.first.toString() to it.second }, h.days.toString(), Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
+                h.setDays(it.toInt())
             }
         }
-        if (h.error.isNotEmpty()) MacRow(h.error, "")
-        SwitchRow(tr("Shortcut on the Overview"), tr("Opens this history"), pinned) { Tiles.set(core.store, tile, it); pinned = it; core.changed() }
+        if (h.error.isNotEmpty()) SettingsRow(h.error)
+        SettingsSwitchRow(tr("Shortcut on the Overview"), tr("Opens this history"), pinned) { Tiles.set(core.store, tile, it); pinned = it; core.changed() }
     }
 }
