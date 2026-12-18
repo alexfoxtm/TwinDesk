@@ -404,11 +404,7 @@ internal fun BoxScope.ViewerChrome(
     var autoRotate by remember { mutableStateOf(rail.autoOn) }
     var menu by remember(core.host?.id) { mutableStateOf("") }
     var action by remember { mutableStateOf(0) }
-    val reduceMotion = android.provider.Settings.Global.getFloat(
-        LocalContext.current.contentResolver,
-        android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
-        1f,
-    ) == 0f
+    val motionReduced = reduceMotion()
     val touchExploration = LocalContext.current.getSystemService(android.view.accessibility.AccessibilityManager::class.java)?.isTouchExplorationEnabled == true
     val s = core.screen
     val folded = LocalWindowHinge.current.value?.splitsWindow == true
@@ -504,7 +500,7 @@ internal fun BoxScope.ViewerChrome(
         Modifier.align(Alignment.TopCenter).padding(top = 4.dp).width(72.dp).height(18.dp)
             .clip(RoundedCornerShape(9.dp)).background(Color(0x55FFFFFF)).clickable { bar = !bar },
     )
-    ViewerBarOverlay(bar && !dockOpen, macViewer, reduceMotion, note = s.spaceNote) {
+    ViewerBarOverlay(bar && !dockOpen, macViewer, motionReduced, note = s.spaceNote) {
         if (macViewer) {
             val transport = doctorTransport(core)
             MacViewerToolbar(
@@ -601,7 +597,7 @@ internal fun BoxScope.ViewerChrome(
         shield = dockShield,
         items = DockModel.items(desks, s.pendingDisplayId, s.desktopControl, s::canSelectDisplay),
         note = s.spaceNote,
-        reduceMotion = reduceMotion,
+        reduceMotion = motionReduced,
         onDisplay = s::selectDisplay,
         onDesktop = { displayId, spaceId -> s.selectDesktop(displayId, spaceId) },
         apps = if (resumed && dockApps.available) dockApps.rows else emptyList(),

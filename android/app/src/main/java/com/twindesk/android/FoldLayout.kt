@@ -2,6 +2,10 @@
 package com.twindesk.android
 
 import androidx.activity.ComponentActivity
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.WindowInsets
@@ -12,6 +16,7 @@ import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -21,10 +26,12 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
@@ -155,6 +162,29 @@ internal fun shellNav(cls: WindowClass, hinge: WindowHinge?): ShellNav {
 
 internal enum class FlatControls { Bottom, Start }
 
+// The system's Remove animations setting (Animator duration scale 0), one read for every fold
+// transition and the viewer's chrome.
+@Composable
+internal fun reduceMotion(): Boolean = android.provider.Settings.Global.getFloat(
+    LocalContext.current.contentResolver,
+    android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
+    1f,
+) == 0f
+
+// Where a pane starts while a fold settles. Progress 1 (or no band) is its final place. A pane on
+// the far side of the band starts distancePx further from the crease and eases in, so it never
+// crosses the band: a top or left pane at -d, a bottom or right pane at +d.
+internal fun settleOffset(pane: IntRect, band: IntRect?, progress: Float, distancePx: Int): IntOffset {
+    if (band == null || progress >= 1f) return IntOffset.Zero
+    val d = (distancePx * (1f - progress)).roundToInt()
+    if (d == 0) return IntOffset.Zero
+    return if (band.width < band.height) {
+        IntOffset(if (pane.center.x < band.center.x) -d else d, 0)
+    } else {
+        IntOffset(0, if (pane.center.y < band.center.y) -d else d)
+    }
+}
+
 // Each slot always occupies the same composition position. A pose change only remeasures and
 // places the existing nodes, including AndroidView, its focused editor, and any open viewer sheet.
 @Composable
@@ -171,6 +201,20 @@ internal fun FoldLayout(
     var origin by remember { mutableStateOf(IntOffset.Zero) }
     val ime = WindowInsets.ime
     val view = LocalView.current
+    // One settle per pose change (flat, book, tabletop). Layout always snaps to the target panes;
+    // only drawing fades and eases, so the WebView and SurfaceView are not resized every frame.
+    val settle = remember { Animatable(1f) }
+    val poseKey = hinge.value?.let { if (it.splitsWindow) (if (it.vertical) 2 else 1) else 0 } ?: 0
+    val motionReduced = reduceMotion()
+    var firstPose by remember { mutableStateOf(true) }
+    LaunchedEffect(poseKey) {
+        if (firstPose) { firstPose = false; return@LaunchedEffect }
+        if (motionReduced) settle.snapTo(1f)
+        else {
+            settle.snapTo(0f)
+            settle.animateTo(1f, tween(240, easing = FastOutSlowInEasing))
+        }
+    }
     Layout(
         modifier = modifier.fillMaxSize().onGloballyPositioned {
             val p = it.positionInWindow()
@@ -178,7 +222,12 @@ internal fun FoldLayout(
             if (origin != next) origin = next
         },
         content = {
-            Box(Modifier.clipToBounds(), content = content)
+            Box(Modifier.clipToBounds()) {
+                content()
+                // The content pane is not translated (a SurfaceView ignores layer transforms):
+                // a scrim fades over it instead. Compose draws above the SurfaceView's hole.
+                Box(Modifier.fillMaxSize().graphicsLayer { alpha = 0.35f * (1f - settle.value) }.background(ViewerBackdrop))
+            }
             if (controls != null) Box(controlsModifier.clipToBounds(), content = controls)
         },
     ) { children, constraints ->
@@ -217,9 +266,16 @@ internal fun FoldLayout(
             val actions = panes?.controls ?: full
             val a = children[0].measure(Constraints.fixed(picture.width, picture.height))
             val b = controlsChild?.measure(Constraints.fixed(actions.width, actions.height))
+            val band = hinge.value?.takeIf { it.splitsWindow }?.bounds?.translate(-origin)
+            val distance = 12.dp.roundToPx()
             layout(full.width, full.height) {
                 a.place(picture.left, picture.top)
-                b?.place(actions.left, actions.top)
+                b?.placeWithLayer(actions.left, actions.top) {
+                    val offset = settleOffset(actions, band, settle.value, distance)
+                    translationX = offset.x.toFloat()
+                    translationY = offset.y.toFloat()
+                    alpha = 0.6f + 0.4f * settle.value
+                }
             }
         }
     }
