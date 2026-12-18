@@ -559,27 +559,29 @@ UI.tab({
       const draft = editing && editorDraft && editorDraft.edit === editing && sameEditorId(editorDraft.id, editorId(editing))
         ? editorDraft : null;
       if (editorDraft && !draft) editorDraft = null;
-      // A rebuild is not a reason to move the keyboard. A focused row checkbox comes back
-      // only on the same device, folder, row and kind, even while another row is edited; a
-      // field takes it back only if it had it, and a newly opened one takes it once.
+      // A rebuild is not a reason to move the keyboard. The row the person was on comes back
+      // only on the same device, folder, row and kind, even while another row is edited: the
+      // row itself (the table's tab stop) or the checkbox that had focus in it. A field takes
+      // it back only if it had it, and a newly opened one takes it once.
       const focused = document.activeElement;
       const focusedRow = focused && focused.closest ? focused.closest('.hub-fs-row') : null;
-      const keepCheck = focusedRow && list.contains(focused) && focused.matches && focused.matches('input') && focused.type === 'checkbox'
-        ? focusedRow._fsId : null;
+      const keepOn = focusedRow && list.contains(focused)
+        && (focused === focusedRow || (focused.matches && focused.matches('input') && focused.type === 'checkbox'))
+        ? { id: focusedRow._fsId, row: focused === focusedRow } : null;
       const editorIsNew = !!editing && paintedEditing !== editing;
       const takeEditorFocus = !!editing && (editorIsNew || !!(focused && focused._editor === editing));
       list.replaceChildren(listHead, ...items.map((it) => row(it, draft)));
       const loading = !!asking && asking.pending && asking.path === cwd;
       if (!items.length) list.append(el('div', { class: 'hub-empty', text: loading ? tr('Loading…') : tr('This folder is empty') }));
-      if (keepCheck && keepCheck.epoch === listEpoch
-          && keepCheck.device === deviceKey() && keepCheck.folder === cwd) {
+      if (keepOn && keepOn.id.epoch === listEpoch
+          && keepOn.id.device === deviceKey() && keepOn.id.folder === cwd) {
         // children is an HTMLCollection in the browser: iterate it, never call an Array method.
         let again = null;
         for (const c of list.children) {
-          if (c._fsId && c._fsId.name === keepCheck.name && c._fsId.dir === keepCheck.dir) { again = c; break; }
+          if (c._fsId && c._fsId.name === keepOn.id.name && c._fsId.dir === keepOn.id.dir) { again = c; break; }
         }
-        const check = again && again.querySelector('input');
-        if (check) check.focus();
+        const target = again && (keepOn.row ? again : again.querySelector('input'));
+        if (target) target.focus();
       }
       let editorInput = null;
       for (const r of list.children) {

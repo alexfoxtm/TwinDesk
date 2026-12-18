@@ -852,6 +852,25 @@ test('the file list is a table: a header row, row roles, and arrows, Return, Bac
   assert.deepEqual(f.asked.at(-1), { t: 'fs.do', ref: 'fs1', a: 'delete', path: 'Docs', paths: ['Docs/x.txt'] });
 });
 
+test('arming Delete repaints and leaves the keyboard on the row, so a second Backspace finishes it', () => {
+  const f = mountPfiles();
+  f.deliverList('', [{ name: 'a.txt', dir: false }, { name: 'b.txt', dir: false }]);
+  f.clickNode(f.rowByName('a.txt').label);
+  f.rowByName('a.txt').focus();
+  f.pressRowKey(f.rowByName('a.txt'), 'Backspace');
+  assert.equal(f.deleteBtn.textContent, 'Delete a.txt?', 'the first Backspace arms Delete');
+  assert.equal(f.document.activeElement, f.rowByName('a.txt'), 'the repaint puts the keyboard back on the same row');
+  const before = f.asked.length;
+  f.pressRowKey(f.rowByName('a.txt'), 'Backspace');
+  assert.equal(f.asked.length, before + 1, 'the second Backspace reaches the row and deletes');
+  assert.deepEqual(f.asked.at(-1), { t: 'fs.do', ref: 'fs1', a: 'delete', path: '', paths: ['a.txt'] });
+
+  // A refresh rebuilds the rows the same way: the keyboard stays on the row it was on.
+  f.rowByName('b.txt').focus();
+  f.deliverList('', [{ name: 'b.txt', dir: false }]);
+  assert.equal(f.document.activeElement, f.rowByName('b.txt'), 'a new listing keeps the keyboard on the row');
+});
+
 test('a key in the Rename field or on its buttons stays the editor’s and never the row’s', async () => {
   const f = mountPfiles();
   f.deliverList('', [{ name: 'a.txt', dir: false }, { name: 'b.txt', dir: false }]);
