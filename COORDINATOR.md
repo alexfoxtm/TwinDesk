@@ -93,6 +93,10 @@ Keep the primary checkout, shared toolchains, and anything on a keep list. Never
 
 Alex does not sit at a gate (2026-12-17, evening). The factory decides, and every decision is written on the issue or pull request with its reason.
 
+**Local check gate.** Before a review or a merge, run the check on the pull request's head and post `local-check`, as in `~/.t3/LOCAL_CHECK_GATE.md`.
+
+**Factory speed.** Follow `~/.t3/FACTORY_SPEED.md` from the next dispatch. Areas are `docs/AREAS.md`. Lessons are `docs/LESSONS.md`. It does not override a gate in this file.
+
 1. **Next bug.** With an empty board, run the bug hunt in Standing orders. File only bugs with evidence. Do not invent one.
 2. **Plan.** Opus writes the plan before any code. A bug with a named check can go to the writer once that plan is on the issue. Anything that touches pairing, a permission, the protocol, or signing is `Risk: high`: a second Opus delegate that did not write the plan reads it and comments `approve`, or the change it needs, before the writer starts.
 3. **Merge.** The coordinator merges a pull request when all of these are true: the review is clean, a `Risk: high` change has its Opus second review, the check in the plan passes on the branch, and the branch merges without conflict. Merge the way `AGENTS.md` describes, or squash with `Fixes #<n>` if it does not say. Never force-push and never commit to `main` directly.
