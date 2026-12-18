@@ -12,4 +12,4 @@ A lane names one area. Lanes in different areas start at once. Two lanes in one 
 
 ## Audit
 
-The 2026-12-17 audit did not cover pairing, reconnect, or notifications. Those are the stalest areas.
+On 2026-12-17 the audit hunted pairing, reconnect, and notifications, and #90 and #91 landed. The same night, a Mac test pass landed #95 through #100 in 3.3.4 (192).
