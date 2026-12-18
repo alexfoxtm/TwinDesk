@@ -49,6 +49,12 @@ function readKeys() {
   }
 }
 
+// os.userInfo() throws when the process has no passwd entry (a sandbox, a removed account);
+// the terminal still works, it just has no user name to show.
+function userName() {
+  try { return os.userInfo().username; } catch { return ''; }
+}
+
 // A line without its insignificant end: a file edited or synced on Windows has \r before each
 // \n, and an editor may leave trailing spaces. sshd still honours such a key, so marker
 // matching must ignore that end too, or a revoked device keeps its shell.
@@ -139,7 +145,7 @@ class Terminal extends EventEmitter {
   async _answer(ctx) {
     const key = this.keys.get(ctx.deviceId);
     if (!key) return;
-    const msg = (fields) => ({ t: P.T.SSH_INFO, user: os.userInfo().username, port: 22, hostKeys: hostKeys(), ...fields });
+    const msg = (fields) => ({ t: P.T.SSH_INFO, user: userName(), port: 22, hostKeys: hostKeys(), ...fields });
     const send = (fields) => (this.bus ? this.bus.send(ctx.deviceId, msg(fields)) : this.server.send(ctx, msg(fields)));
     if (!this._allowed(ctx.deviceId)) {
       this._remove(ctx.deviceId);
@@ -199,7 +205,7 @@ class Terminal extends EventEmitter {
 
   get view() {
     const installed = readKeys().filter((l) => / alexfoxtm-twindesk:/.test(l)).length;
-    return { remoteLogin: this.remoteLogin, installed, user: os.userInfo().username };
+    return { remoteLogin: this.remoteLogin, installed, user: userName() };
   }
 }
 
