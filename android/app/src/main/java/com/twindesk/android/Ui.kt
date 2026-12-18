@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -38,7 +39,10 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -56,6 +60,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -65,6 +70,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -109,7 +115,7 @@ object Modern { var on = true }
 object Look {
     val THEMES = listOf("system", "light", "dark")
     val ACCENTS = listOf(0xFF0A84FF, 0xFF5E5CE6, 0xFFBF5AF2, 0xFFFF375F, 0xFFFF453A, 0xFFFF9F0A, 0xFF30D158, 0xFF00C7BE, 0xFF8E8E93)
-    private const val FALLBACK = 0xFF0A84FF
+    const val FALLBACK = 0xFF0A84FF
     var theme by androidx.compose.runtime.mutableStateOf("system")
     var accent by androidx.compose.runtime.mutableStateOf(0L) // 0: the system's
     private var prefs: android.content.SharedPreferences? = null
@@ -131,12 +137,53 @@ object Look {
         } else Color(FALLBACK)
 }
 
+// The Material 3 type scale the app draws itself with: the page title, the row label and its hint.
+// Kept in sp, so the phone's own font size setting still applies.
+val TwinTypography = Typography(
+    headlineMedium = TextStyle(fontWeight = FontWeight.Bold, fontSize = 26.sp, lineHeight = 32.sp),
+    bodyLarge = TextStyle(fontSize = 15.sp, lineHeight = 20.sp),
+    bodyMedium = TextStyle(fontSize = 12.5.sp, lineHeight = 16.sp),
+)
+
+// A Material 3 scheme generated from one accent seed: Android 11 and older, where the phone has
+// no dynamic colour, and an accent picked in Appearance. Primary is a tone of the seed, and
+// onPrimary is the ink that reads on it (dark on a light primary), never a fixed white.
+internal fun seedScheme(seed: Color, dark: Boolean): ColorScheme {
+    val hsv = FloatArray(3)
+    android.graphics.Color.colorToHSV(seed.toArgb(), hsv)
+    val hue = hsv[0]
+    val sat = hsv[1]
+    fun tone(value: Float, s: Float = sat) =
+        Color(android.graphics.Color.HSVToColor(floatArrayOf(hue, s.coerceIn(0f, 1f), value.coerceIn(0f, 1f))))
+    fun readable(bg: Color): Color = if (1.05 / (bg.luminance() + 0.05) >= 4.5) Color.White else Color(0xFF1B1B1F)
+    val primary = if (dark) tone(0.92f, sat * 0.35f) else tone(0.45f)
+    val onPrimary = readable(primary)
+    return if (dark) darkColorScheme(
+        primary = primary, onPrimary = onPrimary,
+        primaryContainer = tone(0.45f, sat * 0.5f), onPrimaryContainer = tone(0.90f, sat * 0.3f),
+        secondaryContainer = tone(0.35f, sat * 0.3f), onSecondaryContainer = tone(0.90f, sat * 0.2f),
+        surface = Color(0xFF141218), onSurface = Color(0xFFE6E0E9), onSurfaceVariant = Color(0xFFCAC4D0),
+        outline = Color(0xFF938F99), surfaceContainer = Color(0xFF211F26),
+    ) else lightColorScheme(
+        primary = primary, onPrimary = onPrimary,
+        primaryContainer = tone(0.94f, sat * 0.3f), onPrimaryContainer = tone(0.35f, sat * 0.9f),
+        secondaryContainer = tone(0.94f, sat * 0.2f), onSecondaryContainer = tone(0.30f),
+        surface = Color(0xFFFFFBFE), onSurface = Color(0xFF1D1B20), onSurfaceVariant = Color(0xFF49454F),
+        outline = Color(0xFF79747E), surfaceContainer = Color(0xFFF3EDF7),
+    )
+}
+
 @Composable
 fun Theme(content: @Composable () -> Unit) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     Look.load(ctx)
     val dark = when (Look.theme) { "light" -> false; "dark" -> true; else -> isSystemInDarkTheme() }
-    val a = if (Look.accent != 0L) Color(Look.accent) else Look.system(ctx, dark)
+    // Material 3 colour: the phone's own scheme on Android 12+, else one generated from the accent
+    // seed. A picked accent seeds the same generator; "System" with no pick follows the wallpaper.
+    val baseScheme = if (Look.accent == 0L && android.os.Build.VERSION.SDK_INT >= 31) {
+        if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
+    } else seedScheme(if (Look.accent != 0L) Color(Look.accent) else Color(Look.FALLBACK), dark)
+    val a = baseScheme.primary
     val base = (if (dark) Dark else Light)
     // The phone: neutral greys, no accent in the backgrounds. The branding on the grey, the page in a
     // big rounded off-white sheet under it, white cards on that, light grey inner containers.
@@ -156,13 +203,14 @@ fun Theme(content: @Composable () -> Unit) {
         chip = if (dark) up(card, 0.07f) else androidx.compose.ui.graphics.lerp(sheet, Color.Black, 0.03f),
         line = if (dark) Color(0x14FFFFFF) else Color(0x0F000000),
     )
-    val scheme = (if (dark) darkColorScheme() else lightColorScheme()).copy(
-        primary = p.accent, onPrimary = Color.White, surface = p.content, background = p.content,
+    // The app's own surfaces stay neutral; the roles it reads come from the scheme above, and
+    // onPrimary stays the scheme's pair for primary.
+    val scheme = baseScheme.copy(
+        surface = p.content, background = p.content,
         onSurface = p.text, onSurfaceVariant = p.muted, outline = p.faint, surfaceContainer = p.card,
-        primaryContainer = p.accentSoft, onPrimaryContainer = p.accent, secondaryContainer = p.accentSoft, onSecondaryContainer = p.accent,
     )
     val dir = if (I18n.isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
-    CompositionLocalProvider(LocalPalette provides p, LocalLayoutDirection provides dir) { MaterialTheme(colorScheme = scheme, content = content) }
+    CompositionLocalProvider(LocalPalette provides p, LocalLayoutDirection provides dir) { MaterialTheme(colorScheme = scheme, typography = TwinTypography, content = content) }
 }
 
 // ---- icons: mac/control.js ICONS, the same 20×20 line drawings ----
@@ -365,7 +413,7 @@ fun LanguageCard(core: Core) {
 fun PageHead(title: String, desc: String, master: Boolean? = null, onMaster: (Boolean) -> Unit = {}) {
     Row(verticalAlignment = Alignment.Top, modifier = Modifier.padding(bottom = 14.dp)) {
         Column(Modifier.weight(1f)) {
-            Text(title, fontSize = 26.sp, fontWeight = FontWeight.Bold, color = pal.text)
+            Text(title, style = MaterialTheme.typography.headlineMedium, color = pal.text)
             if (desc.isNotEmpty()) Text(desc, color = pal.muted, fontSize = 14.sp, modifier = Modifier.padding(top = 2.dp))
         }
         if (master != null) MacSwitch(master, onMaster, label = title)
@@ -412,8 +460,8 @@ fun MacRow(label: String, hint: String = "", first: Boolean = false, onClick: ((
         Layout(
             content = {
                 Column {
-                    Text(label, color = pal.text, fontSize = 15.sp)
-                    if (hint.isNotEmpty()) Text(hint, color = pal.muted, fontSize = 12.5.sp, modifier = Modifier.padding(top = 1.dp))
+                    Text(label, color = pal.text, style = MaterialTheme.typography.bodyLarge)
+                    if (hint.isNotEmpty()) Text(hint, color = pal.muted, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 1.dp))
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), content = controls)
             },
