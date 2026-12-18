@@ -42,7 +42,8 @@ other phones' beacons, so nothing changes for them.
   both phones, a token, and the certificate pinned. The guest uses a second `Link` instance with its
   own paired list (`peerHosts`). The host's key is ShareKey (Android Keystore).
 - After the first session, the guest gives the host a token and certificate of its own (`peer.rev`).
-  Either phone can then connect to the other later without pairing again.
+  Either phone can then connect to the other later without pairing again. A port outside
+  1...65535 is not kept: the host saves 47806 instead, as iOS does, so no link is built to it.
 - **Messages on the session:**
   - `clip`, `notif`
   - `f.offer` / `f.accept` / `f.done` / `f.cancel`

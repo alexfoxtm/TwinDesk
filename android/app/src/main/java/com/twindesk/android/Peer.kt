@@ -653,7 +653,9 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
                     synchronized(store) {
                         if (guests().optJSONObject(peerId) != null) {
                             val near = core.discovery.phones[peerId]
-                            store.putHost(Host(peerId, peerName, Proto.OS, near?.address ?: hostWs?.address ?: "", m.optInt("port", PeerServer.PEER_PORT), fp, token, System.currentTimeMillis()), HOSTS)
+                            // A port outside 1...65535 is not one to dial: keep the default, as iOS does.
+                            val port = m.optInt("port", PeerServer.PEER_PORT).takeIf { it in 1..65535 } ?: PeerServer.PEER_PORT
+                            store.putHost(Host(peerId, peerName, Proto.OS, near?.address ?: hostWs?.address ?: "", port, fp, token, System.currentTimeMillis()), HOSTS)
                         }
                     }
                 }
