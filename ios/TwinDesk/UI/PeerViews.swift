@@ -401,7 +401,6 @@ struct PeerPhotosView: View {
                 .overlay(alignment: .bottom) {
                     Button(tr("Save to this iPhone")) { core.peer.ask("media.save", ["ids": [w.id]]) { _ in }; viewing = nil }.primaryButton().padding()
                 }
-                .modifier(FoldClearPane())
             }
         }
     }
@@ -632,7 +631,6 @@ struct PeerScreenView: View {
                 .accessibilityLabel(tr("Close"))
                 .padding()
             }
-            .modifier(FoldClearPane())
         }
         .statusBarHidden()
         .onChange(of: core.peer.screenOn) { on in if !on { dismiss() } }

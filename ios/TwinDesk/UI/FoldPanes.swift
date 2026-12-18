@@ -205,22 +205,4 @@ struct ReservedRegionClear: ViewModifier {
     }
 }
 
-// Keep existing navigation and sheet hierarchy mounted. Only its available rectangle changes.
-struct FoldClearPane: ViewModifier {
-    @Environment(\.duoHinge) private var hinge
-    var actions = false
-
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if #available(iOS 27.1, *) {
-            GeometryReader { geometry in
-                let panes = hinge.panes(in: geometry)
-                let rect = (actions ? panes?.controls : panes?.picture) ?? CGRect(origin: .zero, size: geometry.size)
-                content.foldFrame(rect)
-            }
-        } else {
-            content
-        }
-    }
-}
 #endif

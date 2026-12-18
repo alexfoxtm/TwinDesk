@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
-"""One source rule per issue of the Duo layout work (#174-#181).
+"""One source rule per issue of the Duo layout work (#174-#181 and #183).
 
 Each rule forbids the old layout mechanism in the files that issue owns. Comments and string
 literals are stripped before matching, so prose about a mechanism is not a finding. An allowlist
@@ -45,6 +45,8 @@ RULES = {
     180: [(src("UI", "Pages.swift"),
            r"width: (whole|full)\.width \+ safe\.leading \+ safe\.trailing")],
     181: [(src("UI", "MirrorGuide.swift"), r"\bDevice\.isPad\b")],
+    # Sheets move off the fold on their own, so nothing in FoldPanes frames one into a hinge pane.
+    183: [(src("UI", "FoldPanes.swift"), r"\bfoldFrame\b|\bhinge\.panes\b")],
 }
 
 # Out of scope for the epic, and left untouched: these lines are never asked to change. Entries
@@ -54,6 +56,7 @@ ALLOW = {
     src("Core", "Proto.swift"): ["isPad"],
     src("Core", "Notifs.swift"): ["d.userInterfaceIdiom == .pad"],
     src("UI", "FilesView.swift"): ["Device.isPad"],
+    src("UI", "FoldPanes.swift"): ["func foldFrame"],
 }
 
 

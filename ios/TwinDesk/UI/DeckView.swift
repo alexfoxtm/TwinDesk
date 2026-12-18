@@ -702,7 +702,7 @@ struct DeckTileSpace: View {
                 }
             }
         }
-        .sheet(item: $open) { t in DeckTileEditor(tileId: t.id).modifier(FoldClearPane(actions: true)).environmentObject(core) }
+        .sheet(item: $open) { t in DeckTileEditor(tileId: t.id).environmentObject(core) }
         .onChange(of: step) { _ in
             let pages = (space["pages"] as? [JSON]) ?? []
             let idx = max(0, pages.firstIndex { $0.str("id") == pageId } ?? 0)
@@ -1862,7 +1862,7 @@ struct DeckTileEditor: View {
                     if entry.wide && w == 1 && fits(2, h) { w = 2 }
                     if entry.k == "app" { core.deck.askApps() }
                     picking = false
-                }.modifier(FoldClearPane(actions: true)).environmentObject(core)
+                }.environmentObject(core)
             }
         }
         .onAppear(perform: load)
