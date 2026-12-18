@@ -26,12 +26,16 @@ jobs:
       - name: Install test dependencies
         run: npm --prefix "$PWD" install --no-save --no-package-lock --ignore-scripts ws@8.23.0
 
-      # movebench.js is a benchmark, not part of the test run.
+      # movebench.js is a benchmark, not part of the test run. The five Electron
+      # window suites return before any assert without Electron and exit 0, so
+      # they stay local and do not count as passes here.
       - name: Shared tests
         run: |
           fail=0
           for f in shared/test/*.js; do
-            case "$f" in */movebench.js) continue;; esac
+            case "$f" in
+              shared/test/movebench.js|shared/test/i18n-mac-window.js|shared/test/i18n-player-window.js|shared/test/i18n-hud-window.js|shared/test/i18n-callpop-window.js|shared/test/kinds-mac-window.js) continue;;
+            esac
             node "$f" > /tmp/out.txt 2>&1 || { fail=1; echo "::error file=$f::$f failed"; cat /tmp/out.txt; }
           done
           exit $fail
