@@ -11,6 +11,19 @@ const os = require('os');
 const path = require('path');
 const { isUsbLink } = require('../lantype.js');
 
+// A forced hub load error, so the skip below is itself checked: 'ws' means the package is missing,
+// anything else a real failure (issue #200).
+if (process.env.WEB_USBC_LOAD_ERROR) {
+  const Module = require('module');
+  const load = Module._load;
+  Module._load = function (request, parent, isMain) {
+    if (request !== '../web/webhub.js') return load.call(this, request, parent, isMain);
+    const e = new Error(process.env.WEB_USBC_LOAD_ERROR === 'ws' ? "Cannot find module 'ws'" : 'webhub failed to load');
+    if (process.env.WEB_USBC_LOAD_ERROR === 'ws') e.code = 'MODULE_NOT_FOUND';
+    throw e;
+  };
+}
+
 // A phone's hotspot over the cable, USB tethering, and what is not a cable to the device.
 assert.strictEqual(isUsbLink('usb0', '192.168.42.10', 'linux'), true);
 assert.strictEqual(isUsbLink('rndis0', '', 'linux'), true);
@@ -20,7 +33,24 @@ assert.strictEqual(isUsbLink('Ethernet', '192.168.1.4', 'win32'), false);
 assert.strictEqual(isUsbLink('', '172.20.10.2', 'win32'), false);
 
 let WebHub;
-try { ({ WebHub } = require('../web/webhub.js')); } catch (e) { console.log('web-usbc: lantype ok, hub skipped (' + e.message + ')'); process.exit(0); }
+try {
+  ({ WebHub } = require('../web/webhub.js'));
+} catch (e) {
+  // Only a missing ws (installed by the hosted job; a bare checkout may lack it) skips. Anything
+  // else - the hub gone, a syntax error, a missing fork module - is a failure, never a skip.
+  if (e.code !== 'MODULE_NOT_FOUND' || !/'ws'/.test(e.message)) throw e;
+  console.log('web-usbc: lantype ok, hub skipped (' + e.message + ')');
+  process.exit(0);
+}
+
+// The catch above is checked against this file: a missing ws still skips, any other load error fails.
+const { spawnSync } = require('child_process');
+for (const [mode, status] of [['ws', 0], ['other', 1]]) {
+  const r = spawnSync(process.execPath, [__filename], { env: { ...process.env, WEB_USBC_LOAD_ERROR: mode }, encoding: 'utf8' });
+  assert.strictEqual(r.status, status, `a ${mode} hub load error exits ${status}: ${r.stderr.trim()}`);
+  assert.ok(new RegExp(mode === 'ws' ? 'hub skipped' : 'webhub failed to load').test(mode === 'ws' ? r.stdout : r.stderr), `the ${mode} load error is reported`);
+}
+
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-usbc-'));
 const hub = new WebHub({ dir, getCfg: () => ({}), self: () => ({ id: 'pc', name: 'PC', os: 'mac' }) });
 const sent = [];
