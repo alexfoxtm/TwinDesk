@@ -47,11 +47,12 @@ RULES = {
     181: [(src("UI", "MirrorGuide.swift"), r"\bDevice\.isPad\b")],
 }
 
-# Out of scope for the epic, and left untouched: these lines are never asked to change.
+# Out of scope for the epic, and left untouched: these lines are never asked to change. Entries
+# match the stripped text, so they name code, never a string literal (which strip() blanks first).
 ALLOW = {
     src("Core", "Store.swift"): ["userInterfaceIdiom"],
     src("Core", "Proto.swift"): ["isPad"],
-    src("Core", "Notifs.swift"): ['"platform"'],
+    src("Core", "Notifs.swift"): ["d.userInterfaceIdiom == .pad"],
     src("UI", "FilesView.swift"): ["Device.isPad"],
 }
 

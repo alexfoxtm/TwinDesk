@@ -300,7 +300,7 @@ struct RootView: View {
                 .modifier(ReservedRegionClear())
                 .environment(\.branded, p == .overview) // the tab's own page only
                 .navigationDestination(for: Page.self) { q in
-                    PageView(page: q).environment(\.branded, false)
+                    PageView(page: q).modifier(ReservedRegionClear()).environment(\.branded, false)
                 }
         }
     }
@@ -309,7 +309,7 @@ struct RootView: View {
         NavigationStack(path: ui.path(.more)) {
             Sidebar(selection: nil, hiding: tabs)
                 .modifier(ReservedRegionClear())
-                .navigationDestination(for: Page.self) { p in PageView(page: p) }
+                .navigationDestination(for: Page.self) { p in PageView(page: p).modifier(ReservedRegionClear()) }
         }
     }
 
@@ -317,7 +317,7 @@ struct RootView: View {
         NavigationStack(path: ui.path(.search)) {
             SearchView()
                 .modifier(ReservedRegionClear())
-                .navigationDestination(for: Page.self) { p in PageView(page: p) }
+                .navigationDestination(for: Page.self) { p in PageView(page: p).modifier(ReservedRegionClear()) }
         }
     }
 

@@ -187,13 +187,15 @@ struct ReservedRegionClear: ViewModifier {
         #if compiler(>=6.4.1)
         if #available(iOS 27.1, *) {
             content
-                .safeAreaPadding(insets)
+                // Measure before the padding it drives: the region read from the padded view can
+                // stop intersecting it, and the inset would oscillate.
                 .onGeometryChange(for: EdgeInsets.self) { [direction] geometry in
                     guard let region = geometry.reservedRegions(kind: .division, layoutDirectionBehavior: .fixed)
                         .first(where: \.isActive) else { return EdgeInsets() }
                     guard !region.frame.isNull, !region.frame.isInfinite else { return region.margins }
                     return FoldInset.insets(in: geometry.size, avoiding: region.frame, direction: direction)
                 } action: { insets = $0 }
+                .safeAreaPadding(insets)
         } else {
             content
         }
