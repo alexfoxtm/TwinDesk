@@ -30,12 +30,9 @@
 </head>
 <body>
   <nav id="sidebar" aria-label="Sections" data-i18n-label="Sections">
-    <div class="identity">
-      <div class="app-mark" aria-hidden="true"></div>
-      <div class="who">
-        <div class="app-name">TwinDesk<span class="mesh-pill" title="Multi-device is on: Mesh mode" data-i18n-title="Multi-device is on: Mesh mode">MESH</span></div>
-        <div class="peer"><span id="peer-dot" class="dot"></span><span id="peer-text" data-i18n>Not connected</span></div>
-      </div>
+    <div class="peer" id="peer-status">
+      <span id="peer-dot" class="dot"></span><span id="peer-text" data-i18n>Not connected</span>
+      <span class="mesh-pill" title="Multi-device is on: Mesh mode" data-i18n-title="Multi-device is on: Mesh mode">MESH</span>
     </div>
     <div id="side-scroll">
       <div id="phones" tabindex="-1"></div>
@@ -174,6 +171,7 @@
   <script src="../shared/sidebar-model.js"></script>
   <script src="../shared/ui-mesh-rest.js"></script>
   <script src="mesh/ui-start.js"></script>
+  <script src="../shared/sidebar-groups.js"></script>
   <script src="../shared/aurora-shell.js"></script>
 </body>
 </html>
