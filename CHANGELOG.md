@@ -1,5 +1,19 @@
 # Changelog
 
+## [TwinDesk fork 3.3.4 (195)](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-195)
+
+### Fixed
+
+- #118 The shared loop no longer counts the two native lane tests as passes when the example peer is missing. A direct run still prints skipped and exits 0. No cargo step was added.
+- #119 The five Electron window suites are excluded from the shared loop. A direct node run still prints the Electron line and exits 0.
+- #120 Eight Mesh tests remove the temp folders they create when the process exits.
+- #121 Runners compile and run the iPhone BLE guard, Drop policy, and file-share target fixtures. The two existing file runners still run.
+- #124 The two headless Chrome suites are excluded from the shared loop. A direct run without Chrome prints skipped and exits 0. The doc no longer says they exit 2.
+
+### Changed
+
+- This cut is fork build 195. The marketing version stays 3.3.4. The Android phone versionCode is 100195.
+
 ## [TwinDesk fork 3.3.4 (194)](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-194)
 
 ### Fixed
