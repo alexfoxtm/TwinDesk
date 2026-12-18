@@ -802,7 +802,7 @@ private fun ColumnScope.TileSpace(core: Core, d: Deck, space: JSONObject, pageOf
     val pager = rememberPagerState(initialPage = idx) { pages.size }
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
-    var open by remember { mutableStateOf<String?>(null) }
+    var open by rememberSaveable { mutableStateOf<String?>(null) } // an open page group survives a fold
     LaunchedEffect(pager.currentPage, sid) { pages.getOrNull(pager.currentPage)?.let { pageOf[sid] = it.optString("id") } }
     // A three-finger swipe (DeckFull): the next or previous page, its name shown a moment.
     LaunchedEffect(step.first) {
@@ -1233,11 +1233,11 @@ private fun WindowSpace(d: Deck, space: JSONObject) {
     val haptic = LocalHapticFeedback.current
     // The apps picked, in order (a tap picks one, a hold adds more); a place tapped before any app;
     // the display shown; the saved sets' shelf; what was arranged last (for Save).
-    var sel by remember { mutableStateOf(listOf<String>()) }
-    var multi by remember { mutableStateOf(false) } // select mode: a hold starts it, taps then add and take out
-    var pref by remember { mutableStateOf(mapOf<String, Long>()) } // an app's window chosen (a chip, or a minimized one held)
-    var armed by remember { mutableStateOf<JSONObject?>(null) }
-    var display by remember { mutableStateOf("") }
+    var sel by rememberSaveable { mutableStateOf(listOf<String>()) }
+    var multi by rememberSaveable { mutableStateOf(false) } // select mode: a hold starts it, taps then add and take out
+    var pref by rememberSaveable { mutableStateOf(mapOf<String, Long>()) } // an app's window chosen (a chip, or a minimized one held)
+    var armed by rememberSaveable(stateSaver = NullableJsonObjectSaver) { mutableStateOf<JSONObject?>(null) }
+    var display by rememberSaveable { mutableStateOf("") }
     var shelf by rememberSaveable { mutableStateOf(false) }
     var last by remember { mutableStateOf<Pair<List<String>, List<JSONObject>>?>(null) }
     val byKey = { k: String -> apps.firstOrNull { it.optString("key") == k } }
@@ -1643,13 +1643,13 @@ internal fun snapZone(fx: Float, fy: Float): JSONObject? {
 private fun TileEditor(core: Core, d: Deck, t: JSONObject, page: JSONObject, close: () -> Unit) {
     val id = t.optString("id")
     val opened = remember(id) { JSONObject(t.toString()) } // the tile as it was when the editor opened
-    var label by remember(id) { mutableStateOf(t.str("label", 40)) }
-    var icon by remember(id) { mutableStateOf(t.str("icon", 16)) }
-    var color by remember(id) { mutableStateOf(t.optString("color", "#0a84ff")) }
-    var w by remember(id) { mutableStateOf(t.optInt("w", 1)) }
-    var h by remember(id) { mutableStateOf(t.optInt("h", 1)) }
-    var action by remember(id) { mutableStateOf(JSONObject((t.optJSONObject("action") ?: JSONObject().put("k", "none")).toString())) }
-    var picking by remember(id) { mutableStateOf(action.optString("k") == "none" && t.str("label", 40).isEmpty()) }
+    var label by rememberSaveable(id) { mutableStateOf(t.str("label", 40)) }
+    var icon by rememberSaveable(id) { mutableStateOf(t.str("icon", 16)) }
+    var color by rememberSaveable(id) { mutableStateOf(t.optString("color", "#0a84ff")) }
+    var w by rememberSaveable(id) { mutableStateOf(t.optInt("w", 1)) }
+    var h by rememberSaveable(id) { mutableStateOf(t.optInt("h", 1)) }
+    var action by rememberSaveable(id, stateSaver = JsonObjectSaver) { mutableStateOf(JSONObject((t.optJSONObject("action") ?: JSONObject().put("k", "none")).toString())) }
+    var picking by rememberSaveable(id) { mutableStateOf(action.optString("k") == "none" && t.str("label", 40).isEmpty()) }
     var pinned by remember(id) { mutableStateOf(Tiles.pinned(core.store, id)) }
     // A tile just added in an empty place: cancelling takes it away again instead of leaving a blank tile.
     val fresh = remember(id) { picking }
@@ -1851,7 +1851,7 @@ private fun ActionOptions(d: Deck, a: JSONObject, page: JSONObject, put: (Array<
 // Every action, by group, with a search; those this computer can't do are shown greyed with why.
 @Composable
 private fun ActionPicker(d: Deck, close: () -> Unit, choose: (DeckCatalog.Entry) -> Unit) {
-    var q by remember { mutableStateOf("") }
+    var q by rememberSaveable { mutableStateOf("") } // a typed search survives a fold
     FoldAlertDialog(
         scrollText = false,
         onDismissRequest = close,

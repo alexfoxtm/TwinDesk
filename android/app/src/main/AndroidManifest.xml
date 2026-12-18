@@ -88,9 +88,13 @@
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:supportsRtl="true">
 
+        <!-- density is here because the cover and inner displays can differ in DPI, and a fold
+             must not recreate the shell: FoldWindow reads the window size class from
+             LocalConfiguration, which Compose updates on onConfigurationChanged without a
+             recreation. ViewerActivity already declares it. -->
         <activity
             android:name=".MainActivity"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|density"
             android:exported="true"
             android:launchMode="singleTop">
             <intent-filter>

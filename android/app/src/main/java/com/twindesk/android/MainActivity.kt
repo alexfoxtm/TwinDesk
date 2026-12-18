@@ -1047,7 +1047,7 @@ private fun LanBlockedNote() {
 
 @Composable
 private fun ConnectionDoctorCard(core: Core, version: Int, openTab: (Tab) -> Unit) {
-    var expanded by remember { mutableStateOf(false) }
+    var expanded by rememberSaveable { mutableStateOf(false) } // the open section survives a fold
     SettingsGroup {
         SettingsRow(tr("Connection Doctor"), first = true) {
             Secondary(if (expanded) tr("Hide") else tr("Show")) { expanded = !expanded }
@@ -2497,7 +2497,7 @@ private fun SoundStart(core: Core) {
 private fun ModulesCard(core: Core) {
     val ctx = LocalContext.current
     var off by remember { mutableStateOf(Modules.off(core.store)) }
-    var open by remember { mutableStateOf(false) } // collapsed each time the page opens
+    var open by rememberSaveable { mutableStateOf(false) } // the list's open state survives a fold
     val all = Tab.entries.filter { it.name.lowercase() !in Modules.FIXED }
     MacCard(tr("Modules")) {
         MacRow(
@@ -2604,7 +2604,7 @@ private fun GeneralPage(core: Core, v: Int) {
     @Suppress("UNUSED_EXPRESSION") v // redraw on every Core change (Compose skips unread parameters)
     val ctx = LocalContext.current
     val name = them(core)
-    var dev by remember { mutableStateOf(core.store.deviceName) }
+    var dev by rememberSaveable { mutableStateOf(core.store.deviceName) } // a typed name survives a fold
     // Settings in sections: the list first; only the open one's cards are built (and asked for what they show).
     var tab by rememberSaveable { mutableStateOf("") }
     val sections = listOf(
