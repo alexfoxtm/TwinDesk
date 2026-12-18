@@ -1,7 +1,5 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
-// Run: swiftc -o "$TMPDIR/portal-return-key" Sources/macshare-helper/PortalReturnChord.swift \
-//   Sources/macshare-helper/KeyCodes.swift Sources/macshare-helper/PortalEdge.swift \
-//   Sources/macshare-helper/CrossingModifier.swift test/portal-return-key.swift && "$TMPDIR/portal-return-key"
+// Run: swiftc -o "$TMPDIR/portal-return-key" Sources/macshare-helper/CrossingModifier.swift test/portal-return-key.swift && "$TMPDIR/portal-return-key"
 import CoreGraphics
 
 @main
