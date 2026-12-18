@@ -450,9 +450,19 @@ class Server extends EventEmitter {
   }
 
   // Close every socket that belongs to a device id (used by Forget).
+  // A forgotten phone gets no reconnect grace: its token no longer matches, so it cannot resume.
   closeDevice(deviceId, code, message) {
     this.emit('forget', deviceId);
-    for (const ctx of this.sockets) if (ctx.deviceId === deviceId) { this.laptopPower?.dropCtx(ctx); this.fail(ctx, code, message); }
+    for (const ctx of this.sockets) {
+      // A phone still connecting has no deviceId yet (it is set at the commit, after fast files):
+      // its pending id matches instead, so a deferred welcome cannot commit after the Forget.
+      if (ctx.deviceId !== deviceId && !(!ctx.authed && ctx.pendingId === deviceId)) continue;
+      ctx.released = true; // _onSocketClose starts a grace only for an unreleased phone
+      this.laptopPower?.dropCtx(ctx);
+      this.fail(ctx, code, message);
+      setTimeout(() => ctx.ws.terminate(), 1000).unref(); // an older app never answers the close
+    }
+    if (this.phoneGrace && this.phoneGrace.id === deviceId) this.endPhoneGrace();
   }
 
   close() {
