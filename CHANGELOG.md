@@ -1,5 +1,17 @@
 # Changelog
 
+## [TwinDesk fork 3.3.4 (196)](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-196)
+
+### Fixed
+
+- #129 The shared loop and the Gate section skip `shared/test/localsend-android.js`. A direct run with an empty Gradle cache prints skipped and exits 0. `shared/test/localsend.js` still runs. No Gradle job was added.
+- #130 The seven Mac helper Swift tests now name the sources each test calls in their `// Run:` headers. `portal-return-key` compiles `CrossingModifier.swift` only. `input-source-shortcut` writes a one-line `InputSources` stub, then compiles `InputSourceShortcut.swift`.
+- #131 The three Mesh tests now name `node mac/mesh/test/<file>.js` and `NODE_PATH=mac/node_modules` in their headers. The old `node mac/test/...` paths are gone. Comment-only.
+
+### Changed
+
+- This cut is fork build 196. The marketing version stays 3.3.4. The Android phone versionCode is 100196.
+
 ## [TwinDesk fork 3.3.4 (195)](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-195)
 
 ### Fixed
