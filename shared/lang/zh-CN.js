@@ -908,6 +908,7 @@
   "No photos or videos": "暂无照片或视频",
   "No release notes provided for this version.": "此版本未提供更新说明。",
   "No screenshots": "暂无截图",
+  "No size": "无尺寸",
   "No videos": "暂无视频",
   "Nobody nearby": "附近没有设备",
   "None": "无",

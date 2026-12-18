@@ -852,6 +852,7 @@
   "No photos or videos": "暫無照片或影片",
   "No release notes provided for this version.": "此版本未提供更新說明。",
   "No screenshots": "暫無截圖",
+  "No size": "無尺寸",
   "No videos": "暫無影片",
   "Nobody nearby": "附近沒有裝置",
   "None": "無",
