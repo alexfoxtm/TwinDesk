@@ -78,6 +78,8 @@ function makeDom() {
       setAttribute(k, v) { n.attrs[k] = String(v); },
       getAttribute(k) { return n.attrs[k]; },
       removeAttribute(k) { delete n.attrs[k]; },
+      // A real <button>'s activation: the click handler, once.
+      click() { if (typeof n.onclick === 'function') n.onclick({ target: n, preventDefault() {}, stopPropagation() {} }); },
       addEventListener(type, fn) { (n.listeners[type] || (n.listeners[type] = [])).push(fn); },
       removeEventListener() {},
       // A browser brings a focused element into view unless told not to. A node whose
@@ -470,6 +472,52 @@ for (const mesh of [false, true]) {
   }
 }
 
+// ---- Recent files as a table (mac/ui-files.js, issue #241) ----
+{
+  const { document, body, render, calls } = mountFiles({ mesh: false });
+  const at = Date.now() - 60000;
+  const received = 'Synthetic_X.bin';
+  const path = '/Users/example/Received/picture.png';
+  const files = {
+    recent: [{ name: received, path, ok: true, at }],
+    sent: [{ name: 'Sent.txt', where: '/Users/example/Downloads/Sent.txt', ok: true, at: at - 1000 }],
+  };
+  render(state({ files }));
+  const list = body.querySelectorAll('.history').find((n) => n.getAttribute('role') === 'table');
+  assert.ok(list, 'the Recent files list is a table');
+  assert.equal(list.getAttribute('aria-label'), 'Recent files', 'the table is named');
+  const head = list.parentNode.querySelector('.hist-head');
+  assert.ok(head, 'the table has a header row above it');
+  assert.deepEqual(head.children.map((c) => c.getAttribute('role')), ['presentation', 'columnheader', 'columnheader']);
+  const rows = list.querySelectorAll('.hist-item');
+  assert.equal(rows.length, 2, 'one row per recent transfer');
+  assert.deepEqual(rows.map((r) => r.getAttribute('role')), ['row', 'row']);
+  assert.deepEqual(rows.map((r) => r.tabIndex), [0, -1], 'the table is one tab stop, on its first row');
+  assert.equal(rows[0].querySelector('.hist-preview').textContent, received, 'the newest transfer is first');
+  const key = (row, k, mods = {}) => {
+    const e = { key: k, preventDefault() {}, altKey: !!mods.altKey, metaKey: !!mods.metaKey, ctrlKey: !!mods.ctrlKey };
+    for (const fn of row.listeners.keydown || []) fn(e);
+  };
+  // ↓/↑ move the keyboard and the table's one tab stop.
+  rows[0].focus();
+  key(rows[0], 'ArrowDown');
+  assert.equal(document.activeElement, rows[1]);
+  assert.deepEqual([rows[0].tabIndex, rows[1].tabIndex], [-1, 0]);
+  key(rows[1], 'ArrowUp');
+  assert.equal(document.activeElement, rows[0]);
+  // ⌘C copies the row's name and where it is.
+  key(rows[0], 'c', { metaKey: true });
+  assert.deepEqual(calls.filter((c) => c[0] === 'copyText').pop(), ['copyText', `${received}\n${path}`]);
+  // Return presses the row's own action: Show, for a received file.
+  key(rows[0], 'Enter');
+  assert.deepEqual(calls.filter((c) => c[0] === 'revealDrop').pop(), ['revealDrop', 0]);
+  // A rebuild (another row changed) keeps the keyboard on the same row.
+  rows[0].focus();
+  render(state({ files: { ...files, sent: [{ ...files.sent[0], at: at - 2000 }] } }));
+  const again = body.querySelectorAll('.hist-item');
+  assert.equal(document.activeElement, again[0], 'the focused row gets the keyboard back after a rebuild');
+}
+
 // ---- the outbox's Resume button (shared/ui-outbox.js) ----
 function mountOutbox(translate = I18n.t, ago = () => 'now') {
   const document = makeDom();
@@ -522,6 +570,25 @@ function mountOutbox(translate = I18n.t, ago = () => 'now') {
   // What has the focus, by the entry the outbox tags it with: the row's position may move.
   const focusedResume = (document) => (document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.resumeSend || null : null);
 
+  // The outbox is a table too: a header row above the list, row roles and one tab stop.
+  const listRows = () => box.card.querySelectorAll('.hist-item');
+  box.update({ outboxHours: 24, outbox: [entry('o1'), entry('o2')] });
+  assert.equal(box.card.querySelector('.history').getAttribute('role'), 'table', 'the outbox list is a table');
+  assert.deepEqual(listRows().map((r) => r.getAttribute('role')), ['row', 'row']);
+  assert.deepEqual(listRows().map((r) => r.tabIndex), [0, -1], 'the outbox table is one tab stop');
+  listRows()[0].focus();
+  listRows()[0].listeners.keydown.forEach((fn) => fn({ key: 'ArrowDown', preventDefault() {} }));
+  assert.equal(document.activeElement, listRows()[1], '↓ moves the keyboard and the tab stop');
+  assert.deepEqual(listRows().map((r) => r.tabIndex), [-1, 0]);
+  // Enter on a row's own control is that control's: on Remove it never clicks the first button (Resume).
+  box.update({ outboxHours: 24, outbox: [entry('x1')] });
+  const removeX = buttons(box.card, 'Remove')[0];
+  const resumeBefore = resumed.length;
+  const forgetBefore = forgotten.length;
+  listRows()[0].listeners.keydown.forEach((fn) => fn({ key: 'Enter', target: removeX, preventDefault() {} }));
+  assert.equal(resumed.length, resumeBefore, 'Enter on Remove does not Resume');
+  assert.equal(forgotten.length, forgetBefore, 'the row handler does not click Remove either');
+
   box.update({ outboxHours: 24, outbox: [entry('o1')] });
   const first = resumeAt(0);
   assert.ok(first, 'the paused entry has Resume');
@@ -559,10 +626,10 @@ function mountOutbox(translate = I18n.t, ago = () => 'now') {
   // Same for Resume: a redraw must not pull the scroll back to a focused button out of view.
   const many = Array.from({ length: 10 }, (_, i) => entry(`s${i}`));
   box.update({ outboxHours: 24, outbox: many });
-  const list = resumeAt(0).parentNode.parentNode;
+  const list = resumeAt(0).closest('.history');
   list.clientHeight = 60; // three 20-tall rows in view
   resumeAt(7).focus();
-  assert.equal(list.scrollTop, 100, 'focusing a Resume below the fold scrolls to it');
+  assert.equal(list.scrollTop, 120, 'focusing a Resume below the fold scrolls to it (the header row is the list’s first child)');
   list.scrollTop = 0;
   box.update({ outboxHours: 24, outbox: many.map((e, i) => (i === 7 ? entry('s7', { name: 'renamed.txt' }) : e)) });
   assert.equal(list.scrollTop, 0, 'an outbox redraw does not pull the scroll back to the focused Resume');
@@ -722,10 +789,10 @@ function mountOutbox(translate = I18n.t, ago = () => 'now') {
   // A redraw must not pull the scroll back to a focused Remove out of view.
   const manyRemoves = Array.from({ length: 10 }, (_, i) => entry(`k${i}`));
   box.update({ outboxHours: 24, outbox: manyRemoves });
-  const removeList = removeAt(0).parentNode.parentNode;
+  const removeList = removeAt(0).closest('.history');
   removeList.clientHeight = 60; // three 20-tall rows in view
   removeAt(7).focus();
-  assert.equal(removeList.scrollTop, 100, 'focusing a Remove below the fold scrolls to it');
+  assert.equal(removeList.scrollTop, 120, 'focusing a Remove below the fold scrolls to it (the header row is the list’s first child)');
   removeList.scrollTop = 0;
   box.update({ outboxHours: 24, outbox: manyRemoves.map((e, i) => (i === 7 ? entry('k7', { at: 9 }) : e)) });
   assert.equal(removeList.scrollTop, 0, 'an outbox redraw does not pull the scroll back to the focused Remove');
