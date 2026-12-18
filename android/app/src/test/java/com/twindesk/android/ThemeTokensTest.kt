@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.sp
 import java.io.File
 import java.time.Duration
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -50,27 +51,34 @@ class ThemeTokensTest {
     }
 
     // White on the light accents was about 2:1. onPrimary must come from the scheme, so every
-    // selectable accent keeps body text readable in both themes.
-    @Test fun onPrimaryStaysReadableOnEveryAccent() {
-        Look.load(RuntimeEnvironment.getApplication())
-        var scheme: ColorScheme? = null
+    // selectable accent keeps body text readable in both themes, while the app's own drawing keeps
+    // the accent the person picked: many call sites still draw white on pal.accent.
+    @Test fun schemePairsReadableAndPalAccentStaysThePickedAccent() {
         try {
-            withCompose({ Theme { scheme = MaterialTheme.colorScheme } }) {
-                for (theme in listOf("light", "dark")) {
-                    Look.theme = theme
-                    for (accent in Look.ACCENTS) {
-                        Look.accent = accent
-                        settle()
-                        val s = scheme!!
-                        val ratio = contrast(s.onPrimary, s.primary)
-                        assertTrue("$theme accent ${accent.toString(16)} is $ratio:1", ratio >= 4.5)
-                    }
+            for (theme in listOf("light", "dark")) {
+                for (accent in Look.ACCENTS) {
+                    val (s, p) = themeAt(accent, theme)
+                    val name = "$theme accent ${accent.toString(16)}"
+                    val ratio = contrast(s.onPrimary, s.primary)
+                    assertTrue("$name is $ratio:1", ratio >= 4.5)
+                    assertEquals(name, Color(accent), p.accent)
+                    assertNotEquals("$name is the scheme primary", s.primary, p.accent)
                 }
             }
         } finally {
             Look.accent = 0L
             Look.theme = "system"
         }
+    }
+
+    private fun themeAt(accent: Long, theme: String): Pair<ColorScheme, Palette> {
+        Look.load(RuntimeEnvironment.getApplication())
+        Look.theme = theme
+        Look.accent = accent
+        var scheme: ColorScheme? = null
+        var palette: Palette? = null
+        withCompose({ Theme { scheme = MaterialTheme.colorScheme; palette = pal } }) {}
+        return scheme!! to palette!!
     }
 
     // Typography was never provided, so every page drew the Material default scale.

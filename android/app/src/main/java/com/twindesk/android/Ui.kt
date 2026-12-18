@@ -180,10 +180,13 @@ fun Theme(content: @Composable () -> Unit) {
     val dark = when (Look.theme) { "light" -> false; "dark" -> true; else -> isSystemInDarkTheme() }
     // Material 3 colour: the phone's own scheme on Android 12+, else one generated from the accent
     // seed. A picked accent seeds the same generator; "System" with no pick follows the wallpaper.
+    // Only Material components read this scheme: the app's own drawing keeps pal.accent, the
+    // accent the person picked, because many call sites still draw white on it (the components
+    // issue moves those to onPrimary).
     val baseScheme = if (Look.accent == 0L && android.os.Build.VERSION.SDK_INT >= 31) {
         if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
     } else seedScheme(if (Look.accent != 0L) Color(Look.accent) else Color(Look.FALLBACK), dark)
-    val a = baseScheme.primary
+    val a = if (Look.accent != 0L) Color(Look.accent) else Look.system(ctx, dark)
     val base = (if (dark) Dark else Light)
     // The phone: neutral greys, no accent in the backgrounds. The branding on the grey, the page in a
     // big rounded off-white sheet under it, white cards on that, light grey inner containers.
