@@ -258,6 +258,7 @@ object SearchIndex {
         Entry("GNU General Public License v3", { tr("GNU General Public License v3") }, "License", "About", ""),
         Entry("Screen, input and sound over wireless debugging", { tr("Screen, input and sound over wireless debugging") }, "License", "About", ""),
         Entry("Network", { tr("Network") }, "License", "About", ""),
+        Entry("LocalSend-compatible transfers", { tr("LocalSend-compatible transfers") }, "License", "About", ""),
         Entry("Update from your Mac", { tr("Update from your Mac") }, "", "About", ""),
         Entry("Screen", { tr("Screen") }, "", "Overview", ""),
         Entry("Messages", { tr("Messages") }, "", "Overview", ""),
