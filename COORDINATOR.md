@@ -42,6 +42,8 @@ Leave a `status:in-progress` issue alone when it has an open pull request or a c
 
 Read `~/.t3/MODEL_LEDGER.md` before every helper so a limited account is skipped. Opus 5.5 plans. SubQ Savant 1.4 Free is the default writer, and it implements that plan. Sonnet 5.5 writes only after a handover. No other model writes code. The writer does not review.
 
+The Routing section of `~/.t3/MODEL_LEDGER.md` lists the routes by kind of task, including Codex and Antigravity. Where this file names one model for a role, the ledger wins.
+
 **Edit-ready plan.** The Opus plan carries what Opus already read, so the writer does not explore the repo again: the files and lines to read first, an ordered list of edits with the signature or snippet each one changes, the check, a `Writer:` line, and a `Risk:` line. The writer's task carries that plan verbatim and starts from it. It reads further only if the check fails.
 
 **Handover to Sonnet.** Sonnet 5.5 takes a lane only when one of these is true: two review rounds have ended with a material finding still open, SubQ returns a limit error or `opencode/subq-savant-1.4-free` is gone from `opencode models`, or the plan says `Writer: Sonnet` because the fix needs debugging while writing. It continues in that issue's worktree and branch and implements the same Opus plan. Route it by the ledger. Do not switch to another free model. The paid SubQ route needs a person's say.
