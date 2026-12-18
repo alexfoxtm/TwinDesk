@@ -41,10 +41,11 @@ struct ClipboardView: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 .glassCard()
-
+            } right: {
+                // History is the right column's own card, not a last settings card: with an
+                // empty Recent it is what a wide page shows beside the settings.
                 SectionTitle(text: tr("History"))
                 HistoryCard(what: "clip") // HistoryView.swift
-            } right: {
                 if !core.clip.history.isEmpty {
                     SectionTitle(text: tr("Recent"))
                     VStack(spacing: 0) {
