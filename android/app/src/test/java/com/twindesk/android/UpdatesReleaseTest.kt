@@ -33,6 +33,38 @@ class UpdatesReleaseTest {
         return asset(tag, if (full) "TwinDesk-$version-full.apk" else "TwinDesk-$version.apk")
     }
 
+    // GitHub's Latest is one release and skips prereleases, and every fork build is a prerelease.
+    // The check must read the recent releases list and offer the newest build above this one,
+    // whatever position it has in the list.
+    @Test fun aNewerPrereleaseIsOfferedOverOlderLatest() {
+        assertTrue(Updates.API, Updates.API.endsWith("/releases?per_page=30"))
+        assertFalse(Updates.API, Updates.API.contains("releases/latest"))
+        val releases = JSONArray()
+            .put(release("v3.3.4-172", phone("v3.3.4-172"))) // GitHub's Latest
+            .put(release("v3.3.4-173", phone("v3.3.4-173")).put("prerelease", true))
+        val r = requireNotNull(Updates.newest(releases, current172, full = false))
+        assertEquals("3.3.4-173", r.latest)
+        assertTrue(r.available)
+        assertEquals("TwinDesk-3.3.4.apk", r.download?.name)
+    }
+
+    @Test fun theReleaseListNeverOffersAnUpstreamDraftOrOlderRelease() {
+        // An upstream release has no fork build, even with a higher marketing version.
+        val upstream = JSONArray()
+            .put(release("v3.4.0", phone("v3.4.0")))
+            .put(release("v3.3.4-beta.1", phone("v3.3.4-beta.1")))
+            .put(release("v3.3.4-0173", phone("v3.3.4-0173")))
+            .put(release("3.3.4-173", phone("3.3.4-173")))
+        assertNull(Updates.newest(upstream, current172, full = false))
+        // Only older or equal builds: nothing to offer.
+        assertNull(Updates.newest(JSONArray().put(release("v3.3.4-172", phone("v3.3.4-172"))), current172, full = false))
+        // A draft with the highest build is skipped; the published prerelease is still offered.
+        val withDraft = JSONArray()
+            .put(release("v3.3.4-9999", phone("v3.3.4-9999")).put("draft", true))
+            .put(release("v3.3.4-173", phone("v3.3.4-173")).put("prerelease", true))
+        assertEquals("3.3.4-173", Updates.newest(withDraft, current172, full = false)?.latest)
+    }
+
     @Test fun theInstalledVersionCarriesTheForkBuild() {
         assertEquals("3.3.4-172", current172)
         // Without the installed build, 171 would look newer than 3.3.4 and be offered.
