@@ -157,9 +157,11 @@ internal fun auroraDeviceColumns(widthDp: Float) = maxOf(1, (widthDp / 206f).toI
 
 internal fun auroraShowsPairCard(onConnection: Boolean) = !onConnection
 
+// The line under a device's name. A connected computer gets none: the top bar's status chip
+// already says how it is connected, and this card is the way to its Overview, with its dot.
 @Composable
 internal fun shellDeviceSubtitle(device: ShellDevice) = when (device.sub) {
-    DeviceSub.ConnectedVia -> listOfNotNull(tr(device.via), device.rttMs?.let { "$it ms" }).joinToString(" · ")
+    DeviceSub.ConnectedVia -> ""
     DeviceSub.PhoneConnected -> tr("Phone · Connected")
     DeviceSub.Connecting -> tr("Connecting…")
     DeviceSub.Requesting -> tr("Requesting connection…")
@@ -280,7 +282,8 @@ internal fun AuroraDeviceCard(device: ShellDevice, modifier: Modifier = Modifier
         Icon(if (device.phone) Ico.phone else Ico.display, null, tint = pal.text, modifier = Modifier.size(17.dp))
         Column(Modifier.padding(start = 10.dp).weight(1f)) {
             Text(device.name, color = pal.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(shellDeviceSubtitle(device), color = pal.muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val sub = shellDeviceSubtitle(device)
+            if (sub.isNotEmpty()) Text(sub, color = pal.muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Dot(
             when {

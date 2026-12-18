@@ -37,6 +37,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.draganddrop.dragAndDropTarget
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -62,20 +63,23 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.SideEffect
@@ -113,9 +117,11 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -719,13 +725,6 @@ private val ROW_PAD = androidx.compose.foundation.layout.PaddingValues(horizonta
 private fun Primary(label: String, onClick: () -> Unit) = Button(onClick = onClick, colors = ButtonDefaults.buttonColors(containerColor = pal.accent, contentColor = Color.White),
     shape = if (Modern.on) RoundedCornerShape(50) else RoundedCornerShape(8.dp), contentPadding = ROW_PAD, modifier = Modifier.height(if (Modern.on) 40.dp else 36.dp)) { Text(label, fontSize = 14.sp, maxLines = 1, fontWeight = if (Modern.on) FontWeight.SemiBold else null) }
 
-// A row of equal buttons (Ring, Lock, Sleep): tonal pills on the phone, outlined on the tablet.
-@Composable
-private fun ChipButton(onClick: () -> Unit, modifier: Modifier, content: @Composable RowScope.() -> Unit) =
-    if (Modern.on) Button(onClick = onClick, modifier = modifier.height(44.dp), shape = RoundedCornerShape(50), elevation = null,
-        colors = ButtonDefaults.buttonColors(containerColor = pal.chip, contentColor = pal.text), content = content)
-    else OutlinedButton(onClick = onClick, modifier = modifier, shape = RoundedCornerShape(8.dp), content = content)
-
 @Composable
 private fun Secondary(label: String, color: Color = pal.text, onClick: () -> Unit) =
     // The phone: a tonal pill (the accent's soft tint, no outline); the tablet: outlined, as the Mac's.
@@ -760,7 +759,13 @@ private fun OverviewPage(core: Core, v: Int, connection: Boolean, openTab: (Tab)
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(tr("{name} is ringing this phone", "name" to (host?.name ?: tr("Your computer"))), color = pal.text, fontSize = 14.sp, modifier = Modifier.weight(1f))
-        Button(onClick = { core.dev.stopRing() }, colors = ButtonDefaults.buttonColors(containerColor = pal.bad, contentColor = Color.White), shape = RoundedCornerShape(8.dp)) { Text(tr("Stop")) }
+        FilledTonalButton(
+            onClick = { core.dev.stopRing() },
+            colors = ButtonDefaults.filledTonalButtonColors(
+                containerColor = MaterialTheme.colorScheme.errorContainer,
+                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+            ),
+        ) { Text(tr("Stop")) }
     }
     if (connection) core.invite?.let { inv ->
         Note(tr("{name} wants to pair with this {device}.", "name" to inv.name, "device" to "phone"))
@@ -1162,23 +1167,67 @@ internal fun ComputerCard(core: Core, name: String) {
         val batt = c.optInt("battery", -1)
         if (batt in 0..100) MacRow(batteryText(batt, c.optBoolean("charging")), tr("On {name}", "name" to name))
         val ringing = c.optBoolean("ringing")
-        Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (can.optBoolean("ring")) ChipButton({ core.dev.ask(if (ringing) "ringStop" else "ring") }, Modifier.weight(1f)) {
-                Text(if (ringing) tr("Stop") else tr("Ring"), color = if (ringing) pal.bad else pal.text, maxLines = 1)
-            }
-            if (can.optBoolean("lock")) ChipButton({ core.dev.ask("lock") }, Modifier.weight(1f)) { Text(tr("Lock"), color = pal.text, maxLines = 1) }
-            if (can.optBoolean("sleep")) ChipButton({ core.dev.ask("sleep") }, Modifier.weight(1f)) { Text(tr("Sleep"), color = pal.text, maxLines = 1) }
-        }
+        ComputerActions(
+            ring = can.optBoolean("ring"), lock = can.optBoolean("lock"), sleep = can.optBoolean("sleep"), ringing = ringing,
+            onRing = { core.dev.ask(if (ringing) "ringStop" else "ring") },
+            onLock = { core.dev.ask("lock") },
+            onSleep = { core.dev.ask("sleep") },
+        )
         var first = true
         if (can.optBoolean("bluetooth") && c.has("bluetooth")) { SwitchRow(tr("Bluetooth"), tr("On {name}", "name" to name), c.optBoolean("bluetooth"), first = first) { core.dev.ask("bluetooth", "on" to it) }; first = false }
         if (can.optBoolean("dnd") && c.has("dnd")) { SwitchRow(tr("Do not disturb"), tr("On {name}", "name" to name), c.optBoolean("dnd"), first = first) { core.dev.ask("dnd", "on" to it) }; first = false }
         if (can.optBoolean("volume") && c.has("volume")) {
             if (!first) Box(Modifier.padding(start = 16.dp).fillMaxWidth().height(1.dp).background(pal.line))
-            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-                Text(tr("Volume"), color = pal.text, fontSize = 15.sp)
-                MacSlider(c.optDouble("volume").toFloat(), 0f..1f, 0, { "${(it * 100).toInt()}%" }) { core.dev.ask("volume", "level" to it.toDouble()) }
-            }
+            VolumeControl(c.optDouble("volume").toFloat()) { core.dev.ask("volume", "level" to it.toDouble()) }
         }
+    }
+}
+
+// The computer's own actions (Ring, Lock, Sleep) as Material 3 tonal buttons of equal width; each
+// is a 48 dp target by Material's own minimum.
+@Composable
+internal fun ComputerActions(
+    ring: Boolean, lock: Boolean, sleep: Boolean, ringing: Boolean,
+    onRing: () -> Unit, onLock: () -> Unit, onSleep: () -> Unit,
+) {
+    if (!ring && !lock && !sleep) return
+    Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (ring) FilledTonalButton(onClick = onRing, modifier = Modifier.weight(1f), contentPadding = ROW_PAD) {
+            Text(if (ringing) tr("Stop") else tr("Ring"), maxLines = 1)
+        }
+        if (lock) FilledTonalButton(onClick = onLock, modifier = Modifier.weight(1f), contentPadding = ROW_PAD) { Text(tr("Lock"), maxLines = 1) }
+        if (sleep) FilledTonalButton(onClick = onSleep, modifier = Modifier.weight(1f), contentPadding = ROW_PAD) { Text(tr("Sleep"), maxLines = 1) }
+    }
+}
+
+// The Overview's volume: the volume icon, the Material 3 slider (its handle in Material's 48 dp
+// touch target) and the value. It used to be a thin detached bar on a custom slider.
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun VolumeControl(level: Float, onDone: (Float) -> Unit) {
+    var v by remember(level) { mutableStateOf(level) }
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(Ico.audio, contentDescription = tr("Volume"), tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(24.dp))
+        val interaction = remember { MutableInteractionSource() }
+        Slider(
+            value = v,
+            onValueChange = { v = it },
+            valueRange = 0f..1f,
+            onValueChangeFinished = { onDone(v) },
+            interactionSource = interaction,
+            // Material's handle is drawn 44 dp tall; at 48 it is also the Android touch target.
+            thumb = { SliderDefaults.Thumb(interactionSource = interaction, thumbSize = DpSize(4.dp, 48.dp)) },
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            "${(v * 100).toInt()}%", color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.End,
+            modifier = Modifier.widthIn(min = 44.dp),
+        )
     }
 }
 
@@ -1196,7 +1245,7 @@ private fun UnlockCard(core: Core, name: String) {
         if (s == null || !s.on || !u.supported()) return
         MacCard(tr("Biometric unlock")) {
             MacRow(name, tr("Unlock {computer} with your fingerprint", "computer" to name), true) {
-                ChipButton({ u.on = true }, Modifier) { Text(tr("Turn on"), color = pal.text, maxLines = 1) }
+                FilledTonalButton(onClick = { u.on = true }) { Text(tr("Turn on"), maxLines = 1) }
             }
         }
         return
@@ -1213,7 +1262,7 @@ private fun UnlockCard(core: Core, name: String) {
             s.locked -> tr("Locked")
             else -> tr("Unlocked")
         }, true) {
-            if (s.on) ChipButton({ u.want() }, Modifier) { Text(tr("Unlock"), color = pal.text, maxLines = 1) }
+            if (s.on) FilledTonalButton(onClick = { u.want() }) { Text(tr("Unlock"), maxLines = 1) }
         }
         if (line.isNotEmpty()) Text(line, color = pal.muted, fontSize = 12.5.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
     }
@@ -2814,7 +2863,7 @@ private fun HeroCard(content: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
-private fun SessionSummary(core: Core, version: Int, showScreen: Boolean) {
+internal fun SessionSummary(core: Core, version: Int, showScreen: Boolean) {
     @Suppress("UNUSED_EXPRESSION") version
     val host = core.host
     val phone = core.peer.takeIf { host == null && it.connected }
@@ -2824,19 +2873,13 @@ private fun SessionSummary(core: Core, version: Int, showScreen: Boolean) {
         if (host != null) core.host?.id == host.id
         else core.host == null && core.peer.connected && core.peer.peerId == phoneId
     }
-    val status = if (host != null) {
-        listOfNotNull(tr("Connected"), tr(core.net.via), core.link.rttMs?.let { "$it ms" }).joinToString(" · ")
-    } else if (phone?.role == "host") {
-        tr("Connected") + tr(" · It connected to this phone")
-    } else tr("Phone · Connected")
 
+    // The session's status is written once, in the shell's top bar (linkStatus): the hero card
+    // used to say it again, and the sidebar's device card a third time.
     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(if (host != null) Ico.display else Ico.phone, null, tint = pal.text, modifier = Modifier.size(30.dp))
-            Column(Modifier.weight(1f)) {
-                Text(name, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = pal.text)
-                Text(status, fontSize = 14.sp, color = pal.muted)
-            }
+            Text(name, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = pal.text, modifier = Modifier.weight(1f))
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (showScreen && (host != null || phone?.can("screen") == true)) {
@@ -2848,7 +2891,6 @@ private fun SessionSummary(core: Core, version: Int, showScreen: Boolean) {
                         }
                     },
                     modifier = Modifier.heightIn(min = 48.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = pal.accent, contentColor = Color.White),
                 ) { Text(tr("Show screen")) }
             }
             if (host != null) {
@@ -2862,13 +2904,13 @@ private fun SessionSummary(core: Core, version: Int, showScreen: Boolean) {
                             }
                         },
                         modifier = Modifier.heightIn(min = 48.dp),
-                    ) { Text(if (onWifi) tr("Back to Bluetooth") else tr("Connect with Wi-Fi Direct"), color = pal.text) }
+                    ) { Text(if (onWifi) tr("Back to Bluetooth") else tr("Connect with Wi-Fi Direct")) }
                 }
             }
             OutlinedButton(
                 onClick = { if (isCurrent()) { if (phone != null) phone.disconnect() else core.disconnect() } },
                 modifier = Modifier.heightIn(min = 48.dp),
-            ) { Text(tr("Disconnect"), color = pal.text) }
+            ) { Text(tr("Disconnect")) }
         }
     }
     // Wireless debugging not set up (or off): one line under Connected, with the way to fix it.
