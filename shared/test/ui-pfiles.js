@@ -769,12 +769,21 @@ test('the page switch is a labelled row in the page, not a bare control in the h
   const master = f.main.children[0];
   assert.ok(master.classList.contains('row'), 'the switch is the page’s first row');
   assert.equal(master.label.textContent, 'Phone files');
+  // The hint names the phone; it is never the raw template, and never UI.peer's boolean phone.
+  assert.equal(master.hint.textContent, 'Browse and copy files on Pixel');
+  assert.ok(!master.hint.textContent.includes('{phone}'), 'the hint has no raw placeholder');
+  assert.ok(!/\btrue\b/.test(master.hint.textContent), 'the hint does not read the boolean UI.peer.phone');
   const sw = master.querySelector('input');
   assert.ok(sw, 'the row holds the switch');
   assert.equal(sw.getAttribute('aria-label'), 'Phone files', 'the switch is named by its visible label');
   sw.checked = true;
   sw.onchange();
   assert.deepEqual(f.calls.at(-1), { do: 'set', what: 'files', on: true });
+  // Another phone connected: the row and the table name the new one.
+  f.state.hub.name = 'Galaxy';
+  f.render();
+  assert.equal(master.hint.textContent, 'Browse and copy files on Galaxy');
+  assert.equal(f.list.getAttribute('aria-label'), 'Files on Galaxy');
 });
 
 test('the file list is a table: a header row, row roles, and arrows, Return, Backspace and Cmd+C from the keyboard', () => {

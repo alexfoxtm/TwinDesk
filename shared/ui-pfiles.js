@@ -29,7 +29,9 @@ UI.tab({
     // The page's switch is a row of the page, with its label beside it (HIG: a switch has a
     // visible label), not a bare control in the header.
     const filesSw = UI.switch((v) => api.hub({ do: 'set', what: 'files', on: v }), { label: tr('Phone files') });
-    const masterRow = UI.row(tr('Phone files'), tr('Browse and copy files on {phone}'), [filesSw]);
+    // The phone's name, not the row's template: UI.fill would read {phone} from UI.peer, where
+    // phone is a boolean (it would say "on true"). The hint is literal and refreshed on render.
+    const masterRow = UI.row(tr('Phone files'), tr('Browse and copy files on {phone}', { phone: UI.phoneName(UI.state) }), [filesSw], { literalHint: true });
 
     let cwd = '';
     let items = []; // {name, dir, size, at, n}
@@ -701,6 +703,11 @@ UI.tab({
       const ble = UI.onBle(s);
       wifi.render(s, ble);
       filesSw.set(!!(s.hub && s.hub.files));
+      // The phone can change under the page: the row and the table say the one connected now.
+      const phoneName = UI.phoneName(s);
+      masterRow.setHint(tr('Browse and copy files on {phone}', { phone: phoneName }));
+      const listName = tr('Files on {phone}', { phone: phoneName });
+      if (list.getAttribute('aria-label') !== listName) list.setAttribute('aria-label', listName);
       top.render(s);
       top.el.inert = ble;
       importCard.inert = ble;
