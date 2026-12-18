@@ -35,6 +35,20 @@ struct OrientationAskTest {
         precondition(locked.finish(refused: true, showing: .landscape) == .all)
         precondition(locked.mask == .all, "A refusal must never lock out the window's own orientation")
 
+        // Info.plist names become UIInterfaceOrientationMask's raw bits: 2, 4, 16 and 8.
+        precondition(OrientationAsk<Allowed>.maskBits(["UIInterfaceOrientationPortrait",
+                                                       "UIInterfaceOrientationLandscapeLeft",
+                                                       "UIInterfaceOrientationLandscapeRight"]) == 2 | 16 | 8,
+                     "The iPhone list is portrait and both landscape sides")
+        precondition(OrientationAsk<Allowed>.maskBits(["UIInterfaceOrientationPortrait",
+                                                       "UIInterfaceOrientationPortraitUpsideDown",
+                                                       "UIInterfaceOrientationLandscapeLeft",
+                                                       "UIInterfaceOrientationLandscapeRight"]) == 2 | 4 | 16 | 8,
+                     "The iPad list adds upside down")
+        precondition(OrientationAsk<Allowed>.maskBits([]) == 0, "An empty list allows nothing")
+        precondition(OrientationAsk<Allowed>.maskBits(["SomethingElse", "UIInterfaceOrientationPortrait"]) == 2,
+                     "An unknown name is ignored")
+
         print("orientation-ask: a refused turn rolls the mask back and ends the wait")
     }
 }

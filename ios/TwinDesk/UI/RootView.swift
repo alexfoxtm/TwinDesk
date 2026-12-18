@@ -235,8 +235,9 @@ struct RootView: View {
 
     @ViewBuilder
     private var layout: some View {
-        // The iPad uses a dedicated split view. The phone's TabView adapts its own navigation.
-        if UIDevice.current.userInterfaceIdiom == .pad && width == .regular {
+        // Regular width uses the split view; compact uses the tabs. The width class, not the idiom:
+        // a Plus or Max iPhone in landscape is regular too, and a fold moves between them.
+        if width == .regular {
             split
         } else {
             phoneLayout
@@ -270,7 +271,6 @@ struct RootView: View {
                 }
             }
             .modifier(TabBarGlass())
-            .modifier(DuoTabSidebar())
         } else {
             // Only the open tab is drawn; each keeps its pages (AppUI's paths).
             Group {
@@ -293,31 +293,32 @@ struct RootView: View {
         if case .page(let p) = t { ui.page = p }
     }
 
+    // The navigation containers span the window; each root view takes the fold's reserved margins.
     private func pageStack(_ p: Page) -> some View {
         NavigationStack(path: ui.path(.page(p))) {
             PageView(page: p)
+                .modifier(ReservedRegionClear())
                 .environment(\.branded, p == .overview) // the tab's own page only
                 .navigationDestination(for: Page.self) { q in
-                    PageView(page: q).environment(\.branded, false)
+                    PageView(page: q).modifier(ReservedRegionClear()).environment(\.branded, false)
                 }
         }
-        .modifier(FoldNavigationPane())
     }
 
     private func moreStack(_ tabs: [Page]) -> some View {
         NavigationStack(path: ui.path(.more)) {
             Sidebar(selection: nil, hiding: tabs)
-                .navigationDestination(for: Page.self) { p in PageView(page: p) }
+                .modifier(ReservedRegionClear())
+                .navigationDestination(for: Page.self) { p in PageView(page: p).modifier(ReservedRegionClear()) }
         }
-        .modifier(FoldNavigationPane())
     }
 
     private var searchStack: some View {
         NavigationStack(path: ui.path(.search)) {
             SearchView()
-                .navigationDestination(for: Page.self) { p in PageView(page: p) }
+                .modifier(ReservedRegionClear())
+                .navigationDestination(for: Page.self) { p in PageView(page: p).modifier(ReservedRegionClear()) }
         }
-        .modifier(FoldNavigationPane())
     }
 
     // Line icons in the bar, as Android's (the sidebar keeps the filled, coloured ones).
@@ -435,22 +436,6 @@ private struct PairPrompts: ViewModifier {
 private struct TabBarGlass: ViewModifier {
     func body(content: Content) -> some View {
         if #available(iOS 26.0, *) { content.tabBarMinimizeBehavior(.onScrollDown) } else { content }
-    }
-}
-
-private struct DuoTabSidebar: ViewModifier {
-    @Environment(\.duoHinge) private var hinge
-
-    func body(content: Content) -> some View {
-        #if compiler(>=6.4.1)
-        if #available(iOS 27.1, *), UIDevice.current.userInterfaceIdiom == .phone {
-            // Keep the same tabs and stacks mounted as the system changes their placement.
-            let inner = hinge == .flat || hinge == .partial
-            content.tabViewStyle(.sidebarAdaptable).defaultTabBarPlacement(inner ? .sidebar : .tabBar)
-        } else { content }
-        #else
-        content
-        #endif
     }
 }
 

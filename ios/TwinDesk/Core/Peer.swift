@@ -680,8 +680,9 @@ final class Peer: NSObject, LinkEvents, PeerServerHandler {
         screenError = ""
         screenOn = true
         changed()
-        let side = Int(max(UIScreen.main.nativeBounds.width, UIScreen.main.nativeBounds.height))
-        ask("screen.start", ["maxSize": min(1920, side)]) { [weak self] r in
+        let px = Orientation.pixels
+        let side = Int(max(px.width, px.height))
+        ask("screen.start", ["maxSize": side > 0 ? min(1920, side) : 1920]) { [weak self] r in
             guard let self = self else { return }
             if let e = r["error"] as? String { self.screenError = e; self.changed() }
         }

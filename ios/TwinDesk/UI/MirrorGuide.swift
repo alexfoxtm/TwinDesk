@@ -74,6 +74,9 @@ struct MirrorAskSheet: View {
 struct MirrorGuide: View {
     let target: String
     @Environment(\.accessibilityReduceMotion) private var still
+    // A fold or a resize changes the size class, so the body reads it for the frame and the copy.
+    @Environment(\.horizontalSizeClass) private var width
+    @Environment(\.verticalSizeClass) private var height
     @State private var step = 0
     @State private var finger: CGFloat = 0 // 0 at the top, 1 down (the swipe)
     @State private var pulse = false
@@ -83,7 +86,7 @@ struct MirrorGuide: View {
     var body: some View {
         VStack(spacing: 16) {
             device
-                .frame(width: 210, height: Device.isPad ? 280 : 340)
+                .frame(width: 210, height: GuideFrame.height(width: 210, window: Orientation.size))
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(0..<3) { i in
                     HStack(spacing: 10) {
@@ -98,14 +101,14 @@ struct MirrorGuide: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            Text(Device.isPad || hasNotch ? tr("Control Center opens from the top right corner.") : tr("On an iPhone with a Home button, swipe up from the bottom edge instead."))
+            Text(hasHomeIndicator || (width == .regular && height == .regular) ? tr("Control Center opens from the top right corner.") : tr("On an iPhone with a Home button, swipe up from the bottom edge instead."))
                 .font(.caption).foregroundStyle(.secondary)
         }
         .glassCard()
         .task { await loop() }
     }
 
-    private var hasNotch: Bool {
+    private var hasHomeIndicator: Bool {
         (UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.safeAreaInsets.bottom ?? 0) > 0
     }
 

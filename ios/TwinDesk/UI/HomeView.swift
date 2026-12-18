@@ -27,7 +27,7 @@ struct OverviewView: View {
                 else { ComputersCard() }
                 if core.connected && (core.dev.can.contains(.volume) || core.dev.can.contains(.lock)) { controls }
             } right: {
-                if UIDevice.current.userInterfaceIdiom != .pad || width != .regular { SearchFieldButton() }
+                if width != .regular { SearchFieldButton() }
                 if core.connected { VideoHandoffCard() }
                 if core.connected, let n = core.media.now { NowPlayingCard(now: n) }
                 if core.connected { UnlockCard() }

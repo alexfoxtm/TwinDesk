@@ -43,17 +43,20 @@ final class Notifs: Feature {
 
 final class PhoneInfo: Feature {
     private var observers: [NSObjectProtocol] = []
+    private var geometryObserver: NSKeyValueObservation?
     private var lastScreen: (w: Int, h: Int)?
 
-    static func screen() -> (w: Int, h: Int) {
-        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        let size = scenes.first?.screen.bounds.size ?? UIScreen.main.bounds.size
+    // The window in points, then the scene's own screen. Neither: nothing to report.
+    static func screen() -> (w: Int, h: Int)? {
+        let measured = Orientation.size
+        let size = measured != .zero ? measured : (Orientation.scene?.screen.bounds.size ?? .zero)
+        guard size.width > 0, size.height > 0 else { return nil }
         return (Int(size.width.rounded()), Int(size.height.rounded()))
     }
 
     private func sendIfTurned() {
         let b = PhoneInfo.screen()
-        if let l = lastScreen, l.w == b.w, l.h == b.h { return }
+        if let l = lastScreen, let b, l.w == b.w, l.h == b.h { return }
         send()
     }
 
@@ -65,11 +68,19 @@ final class PhoneInfo: Feature {
             for n in [UIDevice.batteryLevelDidChangeNotification, UIDevice.batteryStateDidChangeNotification] {
                 observers.append(nc.addObserver(forName: n, object: nil, queue: .main) { [weak self] _ in self?.send() })
             }
-            // Turned: the computers' monitor map shows it the new way round (#375). The bounds follow a moment later.
-            UIDevice.current.beginGeneratingDeviceOrientationNotifications()
-            observers.append(nc.addObserver(forName: UIDevice.orientationDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { self?.sendIfTurned() }
+            // Turned or folded: the computers' monitor map shows it the new way round (#375). The
+            // window's geometry is key-value observable (iOS 16+) and changes after the bounds do,
+            // so nothing is timed. A scene that changes on a fold is observed again when it activates.
+            observeGeometry()
+            observers.append(nc.addObserver(forName: UIScene.didActivateNotification, object: nil, queue: .main) { [weak self] _ in
+                self?.observeGeometry()
             })
+        }
+    }
+
+    private func observeGeometry() {
+        geometryObserver = Orientation.scene?.observe(\.effectiveGeometry, options: [.new]) { [weak self] _, _ in
+            DispatchQueue.main.async { self?.sendIfTurned() }
         }
     }
 
@@ -84,10 +95,11 @@ final class PhoneInfo: Feature {
             "caps": Modules.isOn(.camera, core.store) && core.link.supportsCapture ? Capture.capabilities : [String](), // cam.capture is answered (Capture.swift)
         ])
         if level >= 0 { m["battery"] = Int(level * 100) }
-        // The screen in points, the way round it is now (dpi 160: the computers read points as Android's dp)
+        // The screen in points, the way round it is now (dpi 160: the computers read points as Android's dp).
+        // No window to measure: leave the display out rather than report a made-up size.
         let b = PhoneInfo.screen()
         lastScreen = b
-        m["display"] = ["w": b.w, "h": b.h, "rot": b.w > b.h ? 1 : 0, "dpi": 160]
+        if let b { m["display"] = ["w": b.w, "h": b.h, "rot": b.w > b.h ? 1 : 0, "dpi": 160] }
         m["charging"] = d.batteryState == .charging || d.batteryState == .full
         core.send(m)
     }

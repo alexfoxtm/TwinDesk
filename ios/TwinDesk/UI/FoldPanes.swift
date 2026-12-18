@@ -27,6 +27,68 @@ struct FoldPanes: Equatable {
     }
 }
 
+// Pure layout helpers, shared by the app and the macOS fixture (no UIKit).
+enum WindowShape {
+    static func isWide(_ s: CGSize) -> Bool { s.width > s.height }
+}
+
+enum EdgeBleed {
+    // The window rectangle grown past the safe area only on the edges in `bleed`, each by its own
+    // inset. The origin keeps the -inset convention the viewer has always used.
+    static func rect(in size: CGSize, safe: EdgeInsets, bleed: Edge.Set) -> CGRect {
+        let left = bleed.contains(.leading) ? safe.leading : 0
+        let right = bleed.contains(.trailing) ? safe.trailing : 0
+        let top = bleed.contains(.top) ? safe.top : 0
+        let bottom = bleed.contains(.bottom) ? safe.bottom : 0
+        return CGRect(x: -left, y: -top, width: size.width + left + right, height: size.height + top + bottom)
+    }
+}
+
+enum MediaFit {
+    // True when aspect-fill crops at most `maxCrop` of the content's width or height.
+    static func fills(content: CGSize, pane: CGSize, maxCrop: CGFloat = 0.10) -> Bool {
+        guard content.width > 0, content.height > 0, pane.width > 0, pane.height > 0 else { return false }
+        let scale = max(pane.width / content.width, pane.height / content.height)
+        let drawn = CGSize(width: content.width * scale, height: content.height * scale)
+        let cropW = (drawn.width - pane.width) / drawn.width
+        let cropH = (drawn.height - pane.height) / drawn.height
+        return cropW <= maxCrop && cropH <= maxCrop
+    }
+}
+
+enum GuideFrame {
+    // The guide's device drawing: its width times the window's long-to-short ratio, clamped to the
+    // range today's sizes use. A window with no size keeps the tall default.
+    static func height(width: CGFloat, window: CGSize) -> CGFloat {
+        let short = min(window.width, window.height), long = max(window.width, window.height)
+        guard short > 0 else { return width * 1.62 }
+        return width * min(max(long / short, 1.2), 1.62)
+    }
+}
+
+enum FoldInset {
+    // The inset that keeps a single-column page out of an active division. The fold's extent is the
+    // region's frame (the margins are only the gutter inside it), so the page is pushed off one side
+    // of the frame: the wider side for a vertical fold, the taller one for a horizontal fold. The
+    // frame is fixed (not mirrored), while EdgeInsets follows the layout direction.
+    static func insets(in size: CGSize, avoiding frame: CGRect, direction: LayoutDirection = .leftToRight) -> EdgeInsets {
+        guard size.width > 0, size.height > 0, !frame.isNull, !frame.isInfinite else { return EdgeInsets() }
+        var edge = EdgeInsets()
+        if frame.width <= frame.height {
+            // A vertical fold: keep the wider side.
+            if size.width - frame.maxX >= frame.minX { edge.leading = max(0, frame.maxX) }
+            else { edge.trailing = max(0, size.width - frame.minX) }
+        } else {
+            // A horizontal fold: keep the taller side.
+            if size.height - frame.maxY >= frame.minY { edge.top = max(0, frame.maxY) }
+            else { edge.bottom = max(0, size.height - frame.minY) }
+        }
+        return direction == .rightToLeft
+            ? EdgeInsets(top: edge.top, leading: edge.trailing, bottom: edge.bottom, trailing: edge.leading)
+            : edge
+    }
+}
+
 extension View {
     // A stable placement modifier. Moving a pane changes the proposal to the existing view.
     func foldFrame(_ rect: CGRect) -> some View {
@@ -114,30 +176,25 @@ struct ReadDuoHinge: ViewModifier {
     }
 }
 
-// Inset the whole stack so pushes stay in the same pane while the native tab bar keeps its window.
-struct FoldNavigationPane: ViewModifier {
-    @Environment(\.duoHinge) private var hinge
+// Inset a single-column page by the active division's own reserved frame, so no row sits under
+// the fold. The region's margins are only its inner gutter; the frame is the fold's extent.
+struct ReservedRegionClear: ViewModifier {
     @Environment(\.layoutDirection) private var direction
-    @State private var insets: EdgeInsets?
+    @State private var insets = EdgeInsets()
 
     @ViewBuilder
     func body(content: Content) -> some View {
         #if compiler(>=6.4.1)
-        if #available(iOS 27.1, *), UIDevice.current.userInterfaceIdiom == .phone {
+        if #available(iOS 27.1, *) {
             content
-                .padding(insets ?? EdgeInsets())
-                .background {
-                    if insets != nil { Backdrop().allowsHitTesting(false) }
-                }
-                // Measure outside the added padding so the fold stays in the measured region.
-                .onGeometryChange(for: EdgeInsets?.self) { [hinge, direction] geometry in
-                    guard let pane = hinge.panes(in: geometry)?.picture, !pane.isEmpty else { return nil }
-                    let left = pane.minX
-                    let right = geometry.size.width - pane.maxX
-                    return EdgeInsets(top: pane.minY,
-                                      leading: direction == .rightToLeft ? right : left,
-                                      bottom: geometry.size.height - pane.maxY,
-                                      trailing: direction == .rightToLeft ? left : right)
+                .safeAreaPadding(insets)
+                // The later modifier is the outer one, so this measures the view before its
+                // padding: the region read never depends on the inset it drives.
+                .onGeometryChange(for: EdgeInsets.self) { [direction] geometry in
+                    guard let region = geometry.reservedRegions(kind: .division, layoutDirectionBehavior: .fixed)
+                        .first(where: \.isActive) else { return EdgeInsets() }
+                    guard !region.frame.isNull, !region.frame.isInfinite else { return region.margins }
+                    return FoldInset.insets(in: geometry.size, avoiding: region.frame, direction: direction)
                 } action: { insets = $0 }
         } else {
             content

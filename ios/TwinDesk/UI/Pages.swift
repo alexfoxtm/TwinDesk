@@ -126,16 +126,17 @@ struct ViewerScreen: View {
             let whole = CGRect(origin: .zero, size: geometry.size)
             let safe = geometry.safeAreaInsets
             let panes = hinge.panes(in: geometry)
-            let picture = panes?.picture ?? CGRect(x: -safe.leading, y: -safe.top,
-                                                    width: whole.width + safe.leading + safe.trailing,
-                                                    height: whole.height + safe.top + safe.bottom)
+            // The status bar is hidden and the home indicator auto-hides, so top and bottom may
+            // bleed. Leading and trailing stay inside their own insets: the vertical tab bar and
+            // the island in landscape never cover the picture.
+            let picture = panes?.picture ?? EdgeBleed.rect(in: geometry.size, safe: safe, bleed: [.top, .bottom])
             let controls = panes?.controls ?? whole
             let viewport = CGSize(width: (picture.width * displayScale).rounded(),
                                   height: (picture.height * displayScale).rounded())
             let folded = panes != nil
             let measurement = ViewportUpdate(size: viewport, foldAware: folded || hinge != .unknown)
             ZStack(alignment: .top) {
-                Color.black.ignoresSafeArea()
+                Backdrop().environment(\.colorScheme, .dark).ignoresSafeArea()
                 if let h = host { WebPageView(host: h).foldHitPane(picture) }
                 if let n = note {
                     Text(n).font(.subheadline).foregroundStyle(.white).padding(.horizontal, 14).padding(.vertical, 8)
@@ -527,7 +528,7 @@ struct RemoteScreen: View {
         GeometryReader { geometry in
             let available = remotePane(mode, hinge: hinge, geometry: geometry)
             ZStack {
-                Color.black.ignoresSafeArea()
+                Backdrop().environment(\.colorScheme, .dark).ignoresSafeArea()
                 // The same WebView keeps its focus and input state as it moves below
                 // a tabletop hinge, up when the keyboard shrinks that pane, or into
                 // the cover display's safe area.
@@ -573,11 +574,9 @@ private func remoteControlsMinimum(_ mode: String) -> CGFloat? {
 private func remotePane(_ mode: String, hinge: DuoHinge, geometry: GeometryProxy) -> CGRect {
     let safe = geometry.safeAreaInsets
     let full = CGRect(origin: .zero, size: geometry.size)
-    let bleed = CGRect(x: -safe.leading, y: -safe.top,
-                       width: full.width + safe.leading + safe.trailing,
-                       height: full.height + safe.top + safe.bottom)
+    let bleed = EdgeBleed.rect(in: geometry.size, safe: safe, bleed: [.top, .bottom])
     // Voice stays inside the safe area. A known hinge, including the cover, does too.
-    // Old iOS reports no hinge, and the touchpad still bleeds under the bars.
+    // Old iOS reports no hinge: the touchpad still bleeds above and below, but never under a side bar.
     let fallback = mode == "voice" || hinge != .unknown ? full : bleed
     guard let panes = hinge.panes(in: geometry) else { return fallback }
     // Gamepad, air, and present are not the voice card or the touchpad stack.
@@ -602,23 +601,39 @@ enum Awake {
 
 // The window held sideways (the gamepad, the touchpad's Rotate) and back.
 enum Orientation {
-    private static var scene: UIWindowScene? { UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first }
+    // The scene in front, then any: a fold can leave one scene and another in the list.
+    static var scene: UIWindowScene? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        return scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
+    }
 
     static func landscape() { request(.landscape) }
     static func portrait() { request(.portrait) }
-    static func free() { request(Device.isPad ? .all : .allButUpsideDown) }
+    // The app's declared orientations: the iPad's own list is resolved by Bundle, so no idiom check.
+    static let freeMask: UIInterfaceOrientationMask = freeBits == 0 ? .allButUpsideDown : UIInterfaceOrientationMask(rawValue: freeBits)
+    static var freeBits: UInt { OrientationAsk<UIInterfaceOrientationMask>.maskBits(Bundle.main.object(forInfoDictionaryKey: "UISupportedInterfaceOrientations") as? [String] ?? []) }
+    static func free() { request(freeMask) }
     // Held the way it is now (the viewer's Auto-rotate off).
-    static func lockAsNow() { request(scene?.interfaceOrientation.isLandscape == true ? .landscape : .portrait) }
+    static func lockAsNow() { request(WindowShape.isWide(size) ? .landscape : .portrait) }
     // The window's size as it is now: the full Deck waits on it to turn before drawing its tiles.
     static var size: CGSize { scene?.keyWindow?.bounds.size ?? scene?.coordinateSpace.bounds.size ?? .zero }
+    // The window's pixels, for a policy that asks the computer to stream at this device's size:
+    // its points times its display scale, then the scene's own screen. No scene: zero.
+    static var pixels: CGSize {
+        guard let s = scene else { return .zero }
+        if let w = s.keyWindow { return CGSize(width: w.bounds.width * w.traitCollection.displayScale,
+                                              height: w.bounds.height * w.traitCollection.displayScale) }
+        return s.screen.nativeBounds.size
+    }
     // The app's allowed orientations (AppDelegate): what was last asked for. A window that refused
     // a turn puts this back, so it is never an orientation the window did not take.
     static var mask: UIInterfaceOrientationMask { ask.mask }
     // How many turns a window has refused: a page waiting on one stops when this moves.
     static var refusals: Int { ask.refusals }
-    private static var ask = OrientationAsk<UIInterfaceOrientationMask>(mask: Device.isPad ? .all : .allButUpsideDown)
+    // The explicit generic is required: a shorthand member alone left it uninferable (build 173).
+    private static var ask = OrientationAsk<UIInterfaceOrientationMask>(mask: freeMask)
     static func toggle() {
-        let land = scene?.interfaceOrientation.isLandscape == true
+        let land = WindowShape.isWide(size)
         request(land ? .portrait : .landscape)
     }
 
@@ -633,10 +648,11 @@ enum Orientation {
             for w in s.windows { controllers(w).forEach { $0.setNeedsUpdateOfSupportedInterfaceOrientations() } }
             // Only a mask that leaves out where the window is asks it to turn; otherwise this is
             // just what a later rotation may do.
-            let now: UIInterfaceOrientationMask = s.interfaceOrientation.isLandscape ? .landscape : .portrait
+            let now: UIInterfaceOrientationMask = WindowShape.isWide(size) ? .landscape : .portrait
             if !want.contains(now) {
                 s.requestGeometryUpdate(.iOS(interfaceOrientations: want)) { _ in
-                    let now: UIInterfaceOrientationMask = s.interfaceOrientation.isLandscape ? .landscape : .portrait
+                    // The window has not turned yet: its size still reads as it did before the ask.
+                    let now: UIInterfaceOrientationMask = WindowShape.isWide(size) ? .landscape : .portrait
                     // A newer ask owns the answer, and a window that turned anyway stands.
                     guard ask.mask == want, !want.contains(now) else { return }
                     // Stage Manager and Split View can refuse the turn. Allow where the window is,
@@ -652,7 +668,7 @@ enum Orientation {
 
     // Back in the app (Portrait Orientation Lock may have turned it upright meanwhile): as asked again.
     static func reapply() {
-        if mask != (Device.isPad ? .all : .allButUpsideDown) { request(mask) } else { relayout() }
+        if mask != freeMask { request(mask) } else { relayout() }
     }
 
     private static func controllers(_ w: UIWindow) -> [UIViewController] {

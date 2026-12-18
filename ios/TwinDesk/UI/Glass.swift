@@ -511,9 +511,27 @@ struct Columns<Left: View, Right: View>: View {
     @ViewBuilder var right: () -> Right
 
     var body: some View {
+        #if compiler(>=6.4.1)
+        if wide, #available(iOS 27.1, *) {
+            // The system puts the split on an active fold and side by side otherwise.
+            ArrangementView {
+                VStack(spacing: 16) { left() }
+            } secondary: {
+                VStack(spacing: 16) { right() }
+            }
+            .arrangementViewStyle(.split)
+        } else {
+            stacked
+        }
+        #else
+        stacked
+        #endif
+    }
+
+    private var stacked: some View {
         let layout = wide ? AnyLayout(HStackLayout(alignment: .top, spacing: 20))
                           : AnyLayout(VStackLayout(spacing: 16))
-        layout {
+        return layout {
             VStack(spacing: 16) { left() }.frame(maxWidth: .infinity)
             VStack(spacing: 16) { right() }.frame(maxWidth: .infinity)
         }

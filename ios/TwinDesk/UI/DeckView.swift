@@ -336,11 +336,12 @@ struct DeckScreen: View {
         guard phase != .closing else { return }
         withAnimation(.easeOut(duration: 0.15)) { phase = .closing }
         let from = Orientation.size
-        if Device.isPad { Orientation.free() } else { Orientation.portrait() }
+        // Back to the app's own orientations on every device: the Deck does not force a phone upright.
+        let refusals = Orientation.refusals
+        Orientation.free()
         Task { @MainActor in
-            await Self.settle(Device.isPad ? 0.6 : 1.5) {
-                let s = Orientation.size
-                return Device.isPad ? s != from : s.width > 0 && s.height > s.width
+            await Self.settle(0.6) {
+                Orientation.size != from || Orientation.refusals != refusals
             }
             ui.cover = nil
         }

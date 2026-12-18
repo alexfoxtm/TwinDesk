@@ -12,6 +12,7 @@ import UIKit
 final class PeerScreenFeed: NSObject, URLSessionDataDelegate {
     let layer = AVSampleBufferDisplayLayer()
     private(set) var size = CGSize.zero // main
+    private var pane = CGSize.zero // main: the last pane the picture is drawn in
     var onSize: (CGSize) -> Void = { _ in }
     private var session: URLSession?
     private var task: URLSessionDataTask?
@@ -25,8 +26,20 @@ final class PeerScreenFeed: NSObject, URLSessionDataDelegate {
 
     override init() {
         super.init()
-        layer.videoGravity = .resizeAspect
-        layer.backgroundColor = UIColor.black.cgColor
+        // The backdrop is the page's; the layer itself is clear. With no pane yet it fits.
+        layer.backgroundColor = UIColor.clear.cgColor
+        place(in: .zero)
+    }
+
+    // Fit or fill from the shapes: fill only when it crops at most MediaFit's allowance. Called
+    // again when the stream's size changes, so a fold or a new peer size re-decides.
+    func place(in pane: CGSize) {
+        self.pane = pane
+        let gravity: AVLayerVideoGravity = MediaFit.fills(content: size, pane: pane) ? .resizeAspectFill : .resizeAspect
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.videoGravity = gravity
+        CATransaction.commit()
     }
 
     func fetch(_ r: URLRequest, pin: String, ended: @escaping () -> Void) {
@@ -101,7 +114,13 @@ final class PeerScreenFeed: NSObject, URLSessionDataDelegate {
             if buf[s] & 0x80 != 0 { // a session packet: the size
                 let w = be32(buf, 4), h = be32(buf, 8)
                 buf = Data(buf[(s + 12)...])
-                if w > 0 && h > 0 { DispatchQueue.main.async { self.size = CGSize(width: w, height: h); self.onSize(self.size) } }
+                if w > 0 && h > 0 {
+                    DispatchQueue.main.async {
+                        self.size = CGSize(width: w, height: h)
+                        self.onSize(self.size)
+                        self.place(in: self.pane)
+                    }
+                }
                 continue
             }
             let len = be32(buf, 8)
