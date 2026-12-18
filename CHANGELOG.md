@@ -1,5 +1,35 @@
 # Changelog
 
+## [TwinDesk fork 3.3.4 (203)](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-203)
+
+### Fixed
+
+- #172 Terminal.view and the ssh.info answer called os.userInfo().username with no guard, so a throw aborted the state push. Both now use one helper in mac/terminal.js that yields an empty user name on a throw, as lockview.js already does, and the view still returns. mac/test/terminal-userinfo.test.js covers it.
+- #174 The iOS root layout chose the iPad split from userInterfaceIdiom. RootView now uses the split at regular width and the tabs at compact width, so a fold swaps them and a Plus or Max iPhone in landscape gets the split. HomeView offers its search field at compact width only.
+- #175 Duo tab bar placement was forced from the hinge pose. DuoTabSidebar is gone: no sidebarAdaptable style and no defaultTabBarPlacement. The TabView runs only at compact width, and iOS places its bar there itself.
+- #176 iOS orientation lock read interfaceOrientation and split iPhone from iPad. freeMask is the app's declared orientations mapped to mask bits once, and WindowShape.isWide decides portrait or landscape. The Deck hands the phone back to the app's own mask. PhoneInfo observes the scene's effectiveGeometry by KVO, re-attached on activation, instead of the device-orientation notifications and a 0.4 s delay.
+- #177 iOS screen size fell back to UIScreen.main. Orientation.scene prefers the foreground-active scene, and Orientation.pixels is the key window's points times its display scale, then the scene's screen. Screen's policy, Peer's maxSize and PhoneInfo's display read it; with no scene, Screen sends nothing and PhoneInfo leaves the display out.
+- #178 Duo fold clearance was manual padding. FoldNavigationPane and its stack modifiers are gone. Columns lays its sides out in ArrangementView with the split style at iOS 27.1+, and PageView, Sidebar and SearchView clear the active division's own reserved frame through ReservedRegionClear. FoldInset pushes a single-column page off one side of the fold's frame and maps leading and trailing to the layout direction, and the margins are kept only when the frame is unusable. ios/test/duo-layout.swift asserts a margins-only inset does not clear the fold.
+- #179 Full-screen iOS media always letterboxed. PeerScreenFeed keeps the pane and picks aspect-fill only when the crop stays within MediaFit's allowance, re-deciding when the stream's size changes. The peer screen, the photo preview, the viewer and the Remote draw the dark Backdrop instead of flat black, and the layer is clear.
+- #180 iOS full-screen pages bled one safe-area rectangle. The viewer's picture and the Remote's fallback pane bleed only top and bottom through EdgeBleed, so the vertical tab bar and the Dynamic Island in landscape never cover them, while the hidden status bar and home indicator still may.
+- #181 The Mirror guide used a fixed iPhone or iPad frame. The device drawing is GuideFrame's clamped aspect of Orientation.size, and the Control Center copy follows the home indicator or a regular width and height.
+- #183 Duo sheets were framed into one hinge pane. FoldClearPane and its call sites are gone: the share, search, arrange, history and pairing sheets, the Deck editor and picker, and the peer photo and screen sheets use the system sheet, which moves off the fold on its own. The Duo layout guard gains rule 183, and the ReservedRegionClear page clearance is unchanged.
+- #185 The Android shell never read a window size class. WidthClass (compact under 600 dp, medium to 839, expanded from 840) and a compact height come through LocalWindowClass, and shellNav() is the one place that turns the class and the hinge into a sidebar or a bottom bar. Expanded also caps the page column at 840 dp and centers it, and showDock follows the width class.
+- #186 Android locked orientation in the manifest and in onCreate. The Deck and DeskDeck manifest locks are gone, and automatic holds go through OrientationPolicy, which applies them only below 600 dp smallest width so a Fold's inner screen keeps its own shape. A person's own choice passes through unchanged on every screen, and the cover screen keeps the holds. MirrorRail's first rule is applied after its overlay is laid out.
+- #187 Fold pose changes were not animated. One Animatable settle per pose change eases the controls pane in: the layout snaps to the target panes, so the WebView and SurfaceView are not resized on every frame, and the controls pane starts 12 dp further from the crease and fades from 0.6. The content pane gets a backdrop scrim instead of a translation, and Remove animations snaps to the end.
+- #188 The viewer and the peer picture letterboxed on pure black. The bands are now ViewerBackdrop (#0B0B0D), the Remote's existing dark: the computer viewer, the peer picture's frame and the viewer web page behind object-fit: contain use the same color, and a source check keeps #000 out of the viewer page's backgrounds.
+- #189 Full-screen viewer and remote inset only the cutout, or only the bottom bar. FullScreenInsets unions the system bars with the display cutout, each side on its own, so a side navigation bar or a cutout in landscape is padded too while a hidden bar is still 0. The viewer rail now always aligns to the padded controls pane, not only when folded. The Dock handle and tiles clear a side bar too. The IME keeps its own handling in the controls pane.
+
+### Changed
+
+- This cut is fork build 203. The marketing version stays 3.3.4. The Android phone versionCode is 100203.
+
+### Known issues
+
+- The iPhone Duo unfolded vertical pose and one pushed page were not confirmed.
+- The Galaxy poses were not run: unfolding with the Deck, the gamepad, and a non-Mac viewer, then folding back; a person's rotation lock on the inner screen; the taskbar leaving no gap under the viewer or the Dock; the fold settle over the stream.
+- No device was installed from commit a75a7ec2. The install of this build is after the prerelease, the same build on iPhone Duo, iPad, and Galaxy.
+
 ## [TwinDesk fork 3.3.4 (202)](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-202)
 
 ### Fixed

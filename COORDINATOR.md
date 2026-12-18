@@ -26,7 +26,7 @@ gh pr list --state open
 gh release list --limit 5
 ```
 
-As of 2026-12-18 the cut in progress is milestone **3.3.4 (202)**. The shared suite on `34a90a7b` is green (`pass=479`, `fail=0`, `check_bad=0`) on Node 22.24.0 with no NODE_PATH. Issues #163, #164, #165, and #166 have landed. There is no open issue on that milestone. Close the milestone only after the prerelease `v3.3.4-202` exists. With no open bug and no release work, run the bug hunt. Do not staff work in another repository.
+As of 2026-12-18 the cut in progress is milestone **3.3.4 (203)**. The shared suite on `a75a7ec2` is green (`pass=479`, `fail=0`, `check_bad=0`) on Node 22.24.0, running `shared/test/*.js` except `movebench.js` with `NODE_PATH` set to the checkout's `mac/node_modules`. Product issues on milestone 27 have landed. The prerelease `v3.3.4-203` is not published yet. Close milestone 27 only after it exists. Do not staff work in another repository.
 
 | Label | Meaning |
 | --- | --- |
