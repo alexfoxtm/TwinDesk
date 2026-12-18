@@ -262,6 +262,9 @@ async function window(conn, mode) {
       const built = await buildRooms(conn, page.sessionId, state);
       const errors = built.rooms.filter((r) => r.error);
       assert.deepStrictEqual(errors, [], `${mode}, ${name}: every room builds and renders`);
+      // The sidebar carries no New pill (#263 1.9): a badge there is a count or status.
+      const navPills = await cdp.evaluate(conn, page.sessionId, `document.querySelectorAll('#nav .new-pill').length`);
+      assert.strictEqual(navPills, 0, `${mode}, ${name}: no New pill in the sidebar`);
       tabs = built.tabs;
       for (const r of built.rooms) reached.add(r.id);
       dups.push(...built.dup.map((d) => `${mode}, ${name}: ${d}`));

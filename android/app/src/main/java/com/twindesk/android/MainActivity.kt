@@ -927,7 +927,8 @@ private fun NearbyComputers(core: Core, version: Int) {
             SettingsRow(h.name, if (link.state == "connecting" && link.host?.id == h.id) tr("Connecting…") else if (near && !core.discovery.found.containsKey(h.id)) tr("Paired · Nearby over Bluetooth") else if (near) tr("Paired · Nearby") else tr("Paired · Not nearby"), first) {
                 Secondary(tr("Forget"), pal.muted) { core.forget(h.id) }
                 // Nearby: Take over (a phone's hello takes the computer from whoever has it).
-                Primary(if (near) tr("Take over") else tr("Connect")) { core.connect(h) }
+                if (near) Primary(tr("Take over")) { core.connect(h) }
+                else FilledTonalButton(onClick = { core.connect(h) }) { Text(tr("Connect")) }
             }
             first = false
         }
@@ -1026,7 +1027,7 @@ private fun EmbeddedNetworkCard(core: Core, version: Int, connection: Boolean = 
                 }
                 SettingsRow(host.name) {
                     StatusChip(hint, kind)
-                    if (!current && core.canConnectEmbedded(host)) Secondary(tr("Connect")) { core.connectEmbedded(host) }
+                    if (!current && core.canConnectEmbedded(host)) FilledTonalButton(onClick = { core.connectEmbedded(host) }) { Text(tr("Connect")) }
                 }
             }
         }
