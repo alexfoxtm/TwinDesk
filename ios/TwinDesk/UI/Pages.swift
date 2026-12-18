@@ -126,9 +126,10 @@ struct ViewerScreen: View {
             let whole = CGRect(origin: .zero, size: geometry.size)
             let safe = geometry.safeAreaInsets
             let panes = hinge.panes(in: geometry)
-            let picture = panes?.picture ?? CGRect(x: -safe.leading, y: -safe.top,
-                                                    width: whole.width + safe.leading + safe.trailing,
-                                                    height: whole.height + safe.top + safe.bottom)
+            // The status bar is hidden and the home indicator auto-hides, so top and bottom may
+            // bleed. Leading and trailing stay inside their own insets: the vertical tab bar and
+            // the island in landscape never cover the picture.
+            let picture = panes?.picture ?? EdgeBleed.rect(in: geometry.size, safe: safe, bleed: [.top, .bottom])
             let controls = panes?.controls ?? whole
             let viewport = CGSize(width: (picture.width * displayScale).rounded(),
                                   height: (picture.height * displayScale).rounded())
@@ -573,11 +574,9 @@ private func remoteControlsMinimum(_ mode: String) -> CGFloat? {
 private func remotePane(_ mode: String, hinge: DuoHinge, geometry: GeometryProxy) -> CGRect {
     let safe = geometry.safeAreaInsets
     let full = CGRect(origin: .zero, size: geometry.size)
-    let bleed = CGRect(x: -safe.leading, y: -safe.top,
-                       width: full.width + safe.leading + safe.trailing,
-                       height: full.height + safe.top + safe.bottom)
+    let bleed = EdgeBleed.rect(in: geometry.size, safe: safe, bleed: [.top, .bottom])
     // Voice stays inside the safe area. A known hinge, including the cover, does too.
-    // Old iOS reports no hinge, and the touchpad still bleeds under the bars.
+    // Old iOS reports no hinge: the touchpad still bleeds above and below, but never under a side bar.
     let fallback = mode == "voice" || hinge != .unknown ? full : bleed
     guard let panes = hinge.panes(in: geometry) else { return fallback }
     // Gamepad, air, and present are not the voice card or the touchpad stack.
