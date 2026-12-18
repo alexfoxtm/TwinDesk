@@ -9,6 +9,7 @@
 // Debug › Let these devices debug this computer, with this computer on. No dependencies.
 //   claude mcp add twindesk -- node tools/twindesk-mcp/server.js     (or .mcp.json, at the repository's root)
 // TWINDESK_API_FILE: another local-api.json (a second profile, tests).
+// MACSHARE_PROFILE: another profile folder, as mac/store.js and twindesk-notify take it.
 'use strict';
 
 const fs = require('fs');
@@ -24,7 +25,9 @@ function apiFile() {
   const base = process.platform === 'win32' ? process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming')
     : process.platform === 'darwin' ? path.join(os.homedir(), 'Library', 'Application Support')
       : process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config');
-  return path.join(base, 'MacShare', 'local-api.json');
+  // The fork's profile, where the app writes it (mac/store.js), never upstream MacShare's.
+  const profile = process.env.MACSHARE_PROFILE || path.join(base, 'io.github.alexfoxtm.twindesk');
+  return path.join(profile, 'local-api.json');
 }
 
 // Read again at every call: the port and key change each time TwinDesk starts.

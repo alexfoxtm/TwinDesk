@@ -90,7 +90,8 @@ TwinDesk does not knowingly collect any data from anyone, including children und
 - Every feature that shares something can be turned off. So can every pairing.
 - Uninstalling TwinDesk stops all of it.
 - You can delete TwinDesk's data folder:
-  - `~/Library/Application Support/MacShare` on macOS
+  - `~/Library/Application Support/io.github.alexfoxtm.twindesk` on macOS (settings, pairing keys and identity)
+  - `~/Library/Logs/AlexfoxtmTwinDesk` on macOS (logs)
 
 Because TwinDesk doesn't collect your data, there is nothing on our side to request, export or delete.
 

@@ -214,6 +214,11 @@ Setup on the computer the agent runs on:
 3. The repository's `.mcp.json` registers the server for Claude Code, or:
    `claude mcp add twindesk -- node tools/twindesk-mcp/server.js`.
 
+The server reads `local-api.json` from TwinDesk's own profile,
+`~/Library/Application Support/io.github.alexfoxtm.twindesk` on the Mac (the folder under the
+switch). `TWINDESK_API_FILE` points it at another file, and `MACSHARE_PROFILE` at another profile
+folder.
+
 Tools: `mesh_devices`, `device_status`, `device_verbose`, `device_files`, `device_log`,
 `device_screenshot`, `device_diag`, `device_run`, `device_update` (`file`: an installer's path here;
 it waits up to `wait` seconds), `device_update_status` (`job`), `device_restart`. Each takes `device`,
@@ -235,3 +240,5 @@ except `device_update_status`.
   - an older app.
 - `tools/twindesk-mcp/test.js`: the MCP server spawned, through a real Local API, to a device on real
   sockets.
+- `tools/twindesk-mcp/api-file.test.js`: the default `local-api.json` path is the fork's profile, not
+  MacShare's, and `MACSHARE_PROFILE` and `TWINDESK_API_FILE` still override it.
