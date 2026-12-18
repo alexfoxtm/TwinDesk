@@ -17,6 +17,7 @@ function mountPfiles({ offline = false } = {}) {
   const received = new Map();
   const asked = [];
   const calls = [];
+  const copied = [];
   const deviceListeners = [];
   const documentEvents = {};
   const document = {
@@ -182,6 +183,7 @@ function mountPfiles({ offline = false } = {}) {
     api: {
       hub: (msg) => calls.push(JSON.parse(JSON.stringify(msg))),
       pathsOf: (files) => files.map((file) => file.path),
+      copyText: (text) => copied.push(text),
     },
     tab(def) { tab = def; },
     hubTop: () => ({ el: el('div'), render() {} }),
@@ -195,7 +197,11 @@ function mountPfiles({ offline = false } = {}) {
       b.onclick = onClick;
       return b;
     },
-    switch: () => { const s = el('input', { type: 'checkbox' }); return { el: s, set(v) { s.checked = !!v; } }; },
+    switch: (onChange, { label = '' } = {}) => {
+      const s = el('input', { type: 'checkbox', attrs: label ? { 'aria-label': label } : {} });
+      s.onchange = () => onChange && onChange(s.checked);
+      return { el: s, set(v) { s.checked = !!v; } };
+    },
     saveFolderButton() {
       const b = el('button', { class: 'btn small' });
       b.update = () => {};
@@ -268,7 +274,9 @@ function mountPfiles({ offline = false } = {}) {
 
   const browser = body.querySelector('.hub-fs-browser');
   const [selBar, , listCard, status, live] = browser.children;
-  const list = listCard.card.children[0];
+  const list = listCard.card.children.find((n) => n.classList.contains('hub-fs-list'));
+  const listHead = listCard.card.children.find((n) => n.classList.contains('hub-fs-head'));
+  const main = body.querySelector('.gear-main');
   const wrap = browser.parentNode;
   const crumbs = wrap.children[0].children[1];
   const crumb = (label) => crumbs.children.find((n) => n.tag === 'button' && n.textContent === label);
@@ -334,6 +342,19 @@ function mountPfiles({ offline = false } = {}) {
     page.hidden = true;
     for (const fn of deviceListeners) fn();
   };
+  // Run a keydown from a row's control, bubbling through its ancestors' own listeners.
+  const pressRowKey = (target, key, mods = {}) => {
+    let defaultPrevented = false;
+    const e = {
+      target, key,
+      altKey: !!mods.altKey, ctrlKey: !!mods.ctrlKey, metaKey: !!mods.metaKey, shiftKey: !!mods.shiftKey,
+      preventDefault() { defaultPrevented = true; },
+    };
+    for (let cur = target; cur; cur = cur.parentNode) {
+      for (const fn of (cur._listeners && cur._listeners.keydown) || []) fn(e);
+    }
+    return { defaultPrevented };
+  };
   // Run a keydown through the page's actual document listener.
   const pressKey = (target, key, mods = {}) => {
     let defaultPrevented = false;
@@ -348,8 +369,8 @@ function mountPfiles({ offline = false } = {}) {
 
   return {
     asked, calls, list, selBar, selText, saveBtn, renameBtn, moveBtn, deleteBtn, allBtn, clearBtn, status, live,
-    state, render: () => render(state), body, page, document, browser, el,
-    rows, rowByName, checkOf, chosenNames, checkedNames, clickNode, deliverList, done, drop, changeDevice, pressKey,
+    state, render: () => render(state), body, page, document, browser, el, tab, main, listHead, copied,
+    rows, rowByName, checkOf, chosenNames, checkedNames, clickNode, deliverList, done, drop, changeDevice, pressKey, pressRowKey,
     inputByLabel, buttonInList, key, type, tick, asBrowserCollection, crumb,
   };
 }
@@ -639,7 +660,7 @@ test('a selection change keeps each row and its checkbox, so focus stays where t
   a.focus();
   f.clickNode(a);
   assert.deepEqual(f.chosenNames(), ['a.txt']);
-  assert.equal(a.parentNode, f.rowByName('a.txt'), 'the chosen row stays in the list');
+  assert.ok(f.rowByName('a.txt').contains(a), 'the chosen row stays in the list, with its checkbox in it');
   assert.equal(f.checkOf(f.rowByName('a.txt')), a, 'the same checkbox node is still there');
   assert.equal(f.document.activeElement, a, 'focus never leaves the checkbox');
 
@@ -702,12 +723,11 @@ test('Phone Files settings stay reachable offline and over Bluetooth, and an imp
   const settings = f.body.querySelector('.gear-settings');
   const gear = main.querySelector('.gear-btn');
   const back = settings.querySelector('.feed-back').querySelector('button');
-  const art = main.querySelector('.feature-art');
 
   assert.equal(gear.getAttribute('aria-label'), 'Settings');
   assert.equal(main.hidden, false);
   assert.equal(settings.hidden, true);
-  assert.equal(art.hidden, false);
+  assert.equal(main.querySelector('.feature-art'), null, 'the page opens on its controls, not an introduction card');
   assert.equal(f.browser.hidden, true);
   assert.ok(gear.parentNode.children.filter((control) => control !== gear).every((control) => control.hidden));
 
@@ -741,6 +761,81 @@ test('Phone Files settings stay reachable offline and over Bluetooth, and an imp
   assert.equal(main.querySelector('.import-card').querySelector('.label').textContent, 'Importing into Imports');
   assert.equal(f.browser.hidden, false);
   assert.deepEqual(f.asked, [{ t: 'fs.list', path: '', hidden: false }]);
+});
+
+test('the page switch is a labelled row in the page, not a bare control in the header', () => {
+  const f = mountPfiles();
+  assert.equal(f.tab.master, undefined, 'the header has no master switch to read with no label');
+  const master = f.main.children[0];
+  assert.ok(master.classList.contains('row'), 'the switch is the page’s first row');
+  assert.equal(master.label.textContent, 'Phone files');
+  const sw = master.querySelector('input');
+  assert.ok(sw, 'the row holds the switch');
+  assert.equal(sw.getAttribute('aria-label'), 'Phone files', 'the switch is named by its visible label');
+  sw.checked = true;
+  sw.onchange();
+  assert.deepEqual(f.calls.at(-1), { do: 'set', what: 'files', on: true });
+});
+
+test('the file list is a table: a header row, row roles, and arrows, Return, Backspace and Cmd+C from the keyboard', () => {
+  const f = mountPfiles();
+  f.deliverList('', [
+    { name: 'Docs', dir: true, n: 2 },
+    { name: 'a.txt', dir: false, size: 1 },
+    { name: 'b.txt', dir: false, size: 2 },
+  ]);
+  // The table, its header and its rows.
+  assert.equal(f.list.getAttribute('role'), 'table');
+  assert.equal(f.list.getAttribute('aria-label'), 'Files on Pixel');
+  assert.deepEqual(f.listHead.children.map((c) => c.getAttribute('role')), ['columnheader', 'columnheader']);
+  assert.deepEqual(f.listHead.children.map((c) => c.textContent), ['Name', 'Actions']);
+  const rows = f.rows();
+  assert.deepEqual(rows.map((r) => r.getAttribute('role')), ['row', 'row', 'row']);
+  assert.deepEqual(rows.map((r) => r.querySelector('.text').getAttribute('role')), ['cell', 'cell', 'cell']);
+  assert.deepEqual(rows.map((r) => r.querySelector('.controls').getAttribute('role')), ['cell', 'cell', 'cell']);
+  // One tab stop for the table, on the first row.
+  assert.deepEqual(rows.map((r) => f.checkOf(r).tabIndex), [0, -1, -1]);
+
+  // ↓/↑ move the keyboard and the tab stop from row to row.
+  const a = f.checkOf(f.rowByName('a.txt'));
+  a.focus();
+  const down = f.pressRowKey(a, 'ArrowDown');
+  assert.equal(down.defaultPrevented, true);
+  assert.equal(f.document.activeElement, f.checkOf(f.rowByName('b.txt')));
+  assert.deepEqual(f.rows().map((r) => f.checkOf(r).tabIndex), [-1, -1, 0]);
+  f.pressRowKey(f.checkOf(f.rowByName('b.txt')), 'ArrowUp');
+  assert.equal(f.document.activeElement, a);
+  assert.deepEqual(f.rows().map((r) => f.checkOf(r).tabIndex), [-1, 0, -1]);
+  f.pressRowKey(a, 'Home');
+  assert.equal(f.document.activeElement, f.checkOf(f.rowByName('Docs')));
+  f.pressRowKey(f.checkOf(f.rowByName('Docs')), 'End');
+  assert.equal(f.document.activeElement, f.checkOf(f.rowByName('b.txt')));
+
+  // Return on a folder opens it.
+  const docs = f.checkOf(f.rowByName('Docs'));
+  docs.focus();
+  f.pressRowKey(docs, 'Enter');
+  assert.deepEqual(f.asked.at(-1), { t: 'fs.list', path: 'Docs', hidden: false });
+
+  // ⌘C copies the chosen names, one per line.
+  f.deliverList('Docs', [{ name: 'x.txt', dir: false }, { name: 'y.txt', dir: false }]);
+  f.clickNode(f.rowByName('x.txt').label);
+  f.clickNode(f.checkOf(f.rowByName('y.txt')));
+  f.pressRowKey(f.checkOf(f.rowByName('y.txt')), 'c', { metaKey: true });
+  assert.deepEqual(f.copied, ['x.txt\ny.txt']);
+  f.pressRowKey(f.checkOf(f.rowByName('x.txt')), 'c', { ctrlKey: true });
+  assert.deepEqual(f.copied.at(-1), 'x.txt\ny.txt');
+
+  // Backspace with nothing chosen sends nothing; with a choice it arms Delete, then applies it.
+  const before = f.asked.length;
+  f.clickNode(f.clearBtn);
+  f.pressRowKey(f.checkOf(f.rowByName('x.txt')), 'Backspace');
+  assert.equal(f.asked.length, before, 'an empty selection is not deleted');
+  f.clickNode(f.rowByName('x.txt').label);
+  f.pressRowKey(f.checkOf(f.rowByName('x.txt')), 'Backspace');
+  assert.equal(f.deleteBtn.textContent, 'Delete x.txt?', 'the first Backspace asks');
+  f.pressRowKey(f.checkOf(f.rowByName('x.txt')), 'Backspace');
+  assert.deepEqual(f.asked.at(-1), { t: 'fs.do', ref: 'fs1', a: 'delete', path: 'Docs', paths: ['Docs/x.txt'] });
 });
 
 test('Escape or Cancel closes an inline Rename or Move, sends nothing, keeps the choice and returns focus to its button', async () => {

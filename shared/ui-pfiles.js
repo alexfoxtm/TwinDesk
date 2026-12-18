@@ -21,13 +21,15 @@ UI.tab({
   color: 'linear-gradient(#64d2ff, #0a84ff)',
   desc: tr('Browse the phone’s storage and copy files both ways. No wireless debugging needed.'),
   for: ['android', 'ios'], // a phone's: Android, iPhone or iPad (shared/ui-kinds.js)
-  master: { get: (s) => !!(s.hub && s.hub.files), set: (v) => UI.api.hub({ do: 'set', what: 'files', on: v }) },
   badge: (s) => (s.hub && s.hub.files ? 'on' : ''),
   build(body, page) {
     const { el, api } = UI;
     const top = UI.hubTop('files');
     const wifi = UI.wifiGate();
-    const art = FeatureArt.create('pfiles', { color: this.color, onDismiss: () => render(UI.state) });
+    // The page's switch is a row of the page, with its label beside it (HIG: a switch has a
+    // visible label), not a bare control in the header.
+    const filesSw = UI.switch((v) => api.hub({ do: 'set', what: 'files', on: v }), { label: tr('Phone files') });
+    const masterRow = UI.row(tr('Phone files'), tr('Browse and copy files on {phone}'), [filesSw]);
 
     let cwd = '';
     let items = []; // {name, dir, size, at, n}
@@ -104,14 +106,22 @@ UI.tab({
       UI.button(tr('Create'), () => mkdir(), 'small primary'), UI.button(tr('Cancel'), () => { newRow.hidden = true; }, 'small')]);
     newName.addEventListener('keydown', (e) => { if (e.key === 'Enter') mkdir(); else if (e.key === 'Escape') newRow.hidden = true; });
 
-    const list = el('div', { class: 'hub-list hub-fs-list' });
+    // The phone's storage is a table (HIG › Lists and tables): a header row, then one row per
+    // item. The checkbox cell selects; the name cell opens a folder or shows the item; the
+    // actions cell saves it. Arrow keys move between rows, Return opens, ⌫ deletes the chosen
+    // ones and ⌘C copies their names.
+    const list = el('div', { class: 'hub-list hub-fs-list', attrs: { role: 'table', 'aria-label': tr('Files on {phone}', { phone: UI.phoneName(UI.state) }) } });
+    const listHead = el('div', { class: 'hub-fs-head', attrs: { role: 'row' } }, [
+      el('span', { class: 'hub-fs-col-name', attrs: { role: 'columnheader' }, text: tr('Name') }),
+      el('span', { class: 'hub-fs-col-actions', attrs: { role: 'columnheader' }, text: tr('Actions') }),
+    ]);
     // The status line keeps the exact text it shows, names and paths included. A separate polite
     // region announces the same events in generic words, so a screen reader never reads a file
     // name, a folder or a raw error aloud.
     const status = el('div', { class: 'hint hub-fs-status', attrs: { 'data-literal': '' } });
     const live = el('div', { class: 'hub-fs-live', attrs: { 'data-literal': '', role: 'status', 'aria-live': 'polite' } });
     const announce = (text) => { live.textContent = text; };
-    const listCard = UI.card('', [list]);
+    const listCard = UI.card('', [listHead, list]);
     const browser = el('div', { class: 'hub-fs-browser', hidden: true }, [selBar, newRow, listCard, status, live]);
     const wrap = el('div', { class: 'hub-fs' }, [bar, browser]);
     // Shared folders work independently of the switch and All files access.
@@ -132,7 +142,7 @@ UI.tab({
     const importCard = UI.card('', [importRow], { cls: 'import-card' });
     importCard.hidden = true;
     let importTo = null;
-    const main = el('div', { class: 'gear-main' }, [wifi.el, top.el, importCard, wrap, art.el]);
+    const main = el('div', { class: 'gear-main' }, [masterRow, wifi.el, top.el, importCard, wrap]);
     const back = UI.button(tr('Back'), () => showSettings(false), 'small');
     const settings = el('div', { class: 'gear-settings', hidden: true }, [
       el('div', { class: 'feed-back' }, [back]), saveCard, shareCard,
@@ -325,6 +335,76 @@ UI.tab({
       chooseAll();
     });
 
+    // ---- the list as a table ----
+    // The rows drawn now, in order (a browser's children is an HTMLCollection: iterate it).
+    function rowNodes() {
+      const out = [];
+      for (const c of list.children) if (c && c._fsName != null) out.push(c);
+      return out;
+    }
+    let activeRowName = ''; // the row that holds the list's one tab stop
+    const focusableOf = (r) => r && (r.querySelector('input') || r.querySelector('button'));
+    function moveRow(from, key) {
+      const all = rowNodes();
+      const i = all.indexOf(from);
+      if (i < 0) return;
+      const to = key === 'Home' ? 0 : key === 'End' ? all.length - 1
+        : Math.min(all.length - 1, Math.max(0, i + (key === 'ArrowDown' ? 1 : -1)));
+      const target = focusableOf(all[to]);
+      if (target) target.focus();
+      setRoving();
+    }
+    // One tab stop for the table: the row the keyboard is on, else the last one it was on,
+    // else the first. Called after every rebuild, which replaces the row nodes.
+    function setRoving() {
+      const all = rowNodes();
+      let at = all.findIndex((r) => r.contains(document.activeElement));
+      if (at < 0) at = all.findIndex((r) => r._fsName === activeRowName);
+      if (at < 0 && all.length) at = 0;
+      all.forEach((r, i) => {
+        const c = r.querySelector('input');
+        if (c) c.tabIndex = i === at ? 0 : -1;
+      });
+      if (all[at]) activeRowName = all[at]._fsName;
+    }
+    // ⌘C copies what is chosen, else the row under the keyboard: its name, one per line.
+    // api.copyText is the window's clipboard; the browser's is the fallback.
+    function copyNames(names) {
+      const text = names.join('\n');
+      if (!text) return;
+      if (typeof api.copyText === 'function') api.copyText(text);
+      else if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).catch(() => {});
+      announce(tr('Copied'));
+    }
+    // The keyboard of one row: ↑/↓/Home/End move, Return opens a folder or saves a file,
+    // ⌫ deletes what is chosen, ⌘C copies. Space stays the checkbox's own.
+    function rowKeys(r, it) {
+      return (e) => {
+        if (e.altKey) return;
+        const meta = e.metaKey || e.ctrlKey;
+        if (meta) {
+          if (String(e.key).toLowerCase() !== 'c') return;
+          e.preventDefault();
+          copyNames(chosen.size ? [...chosen] : [it.name]);
+          return;
+        }
+        if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) {
+          activeRowName = it.name;
+          e.preventDefault();
+          moveRow(r, e.key);
+        } else if (e.key === 'Enter') {
+          e.preventDefault();
+          if (!rowLive(r)) { if (syncOwner()) paint(); return; }
+          if (it.dir) open(join(it.name));
+          else save([it.name]);
+        } else if (e.key === 'Backspace' || e.key === 'Delete') {
+          if (!chosen.size) return;
+          e.preventDefault();
+          deleteBtn.onclick();
+        }
+      };
+    }
+
     function row(it, draft) {
       const check = el('input', { type: 'checkbox', class: 'hub-fs-check', attrs: { 'data-literal': '', 'aria-label': tr('Choose {file}', { file: it.name }) } });
       check.checked = chosen.has(it.name);
@@ -402,7 +482,17 @@ UI.tab({
       if (edit?.name !== it.name) { r.label.textContent = it.name; delete r.label.dataset.peer; } // a name as it is, braces too
       r.classList.add('hub-fs-row');
       r.classList.toggle('chosen', chosen.has(it.name));
-      r.prepend(check, UI.icon(it.dir ? 'folder' : 'doc', `hub-fs-ico${it.dir ? ' dir' : ''}`));
+      r.setAttribute('role', 'row');
+      r.setAttribute('aria-selected', String(chosen.has(it.name)));
+      const textCell = r.querySelector('.text');
+      if (textCell) textCell.setAttribute('role', 'cell');
+      const controlsCell = r.querySelector('.controls');
+      if (controlsCell) controlsCell.setAttribute('role', 'cell');
+      // The checkbox and the kind icon share the row's first cell; display: contents keeps
+      // the row's own layout. The name and hint are the second, the controls the third.
+      r.prepend(el('span', { class: 'hub-fs-lead', attrs: { role: 'cell' } }, [check, UI.icon(it.dir ? 'folder' : 'doc', `hub-fs-ico${it.dir ? ' dir' : ''}`)]));
+      check.addEventListener('focus', () => { activeRowName = it.name; setRoving(); });
+      r.addEventListener('keydown', rowKeys(r, it));
       r._fsName = it.name; // identity for an in-place selection update, independent of the label
       // What focus may follow across a rebuild: the same device, folder, row and kind.
       r._fsId = { device: deviceKey(), folder: cwd, epoch: listEpoch, name: it.name, dir: !!it.dir };
@@ -501,6 +591,7 @@ UI.tab({
       saveBtn.textContent = importTo ? tr('Import to {folder}', { folder: importTo.name }) : tr('Save to {me}', { me: UI.fill('{me}') });
       paintDelete();
       paintedEditing = editing;
+      setRoving();
     }
 
     // A selection-only change updates the rows in place: the checkbox the person is on keeps
@@ -516,6 +607,7 @@ UI.tab({
         if (r._fsName == null) continue;
         const on = chosen.has(r._fsName);
         r.classList.toggle('chosen', on);
+        r.setAttribute('aria-selected', String(on));
         const check = r.querySelector('input');
         if (check) check.checked = on;
       }
@@ -608,10 +700,8 @@ UI.tab({
       syncOwner(); // a reconnect is a new owner, even without a device-change event
       const ble = UI.onBle(s);
       wifi.render(s, ble);
-      if (s.hub?.files) art.seen();
-      art.set(!s.hub?.files);
+      filesSw.set(!!(s.hub && s.hub.files));
       top.render(s);
-      if (!art.el.hidden) top.el.hidden = true;
       top.el.inert = ble;
       importCard.inert = ble;
       renderShare(s);
