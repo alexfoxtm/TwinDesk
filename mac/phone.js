@@ -75,7 +75,12 @@ class Phone extends EventEmitter {
       const current = server.current;
       if (server.route) {
         if (!ctx || !current || ctx.deviceId !== current.deviceId) return false;
-        return !ctx.conn || !current.conn || ctx.conn === current.conn;
+        if (!ctx.conn || !current.conn || ctx.conn === current.conn) return true;
+        // A Mesh view's conn is the socket the message arrived on (mesh/phones.js), while current.conn
+        // is the Mac's outbound link, so they differ whenever the phone dialled us. Such an ingress is
+        // not a replaced socket: ingressOf holds it only while it is still this session's link or
+        // context. A replaced, released or detached socket is no longer either, so it fails here.
+        return ingressOf(server.route.session, ctx.conn) === ctx.conn;
       }
       if (!current) return !ctx?.released;
       return !!ctx && ctx.ws === current.ws && (ws == null || ws === current.ws);

@@ -69,6 +69,8 @@ function fixture({ route = false } = {}) {
 
 // Mesh (server.route set): the current phone by device id, even as a fresh view object, and the
 // same connection when both sides name one. Another device id, or another conn, delivers nothing.
+// A different conn that the session still holds as its ingress (the phone dialled us, so it is not
+// the outbound link) is the live ingress, not a replaced socket.
 {
   const f = fixture({ route: true });
   const conn = {};
@@ -88,6 +90,27 @@ function fixture({ route = false } = {}) {
 
   f.info('mac', f.ctx('phone-a', {}, { os: P.OS.MAC, conn }));
   assert.deepStrictEqual(f.seen, ['same', 'no-conn'], 'a non-phone context delivers nothing in Mesh either');
+}
+
+// Mesh with a live session: the ingress the phone's message arrived on is not the outbound link,
+// and a socket the session no longer holds (replaced) delivers nothing.
+{
+  const ingress = { readyState: 1 };
+  const replaced = { readyState: 1 };
+  const outbound = { readyState: 1 };
+  const f = fixture({ route: true });
+  f.server.route.session = { connected: true, hostUp: true, ctx: { ws: ingress, authed: true, released: false } };
+  f.server.current = f.ctx('phone-a', {}, { conn: outbound });
+
+  f.info('ingress', f.ctx('phone-a', {}, { conn: ingress }));
+  assert.deepStrictEqual(f.seen, ['ingress'], 'an authenticated ingress of the current phone delivers beside the outbound link');
+
+  f.info('replaced', f.ctx('phone-a', {}, { conn: replaced }));
+  assert.deepStrictEqual(f.seen, ['ingress'], 'a replaced socket of the same phone delivers nothing');
+
+  f.server.route.session.ctx.released = true;
+  f.info('released', f.ctx('phone-a', {}, { conn: ingress }));
+  assert.deepStrictEqual(f.seen, ['ingress'], 'a released ingress delivers nothing');
 }
 
 // isPhone is still required in Direct.
