@@ -1,5 +1,6 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
-// Connection and the devices list follow the macOS HIG for lists (spec rows 4.1–4.4):
+// Connection and the devices list follow the macOS HIG for lists (spec rows 4.1–4.3; 4.4 is the
+// sidebar's selection style, #236's window and sidebar work):
 // every row that holds a control is titled, Refresh lives in the card's toolbar, a row is a
 // switch or a disclosure row (never both), and the link shows one state-dependent action instead
 // of a diagram with Connect and Disconnect side by side. The real Direct and Multi-device pages
