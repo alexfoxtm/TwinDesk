@@ -29,16 +29,17 @@ ORIENTATION_ASK = os.path.join(ROOT, "ios", "TwinDesk", "UI", "OrientationAsk.sw
 DECLARATIONS = {
     "ask": "    private static var ask = OrientationAsk",
     "mask": "    static var mask: UIInterfaceOrientationMask { ask.mask }",
+    "freeMask": "    static let freeMask: UIInterfaceOrientationMask =",
+    "freeBits": "    static var freeBits: UInt {",
 }
 
 HARNESS = r"""import UIKit
 
-// Device.isPad is a Bool in the app; its value cannot change what the compiler infers.
-enum Device { static let isPad = true }
-
 enum Orientation {
 __ASK__
 __MASK__
+__FREEMASK__
+__FREEBITS__
 }
 """
 
@@ -55,7 +56,8 @@ def main():
     with open(source_path, encoding="utf-8") as f:
         lines = f.read().splitlines()
     parts = {name: extract(lines, anchor) for name, anchor in DECLARATIONS.items()}
-    harness = HARNESS.replace("__ASK__", parts["ask"]).replace("__MASK__", parts["mask"])
+    harness = (HARNESS.replace("__ASK__", parts["ask"]).replace("__MASK__", parts["mask"])
+                      .replace("__FREEMASK__", parts["freeMask"]).replace("__FREEBITS__", parts["freeBits"]))
     scratch = os.path.expanduser("~/orca/tmp")
     os.makedirs(scratch, exist_ok=True)
     work = tempfile.mkdtemp(prefix="twindesk-orientation-mask.", dir=scratch)

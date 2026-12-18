@@ -32,4 +32,20 @@ struct OrientationAsk<Mask: OptionSet> {
         mask = now.map { before.union($0) } ?? before
         return mask
     }
+
+    // An Info.plist orientation name as its UIInterfaceOrientationMask raw bit. An unknown name
+    // is ignored. Kept free of UIKit so the macOS fixture compiles it.
+    static func maskBits(_ names: [String]) -> UInt {
+        var bits: UInt = 0
+        for name in names {
+            switch name {
+            case "UIInterfaceOrientationPortrait": bits |= 2
+            case "UIInterfaceOrientationPortraitUpsideDown": bits |= 4
+            case "UIInterfaceOrientationLandscapeLeft": bits |= 16
+            case "UIInterfaceOrientationLandscapeRight": bits |= 8
+            default: break
+            }
+        }
+        return bits
+    }
 }

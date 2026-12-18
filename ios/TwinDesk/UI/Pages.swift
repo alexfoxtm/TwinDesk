@@ -610,9 +610,12 @@ enum Orientation {
 
     static func landscape() { request(.landscape) }
     static func portrait() { request(.portrait) }
-    static func free() { request(Device.isPad ? .all : .allButUpsideDown) }
+    // The app's declared orientations: the iPad's own list is resolved by Bundle, so no idiom check.
+    static let freeMask: UIInterfaceOrientationMask = freeBits == 0 ? .allButUpsideDown : UIInterfaceOrientationMask(rawValue: freeBits)
+    static var freeBits: UInt { OrientationAsk<UIInterfaceOrientationMask>.maskBits(Bundle.main.object(forInfoDictionaryKey: "UISupportedInterfaceOrientations") as? [String] ?? []) }
+    static func free() { request(freeMask) }
     // Held the way it is now (the viewer's Auto-rotate off).
-    static func lockAsNow() { request(scene?.interfaceOrientation.isLandscape == true ? .landscape : .portrait) }
+    static func lockAsNow() { request(WindowShape.isWide(size) ? .landscape : .portrait) }
     // The window's size as it is now: the full Deck waits on it to turn before drawing its tiles.
     static var size: CGSize { scene?.keyWindow?.bounds.size ?? scene?.coordinateSpace.bounds.size ?? .zero }
     // The window's pixels, for a policy that asks the computer to stream at this device's size:
@@ -628,9 +631,10 @@ enum Orientation {
     static var mask: UIInterfaceOrientationMask { ask.mask }
     // How many turns a window has refused: a page waiting on one stops when this moves.
     static var refusals: Int { ask.refusals }
-    private static var ask = OrientationAsk<UIInterfaceOrientationMask>(mask: Device.isPad ? .all : .allButUpsideDown)
+    // The explicit generic is required: a shorthand member alone left it uninferable (build 173).
+    private static var ask = OrientationAsk<UIInterfaceOrientationMask>(mask: freeMask)
     static func toggle() {
-        let land = scene?.interfaceOrientation.isLandscape == true
+        let land = WindowShape.isWide(size)
         request(land ? .portrait : .landscape)
     }
 
@@ -645,10 +649,11 @@ enum Orientation {
             for w in s.windows { controllers(w).forEach { $0.setNeedsUpdateOfSupportedInterfaceOrientations() } }
             // Only a mask that leaves out where the window is asks it to turn; otherwise this is
             // just what a later rotation may do.
-            let now: UIInterfaceOrientationMask = s.interfaceOrientation.isLandscape ? .landscape : .portrait
+            let now: UIInterfaceOrientationMask = WindowShape.isWide(size) ? .landscape : .portrait
             if !want.contains(now) {
                 s.requestGeometryUpdate(.iOS(interfaceOrientations: want)) { _ in
-                    let now: UIInterfaceOrientationMask = s.interfaceOrientation.isLandscape ? .landscape : .portrait
+                    // The window has not turned yet: its size still reads as it did before the ask.
+                    let now: UIInterfaceOrientationMask = WindowShape.isWide(size) ? .landscape : .portrait
                     // A newer ask owns the answer, and a window that turned anyway stands.
                     guard ask.mask == want, !want.contains(now) else { return }
                     // Stage Manager and Split View can refuse the turn. Allow where the window is,
@@ -664,7 +669,7 @@ enum Orientation {
 
     // Back in the app (Portrait Orientation Lock may have turned it upright meanwhile): as asked again.
     static func reapply() {
-        if mask != (Device.isPad ? .all : .allButUpsideDown) { request(mask) } else { relayout() }
+        if mask != freeMask { request(mask) } else { relayout() }
     }
 
     private static func controllers(_ w: UIWindow) -> [UIViewController] {
