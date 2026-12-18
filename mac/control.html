@@ -30,12 +30,8 @@
 <body>
   <nav id="sidebar" aria-label="Sections" data-i18n-label="Sections">
     <div class="side-drag" aria-hidden="true"></div>
-    <div class="identity">
-      <div class="app-mark" aria-hidden="true"></div>
-      <div class="who">
-        <div class="app-name">TwinDesk</div>
-        <div class="peer"><span id="peer-dot" class="dot"></span><span id="peer-text" data-i18n>Not connected</span></div>
-      </div>
+    <div class="peer" id="peer-status">
+      <span id="peer-dot" class="dot"></span><span id="peer-text" data-i18n>Not connected</span>
     </div>
     <div id="phones"></div>
     <div id="pcs"></div>
@@ -169,6 +165,7 @@
   <script src="page-idle.js"></script>
   <script src="ui-start.js"></script>
   <script src="../shared/ui-away.js"></script>
+  <script src="../shared/sidebar-groups.js"></script>
   <script src="../shared/aurora-shell.js"></script>
 </body>
 </html>
