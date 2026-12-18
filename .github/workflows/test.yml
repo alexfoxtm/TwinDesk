@@ -27,16 +27,18 @@ jobs:
         run: npm --prefix "$PWD" install --no-save --no-package-lock --ignore-scripts ws@8.23.0
 
       # movebench.js is a benchmark, not part of the test run. The five Electron
-      # window suites return before any assert without Electron and exit 0, so
-      # they stay local and do not count as passes here. The two native lane
-      # tests print skipped and exit 0 when native/tdfast's example peer is
-      # absent, and that peer is not in the tree, so they do not count either.
+      # window suites return before any assert without Electron and exit 0, and
+      # the two headless Chrome suites print skipped and exit 0 without Chrome
+      # or WebSocket, so they stay local and do not count as passes here. The two
+      # native lane tests print skipped and exit 0 when native/tdfast's example
+      # peer is absent, and that peer is not in the tree, so they do not count
+      # either.
       - name: Shared tests
         run: |
           fail=0
           for f in shared/test/*.js; do
             case "$f" in
-              shared/test/movebench.js|shared/test/tdfast-interop.js|shared/test/inputlane-mesh-native.js|shared/test/i18n-mac-window.js|shared/test/i18n-player-window.js|shared/test/i18n-hud-window.js|shared/test/i18n-callpop-window.js|shared/test/kinds-mac-window.js) continue;;
+              shared/test/movebench.js|shared/test/tdfast-interop.js|shared/test/inputlane-mesh-native.js|shared/test/i18n-mac-window.js|shared/test/i18n-player-window.js|shared/test/i18n-hud-window.js|shared/test/i18n-callpop-window.js|shared/test/kinds-mac-window.js|shared/test/deck-browser-focus.js|shared/test/mac-window-a11y.js) continue;;
             esac
             node "$f" > /tmp/out.txt 2>&1 || { fail=1; echo "::error file=$f::$f failed"; cat /tmp/out.txt; }
           done
