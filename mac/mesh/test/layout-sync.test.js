@@ -1,7 +1,7 @@
 // TwinDesk — Copyright (C) 2026 inukaasith, Erdoğan Yeşil. GPL-3.0, see LICENSE.
 // The shared layout on this Mac (mac/layout-sync.js, shared/layout.js) on real sockets: every node has a
 // real Server, Pairing, LinkManager, Mesh, Hub and LayoutSync, paired with the real pairing protocol.
-// Run with: node mac/test/layout-sync.test.js  (NODE_PATH as in CI; electron is not needed here)
+// Run with: node mac/mesh/test/layout-sync.test.js  (NODE_PATH=mac/node_modules; electron is not needed here)
 'use strict';
 
 const assert = require('assert');

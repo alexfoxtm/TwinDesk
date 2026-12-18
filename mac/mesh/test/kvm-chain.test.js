@@ -4,7 +4,7 @@
 // (A drives through a link to each). A is the owner (the Mac whose keyboard is used), B the middle device
 // (driven, and it hands the input on) and C the end. The same code runs on every node, so each one can be
 // any of the three. A phone at the end of a chain is taken through the phone bridge and cannot pass the input on.
-// Run with: node mac/test/kvm-chain.test.js  (NODE_PATH as in CI; electron is not needed here)
+// Run with: node mac/mesh/test/kvm-chain.test.js  (NODE_PATH=mac/node_modules; electron is not needed here)
 'use strict';
 
 const assert = require('assert');
