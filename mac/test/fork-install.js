@@ -544,9 +544,12 @@ function main() {
     commitApk(emulator);
     write(path.join(emulator.stubDir, 'devices'), 'List of devices attached\nemulator-5554\tdevice\n');
     const result = run(emulator, ['--skip-android', '--skip-mac']);
-    assert.equal(result.status, 0, result.stdout + result.stderr);
-    assert.match(result.stdout, /phone: skipped \(no physical device attached/);
-    assert.equal(called(callsOf(emulator.calls), 'adb').some((line) => line.split('\t').includes('install')), false);
+    assert.notEqual(result.status, 0, 'an attached emulator must refuse');
+    assert.match(result.stderr, /only an emulator is attached; nothing was installed/);
+    const calls = callsOf(emulator.calls);
+    assert.equal(called(calls, 'ditto').length, 0, calls.join('\n'));
+    assert.equal(called(calls, 'open').length, 0, calls.join('\n'));
+    assert.equal(called(calls, 'adb').some((line) => line.split('\t').includes('install')), false);
   } finally {
     fs.rmSync(emulator.tmp, { recursive: true, force: true });
   }
@@ -782,7 +785,7 @@ function main() {
     assert.match(result.stderr, /without --skip-android/);
     assert.deepEqual(snapshot(skipMissing.root), before);
     assert.equal(stateChanging(callsOf(skipMissing.calls)).length, 0);
-    assert.equal(called(callsOf(skipMissing.calls), 'adb').length, 0);
+    assert.equal(called(callsOf(skipMissing.calls), 'adb').filter((line) => line.split('\t').includes('install')).length, 0);
     assert.equal(fs.readFileSync(path.join(skipMissing.root, 'android/dist/twindesk-full-3.2.1-zzzzzzzz-full.apk'), 'utf8'), 'older\n');
     fs.writeFileSync(skipMissing.calls, '');
     const dryMiss = run(skipMissing, ['--dry-run', '--skip-android']);
@@ -1026,7 +1029,7 @@ function main() {
     fs.rmSync(reusedBuild.tmp, { recursive: true, force: true });
   }
 
-  // adb that cannot list devices: the phone is skipped and reported once, with no false "step failed".
+  // adb that cannot list devices refuses before the Mac install, with no false "step failed".
   const adbFail = makeCheckout();
   try {
     placeBuiltApp(adbFail);
@@ -1034,11 +1037,10 @@ function main() {
     write(path.join(adbFail.stubDir, 'devices-fail'), '1');
     const result = run(adbFail, ['--skip-android', '--skip-mac']);
     assert.notEqual(result.status, 0);
-    assert.match(result.stdout, /phone: skipped \(could not list devices\)/);
-    assert.match(result.stderr, /adb devices failed/);
-    assert.match(result.stderr, /adb: no server/);
+    assert.match(result.stderr, /phone: could not list devices \(adb devices failed\); nothing was installed/);
     assert.doesNotMatch(result.stderr, /step failed/);
-    assert.equal(called(callsOf(adbFail.calls), 'open').length, 1, 'the Mac install still completes');
+    assert.equal(called(callsOf(adbFail.calls), 'ditto').length, 0, 'nothing was copied');
+    assert.equal(called(callsOf(adbFail.calls), 'open').length, 0, 'nothing was opened');
   } finally {
     fs.rmSync(adbFail.tmp, { recursive: true, force: true });
   }

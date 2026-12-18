@@ -1,14 +1,11 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
-// The automatic phone target fix, run against the committed copy of the real
-// route installer (mac/test/route-copy/fork-install.sh, from the route checkout
-// at c9c9820a7a04be1a9c2ed8ae030c7cd7ecf5e029 with
-// mac/installer-auto-target.patch already applied) with stub tools.
-// Does not build, sign, or install.
+// The automatic phone target fix, run against the live installer
+// (mac/fork-install.sh) with stub tools. Does not build, sign, or install.
 //
 //   node mac/test/fork-install-auto-target.js
 //
 // For evidence only, FORK_INSTALL_SCRIPT may point at another copy of the
-// script (for example an unpatched one); the fixture never applies a patch.
+// script; the fixture never applies a patch.
 
 'use strict';
 
@@ -19,10 +16,9 @@ const os = require('node:os');
 const path = require('node:path');
 
 const macDir = path.join(__dirname, '..');
-const routeCopy = path.join(__dirname, 'route-copy', 'fork-install.sh');
 const scriptUnderTest = process.env.FORK_INSTALL_SCRIPT
   ? path.resolve(process.env.FORK_INSTALL_SCRIPT)
-  : routeCopy;
+  : path.join(macDir, 'fork-install.sh');
 const bash = '/bin/bash';
 const pinnedTeam = '5H4D7574Z4';
 

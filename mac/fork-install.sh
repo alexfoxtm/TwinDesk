@@ -35,6 +35,8 @@ PHONE_FAILED=0
 NEW_APK=""
 ADB=""
 serial=""
+# The phone the automatic path chose after its fail-closed check.
+TARGET_SERIAL=""
 
 # Identity read from the checkout (mac/build-app.sh is the bundle-id source of truth).
 bundle_id=""
@@ -899,15 +901,60 @@ require_physical_device() {
   case "$serial" in
     emulator-*) fail "phone: ${serial} is an emulator; --device must name a physical device" ;;
   esac
-  qemu=$(no_err_trap "$ADB" -s "$serial" shell getprop ro.kernel.qemu 2>/dev/null) || qemu=""
+  # Fail closed: an unreadable, empty or unknown answer is not "physical".
+  qemu=$(no_err_trap "$ADB" -s "$serial" shell getprop ro.kernel.qemu) ||
+    fail "phone: could not read whether ${serial} is an emulator (adb failed); nothing was installed"
   case "$qemu" in
+    0|false) ;;
     1|true) fail "phone: ${serial} is an emulator; --device must name a physical device" ;;
+    *) fail "phone: could not tell whether ${serial} is an emulator (ro.kernel.qemu='${qemu}'); nothing was installed" ;;
+  esac
+}
+
+# The automatic path picks the phone itself, so it gets the same fail-closed
+# check as --device before anything is copied or installed. A missing adb, an
+# unreadable or unknown answer, an emulator, or more than one device refuses;
+# no phone attached leaves the Mac install to proceed alone.
+require_auto_target() {
+  local out serial count attached qemu
+  count=0
+  attached=0
+  TARGET_SERIAL=""
+  if ! out=$(no_err_trap "$ADB" devices 2>&1); then
+    fail "phone: could not list devices (adb devices failed); nothing was installed"
+  fi
+  while IFS= read -r serial; do
+    [ -n "$serial" ] || continue
+    attached=$((attached + 1))
+    case "$serial" in
+      emulator-*) continue ;;
+    esac
+    count=$((count + 1))
+    TARGET_SERIAL=$serial
+  done <<EOF
+$(printf '%s\n' "$out" | awk 'NR > 1 && $2 == "device" { print $1 }')
+EOF
+  if [ "$attached" -eq 0 ]; then
+    return 0
+  fi
+  if [ "$count" -eq 0 ]; then
+    fail "phone: only an emulator is attached; nothing was installed"
+  fi
+  if [ "$count" -gt 1 ]; then
+    fail "phone: more than one device is attached; pass --device"
+  fi
+  # Fail closed: an unreadable, empty or unknown answer is not "physical".
+  qemu=$(no_err_trap "$ADB" -s "$TARGET_SERIAL" shell getprop ro.kernel.qemu) ||
+    fail "phone: could not read whether ${TARGET_SERIAL} is an emulator (adb failed); nothing was installed"
+  case "$qemu" in
+    0|false) ;;
+    1|true) fail "phone: ${TARGET_SERIAL} is an emulator; attach one physical device or pass --device" ;;
+    *) fail "phone: could not tell whether ${TARGET_SERIAL} is an emulator (ro.kernel.qemu='${qemu}'); nothing was installed" ;;
   esac
 }
 
 install_phone() {
-  local apk devices=()
-  local one
+  local apk
   serial=""
   if [ "$NO_INSTALL" -eq 1 ]; then
     return 0
@@ -936,29 +983,13 @@ install_phone() {
     step "phone: skipped (adb not found; pass --device or set ANDROID_HOME)"
     return 0
   else
-    local listed
-    if ! listed=$(no_err_trap physical_serials); then
-      step "phone: skipped (could not list devices)"
-      PHONE_FAILED=1
-      serial=""
+    # require_auto_target checked and chose this phone, or found none.
+    if [ -z "$TARGET_SERIAL" ]; then
+      step "phone: skipped (no physical device attached)"
       return 0
     fi
-    while IFS= read -r one; do
-      [ -n "$one" ] || continue
-      devices[${#devices[@]}]=$one
-    done <<EOF
-$listed
-EOF
-    if [ "${#devices[@]}" -eq 1 ]; then
-      serial=${devices[0]}
-      step "phone: using ${serial}"
-    elif [ "${#devices[@]}" -eq 0 ]; then
-      step "phone: skipped (no physical device attached; emulators are ignored)"
-      return 0
-    else
-      step "phone: skipped (more than one physical device: ${devices[*]}; pass --device)"
-      return 0
-    fi
+    serial=$TARGET_SERIAL
+    step "phone: using ${serial}"
   fi
   if [ -z "$ADB" ]; then
     step "phone: install failed (adb not found). The Mac app was already installed."
@@ -1123,11 +1154,15 @@ main() {
   is_pos_int "$POLL_INTERVAL" || fail "FORK_INSTALL_POLL_INTERVAL wants a positive whole number of seconds"
   is_uint "$POST_WAIT" || fail "FORK_INSTALL_POST_WAIT wants a whole number of seconds"
   [ -n "$APPLICATIONS" ] || fail "FORK_INSTALL_APPLICATIONS is empty"
+  if [ -z "$DEVICE" ] && [ "$DRY_RUN" -eq 0 ] && [ "$NO_INSTALL" -eq 0 ]; then
+    resolve_adb
+    [ -n "$ADB" ] || fail "adb not found; the automatic phone target cannot be checked; pass --device"
+    require_auto_target
+  fi
   if [ -n "$DEVICE" ] && [ "$DRY_RUN" -eq 0 ] && [ "$NO_INSTALL" -eq 0 ]; then
     resolve_adb
-    if [ -n "$ADB" ]; then
-      require_physical_device "$DEVICE"
-    fi
+    [ -n "$ADB" ] || fail "adb not found; --device ${DEVICE} cannot be checked or installed"
+    require_physical_device "$DEVICE"
   fi
   load_identity
   load_commit

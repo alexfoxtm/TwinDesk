@@ -296,16 +296,19 @@ function main() {
     assert.equal(called(callsOf(ctx.calls), 'ditto').length, 0);
   });
 
-  // 3. A TCP serial that is an emulator is not a physical device.
+  // 3. A TCP serial that is an emulator is refused before any copy or install.
   check('TCP emulator serial', (ctx) => {
     commitApk(ctx);
     placeBuiltApp(ctx);
     write(path.join(ctx.stubDir, 'devices'), 'List of devices attached\n127.0.0.1:5555\tdevice\n');
     write(path.join(ctx.stubDir, 'qemu-127.0.0.1_5555'), '1\n');
     const result = run(ctx, ['--skip-android', '--skip-mac']);
-    assert.equal(result.status, 0, result.stdout + result.stderr);
-    assert.match(result.stdout, /phone: skipped \(no physical device attached/);
-    assert.equal(installs(callsOf(ctx.calls)).length, 0, callsOf(ctx.calls).join('\n'));
+    assert.notEqual(result.status, 0, 'expected a refusal');
+    assert.match(result.stderr, /127\.0\.0\.1:5555 is an emulator; attach one physical device or pass --device/);
+    const calls = callsOf(ctx.calls);
+    assert.equal(called(calls, 'ditto').length, 0, calls.join('\n'));
+    assert.equal(called(calls, 'open').length, 0, calls.join('\n'));
+    assert.equal(installs(calls).length, 0, calls.join('\n'));
   });
 
   // A real phone over TCP (ro.kernel.qemu empty) is still installed on.
