@@ -71,7 +71,7 @@ TwinDesk also watches `multi.json` (debounced): if another program writes a **ne
 this app adopts it and publishes to the mesh, ignoring its own writes.
 
 ```sh
-f="$HOME/Library/Application Support/TwinDesk/local-api.json"   # the path under the switch
+f="$HOME/Library/Application Support/io.github.alexfoxtm.twindesk/local-api.json"   # the path under the switch
 url=$(jq -r .url "$f"); key=$(jq -r .key "$f")
 curl -s -H "Authorization: Bearer $key" "${url}status"
 curl -s -H "Authorization: Bearer $key" -H 'Content-Type: application/json' \

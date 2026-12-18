@@ -71,6 +71,7 @@ jobs:
       # The Local API Debug client, end to end: stdio server, loopback API and mesh nodes.
       - name: TwinDesk MCP client test
         run: |
+          node tools/twindesk-mcp/api-file.test.js
           node tools/twindesk-mcp/test.js
 
       - name: Build contract fixtures
