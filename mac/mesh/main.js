@@ -41,7 +41,8 @@
 const { lanType } = require('../../shared/lantype.js'); // Wi-Fi or Ethernet for Overview (#140)
 const FolderMenu = require('../../shared/foldermenu.js'); // the file manager's Share this folder
 const path = require('path');
-const { app, ipcMain, BrowserWindow, Tray, Menu, nativeImage, nativeTheme, systemPreferences, Notification, dialog, globalShortcut } = require('electron');
+const { app, ipcMain, BrowserWindow, Tray, Menu, nativeImage, nativeTheme, systemPreferences, Notification, dialog, globalShortcut, shell, screen } = require('electron');
+const windowBounds = require('../window-bounds.js'); // where the main window was, across opens (#236)
 
 // ../main.js has set the command-line switches (WebRTC, autoplay) and the user data folder before handing over.
 if (!app.requestSingleInstanceLock()) {
@@ -52,6 +53,8 @@ if (!app.requestSingleInstanceLock()) {
 const P = require('../../shared/protocol.js');
 const CL = require('../../shared/cursorlock.js');
 const trayMenu = require('../../shared/traymenu.js');
+const appMenu = require('../app-menu.js'); // the Mac's menu bar (Menu.setApplicationMenu)
+const contextMenu = require('../context-menu.js'); // right-click in a text field
 const I18n = require('../../shared/i18n.js');
 const Look = require('../../shared/look.js');
 const { RttSend } = require('../rtt-send.js'); // the ping time alone: not a whole-state push
@@ -101,6 +104,7 @@ let win = null;
 let dropRoom = null;
 let sharedFolderSettings = null;
 let tray = null;
+let appMenuKey = '';
 let lockKey = null; // the cursor lock key at home (shared/cursorlock.js)
 let jumpKeys = null; // jump shortcuts at home (shared/jumpkeys.js)
 let rzKey = null; // the ReZume shortcut at home: a second GlobalJumps, for Send to
@@ -366,6 +370,7 @@ function publishState() {
     sendScreenState();
     if (web?.hub.screen.video) web.hub.refreshScreen();
     if (win && !win.isDestroyed()) win.webContents.send('state', state);
+    if (settingsWin && settingsWin.isOpen()) settingsWin.send('state', state); // the Settings window's pages
     updateTray();
 }
 
@@ -564,14 +569,19 @@ function applyLook() {
 }
 
 function createWindow() {
+  // Where the window was the last time, on the display it belongs to now; a display that is
+  // gone moves it to the nearest one, and nothing saved keeps the default size, centred (#236).
+  const saved = windowBounds.restore(settings.ui.window, screen.getAllDisplays().map((d) => d.workArea));
   win = new BrowserWindow({
     width: 960,
     height: 650,
-    minWidth: 760,
-    minHeight: 520,
+    minWidth: windowBounds.MIN.width,
+    minHeight: windowBounds.MIN.height,
+    ...(saved || {}),
     title: 'TwinDesk',
     show: false,
     titleBarStyle: 'hiddenInset', // the sidebar runs up under the traffic lights
+    trafficLightPosition: { x: 18, y: 18 }, // vertically centred in the 52 pt toolbar row (shared/aurora-shell.css)
     vibrancy: Look.style(settings.ui.style) === 'glass' ? undefined : 'sidebar', // Simple's (applyLook)
     visualEffectState: 'active',
     backgroundColor: '#00000000',
@@ -580,6 +590,12 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
     },
+  });
+  // Saved once the person stops moving or resizing it, and on hide or close: the next open,
+  // even after the idle five minutes destroy this window, comes back here.
+  windowBounds.track(win, (bounds) => {
+    settings.ui.window = bounds;
+    store.saveSettings(settings);
   });
   win.webContents.on('console-message', (e) => {
     if (e.level === 'warning' || e.level === 'error') console.log(`[window] ${e.level}: ${e.message}`);
@@ -654,6 +670,52 @@ function showFileShelf() {
   ensureFileShelf()?.show();
 }
 
+// The Mac's menu bar (mac/app-menu.js): rebuilt only when what it shows changes, since a menu
+// replaced while it is open closes.
+function sendMenu(cmd) {
+  showWindow();
+  const w = win;
+  if (!w || w.isDestroyed()) return;
+  const send = () => { if (!w.isDestroyed()) w.webContents.send('menu', cmd); };
+  if (w.webContents.isLoading && w.webContents.isLoading()) w.webContents.once('did-finish-load', send);
+  else send();
+}
+
+function applyAppMenu(model) {
+  const template = appMenu.build(model, {
+    isPackaged: app.isPackaged,
+    about: () => goTab('about'),
+    settings: () => openSettingsWindow(),
+    sendFiles: () => actions.chooseSendFiles(),
+    help: () => shell.openExternal(appMenu.HELP_URL),
+    reportIssue: () => shell.openExternal(appMenu.ISSUE_URL),
+    openLogs: () => require('../../shared/applog.js').open(),
+    send: sendMenu,
+  });
+  const key = JSON.stringify(template);
+  if (key === appMenuKey) return;
+  appMenuKey = key;
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+// Settings (#238): its own window, opened with Command-comma, one per run. The pane is remembered
+// (settings.ui.settingsPane); the menu can ask for one.
+let settingsWin = null;
+function openSettingsWindow(pane) {
+  if (!settingsWin) {
+    settingsWin = require('../settings-window.js').createSettingsWindow({
+      preload: path.join(__dirname, 'preload-control.js'),
+      getSettings: () => settings,
+      getLanguage: () => i18n.locale, // the window reads it from ?language=, as the main window does
+      t,
+      background: () => (nativeTheme.shouldUseDarkColors ? '#1e1e1f' : '#f2f2f5'),
+      onReady: () => pushState(), // the settings pages need the whole state
+    });
+  }
+  settingsWin.open(pane);
+  pushState();
+}
+
 function updateTray() {
   if (!tray) return;
   const c = state.client;
@@ -663,7 +725,7 @@ function updateTray() {
   tray.setToolTip(c ? `TwinDesk Fork: ${c.name}` : 'TwinDesk Fork');
   const found = (state.found || []).filter((d) => !c || d.id !== c.id);
   const other = c ? name : t('Other Computer');
-  tray.setContextMenu(Menu.buildFromTemplate(trayMenu.template({
+  const model = {
     off: modulesAtStart, // General › Modules: menus of modules that are off aren't there
     t,
     connected: !!c,
@@ -687,14 +749,18 @@ function updateTray() {
     drag: { checked: settings.files.dragEdge !== false, set: (on) => actions.setFiles({ dragEdge: on }) },
     shortcuts: { label: t('Copy and Paste Files ({copy}, {paste})', { copy: CL.keysLabel(settings.files.copyKeys, 'mac'), paste: CL.keysLabel(settings.files.pasteKeys, 'mac') }), checked: settings.files.shortcuts !== false, set: (on) => actions.setFiles({ shortcuts: on }) },
     found: found.map((d) => ({ label: `${d.name} (${d.os === 'mac' ? 'Mac' : d.os === 'linux' ? 'Linux' : 'PC'})`, click: () => actions.pairWith(d.id) })),
+    disconnect: c ? { label: P.isPhoneOs(c.os) ? t('Disconnect Phone') : t('Disconnect {name}', { name }), click: () => actions.disconnect() } : null,
     byAddress: () => { actions.setTab('connection'); showWindow(); },
     lookAgain: () => actions.refreshDiscovery(),
     update: updates && updates.status.available ? { label: t('TwinDesk {version} available…', { version: updates.status.latest }), click: showUpdateWindow } : null,
     open: showWindow,
+    settings: () => openSettingsWindow(), // Settings… ⌘, opens its own window (#238)
     fileShelf: () => actions.showFileShelf(),
     log: () => require('../../shared/applog.js').open(),
     quit: () => app.quit(),
-  })));
+  };
+  tray.setContextMenu(Menu.buildFromTemplate(trayMenu.template(model)));
+  applyAppMenu(model);
 }
 
 app.whenReady().then(() => {
@@ -1558,7 +1624,16 @@ app.whenReady().then(() => {
   setupWeb();
   actions = setupIpc({ getControlWindow: () => win, iosScreen: (pid) => { const k = mesh.known().find((x) => x.id === pid); svc.phoneViews.openCable(pid, (k && k.name) || (k && k.os === P.OS.ANDROID ? 'Phone' : 'iPhone')); }, dbg: () => dbg, applyLocalApi, devctl: () => devctl, chats: () => chats, consent: () => consent, edges: () => edges, pairSync: () => pairSync, termNames: () => termNames, mgr: () => mgr, padShare: () => padShare, unlocker: () => unlocker,
     syncAction: (f, dir, on) => SYNC_ACTIONS[f] && SYNC_ACTIONS[f](dir, on), // the matrix: the selected device's cell is the settings
-    state, settings, pushState, onLanguage: changeLanguage, onLook: applyLook, t, server: peer, pairing, discovery, link: links, ...svc, hub, layoutSync, autoJoin, phoneHub: loadHub, showFileShelf, login, refreshPermissions, updates, proximityLock });
+    state, settings, pushState, onLanguage: changeLanguage, onLook: applyLook, t, server: peer, pairing, discovery, link: links, ...svc, hub, layoutSync, autoJoin, phoneHub: loadHub, showFileShelf, openSettingsWindow,
+    // From the Settings window: bring the main window forward, on a page or for the tour.
+    showMainWindow: (tab) => { if (tab) goTab(tab); else showWindow(); },
+    showTour: (what) => {
+      showWindow();
+      if (!win || win.isDestroyed()) return;
+      if (win.webContents.isLoading()) win.webContents.once('did-finish-load', () => !win.isDestroyed() && win.webContents.send('tour', what));
+      else win.webContents.send('tour', what);
+    },
+    login, refreshPermissions, updates, proximityLock });
   tray = new Tray(nativeImage.createFromPath(path.join(__dirname, '..', 'assets', 'trayTemplate.png'))); // "Template": macOS tints it
   hud = new Hud(() => settings);
   for (const f of folderQueue.splice(0)) shareFolder(f); // Share this folder from Finder, before this was up
@@ -1607,6 +1682,11 @@ app.whenReady().then(() => {
     // The device it came from (dropset.js: b.from), not the selected one.
     const from = b.from ? hub.sessions.get(b.from) : null;
     if (b.kind === 'send') hud.show('driven', { key: b.files === 1 ? 'Received {count} file from {name}' : 'Received {count} files from {name}', vars: { count: b.files, name: from ? from.displayName() : peer.current ? peer.current.name : { key: 'the other computer' } } });
+  });
+  // Right-click in any window's text field: the standard edit menu (mac/context-menu.js).
+  app.on('web-contents-created', (_e, contents) => {
+    if (contents.getType && contents.getType() === 'devtools') return; // its own menu
+    contextMenu.attach(contents, { Menu });
   });
   createWindow();
   refreshPermissions();
@@ -2065,6 +2145,15 @@ function setupWeb() {
 }
 
 app.on('activate', showWindow);
+// Command-comma opens Settings (#238) from any window, before a menu exists or when the focused
+// window's menu has no Settings item.
+app.on('web-contents-created', (_e, contents) => {
+  contents.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown' || !input.meta || input.control || input.alt || input.key !== ',') return;
+    event.preventDefault();
+    openSettingsWindow();
+  });
+});
 app.on('window-all-closed', () => {}); // keep running in the menu bar
 app.on('will-quit', () => {
   svc?.iosSign?.close();

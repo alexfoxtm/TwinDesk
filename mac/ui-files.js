@@ -34,6 +34,7 @@ UI.tab({
   icon: 'globe',
   desc: I18n.t('Drag files between your computers, or share a folder.'),
   color: 'linear-gradient(#64d2ff, #0a84ff)',
+  featureArt: false, // the description is the explanation; the controls come first (HIG: onboarding stays out of the way)
   badge: (s) => (s.files && s.files.acceptDrops ? 'on' : ''),
   build(body) {
     const { el, api } = UI;
@@ -77,7 +78,42 @@ UI.tab({
     const clipSw = UI.switch((v) => api.setFiles({ clipReceived: v }), { label: I18n.t('Copy to clipboard') });
     const folderRow = UI.row(I18n.t('Save to'), '', [UI.button(I18n.t('Choose…'), () => api.pickDropFolder(), 'small'), UI.button(I18n.t('Downloads'), () => api.resetDropFolder(), 'small')], { literalHint: true });
     const progress = el('div');
-    const list = el('div', { class: 'history' });
+    // Recent files is a table (HIG › Lists and tables): a header row, one row per transfer, and
+    // the keyboard on its rows (↑/↓/Home/End, Return for Show, ⌘C for the name and path).
+    const list = el('div', { class: 'history', attrs: { role: 'table', 'aria-label': I18n.t('Recent files') } });
+    const listHead = el('div', { class: 'hist-head', attrs: { role: 'row' } }, [
+      el('span', { class: 'hist-col-dir', attrs: { role: 'presentation' } }),
+      el('span', { class: 'hist-col-name', attrs: { role: 'columnheader' }, text: I18n.t('Name') }),
+      el('span', { class: 'hist-col-act', attrs: { role: 'columnheader' }, text: I18n.t('Actions') }),
+    ]);
+    const histRows = () => [...list.querySelectorAll('.hist-item')];
+    const histOf = (row) => [row.dataset.name, row.dataset.path].filter(Boolean).join('\n');
+    const copyHist = (row) => {
+      const text = histOf(row);
+      if (!text) return;
+      if (typeof api.copyText === 'function') api.copyText(text);
+      else if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).catch(() => {});
+    };
+    const histKeyDown = (e, row) => {
+      // Only the row itself: a key pressed on a control inside it (today its Show button, later
+      // a second one) is that control's own.
+      if (e.target && e.target !== row) return;
+      if (e.altKey) return;
+      if ((e.metaKey || e.ctrlKey) && String(e.key).toLowerCase() === 'c') { e.preventDefault(); copyHist(row); return; }
+      const rows = histRows();
+      const i = rows.indexOf(row);
+      if (i < 0) return;
+      if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) {
+        e.preventDefault();
+        const to = e.key === 'Home' ? 0 : e.key === 'End' ? rows.length - 1
+          : Math.min(rows.length - 1, Math.max(0, i + (e.key === 'ArrowDown' ? 1 : -1)));
+        const next = rows[to];
+        if (next) { for (const r of rows) r.tabIndex = r === next ? 0 : -1; next.focus(); }
+      } else if (e.key === 'Enter') {
+        const btn = row.querySelector('.btn');
+        if (btn) { e.preventDefault(); btn.click(); }
+      }
+    };
     // TwinDesk Drive (shared/ui-drive.js): one-to-one and Multi-device alike; hidden where the state has none.
     const drive = UI.driveCard ? UI.driveCard(api, { tilde, manager: 'Finder' }) : null;
     // Waiting to send (shared/ui-outbox.js): sent while away, paused, cut off.
@@ -398,16 +434,33 @@ UI.tab({
       const k = JSON.stringify(items.map((r) => r.at)) + Math.floor(Date.now() / 15000);
       if (k === key) return;
       key = k;
-      list.replaceChildren(...(items.length
-        ? items.map((r) => el('div', { class: 'hist-item' }, [
-          el('span', { class: `hist-dir ${r.dir}`, title: UI.fill(r.dir === 'out' ? I18n.t('Sent to {name}') : I18n.t('From {name}')) }, [UI.icon(r.dir === 'out' ? 'up' : 'down')]),
-          el('div', { class: 'hist-text' }, [
+      // A rebuild must not move the keyboard: the row that had it gets it back, by identity.
+      const activeKey = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.histKey || '' : '';
+      const rows = items.map((r) => {
+        const where = r.ok ? (r.dir === 'in' ? tilde(r.path) : r.where || pc) : I18n.t('Failed: {error}', { error: r.error });
+        const show = r.dir === 'in' && r.ok
+          ? UI.button(I18n.t('Show'), () => api.revealDrop(f.recent.indexOf(f.recent.find((x) => x.at === r.at))), 'small') : null;
+        const row = el('div', { class: 'hist-item', attrs: { role: 'row' } }, [
+          el('span', { class: `hist-dir ${r.dir}`, attrs: { role: 'cell', 'aria-hidden': 'true' }, title: UI.fill(r.dir === 'out' ? I18n.t('Sent to {name}') : I18n.t('From {name}')) }, [UI.icon(r.dir === 'out' ? 'up' : 'down')]),
+          el('div', { class: 'hist-text', attrs: { role: 'cell' } }, [
             el('div', { class: 'hist-preview', text: r.name }),
-            el('div', { class: 'hint', text: `${r.ok ? (r.dir === 'in' ? tilde(r.path) : r.where || pc) : I18n.t('Failed: {error}', { error: r.error })}, ${UI.ago(r.at)}` }),
+            el('div', { class: 'hint', text: `${where}, ${UI.ago(r.at)}` }),
           ]),
-          r.dir === 'in' && r.ok ? UI.button(I18n.t('Show'), () => api.revealDrop(f.recent.indexOf(f.recent.find((x) => x.at === r.at))), 'small') : null,
-        ]))
-        : [UI.row(I18n.t('Nothing yet'), '')]));
+          el('span', { attrs: { role: 'cell' } }, [show]),
+        ]);
+        row.dataset.histKey = `${r.dir}\u0000${r.at}\u0000${r.name}`;
+        row.dataset.name = r.name || '';
+        // What ⌘C copies is the real place, not the shortened one the row shows.
+        row.dataset.path = r.ok ? (r.dir === 'in' ? r.path : r.where || pc) : `${I18n.t('Failed: {error}', { error: r.error })}`;
+        row.addEventListener('keydown', (e) => histKeyDown(e, row));
+        return row;
+      });
+      for (let i = 0; i < rows.length; i++) rows[i].tabIndex = rows[i].dataset.histKey === activeKey || (!activeKey && i === 0) ? 0 : -1;
+      list.replaceChildren(listHead, ...(rows.length ? rows : [UI.row(I18n.t('Nothing yet'), '')]));
+      if (activeKey) {
+        const again = histRows().find((r) => r.dataset.histKey === activeKey);
+        if (again) again.focus();
+      }
     };
   },
 });

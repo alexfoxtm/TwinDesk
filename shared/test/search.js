@@ -228,14 +228,15 @@ assert.ok(/guard let s = NavOrder\.load\(\) else/.test(tabsSource), 'the phone t
 // label, so About names its own.
 {
   const about = fs.readFileSync(path.join(ROOT, 'android/app/src/main/java/com/twindesk/android/AboutPage.kt'), 'utf8');
-  const labels = [...about.matchAll(/\bAbout(?:Switch)?Row\(\s*tr\("((?:[^"\\]|\\.)*)"/g)]
+  const labels = [...about.matchAll(/\bSettings(?:Switch)?Row\(\s*tr\("((?:[^"\\]|\\.)*)"/g)]
     .map((m) => JSON.parse(`"${m[1]}"`))
     .filter((t) => !t.includes('{')); // a title with a device's name is not a setting
   assert.ok(labels.length >= 10, `About has its rows (${labels.length})`);
   const generated = require(path.join(ROOT, 'android/tools/gen-search.js')).make();
+  const lines = generated.split('\n');
   for (const t of labels) {
-    const line = `        Entry(${JSON.stringify(t)}, { tr(${JSON.stringify(t)}) },`;
-    assert.ok(generated.includes(line), `About row not in Search: ${t}`);
+    const onAbout = lines.filter((l) => l.startsWith(`        Entry(${JSON.stringify(t)},`) && l.endsWith('", "About", ""),'));
+    assert.ok(onAbout.length > 0, `About row not in Search on About: ${t}`);
   }
   assert.ok(generated.includes('        Entry("LocalSend-compatible transfers", { tr("LocalSend-compatible transfers") }, "License", "About", ""),'), 'the About page’s last row is in Search under License');
 }

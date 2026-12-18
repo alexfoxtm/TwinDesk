@@ -51,8 +51,10 @@ let modulesAtStart = [];
 const Engines = require('../shared/engines.js'); // General › Advanced › Engines in use
 const { lanType } = require('../shared/lantype.js'); // Wi-Fi or Ethernet for Overview (#140)
 const path = require('path');
-const { app, ipcMain, BrowserWindow, Tray, Menu, nativeImage, nativeTheme, systemPreferences, Notification, dialog, globalShortcut } = require('electron');
+const { app, ipcMain, BrowserWindow, Tray, Menu, nativeImage, nativeTheme, systemPreferences, Notification, dialog, globalShortcut, shell, screen } = require('electron');
 const Look = require('../shared/look.js');
+const windowBounds = require('./window-bounds.js'); // where the main window was, across opens (#236)
+const contextMenu = require('./context-menu.js'); // right-click in a text field, every window
 const { RttSend } = require('./rtt-send.js'); // the ping time alone: not a whole-state push
 
 // Electron names its macOS Keychain item "<app name> Safe Storage" and its logs ~/Library/Logs/<app name>.
@@ -98,7 +100,7 @@ const { wifiQuiet } = require('../shared/blepolicy.js'); // module level below r
 // these load right after it instead of before it: same total work, but the renderer is already
 // loading while they evaluate. Every use below is in a function that runs after loadLater();
 // a use before it would throw (a `let` in its temporal dead zone), never silently read undefined.
-let wakePace, P, Pick, CL, trayMenu, menuBarTitle, nowPlayingTrack, Discovery, interfaces, Link, Peer, Server, Pairing,
+let wakePace, P, Pick, CL, trayMenu, appMenu, menuBarTitle, nowPlayingTrack, Discovery, interfaces, Link, Peer, Server, Pairing,
   startServices, directSession, setupIpc, TABS, installProximityLock, login, Hud, PairSync, Phone,
   PhoneBridge, Wired, PhoneViews, PhoneDrive, Updates, installedVersion, BleHost, BleLook, NetLink;
 function loadLater() {
@@ -107,6 +109,7 @@ function loadLater() {
   Pick = require('../shared/screen-pick.js');
   CL = require('../shared/cursorlock.js');
   trayMenu = require('../shared/traymenu.js');
+  appMenu = require('./app-menu.js'); // the Mac's menu bar (Menu.setApplicationMenu)
   ({ menuBarTitle, nowPlayingTrack } = require('./menu-bar-title.js'));
   ({ Discovery, interfaces } = require('./discovery'));
   ({ Link } = require('./link'));
@@ -265,7 +268,9 @@ function pushState() {
     // No window on screen: destroyed, hidden, minimized or covered. The snapshots
     // below are only for that window. The tray, the screen message,
     // the lock key, file shortcuts and pair sync still run. Lock view already ran.
-    if (!(win && !win.isDestroyed() && controlWatch.watching(win))) {
+    // The Settings window is a window too: while it is open, build the state it shows.
+    const settingsOpen = !!(settingsWin && settingsWin.isOpen());
+    if (!(win && !win.isDestroyed() && controlWatch.watching(win)) && !settingsOpen) {
       if (discovery) state.found = discovery.list();
       const c = peer && peer.current;
       state.client = c ? { id: c.deviceId, name: c.name, os: c.os, role: c.role, address: c.address, rttMs: c.rttMs, transport: c.transport || 'ip', embedded: !!c.embeddedPeer && peer.outbound?.(c) === c.ws } : null;
@@ -399,6 +404,7 @@ function pushState() {
     const sendState = controlWatch.watching(win);
     controlWatch.mark(win);
     if (sendState && win && !win.isDestroyed()) win.webContents.send('state', state);
+    if (settingsOpen) settingsWin.send('state', state); // its own pages, when the main window is not the one on screen
     updateTray();
   });
 }
@@ -598,14 +604,19 @@ function applyLook() {
 function createWindow() {
   if (quitting) return;
   const chrome = controlChrome();
+  // Where the window was the last time, on the display it belongs to now; a display that is
+  // gone moves it to the nearest one, and nothing saved keeps the default size, centred (#236).
+  const saved = windowBounds.restore(settings.ui.window, screen.getAllDisplays().map((d) => d.workArea));
   win = new BrowserWindow({
     width: 960,
     height: 650,
-    minWidth: 760,
-    minHeight: 520,
+    minWidth: windowBounds.MIN.width,
+    minHeight: windowBounds.MIN.height,
+    ...(saved || {}),
     title: 'TwinDesk',
     show: false,
     titleBarStyle: 'hiddenInset', // the sidebar runs up under the traffic lights
+    trafficLightPosition: { x: 18, y: 18 }, // vertically centred in the 52 pt toolbar row (shared/aurora-shell.css)
     vibrancy: chrome.vibrancy || undefined, // Glass: unset, as before (null in the constructor would differ)
     visualEffectState: 'active',
     backgroundColor: chrome.backgroundColor,
@@ -614,6 +625,12 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
     },
+  });
+  // Saved once the person stops moving or resizing it, and on hide or close: the next open,
+  // even after the idle five minutes destroy this window, comes back here.
+  windowBounds.track(win, (bounds) => {
+    settings.ui.window = bounds;
+    store.saveSettings(settings);
   });
   win.webContents.on('console-message', (e) => {
     if (e.level === 'warning' || e.level === 'error') console.log(`[window] ${e.level}: ${e.message}`);
@@ -727,6 +744,7 @@ function applyShelfWatch() {
 // while nothing is connected. Set again only when what it shows changes: a menu replaced while it's open closes (or its click
 // goes nowhere). The ping time is not in it: it is sent alone, without a state push (mac/rtt-send.js).
 let trayKey = '';
+let appMenuKey = '';
 let trayPct = '';
 let lastTrayTitle = '';
 // Kept for the whole run, not just while its window is open: the edge mark follows Recent too.
@@ -745,6 +763,24 @@ function showFileShelf() {
   ensureFileShelf()?.show();
 }
 
+// Settings (#238): its own window, opened with Command-comma or the app menu's Settings…, one per
+// run. The pane is remembered (settings.ui.settingsPane); the menu can ask for one.
+let settingsWin = null;
+function openSettingsWindow(pane) {
+  if (!settingsWin) {
+    settingsWin = require('./settings-window.js').createSettingsWindow({
+      preload: path.join(__dirname, 'preload-control.js'),
+      getSettings: () => settings,
+      getLanguage: () => i18n.locale, // the window reads it from ?language=, as the main window does
+      t,
+      background: () => controlChrome().backgroundColor,
+      onReady: () => pushState(), // the settings pages need the whole state, not a window snapshot
+    });
+  }
+  settingsWin.open(pane);
+  pushState();
+}
+
 function updateTrayTitle() {
   if (!tray) return;
   const title = menuBarTitle({
@@ -755,6 +791,34 @@ function updateTrayTitle() {
   if (title === lastTrayTitle) return;
   tray.setTitle(title, { fontType: 'monospacedDigit' });
   lastTrayTitle = title;
+}
+
+// The Mac's menu bar (mac/app-menu.js): rebuilt only when what it shows changes, since a menu
+// replaced while it is open closes.
+function sendMenu(cmd) {
+  showWindow();
+  const w = win;
+  if (!w || w.isDestroyed()) return;
+  const send = () => { if (!w.isDestroyed()) w.webContents.send('menu', cmd); };
+  if (w.webContents.isLoading && w.webContents.isLoading()) w.webContents.once('did-finish-load', send);
+  else send();
+}
+
+function applyAppMenu(model) {
+  const template = appMenu.build(model, {
+    isPackaged: app.isPackaged,
+    about: () => goTab('about'),
+    settings: () => openSettingsWindow(),
+    sendFiles: () => actions.chooseSendFiles(),
+    help: () => shell.openExternal(appMenu.HELP_URL),
+    reportIssue: () => shell.openExternal(appMenu.ISSUE_URL),
+    openLogs: () => require('../shared/applog.js').open(),
+    send: sendMenu,
+  });
+  const key = JSON.stringify(template);
+  if (key === appMenuKey) return;
+  appMenuKey = key;
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
 function updateTray() {
@@ -811,10 +875,11 @@ function updateTray() {
     rezume: rezumeItems(),
     fileShelf: () => actions.showFileShelf(),
     open: showWindow,
+    settings: () => openSettingsWindow(), // Settings… ⌘, opens its own window (#238)
     quit: () => app.quit(),
   };
   tray.setContextMenu(Menu.buildFromTemplate(trayMenu.template(model)));
-  Menu.setApplicationMenu(Menu.buildFromTemplate(trayMenu.appMenu(model))); // the same items in the menu bar
+  applyAppMenu(model);
 }
 
 // The first session, either way, waits for the helper's input lane (kvm.laneReady), so it's native
@@ -843,6 +908,11 @@ app.whenReady().then(() => {
   Object.assign(state, { macName: id.macName, macId: id.macId, fp: id.fp, version: app.getVersion(), about: aboutInfo(app) });
   console.log(`[main] ${id.macName} (${id.macId}) fp ${id.fp}`);
 
+  // Right-click in any window's text field: the standard edit menu (mac/context-menu.js).
+  app.on('web-contents-created', (_e, contents) => {
+    if (contents.getType && contents.getType() === 'devtools') return; // its own menu
+    contextMenu.attach(contents, { Menu });
+  });
   // The window starts loading here, as soon as its inputs exist (settings, the language and the
   // module filter). The rest of this function is main-process wiring the renderer cannot observe
   // synchronously: IPC is a queue answered when the loop turns, and pushState is setImmediate.
@@ -1613,6 +1683,15 @@ app.whenReady().then(() => {
     ...svc,
     hub: loadHub,
     showFileShelf,
+    openSettingsWindow,
+    // From the Settings window: bring the main window forward, on a page or for the tour.
+    showMainWindow: (tab) => { if (tab) goTab(tab); else showWindow(); },
+    showTour: (what) => {
+      showWindow();
+      if (!win || win.isDestroyed()) return;
+      if (win.webContents.isLoading()) win.webContents.once('did-finish-load', () => !win.isDestroyed() && win.webContents.send('tour', what));
+      else win.webContents.send('tour', what);
+    },
     login,
     refreshPermissions,
     updates,
@@ -2223,6 +2302,15 @@ function goTab(tab) {
 
 app.on('second-instance', showWindow);
 app.on('activate', showWindow);
+// Command-comma opens Settings (#238) from any window, before a menu exists or when the focused
+// window's menu has no Settings item (the Multi-device app builds none yet).
+app.on('web-contents-created', (_e, contents) => {
+  contents.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown' || !input.meta || input.control || input.alt || input.key !== ',') return;
+    event.preventDefault();
+    openSettingsWindow();
+  });
+});
 app.on('window-all-closed', () => {}); // keep running in the menu bar
 app.on('will-quit', () => {
   svc?.iosSign?.close();

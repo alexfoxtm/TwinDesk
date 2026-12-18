@@ -268,12 +268,12 @@ function settings(already, code = source()) {
       const body = fns[f];
       walked.push([page, body]);
       let card = '';
-      // The About page draws M3 helpers (AboutPage.kt) where the other pages still call the Mac
-      // look-alikes: a section is a card's group, a row is a row, a switch row is a switch row.
-      const re = /\b(MacCard|SwitchRow|MacRow|AboutSection|AboutSwitchRow|AboutRow)\s*(\(|\{)/g;
+      // The M3 settings helpers (M3Ui.kt) stand in for the Mac look-alikes on the pages that
+      // migrated: a group is a card's group, a row is a row, a switch row is a switch row.
+      const re = /\b(MacCard|SwitchRow|MacRow|SettingsGroup|SettingsSwitchRow|SettingsRow)\s*(\(|\{)/g;
       let m;
       while ((m = re.exec(body))) {
-        const isCard = m[1] === 'MacCard' || m[1] === 'AboutSection';
+        const isCard = m[1] === 'MacCard' || m[1] === 'SettingsGroup';
         if (m[2] === '{') { if (isCard) card = ''; continue; }
         const at = {};
         const title = trArg(body, m.index + m[0].length, at);

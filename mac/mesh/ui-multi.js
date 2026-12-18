@@ -12,6 +12,7 @@ UI.tab({
   desc: I18n.t('Several computers and phones connected at once'),
   color: 'linear-gradient(#5e5ce6, #3634a3)',
   bottom: true,
+  navHidden: true, // the Settings window's (#238): the page stays for search and the tour
   build(body) {
     const { el, api } = UI;
     const turnOff = UI.button(I18n.t('Turn off'), () => {

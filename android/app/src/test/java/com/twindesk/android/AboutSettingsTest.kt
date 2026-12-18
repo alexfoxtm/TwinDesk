@@ -10,11 +10,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AboutSettingsTest {
-    // About rows are M3 ListItems in a surface group, with the M3 Switch and M3 buttons; the
-    // custom card, row and switch it replaced must not come back.
+    // About rows are the shared M3 settings helpers: ListItem groups, the M3 Switch on a
+    // toggleable row, M3 buttons; the custom card, row and switch it replaced must not come back.
     @Test fun aboutUsesMaterial3Rows() {
         val src = File(appDir(), "src/main/java/com/twindesk/android/AboutPage.kt").readText()
-        for (m3 in listOf("ListItem(", "Switch(", "TextButton(", "Surface(", "AboutSection(")) {
+        for (m3 in listOf("SettingsGroup(", "SettingsRow(", "SettingsSwitchRow(", "TextButton(", "Button(")) {
             assertTrue("About uses $m3", src.contains(m3))
         }
         for (old in listOf("MacCard(", "MacRow(", "MacSwitch(", "Primary(", "Secondary(")) {

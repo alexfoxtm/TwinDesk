@@ -120,6 +120,7 @@ try {
       CL: require('../cursorlock'), trayMenu: require('../traymenu'),
       i18n, t: (...args) => i18n.t(...args), rezumeItems: () => [], displayMode: () => 'mirror', shareAs() {},
       actions: {}, showWindow() {}, showUpdateWindow() {}, app: {}, modulesAtStart: [],
+      applyAppMenu() {}, // the Mac's application menu is mac/app-menu.js, tested on its own
     };
     vm.runInNewContext(code + '\nupdateTray();', context);
     const labels = (items) => items.flatMap((x) => [x.label, ...(x.submenu ? labels(x.submenu) : [])]).filter(Boolean);

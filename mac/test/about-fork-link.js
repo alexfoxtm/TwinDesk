@@ -93,14 +93,14 @@ function facts(buildConfig = read('ios/ForkBuild.xcconfig')) {
       assert.ok(start >= 0, 'iOS has an About view');
       return ios.slice(start);
     })(),
-    handsetSourceText: grab(handset, /AboutRow\(tr\("Source code"\), "([^"]+)"\)/, 'handset About Source code row'),
+    handsetSourceText: grab(handset, /SettingsRow\(tr\("Source code"\), "([^"]+)"\)/, 'handset About Source code row'),
     handsetAbout: (() => {
       const start = handset.indexOf('internal fun AboutPage(');
       const end = handset.indexOf('internal fun ForkUpdateCard(', start);
       assert.ok(start >= 0 && end > start, 'handset has an About page');
       return handset.slice(start, end);
     })(),
-    handsetLicence: grab(handset, /AboutRow\(tr\("GNU General Public License v3"\),[\s\S]*?TextButton\(onClick = \{ open\("([^"]+)"\) \}\)/, 'handset About licence link'),
+    handsetLicence: grab(handset, /SettingsRow\(tr\("GNU General Public License v3"\),[\s\S]*?TextButton\(onClick = \{ open\("([^"]+)"\) \}\)/, 'handset About licence link'),
     webSourceText: grab(webAbout, /row\(tr\('Source code'\),\s*'([^']+)'/, 'Web About Source row'),
     webSourceUrl: grab(webAbout, /row\(tr\('Source code'\),\s*'[^']+',\s*\[chev\(\)\],\s*go\('([^']+)'\)/, 'Web About Source row link'),
     version: forkBuild(buildConfig),
@@ -174,7 +174,7 @@ function check(f) {
     const i = lines.findIndex((l) => l.includes(`tr("${label}")`));
     assert.ok(i >= 0, `handset About has a ${label} row`);
     let j = i + 1;
-    while (j < lines.length && !/^        (\}|MacRow\(|Text\(|AboutRow\(|AboutSwitchRow\(|AboutSection\()/.test(lines[j])) j++;
+    while (j < lines.length && !/^        (\}|MacRow\(|Text\(|SettingsRow\(|SettingsSwitchRow\(|SettingsGroup\()/.test(lines[j])) j++;
     return lines.slice(i, j).join('\n');
   };
   const handsetOpen = (label) => grab(handsetRow(label), /open\("([^"]+)"\)/, `handset ${label} row opens a page`);

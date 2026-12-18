@@ -11,7 +11,7 @@ const path = require('node:path');
 const { HistoryKeeper } = require('../../shared/histkeeper.js');
 const { test } = require('node:test');
 const { pathToFileURL } = require('node:url');
-const { trimHistory, rememberHistory, historyItemView, pinHistoryItem, restoreHistory, clearUnpinned } = require('../clipboard-history.js');
+const { trimHistory, rememberHistory, historyItemView, pinHistoryItem, removeHistoryItem, restoreHistory, clearUnpinned } = require('../clipboard-history.js');
 
 const writes = [];
 const clipboard = { readText: async () => '', writeText(text) { writes.push(text); } };
@@ -296,4 +296,56 @@ test('a twenty-first pin leaves the history unchanged', () => {
   assert.equal(trimHistory(history, 0).length, 20);
   assert.strictEqual(pinHistoryItem(history, { id: idOf(items[20]), pinned: true }), history);
   assert.equal(history[20].pinned, undefined);
+});
+
+test('Remove takes one Recent row by its local ID, and a bad request changes nothing', () => {
+  const a = clip('a', 3);
+  const b = clip('b', 2);
+  const c = clip('c', 1);
+  const history = [a, b, c];
+  assert.deepEqual(texts(removeHistoryItem(history, { id: idOf(b) })), ['a', 'c']);
+  for (const bad of [undefined, null, {}, { id: '1' }, { id: 0 }, { index: 1 }]) {
+    assert.strictEqual(removeHistoryItem(history, bad), history);
+  }
+  for (const board of boards()) {
+    board.history = history.slice();
+    board.removeHistory({ id: idOf(b) });
+    assert.deepEqual(texts(board.history), ['a', 'c'], board.constructor.name);
+    board.removeHistory({ id: 999999 });
+    assert.deepEqual(texts(board.history), ['a', 'c'], board.constructor.name);
+  }
+});
+
+test('Direct and Mesh dispatch Remove only from the current control window', () => {
+  for (const board of boards()) {
+    const root = board instanceof Clip ? '../mesh' : '..';
+    const ipcMain = new EventEmitter();
+    ipcMain.handle = () => {};
+    const senderFrame = { url: pathToFileURL(path.resolve(__dirname, root, 'control.html')).href };
+    const sender = { mainFrame: senderFrame };
+    const event = { sender, senderFrame };
+    let api, deliver;
+    Object.assign(electron, {
+      ipcMain,
+      contextBridge: { exposeInMainWorld(_, methods) { api = methods; } },
+      ipcRenderer: { send(name, request) { deliver = () => ipcMain.emit(name, event, request); } },
+    });
+    for (const file of ['/preload-control.js', '/ipc.js']) delete require.cache[require.resolve(root + file)];
+    require(root + '/preload-control.js');
+    require(root + '/ipc.js').setupIpc({
+      clipboard: board, server: new EventEmitter(), state: { connect: {} }, getControlWindow: () => ({ webContents: sender }),
+    });
+
+    board.history = [clip('one', 2), clip('two', 1)];
+    const id = board.view.history[1].historyId;
+    assert.equal(typeof api.removeHistory, 'function', board.constructor.name);
+    api.removeHistory({ id });
+    event.senderFrame = { ...senderFrame };
+    deliver();
+    assert.equal(board.history.length, 2, board.constructor.name);
+    event.senderFrame = senderFrame;
+    deliver();
+    assert.equal(board.history.length, 1, board.constructor.name);
+    assert.equal(board.history[0].text, 'one', board.constructor.name);
+  }
 });

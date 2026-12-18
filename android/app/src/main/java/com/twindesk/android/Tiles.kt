@@ -37,6 +37,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -49,7 +50,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -320,14 +320,15 @@ fun TilesCard(core: Core) {
 }
 
 // One tile: small (the icon over its name), wide (the icon beside its name and line) or large (the
-// icon big at the top, the name and its line at the bottom). On: the accent behind it, in white.
+// icon big at the top, the name and its line at the bottom). On: the primary container behind it.
 @Composable
 private fun TileView(d: Def, p: Tiles.Placed, cell: Dp, gap: Dp, editing: Boolean, selected: Boolean, missing: Boolean, modifier: Modifier, onTap: () -> Unit, onRemove: () -> Unit) {
     val dark = pal.text.luminance() > 0.5f
     val on = d.on()
-    val bg = if (on) pal.accent else if (dark) Color.White.copy(alpha = 0.07f) else Color.Black.copy(alpha = 0.04f)
-    val fg = if (on) Color.White else pal.text
-    val sub = if (on) Color.White.copy(alpha = 0.8f) else pal.muted
+    val scheme = MaterialTheme.colorScheme
+    val bg = if (on) scheme.primaryContainer else if (dark) Color.White.copy(alpha = 0.07f) else Color.Black.copy(alpha = 0.04f)
+    val fg = if (on) scheme.onPrimaryContainer else pal.text
+    val sub = if (on) scheme.onPrimaryContainer.copy(alpha = 0.8f) else pal.muted
     val w = cell * p.w + gap * (p.w - 1)
     val h = cell * p.h + gap * (p.h - 1)
     val state = d.state()
@@ -380,28 +381,15 @@ private fun TileView(d: Def, p: Tiles.Placed, cell: Dp, gap: Dp, editing: Boolea
     }
 }
 
-// The icon on its gradient, a rounded square (white on the accent while on).
+// The icon on its Material 3 container, a rounded square (the primary container while on).
 @Composable
 private fun Badge(d: Def, on: Boolean, size: Int, alpha: Float) {
+    val scheme = MaterialTheme.colorScheme
     Box(
         Modifier.size(size.dp).clip(RoundedCornerShape((size * 0.3f).dp))
-            .background(if (on) Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.28f), Color.White.copy(alpha = 0.18f))) else Brush.verticalGradient(d.colors.map { it.copy(alpha = it.alpha * alpha) })),
+            .background((if (on) scheme.primary else scheme.secondaryContainer).copy(alpha = alpha)),
         contentAlignment = Alignment.Center,
-    ) { Icon(d.icon, null, tint = Color.White, modifier = Modifier.size((size * 0.56f).dp)) }
-}
-
-@Composable
-private fun Segments(options: List<Pair<String, String>>, value: String, onPick: (String) -> Unit) {
-    val dark = pal.text.luminance() > 0.5f
-    Row(Modifier.clip(RoundedCornerShape(50)).background(if (dark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f)).padding(3.dp)) {
-        for ((k, label) in options) {
-            val on = k == value
-            Box(
-                Modifier.clip(RoundedCornerShape(50)).background(if (on) pal.accent else Color.Transparent)
-                    .selectable(selected = on, role = Role.Tab) { onPick(k) }.padding(horizontal = 14.dp, vertical = 7.dp),
-            ) { Text(label, color = if (on) Color.White else pal.text, fontSize = 13.5.sp, fontWeight = if (on) FontWeight.SemiBold else null) }
-        }
-    }
+    ) { Icon(d.icon, null, tint = (if (on) scheme.onPrimary else scheme.onSecondaryContainer).copy(alpha = alpha), modifier = Modifier.size((size * 0.56f).dp)) }
 }
 
 @Composable
