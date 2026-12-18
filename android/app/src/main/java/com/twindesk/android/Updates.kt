@@ -1,7 +1,9 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
-// Update check (shared/updates.js on the computers): asks GitHub for the latest release of
-// TwinDesk, compares its tag with this app's version and picks this build's APK (the full one for
-// TwinDesk with notifications, the standard one otherwise). Update installs it in place, over this
+// Update check (shared/updates.js on the computers): reads TwinDesk's recent GitHub releases
+// (newest first, prereleases included, since every fork build is published as one), takes the
+// newest fork build above this app's, and picks this build's APK (the full one for TwinDesk with
+// notifications, the standard one otherwise). An upstream release has no fork build, so it is
+// never offered. Update installs it in place, over this
 // one (PackageInstaller: same package, same signing key, so settings and permissions stay): the
 // APK is downloaded, checked against the SHA-256 GitHub gives for it, and handed to Android, which
 // asks once to confirm (and, the first time, to allow TwinDesk to install apps). On Android 12 and
@@ -23,6 +25,7 @@ import java.io.File
 import java.security.MessageDigest
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
@@ -88,13 +91,19 @@ class Updates(private val core: Core) {
                     return
                 }
                 if (!res.isSuccessful) throw Exception(if (res.code == 403) tr("GitHub is busy, try again later") else tr("GitHub answered {code}", "code" to res.code))
-                val r = JSONObject(res.body.string())
-                val rel = release(r, current, BuildConfig.NOTIF_LISTENER)
-                    ?: throw Exception(tr("The latest release has no version number"))
+                val answer = JSONArray(res.body.string())
+                val rel = newest(answer, current, BuildConfig.NOTIF_LISTENER)
+                if (rel == null) {
+                    // Nothing recent is a fork build above this one: no offer, not even a download.
+                    latest = ""; available = false; download = null; releaseUrl = RELEASES
+                    noReleases = answer.length() == 0
+                    checkedAt = System.currentTimeMillis()
+                    return
+                }
                 latest = rel.latest
                 available = rel.available
                 download = rel.download
-                releaseUrl = r.optString("html_url").ifEmpty { RELEASES }
+                releaseUrl = rel.page.ifEmpty { RELEASES }
                 noReleases = false
                 checkedAt = System.currentTimeMillis()
             }
@@ -242,12 +251,16 @@ class Updates(private val core: Core) {
         installInPlace(asked = false)
     }
 
-    // What the latest release says for this app: its tag, whether it is newer, and this build's APK.
-    class Release(val latest: String, val available: Boolean, val download: Apk?)
+    // What the newest fork release says for this app: its tag, whether it is newer, this build's
+    // APK, and its release page.
+    class Release(val latest: String, val available: Boolean, val download: Apk?, val page: String = "")
 
     companion object {
         private const val REPO = "alexfoxtm/TwinDesk"
-        private const val API = "https://api.github.com/repos/$REPO/releases/latest"
+        private const val PER_PAGE = 30
+        // The release list, not releases/latest: the fork publishes every build as a prerelease,
+        // and Latest skips prereleases.
+        internal const val API = "https://api.github.com/repos/$REPO/releases?per_page=$PER_PAGE"
         const val RELEASES = "https://github.com/$REPO/releases"
         private const val FIRST_DELAY = 15_000L
         private const val EVERY = 6 * 60 * 60 * 1000L
@@ -323,17 +336,40 @@ class Updates(private val core: Core) {
             return ForkTag(tag.removePrefix("v"), build)
         }
 
-        // The GitHub answer for the latest release: its tag without the leading v, whether it is
-        // newer than current, and this build's APK. Null when the tag does not name a fork build.
-        // The build is global (Android's versionCode is 100000 + build), so only a strictly newer
-        // build is an update: an equal build is refused even when its marketing version is higher,
-        // and an unknown installed build is never assumed older. The APK is picked only then.
+        // The newest canonical fork build above the installed one, from GitHub's recent releases
+        // (newest first, prereleases included). Null when none qualifies. A draft, a tag that is
+        // not a strict fork build (so an upstream release is never offered) and a build at or
+        // below the installed one are skipped. The build is global, so the highest one wins,
+        // wherever it sits in the list.
+        internal fun newest(releases: JSONArray, current: String, full: Boolean): Release? {
+            val installed = parse(current)?.build ?: return null
+            var best: Release? = null
+            var bestBuild = installed
+            for (i in 0 until releases.length()) {
+                val r = releases.optJSONObject(i) ?: continue
+                if (r.optBoolean("draft", false)) continue
+                val raw = r.optString("tag_name").ifEmpty { r.optString("name") }
+                val build = forkTag(raw)?.build ?: continue
+                if (build <= bestBuild) continue
+                val rel = release(r, current, full) ?: continue
+                best = rel
+                bestBuild = build
+            }
+            return best
+        }
+
+        // One GitHub release: its tag without the leading v, whether it is newer than current, and
+        // this build's APK. Null when the tag does not name a fork build. The build is global
+        // (Android's versionCode is 100000 + build), so only a strictly newer build is an update:
+        // an equal build is refused even when its marketing version is higher, and an unknown
+        // installed build is never assumed older. The APK is picked only then.
         internal fun release(r: JSONObject, current: String, full: Boolean): Release? {
             val raw = r.optString("tag_name").ifEmpty { r.optString("name") }
             val fork = forkTag(raw) ?: return null
             val installed = parse(current)?.build
             val newer = installed != null && fork.build > installed
-            return Release(fork.version, newer, if (newer) pickApk(r.optJSONArray("assets"), full, raw) else null)
+            return Release(fork.version, newer, if (newer) pickApk(r.optJSONArray("assets"), full, raw) else null,
+                r.optString("html_url"))
         }
 
         // The phone APK names build-android.yml publishes, case as written there:
