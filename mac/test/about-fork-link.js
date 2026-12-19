@@ -53,7 +53,13 @@ function facts(buildConfig = read('ios/ForkBuild.xcconfig')) {
   const ui = read('mac/ui-about.js');
   const tv = read('android-tv/app/src/main/java/com/twindesk/tv/MainActivity.kt');
   const ios = read('ios/TwinDesk/UI/Pages.swift');
-  const handset = read('android/app/src/main/java/com/twindesk/android/MainActivity.kt');
+  // About's rows move between MainActivity.kt and their own page file as the M3 work lands;
+  // read whichever exists so a component's name is the only thing that can change.
+  const handset = ['MainActivity.kt', 'AboutPage.kt']
+    .map((f) => path.join(root, 'android/app/src/main/java/com/twindesk/android', f))
+    .filter((f) => fs.existsSync(f))
+    .map((f) => fs.readFileSync(f, 'utf8'))
+    .join('\n');
   const ipc = [read('mac/ipc.js'), read('mac/mesh/ipc.js')];
   const web = read('web/app.js');
   const webAbout = (() => {
@@ -93,14 +99,14 @@ function facts(buildConfig = read('ios/ForkBuild.xcconfig')) {
       assert.ok(start >= 0, 'iOS has an About view');
       return ios.slice(start);
     })(),
-    handsetSourceText: grab(handset, /MacRow\(tr\("Source code"\), "([^"]+)"\)/, 'handset About Source code row'),
+    handsetSourceText: grab(handset, /(?:MacRow|SettingsRow|AboutRow)\(tr\("Source code"\), "([^"]+)"/, 'handset About Source code row'),
     handsetAbout: (() => {
-      const start = handset.indexOf('private fun AboutPage(');
-      const end = handset.indexOf('private fun ForkUpdateCard(', start);
+      const start = handset.search(/(?:private|internal) fun AboutPage\(/);
+      const end = handset.indexOf(' fun ForkUpdateCard(', start);
       assert.ok(start >= 0 && end > start, 'handset has an About page');
       return handset.slice(start, end);
     })(),
-    handsetLicence: grab(handset, /MacRow\(tr\("GNU General Public License v3"\),[\s\S]*?Secondary\(tr\("Read"\)\) \{ open\("([^"]+)"\) \}/, 'handset About licence link'),
+    handsetLicence: grab(handset, /(?:MacRow|SettingsRow|AboutRow)\(tr\("GNU General Public License v3"\),[\s\S]*?open\("([^"]+)"\)/, 'handset About licence link'),
     webSourceText: grab(webAbout, /row\(tr\('Source code'\),\s*'([^']+)'/, 'Web About Source row'),
     webSourceUrl: grab(webAbout, /row\(tr\('Source code'\),\s*'[^']+',\s*\[chev\(\)\],\s*go\('([^']+)'\)/, 'Web About Source row link'),
     version: forkBuild(buildConfig),
@@ -174,7 +180,7 @@ function check(f) {
     const i = lines.findIndex((l) => l.includes(`tr("${label}")`));
     assert.ok(i >= 0, `handset About has a ${label} row`);
     let j = i + 1;
-    while (j < lines.length && !/^        (\}|MacRow\(|Text\()/.test(lines[j])) j++;
+    while (j < lines.length && !/^ {4,8}(?:\}|[A-Z][A-Za-z0-9_]*\(|Text\()/.test(lines[j])) j++;
     return lines.slice(i, j).join('\n');
   };
   const handsetOpen = (label) => grab(handsetRow(label), /open\("([^"]+)"\)/, `handset ${label} row opens a page`);

@@ -79,11 +79,14 @@ class M3ComponentsTest {
     @Test
     fun connectionAndAboutUseTheMaterial3Components() {
         val main = File(appDir(), "src/main/java/com/twindesk/android/MainActivity.kt").readText()
+        val about = File(appDir(), "src/main/java/com/twindesk/android/AboutPage.kt").readText()
         val peer = File(appDir(), "src/main/java/com/twindesk/android/PeerUi.kt").readText()
+        val aboutUpdate = about.indexOf("internal fun ForkUpdateCard(")
+        assertTrue("ForkUpdateCard is in AboutPage.kt", aboutUpdate >= 0)
         val sections = listOf(
             "Connection" to section(main, "private fun OverviewPage(", "\n@Composable\nprivate fun WorkspaceColumns"),
-            "About" to section(main, "private fun AboutPage(", "\n@Composable\nprivate fun ForkUpdateCard"),
-            "About update" to section(main, "private fun ForkUpdateCard(", "\n@Composable\ninternal fun <T> SetupGate"),
+            "About" to section(about, "internal fun AboutPage(", "\n@Composable\ninternal fun ForkUpdateCard"),
+            "About update" to about.substring(aboutUpdate),
             "Connection › Android" to section(peer, "fun AndroidSection(", "// ---- the pages while a phone holds the session"),
         )
         for ((name, body) in sections) {

@@ -107,8 +107,8 @@ fun ColumnScope.DropPage(core: Core, v: Int) {
     var settings by rememberSaveable { mutableStateOf(false) }
     var to by rememberSaveable { mutableStateOf("*") }
     var text by rememberSaveable { mutableStateOf("") }
-    var picking by remember { mutableStateOf(false) }
-    var pickedTo by remember { mutableStateOf("*") }
+    var picking by rememberSaveable { mutableStateOf(false) } // the To menu stays open across a fold
+    var pickedTo by rememberSaveable { mutableStateOf("*") } // the destination of a file pick still being chosen
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris -> if (uris.isNotEmpty()) drop.postFiles(pickedTo, uris) }
     DisposableEffect(Unit) { drop.ask(); onDispose { } }
     PageHead(tr("Drop"), tr("Share messages, links, pictures and files with connected devices."), drop.on) { drop.setOn(it) }
@@ -180,7 +180,7 @@ fun ColumnScope.DropPage(core: Core, v: Int) {
 private fun DropThread(core: Core, drop: Drop, items: List<Drop.Item>, modifier: Modifier) {
     val list = rememberLazyListState()
     LaunchedEffect(items.size) { if (items.isNotEmpty()) list.scrollToItem(items.size - 1) }
-    var open by remember { mutableStateOf<String?>(null) }
+    var open by rememberSaveable { mutableStateOf<String?>(null) } // a message's actions stay open across a fold
     if (items.isEmpty()) {
         Box(modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
             Text(tr("No messages yet. Choose who can see your message."), color = pal.muted, fontSize = 14.sp)
