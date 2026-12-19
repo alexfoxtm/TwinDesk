@@ -46,12 +46,16 @@ assert.match(mediaBig[1], /"media"/, 'mediaBig does not test for the media widge
 assert.match(mediaBig[1], /w > 1 \|\| h > 1/, 'mediaBig does not test for the large tile');
 assert.match(tile, /\.accessibilityElement\(children: mediaBig \? \.contain : \.combine\)/, 'the large media tile is combined into one VoiceOver control');
 
-// Android: the Deck media tile's helper puts the label on the clickable box, and each of its
-// three calls passes a localized one.
+// Android: the Deck media tile's helper hands the label to TapTarget, which puts it on the
+// clickable box, and each of its three calls passes a localized one.
 const deck = read('android/app/src/main/java/com/twindesk/android/Deck.kt');
 const btn = deck.match(/val btn = @Composable \{ icon: String, act: String, label: String, size: Dp ->([\s\S]*?)\n            \}/);
 assert.ok(btn, 'the Deck media tile transport helper was not found');
-assert.match(btn[1], /\.semantics \{ contentDescription = label \}/, 'the transport box carries no content description');
+assert.match(btn[1], /TapTarget\([\s\S]*?\blabel = label|\.semantics \{ contentDescription = label \}/, 'the transport box carries no content description');
+const tapStart = deck.indexOf('private fun TapTarget(');
+const tapEnd = deck.indexOf('\n@Composable', tapStart);
+assert.ok(tapStart !== -1 && tapEnd > tapStart, 'the TapTarget helper was not found');
+assert.match(deck.slice(tapStart, tapEnd), /if \(label != null\)[\s\S]*?contentDescription = label/, 'TapTarget drops the content description');
 assert.match(deck, /btn\("prev", "prev", tr\("Previous"\), 20\.dp\)/, 'Previous is not named');
 assert.match(deck, /btn\(if \(playing\) "pause" else "play", "toggle", if \(playing\) tr\("Pause"\) else tr\("Play"\), 26\.dp\)/, 'Play/pause is not named for both states');
 assert.match(deck, /btn\("next", "next", tr\("Next track"\), 20\.dp\)/, 'Next is not named');
