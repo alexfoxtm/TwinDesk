@@ -91,10 +91,10 @@
    the accent is the user's or the system's choice (shared/look.js) and can be green like --good,
    red like --bad, or too dark for #1d1d1f. In a thread that can carry SMS or RCS a bubble of
    unknown transport (.unknown) is neutral when outgoing, so it never reads as the RCS swatch;
-   incoming it stays on .in. Outgoing ink is #1d1d1f: #fff is 3.65:1 on #0a84ff, under 4.5:1.
+   incoming it stays on .in. Outgoing ink is #1d1d1f: white is under 4.5:1 on the RCS blue.
    Incoming is 22% of the same token on --card, with --text. Status and sender names inherit that
-   ink at full opacity because the 0.8 status fade drops #1d1d1f on #0a84ff to 3.59:1. */
-.hub-bubbles, .hub-transport-legend { --msg-rcs: #0a84ff; --msg-sms: var(--good); }
+   ink at full opacity rather than fading. */
+.hub-bubbles, .hub-transport-legend { --msg-rcs: #2997ff; --msg-sms: var(--good); }
 .hub-bubble.in:not(.failed).rcs {
   background: color-mix(in srgb, var(--msg-rcs) 22%, var(--card));
   color: var(--text);
@@ -274,7 +274,7 @@
 /* ---------- the call window ---------- */
 body.callpop {
   --text: #1d1d1f; --muted: #6e6e73; --card: #ffffff; --line: rgba(0, 0, 0, 0.08); --track-off: rgba(0, 0, 0, 0.1);
-  --good: #30b94d; --bad: #e5373a; --accent: #0a84ff; --control: #f2f2f5;
+  --good: #30b94d; --bad: #e5373a; --accent: AccentColor; --control: #f2f2f5;
   margin: 0; height: 100vh; overflow: hidden; background: var(--card); color: var(--text);
   font: 13px -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, Ubuntu, sans-serif;
   -webkit-user-select: none; user-select: none; -webkit-app-region: drag;
@@ -368,7 +368,7 @@ body.callpop.missed .cp-sub { color: var(--bad); }
 /* ---------- a phone's notification in TwinDesk's window (notifpop.js) ---------- */
 body.notifpop {
   --text: #1d1d1f; --muted: #6e6e73; --card: #ffffff; --line: rgba(0, 0, 0, 0.08); --track-off: rgba(0, 0, 0, 0.1);
-  --accent: #0a84ff; --control: #f2f2f5;
+  --accent: AccentColor; --control: #f2f2f5;
   margin: 0; overflow: hidden; background: var(--card); color: var(--text);
   font: 13px -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, Ubuntu, sans-serif;
   -webkit-user-select: none; user-select: none;
@@ -382,7 +382,7 @@ body.notifpop {
 .npop [hidden] { display: none !important; }
 .npop-head { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
 .npop-icon { width: 16px; height: 16px; border-radius: 4px; flex: none; background: center / cover no-repeat; }
-.npop-icon.none { background-image: linear-gradient(135deg, #64d2ff, #0a84ff); }
+.npop-icon.none { background-image: linear-gradient(135deg, #64d2ff, var(--accent)); }
 .npop-app { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .npop-time { flex: none; font-variant-numeric: tabular-nums; }
 .npop-x { border: 0; background: none; color: var(--muted); font-size: 16px; line-height: 1; padding: 0 2px; cursor: default; opacity: 0.6; }

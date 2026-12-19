@@ -9,12 +9,12 @@
 .shelf-demo .sh-hint, .shelf-demo .sh-detail { fill: var(--muted, #8a8a90); opacity: .8; }
 .shelf-demo .sh-icon { fill: var(--content, rgba(127,127,127,.08)); stroke: var(--line, rgba(127,127,127,.25)); }
 .shelf-demo .sh-sep { stroke: var(--line, rgba(127,127,127,.25)); }
-.shelf-demo .sh-slot { fill: none; stroke: var(--accent, #007aff); stroke-dasharray: 4 3; opacity: .55; }
-.shelf-demo .sh-file { fill: var(--accent, #007aff); }
+.shelf-demo .sh-slot { fill: none; stroke: var(--accent, AccentColor); stroke-dasharray: 4 3; opacity: .55; }
+.shelf-demo .sh-file { fill: var(--accent, AccentColor); }
 .shelf-demo .sh-fold { fill: rgba(255,255,255,.55); }
 .shelf-demo .sh-cursor { fill: #111; stroke: #fff; stroke-width: 1.2; }
-.shelf-demo .sh-trail { fill: none; stroke: var(--accent, #007aff); stroke-width: 1.4; stroke-dasharray: 3 3; stroke-linecap: round; opacity: .45; }
+.shelf-demo .sh-trail { fill: none; stroke: var(--accent, AccentColor); stroke-width: 1.4; stroke-dasharray: 3 3; stroke-linecap: round; opacity: .45; }
 .shelf-demo .sh-edge-body { fill: var(--card, #fff); stroke: var(--control-line, rgba(127,127,127,.3)); }
-.shelf-demo .sh-edge-sheet { fill: none; stroke: var(--accent, #007aff); stroke-width: 1.4; }
+.shelf-demo .sh-edge-sheet { fill: none; stroke: var(--accent, AccentColor); stroke-width: 1.4; }
 .shelf-demo .sh-edge-line { fill: var(--muted, #8a8a90); }
 .shelf-steps { margin: 0 0 8px; padding-left: 18px; color: var(--muted, #8a8a90); font-size: 12px; line-height: 1.6; }
