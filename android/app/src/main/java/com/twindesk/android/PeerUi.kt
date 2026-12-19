@@ -54,6 +54,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -397,7 +398,7 @@ private fun Problem(peer: Peer, r: JSONObject?, what: String, again: () -> Unit)
 @Composable
 private fun androidx.compose.foundation.layout.ColumnScope.MessagesBrowse(peer: Peer) {
     var threads by remember { mutableStateOf<JSONObject?>(null) }
-    var open by remember { mutableStateOf<JSONObject?>(null) }
+    var open by rememberSaveable(stateSaver = NullableJsonObjectSaver) { mutableStateOf<JSONObject?>(null) } // the open thread survives a fold
     var load by remember { mutableStateOf(0) }
     LaunchedEffect(load) { peer.ask("sms.threads", JSONObject().put("n", 100)) { threads = it } }
     val o = open
@@ -427,7 +428,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.Conversation(peer: Pe
     val items = remember { mutableStateListOf<JSONObject>() }
     var r by remember { mutableStateOf<JSONObject?>(null) }
     var load by remember { mutableStateOf(0) }
-    var text by remember { mutableStateOf("") }
+    var text by rememberSaveable { mutableStateOf("") } // a half-typed message survives a fold
     var sending by remember { mutableStateOf("") }
     var sendFailed by remember { mutableStateOf(false) }
     var inFlight by remember { mutableStateOf(false) }
@@ -500,7 +501,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.Photos(peer: Peer) {
     var more by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(false) }
     var load by remember { mutableStateOf(0) }
-    var big by remember { mutableStateOf<JSONObject?>(null) }
+    var big by rememberSaveable(stateSaver = NullableJsonObjectSaver) { mutableStateOf<JSONObject?>(null) } // the open photo survives a fold
     var note by remember { mutableStateOf("") }
     val page = {
         if (!loading) {
@@ -557,7 +558,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.BigPhoto(peer: Peer, 
 
 @Composable
 private fun androidx.compose.foundation.layout.ColumnScope.FilesBrowse(peer: Peer) {
-    var path by remember { mutableStateOf("") }
+    var path by rememberSaveable { mutableStateOf("") } // the folder being browsed survives a fold
     var r by remember { mutableStateOf<JSONObject?>(null) }
     var load by remember { mutableStateOf(0) }
     var note by remember { mutableStateOf("") }

@@ -237,6 +237,24 @@ assert.ok(/guard let s = NavOrder\.load\(\) else/.test(tabsSource), 'the phone t
   assert.deepStrictEqual(settingShapes(renamed).filter((n) => !listed.has(n)), ['SettingsRowRenamed'], 'a renamed row is caught');
 }
 
+// About draws Material 3 rows (AboutPage.kt) instead of the Mac look-alikes, and Search still
+// finds every one of them from About, the last row too: the Files page owns the longer LocalSend
+// label, so About names its own.
+{
+  const about = fs.readFileSync(path.join(ROOT, 'android/app/src/main/java/com/twindesk/android/AboutPage.kt'), 'utf8');
+  const labels = [...about.matchAll(/\bSettings(?:Switch)?Row\(\s*tr\("((?:[^"\\]|\\.)*)"/g)]
+    .map((m) => JSON.parse(`"${m[1]}"`))
+    .filter((t) => !t.includes('{')); // a title with a device's name is not a setting
+  assert.ok(labels.length >= 10, `About has its rows (${labels.length})`);
+  const generated = require(path.join(ROOT, 'android/tools/gen-search.js')).make();
+  const lines = generated.split('\n');
+  for (const t of labels) {
+    const onAbout = lines.filter((l) => l.startsWith(`        Entry(${JSON.stringify(t)},`) && l.endsWith('", "About", ""),'));
+    assert.ok(onAbout.length > 0, `About row not in Search on About: ${t}`);
+  }
+  assert.ok(generated.includes('        Entry("LocalSend-compatible transfers", { tr("LocalSend-compatible transfers") }, "License", "About", ""),'), 'the About page’s last row is in Search under License');
+}
+
 // The phones' copies.
 for (const g of ['android/tools/gen-search.js', 'ios/tools/gen-search.js']) {
   const { make, OUT } = require(path.join(ROOT, g));
