@@ -31,6 +31,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -107,9 +109,14 @@ fun Modifier.onHold(action: () -> Unit): Modifier = pointerInput(Unit) {
 
 @Composable
 fun ArrangeDialog(store: Store, items: List<ArrangeItem>, barNow: Int, onClose: () -> Unit) {
-    val list = remember { mutableStateListOf<ArrangeItem>().apply { addAll(items) } }
-    var bar by remember { mutableIntStateOf(barNow.coerceIn(NavOrder.MIN_BAR, NavOrder.MAX_BAR)) }
-    var search by remember { mutableStateOf(NavOrder.searchButton(store)) }
+    // The order being arranged, the bar size and the search switch survive a fold: only the ids
+    // are saved and the rows are read back from the pages this dialog was opened with.
+    val list = rememberSaveable(saver = listSaver(
+        save = { it.map(ArrangeItem::id) },
+        restore = { ids -> mutableStateListOf<ArrangeItem>().apply { for (id in ids) items.firstOrNull { it.id == id }?.let(::add) } },
+    )) { mutableStateListOf<ArrangeItem>().apply { addAll(items) } }
+    var bar by rememberSaveable { mutableIntStateOf(barNow.coerceIn(NavOrder.MIN_BAR, NavOrder.MAX_BAR)) }
+    var search by rememberSaveable { mutableStateOf(NavOrder.searchButton(store)) }
     FoldAlertDialog(
         onDismissRequest = onClose,
         scrollText = false,
