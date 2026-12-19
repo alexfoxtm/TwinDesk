@@ -6,7 +6,6 @@ package com.twindesk.android
 
 import android.content.Intent
 import android.provider.Settings
-import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -186,8 +185,8 @@ fun BankCard(core: Core, v: Int) {
 @Composable
 fun NotifButtonsCard(core: Core) {
     @Suppress("UNUSED_VARIABLE") val v = core.version.collectAsState().value
-    val ctx = LocalContext.current
     val chosen = QuickActions.chosen(core)
+    val snack = rememberSnack()
     MacCard(tr("Notification buttons")) {
         Text(
             tr("Shown on TwinDesk’s notification while connected · {count} of {max} selected", "count" to chosen.size, "max" to QuickActions.MAX),
@@ -195,7 +194,7 @@ fun NotifButtonsCard(core: Core) {
         )
         QuickActions.ALL.forEach { btn ->
             SwitchRow(btn.label, btn.hint, btn.id in chosen) { on ->
-                if (!QuickActions.set(core, btn.id, on)) Toast.makeText(ctx, tr("You can select up to {max} buttons", "max" to QuickActions.MAX), Toast.LENGTH_SHORT).show()
+                if (!QuickActions.set(core, btn.id, on)) snack.show(tr("You can select up to {max} buttons", "max" to QuickActions.MAX))
             }
         }
     }

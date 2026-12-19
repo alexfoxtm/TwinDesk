@@ -9,7 +9,6 @@
 package com.twindesk.android
 
 import android.content.Intent
-import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -152,7 +151,7 @@ fun TilesCard(core: Core) {
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris -> if (uris.isNotEmpty()) core.files.send(core.files.describe(uris), "send") }
     val c = core.dev.computer
     val can = c?.optJSONObject("can")
-    val toast = { text: String -> Toast.makeText(ctx, text, Toast.LENGTH_SHORT).show() }
+    val snack = rememberSnack()
     val remote = { mode: String -> ctx.startActivity(Intent(ctx, RemoteActivity::class.java).putExtra("mode", mode)) }
     val page = { tab: String -> MainActivity.openTab.value = tab }
     val now = core.pcMedia.now
@@ -167,7 +166,7 @@ fun TilesCard(core: Core) {
         Def("present", tr("Presentation"), Ico.present, g(0xFFFF9F0A, 0xFFFF6B00), state = { tr("Next, previous, pointer") }) { remote("present") },
         Def("files", tr("Send files"), Ico.send, g(0xFF64D2FF, 0xFF0A84FF), state = { tr("To Downloads") }) { pick.launch("*/*") },
         Def("clipboard", tr("Send clipboard"), Ico.clipboard, g(0xFF64D2FF, 0xFF30B0C7), state = { tr("What’s copied here") }) {
-            toast(if (core.clip.sendCurrent(true)) tr("Clipboard sent to {name}", "name" to name) else tr("Nothing to send on the clipboard"))
+            snack.show(if (core.clip.sendCurrent(true)) tr("Clipboard sent to {name}", "name" to name) else tr("Nothing to send on the clipboard"))
         },
         Def("media", if (now?.playing == true) tr("Pause") else tr("Play"), if (now?.playing == true) Ico.pause else Ico.play, g(0xFFFF6482, 0xFFBF5AF2),
             on = { now?.playing == true }, state = { now?.let { listOf(it.title, it.artist).filter { s -> s.isNotEmpty() }.joinToString(" · ") } ?: tr("Nothing playing") },
