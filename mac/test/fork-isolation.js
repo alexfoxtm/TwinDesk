@@ -151,8 +151,9 @@ function main() {
   const aboutCopy = 'InukaAsith/TwinDesk builds are a different app. They are not installed as updates.';
   assert.match(read('mac/ui-about.js'), new RegExp(aboutCopy.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
   assert.match(read('android/app/src/main/java/com/twindesk/android/Updates.kt'), /REPO = "alexfoxtm\/TwinDesk"/);
-  assert.match(read('android/app/src/main/java/com/twindesk/android/MainActivity.kt'), /github.com\/alexfoxtm\/TwinDesk\/releases/);
-  assert.match(read('android/app/src/main/java/com/twindesk/android/MainActivity.kt'), new RegExp(aboutCopy.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  const aboutPage = read('android/app/src/main/java/com/twindesk/android/AboutPage.kt');
+  assert.match(aboutPage, /github.com\/alexfoxtm\/TwinDesk\/releases/);
+  assert.match(aboutPage, new RegExp(aboutCopy.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
 
   const notifs = read('mac-helper/Sources/macshare-helper/Notifs.swift');
   assert.match(notifs, /"io\.github\.alexfoxtm\.twindesk"/);

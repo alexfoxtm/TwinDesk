@@ -268,14 +268,17 @@ function settings(already, code = source()) {
       const body = fns[f];
       walked.push([page, body]);
       let card = '';
-      const re = /\b(MacCard|SwitchRow|MacRow)\s*(\(|\{)/g;
+      // The M3 settings helpers (M3Ui.kt) stand in for the Mac look-alikes on the pages that
+      // migrated: a group is a card's group, a row is a row, a switch row is a switch row.
+      const re = /\b(MacCard|SwitchRow|MacRow|SettingsGroup|SettingsSwitchRow|SettingsRow)\s*(\(|\{)/g;
       let m;
       while ((m = re.exec(body))) {
-        if (m[2] === '{') { if (m[1] === 'MacCard') card = ''; continue; }
+        const isCard = m[1] === 'MacCard' || m[1] === 'SettingsGroup';
+        if (m[2] === '{') { if (isCard) card = ''; continue; }
         const at = {};
         const title = trArg(body, m.index + m[0].length, at);
         const args = title !== null && body.startsWith(PHONE + ')', at.end) ? PHONE : '';
-        if (m[1] === 'MacCard') { card = title === null ? '' : title; if (title !== null) add(title, page, '', args); }
+        if (isCard) { card = title === null ? '' : title; if (title !== null) add(title, page, '', args); }
         else if (title !== null) add(title, page, card, args);
       }
       for (const c of body.matchAll(/\b([A-Z][A-Za-z0-9]*)\(/g)) if (fns[c[1]] && !visited.has(c[1])) queue.push(c[1]);

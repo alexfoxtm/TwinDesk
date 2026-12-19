@@ -75,7 +75,10 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -84,6 +87,7 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -2598,23 +2602,26 @@ private fun LinkedCard(core: Core, v: Int) {
 
 // Settings' sections, as the system's Settings lists them: an icon, the name and what's in it; a
 // tap opens that section (Back, or its title's arrow, comes back to the list).
-private class SettingsSection(val id: String, val label: String, val hint: String, val icon: androidx.compose.ui.graphics.vector.ImageVector, val colors: List<Color>)
+private class SettingsSection(val id: String, val label: String, val hint: String, val icon: androidx.compose.ui.graphics.vector.ImageVector)
 
 @Composable
 private fun SettingsList(sections: List<SettingsSection>, pick: (String) -> Unit) {
-    MacCard {
-        sections.forEachIndexed { i, x ->
-            Column {
-                if (i > 0) Box(Modifier.padding(start = 60.dp).fillMaxWidth().height(0.5.dp).background(pal.line))
-                Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { pick(x.id) }.padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Tile(x.icon, x.colors, 30)
-                    Column(Modifier.weight(1f)) {
-                        Text(x.label, color = pal.text, fontSize = 15.5.sp, fontWeight = FontWeight.Medium)
-                        Text(x.hint, color = pal.muted, fontSize = 12.5.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                    }
-                    Icon(Ico.right, null, tint = pal.muted, modifier = Modifier.size(16.dp))
-                }
+    Surface(
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp),
+    ) {
+        Column {
+            sections.forEachIndexed { i, x ->
+                if (i > 0) HorizontalDivider(Modifier.padding(start = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                ListItem(
+                    headlineContent = { Text(x.label) },
+                    supportingContent = { Text(x.hint, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    leadingContent = { Icon(x.icon, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+                    trailingContent = { Icon(Ico.right, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    modifier = Modifier.clickable(role = Role.Button) { pick(x.id) },
+                )
             }
         }
     }
@@ -2641,12 +2648,12 @@ private fun GeneralPage(core: Core, v: Int) {
     // Settings in sections: the list first; only the open one's cards are built (and asked for what they show).
     var tab by rememberSaveable { mutableStateOf("") }
     val sections = listOf(
-        SettingsSection("general", tr("General"), tr("Startup, this {device}, page order, modules and notification", "device" to "phone"), Ico.general, listOf(Color(0xFFAEAEB2), Color(0xFF636366))),
-        SettingsSection("connections", tr("Connections"), tr("Reconnecting, network, Bluetooth, paired computers and Tailscale"), Ico.link, listOf(Color(0xFF5AC8FA), Color(0xFF0A84FF))),
-        SettingsSection("permissions", tr("Permissions"), tr("What TwinDesk may use on this {device}", "device" to "phone"), Ico.shield, listOf(Color(0xFF5EE07A), Color(0xFF30B94D))),
-        SettingsSection("unlock", tr("Unlock"), tr("Biometric unlock"), Ico.lock, listOf(Color(0xFFFFB340), Color(0xFFFF9500))),
-        SettingsSection("security", tr("Security"), tr("Banking apps"), Ico.shield, listOf(Color(0xFFFF6961), Color(0xFFFF3B30))),
-        SettingsSection("appearance", tr("Appearance"), tr("Theme, accent colour and language"), Ico.display, listOf(Color(0xFFBF5AF2), Color(0xFF5E5CE6))),
+        SettingsSection("general", tr("General"), tr("Startup, this {device}, page order, modules and notification", "device" to "phone"), Ico.general),
+        SettingsSection("connections", tr("Connections"), tr("Reconnecting, network, Bluetooth, paired computers and Tailscale"), Ico.link),
+        SettingsSection("permissions", tr("Permissions"), tr("What TwinDesk may use on this {device}", "device" to "phone"), Ico.shield),
+        SettingsSection("unlock", tr("Unlock"), tr("Biometric unlock"), Ico.lock),
+        SettingsSection("security", tr("Security"), tr("Banking apps"), Ico.shield),
+        SettingsSection("appearance", tr("Appearance"), tr("Theme, accent colour and language"), Ico.display),
     ).filter { it.id != "unlock" || core.unlock.settingsAvailable }
     if (tab.isEmpty() || sections.none { it.id == tab }) {
         PageHead(tr("General"), "")
@@ -2962,102 +2969,6 @@ internal fun SessionSummary(core: Core, version: Int, showScreen: Boolean) {
             color = if (adbBle) pal.muted else pal.text, fontSize = 12.5.sp, lineHeight = 17.sp, modifier = Modifier.weight(1f).padding(end = 8.dp),
         )
         if (!adbBle) { if (core.adb.setupNeeded) Secondary(tr("Set up")) { Guide.open.value = true } else Secondary(tr("Turn on")) { core.adb.turnOn() } }
-    }
-}
-
-// ---- About ----
-
-@Composable
-private fun AboutPage(core: Core, v: Int) {
-    @Suppress("UNUSED_EXPRESSION") v // redraw on every Core change (Compose skips unread parameters)
-    Column(Modifier.fillMaxWidth().padding(top = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Logo(110)
-        Text("TwinDesk", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = pal.text, modifier = Modifier.padding(top = 10.dp))
-        val build = BuildConfig.FORK_BUILD.toString().padStart(3, '0')
-        Text(tr("Version {version}", "version" to "${BuildConfig.VERSION_NAME} ($build)"), color = pal.muted)
-        Text(tr("Use your computer and phone together as one workspace."), color = pal.muted, modifier = Modifier.padding(top = 6.dp, bottom = 20.dp))
-    }
-    val ctx = LocalContext.current
-    val open = { url: String -> ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-    val u = core.updates
-    if (!BuildConfig.UPDATER) SettingsGroup(tr("Updates")) {
-        SettingsRow("TwinDesk", tr("Version {current}. F-Droid installs new versions.", "current" to u.current), first = true)
-    } else SettingsGroup(tr("Updates")) {
-        @Suppress("UNUSED_EXPRESSION") v
-        SettingsRow(
-            "TwinDesk",
-            when {
-                u.checking -> tr("Checking…")
-                u.error.isNotEmpty() -> tr("Couldn’t check: {error}", "error" to u.error)
-                u.available -> tr("{latest} is available. You have {current}. ", "latest" to u.latest, "current" to u.current) + (u.download?.let { tr("Download {name}", "name" to it.name) } ?: tr("Opens the release page"))
-                u.noReleases -> tr("Version {current}. No releases are available yet.", "current" to u.current)
-                u.checkedAt > 0 -> tr("Up to date · checked {time}", "time" to java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(u.checkedAt)))
-                else -> tr("Version {current}", "current" to u.current)
-            },
-            first = true,
-        ) {
-            @Suppress("UNUSED_EXPRESSION") v
-            if (u.available && u.download != null) {
-                // In place, over this TwinDesk: no reinstall.
-                val label = when (u.stage) {
-                    "downloading" -> tr("Downloading… {percent}%", "percent" to (u.progress * 100).toInt())
-                    "installing" -> tr("Installing…")
-                    else -> tr("Install now")
-                }
-                Primary(label) { if (u.stage != "downloading" && u.stage != "installing") u.installNow() }
-                Secondary(tr("Download")) { u.open() } // the APK from GitHub, in the browser
-            } else if (u.available) Primary(tr("Download")) { u.open() }
-            if (!u.checking) Secondary(tr("Check now")) { u.checkNow() }
-        }
-        if (u.installError.isNotEmpty()) SettingsRow(tr("Couldn’t update"), u.installError)
-        SettingsSwitchRow(tr("Check automatically"), tr("Looks for new releases on GitHub every few hours"), u.auto) { u.auto = it }
-        SettingsSwitchRow(tr("Install automatically"), tr("Downloads a new version and installs it when no computer is connected. Settings and permissions stay"), u.install) { u.install = it }
-    }
-    if (BuildConfig.UPDATER) ForkUpdateCard(core, v)
-    SettingsGroup(tr("Made by")) {
-        SettingsRow("Inuka Asith", "inukaasith.vercel.app", first = true) { Secondary(tr("Portfolio")) { open("https://inukaasith.vercel.app") } }
-        SettingsRow(tr("Source code"), "github.com/alexfoxtm/TwinDesk") { Secondary("GitHub") { open("https://github.com/alexfoxtm/TwinDesk") } }
-        SettingsRow(tr("Releases"), tr("Downloads for this fork")) { Secondary(tr("Open")) { open("https://github.com/alexfoxtm/TwinDesk/releases") } }
-        SettingsRow(tr("Upstream releases"), tr("InukaAsith/TwinDesk builds are a different app. They are not installed as updates.")) { Secondary(tr("Open")) { open("https://github.com/InukaAsith/TwinDesk/releases") } }
-    }
-    SettingsGroup(tr("License")) {
-        SettingsRow(tr("GNU General Public License v3"), tr("Free and open source. Copyright © 2026 inukaasith"), first = true) {
-            Secondary(tr("Read")) { open("https://github.com/InukaAsith/TwinDesk/blob/main/LICENSE") }
-        }
-        SettingsRow(tr("Screen, input and sound over wireless debugging"), "scrcpy-server (Apache-2.0)")
-        SettingsRow(tr("Network"), "OkHttp (Apache-2.0)")
-        SettingsRow(tr("Files with LocalSend-compatible apps"), "LocalSend Protocol v2.2. No LocalSend code is included. TwinDesk is not affiliated with LocalSend.")
-    }
-    Text(tr("Crafted with ☕ and ❤️ in Sri Lanka 🇱🇰"), color = pal.muted, fontSize = 13.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-        modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 24.dp))
-}
-
-@Composable
-private fun ForkUpdateCard(core: Core, version: Int) {
-    @Suppress("UNUSED_EXPRESSION") version
-    val update = core.updates.fork
-    val mac = core.link.host?.takeIf { it.os == "mac" && core.link.connected && !core.link.ble }
-    val offered = update.offer?.let { "${it.version} (${it.build.toString().padStart(3, '0')})" }
-    val hint = when (update.stage) {
-        "checking" -> tr("Checking…")
-        "current" -> tr("Up to date")
-        "downloading" -> tr("Downloading… {percent}%", "percent" to (update.progress * 100).toInt())
-        "installing" -> tr("Installing…")
-        "error" -> update.error.ifEmpty { tr("Couldn’t update") }
-        "offered" -> offered ?: ""
-        "ready" -> listOfNotNull(offered, update.error.takeIf { it.isNotEmpty() }).joinToString(" · ")
-        else -> mac?.let { tr("On {name}", "name" to it.name) } ?: tr("Connect to your Mac to check for a fork update.")
-    }
-    SettingsGroup {
-        SettingsRow(tr("Update from your Mac"), hint, first = true) {
-            when (update.stage) {
-                "offered" -> Primary(tr("Download")) { update.download() }
-                "downloading" -> Secondary(tr("Cancel")) { update.cancel() }
-                "ready" -> Primary(tr("Install now")) { update.installNow() }
-                "checking", "installing" -> Unit
-                else -> if (mac != null) Secondary(tr("Check now")) { update.checkNow() }
-            }
-        }
     }
 }
 
