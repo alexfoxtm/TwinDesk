@@ -95,12 +95,12 @@ Alex does not sit at a gate (2026-12-17, evening). The factory decides, and ever
 
 1. **Next bug.** With an empty board, run the bug hunt in Standing orders. File only bugs with evidence. Do not invent one.
 2. **Plan.** Opus writes the plan before any code. A bug with a named check can go to the writer once that plan is on the issue. Anything that touches pairing, a permission, the protocol, or signing is `Risk: high`: a second Opus delegate that did not write the plan reads it and comments `approve`, or the change it needs, before the writer starts.
-3. **Merge.** The coordinator merges a pull request when all of these are true: the SubQ first pass has no blocking finding, the one paid review is clean, a high-risk change has its second paid review or its Opus review, a UI-only change has its device or simulator screenshots, the check in the plan passes on the branch, and the branch merges without conflict. Merge the way `AGENTS.md` describes, or squash with `Fixes #<n>` if it does not say. Never force-push and never commit to `main` directly.
+3. **Merge.** The coordinator merges a pull request when all of these are true: a fresh SubQ review has no blocking finding, a high-risk change has its second fresh SubQ session and its device or emulator evidence, a fold or UI-only change has its screenshots, the check in the plan passes on the branch, and the branch merges without conflict. Merge the way `AGENTS.md` describes, or squash with `Fixes #<n>` if it does not say. Never force-push and never commit to `main` directly.
 4. **Needs-human.** For an issue at `status:needs-human`, delegate a read-only Opus judgment call with the question and the options. Post its decision on the issue and continue. It stays `status:needs-human` only when the answer needs something no agent has: a password or an account, a purchase, a legal call, or a hand on a device.
 5. **Release.** Follow the unblocked-release rule in `AGENTS.md`. Merge finished approved branches before the cut. Close the milestone only after the prerelease exists. Marketing version stays 3.3.4 until `AGENTS.md` says otherwise. The next build number is one higher than the latest published fork build.
 6. **Money stays with Alex.** A paid route, a purchase, or anything that bills him is never decided here. Follow `~/.t3/MODEL_LEDGER.md`.
 
-After round two with a material finding still open, hand the lane to Sonnet. Three review rounds is the cap. The next material finding sets `status:needs-human` and stops.
+After round two with a material finding still open, hand the writer lane to Sonnet. That is a writer handover, not a review. Three review rounds is the cap. The next material finding sets `status:needs-human` and stops.
 
 ## One issue
 
