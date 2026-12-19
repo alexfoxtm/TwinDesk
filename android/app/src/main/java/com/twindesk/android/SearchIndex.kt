@@ -93,7 +93,7 @@ object SearchIndex {
         Entry("Messages", { tr("Messages") }, "", "Connection", ""),
         Entry("Answer and decline", { tr("Answer and decline") }, "On {name}", "Calls", ""),
         Entry("Make calls", { tr("Make calls") }, "On {name}", "Calls", ""),
-        Entry("Forget", { tr("Forget") }, "Sound on {name}", "Calls", ""),
+        Entry("Forget", { tr("Forget") }, "", "Calls", ""),
         Entry("Conversations", { tr("Conversations") }, "On {name}", "Messages", ""),
         Entry("New texts", { tr("New texts") }, "On {name}", "Messages", ""),
         Entry("Photos, videos and screenshots", { tr("Photos, videos and screenshots") }, "On {name}", "Photos", ""),
