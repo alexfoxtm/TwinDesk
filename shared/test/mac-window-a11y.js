@@ -219,7 +219,13 @@ async function buildRooms(conn, sessionId, state) {
       const titles = document.createElement('div'); titles.className = 'titles'; titles.append(h1, desc);
       const head = document.createElement('header'); head.className = 'page-head'; head.append(titles);
       page.append(head);
-      const body = document.createElement('div'); body.className = 'page-body'; page.append(body);
+      const body = document.createElement('div'); body.className = 'page-body';
+      // As ui-start.js builds it: the master switch is a labelled row at the top, not a header control.
+      if (def.master) {
+        const master = UI.switch((v) => def.master.set(v), { label: I18n.t(def.master.label || def.title) });
+        body.append(UI.card('', [UI.row(I18n.t(def.master.label || def.title), '', [master.el])], { cls: 'keep-on' }));
+      }
+      page.append(body);
       document.getElementById('pages').append(page);
       let render = () => {};
       try { render = def.build(body, page) || (() => {}); } catch (e) { window.__rooms.push({ id: def.id, error: 'build: ' + e.message }); continue; }
@@ -262,6 +268,9 @@ async function window(conn, mode) {
       const built = await buildRooms(conn, page.sessionId, state);
       const errors = built.rooms.filter((r) => r.error);
       assert.deepStrictEqual(errors, [], `${mode}, ${name}: every room builds and renders`);
+      // The sidebar carries no New pill (#263 1.9): a badge there is a count or status.
+      const navPills = await cdp.evaluate(conn, page.sessionId, `document.querySelectorAll('#nav .new-pill').length`);
+      assert.strictEqual(navPills, 0, `${mode}, ${name}: no New pill in the sidebar`);
       tabs = built.tabs;
       for (const r of built.rooms) reached.add(r.id);
       dups.push(...built.dup.map((d) => `${mode}, ${name}: ${d}`));

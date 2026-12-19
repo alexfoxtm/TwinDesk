@@ -10,7 +10,7 @@ UI.tab({
   desc: I18n.t('Copy on one computer, paste on the other.'),
   color: 'linear-gradient(#64d2ff, #30b0c7)',
   featureArt: false, // no introduction card over the controls (HIG 5.1)
-  master: { get: (s) => s.clipboard && s.clipboard.enabled, set: (v) => UI.api.setClipboard({ enabled: v }) },
+  master: { label: I18n.t('Share clipboard'), get: (s) => s.clipboard && s.clipboard.enabled, set: (v) => UI.api.setClipboard({ enabled: v }) },
   badge: (s) => (s.clipboard && s.clipboard.enabled ? 'on' : ''),
   build(body, page) {
     const { el, api } = UI;
@@ -199,6 +199,8 @@ UI.tab({
         attrs: { role: 'row', 'aria-selected': String(id === selectedId), tabindex: id === selectedId ? '0' : '-1' },
       });
       row.dataset.clipRow = String(id);
+      // A text clip can have no size: the cell still needs a name VoiceOver can read (#260).
+      const sizeAttrs = h.size ? { role: 'gridcell' } : { role: 'gridcell', 'aria-label': t('No size') };
       row.append(
         el('div', { class: 'clip-td clip-from', attrs: { role: 'gridcell' } }, [
           el('span', { class: 'clip-who', text: whoLabel(h, s) }),
@@ -208,7 +210,7 @@ UI.tab({
           h.pinned ? el('span', { class: 'clip-pin pill muted', text: t('Pin') }) : null,
           el('span', { class: 'clip-preview', text: previewOf(h) }),
         ]),
-        el('div', { class: 'clip-td clip-size', attrs: { role: 'gridcell' }, text: h.size ? UI.bytes(h.size) : '' }),
+        el('div', { class: 'clip-td clip-size', attrs: sizeAttrs, text: h.size ? UI.bytes(h.size) : '—' }),
       );
       const acts = el('div', { class: 'clip-td clip-acts', attrs: { role: 'gridcell' } });
       const kind = openKind(h);

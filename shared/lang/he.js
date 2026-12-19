@@ -899,6 +899,7 @@
   "No photos or videos": "אין תמונות או סרטונים",
   "No release notes provided for this version.": "אין הערות שחרור לגרסה זו.",
   "No screenshots": "אין צילומי מסך",
+  "No size": "אין גודל",
   "No videos": "אין סרטונים",
   "Nobody nearby": "אין מכשירים בקרבת מקום",
   "None": "ללא",

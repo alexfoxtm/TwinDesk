@@ -20,6 +20,7 @@ UI.tab({
   desc: I18n.t('Clipboard, notifications, files and calls, newest first.'),
   color: 'linear-gradient(#bf5af2, #5e5ce6)',
   master: {
+    label: I18n.t('Keep history'),
     get: () => activityOn,
     set: (v) => {
       activityOn = v;

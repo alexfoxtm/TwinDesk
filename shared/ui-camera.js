@@ -91,6 +91,7 @@
     badge: (s) => (s.camera && s.camera.sending ? 'warn' : running(s) ? 'on' : ''),
     // The whole page: Camera and Controller both. Each has its own switch in its tab too.
     master: {
+      label: tr('Camera sharing'),
       get: (s) => !!((s.camera && s.camera.on) || (s.pads && s.pads.on)),
       set: (v) => { UI.api.camera({ do: 'on', on: v }); if (UI.api.setPads) UI.api.setPads({ on: v }); },
     },

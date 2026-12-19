@@ -107,24 +107,27 @@
     ]);
     let master = null;
     if (def.master) {
-      master = UI.switch((v) => def.master.set(v), { label: tr(def.title), disabled: def.master.disabled === true }); // a function is looked at with the state (below)
+      master = UI.switch((v) => def.master.set(v), { label: tr(def.master.label || def.title), disabled: def.master.disabled === true }); // a function is looked at with the state (below)
     }
-    page.append(el('header', { class: 'page-head' }, [titles, master ? master.el : null]));
+    page.append(el('header', { class: 'page-head' }, [titles]));
     // Over Bluetooth, a page that needs Wi-Fi (and doesn't move the session onto it) says so, with
     // the button that moves it there.
     const wifiNote = def.wifiOnly ? UI.wifiGate() : null;
     if (wifiNote) page.append(wifiNote.el);
     page.classList.toggle('free', FeatureArt.FREE.includes(def.id)); // works with nothing connected: its switches stay blue
-    // Until it's turned on, an introduction in place of the settings (shared/feature-art.js).
+    // Until it's turned on, an introduction below the settings (shared/feature-art.js).
     // featureArt: false opts a page out (Files): its one-line description is the explanation.
     const art = def.featureArt !== false && FeatureArt.has(def.id) ? FeatureArt.create(def.id, {
       color: def.color,
       keep: !def.master, // without a switch at the top, an introduction once
       onDismiss: () => UI.state && renderPage(views.get(def.id), UI.state),
     }) : null;
-    if (art) page.append(art.el);
     const body = el('div', { class: 'page-body' });
+    // HIG 5.2: the master switch is a labelled row at the top of the page, not an unlabelled
+    // control in the header. Clipboard builds its own row (#240), so keep the same shape here.
+    if (master) body.append(UI.card('', [UI.row(tr(def.master.label || def.title), '', [master.el])], { cls: 'keep-on' }));
     page.append(body);
+    if (art) page.append(art.el); // HIG 5.1: below the controls, never above them
     pages.append(page);
     // Not built yet. The first render (or show) builds it, then calls the real render.
     // ensure() replaces this function, so this does not call itself.
@@ -204,11 +207,9 @@
         if (v.def.master) off = !v.def.master.get(s);
       } catch (e) { /* its state isn't there yet */ }
       if (!off && v.art.seen) v.art.seen(); // turned on once: Share screen's introduction is done
-      // The introduction stands in for the settings only while the switch can be turned on. A switch
-      // that can't (a refused permission disables it) leaves the settings in view: they say what is
-      // wrong and hold the button that fixes it.
+      // The introduction stands below the settings it explains. A switch that can't be turned on
+      // (a refused permission disables it) hides it: the settings say what is wrong and hold the fix.
       v.art.set(off && !masterBlocked);
-      v.body.hidden = !v.art.el.hidden;
     }
     try {
       v.render(s);

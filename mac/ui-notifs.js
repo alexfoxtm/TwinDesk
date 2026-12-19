@@ -13,7 +13,7 @@ UI.tab({
   color: 'linear-gradient(#ff6961, #ff3b30)',
   // One switch for the whole tab (both directions); each direction is shared with the
   // other computer per pair (pairsync.js), so flipping it there flips it here.
-  master: { get: (s) => !!(s.notifs && (s.notifs.send || s.notifs.receive)), set: (v) => UI.api.setNotifs({ send: v, receive: v }) },
+  master: { label: I18n.t('Notification sync'), get: (s) => !!(s.notifs && (s.notifs.send || s.notifs.receive)), set: (v) => UI.api.setNotifs({ send: v, receive: v }) },
   badge: (s) => (s.notifs && (s.notifs.send || s.notifs.receive) ? 'on' : ''),
   build(body, page) {
     const { el, api } = UI;

@@ -65,7 +65,10 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -92,12 +95,16 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
@@ -137,6 +144,7 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.runtime.key
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
@@ -420,7 +428,7 @@ fun DeckPage(core: Core, v: Int) {
 // The tiles to set up, on the Deck page (the full-screen Deck has no Edit): a space, its pages,
 // tap a tile or an empty place. Moving and resizing by dragging stays on the computer's Deck page.
 @Composable
-private fun DeckEditor(core: Core, d: Deck) {
+internal fun DeckEditor(core: Core, d: Deck) {
     val spaces = d.spaces.filter { it.optString("kind") != "windows" }
     if (spaces.isEmpty()) return
     var spaceId by rememberSaveable { mutableStateOf(spaces.first().optString("id")) }
@@ -430,10 +438,8 @@ private fun DeckEditor(core: Core, d: Deck) {
         Column(Modifier.padding(12.dp)) {
             if (spaces.size > 1) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 for (s in spaces) {
-                    val on = s === space
-                    Box(Modifier.clip(RoundedCornerShape(50)).background(if (on) pal.accent else pal.card).clickable { spaceId = s.optString("id") }.padding(horizontal = 12.dp, vertical = 6.dp)) {
-                        Text(s.str("name", 30), color = if (on) Color.White else pal.text, fontSize = 13.sp, maxLines = 1)
-                    }
+                    FilterChip(selected = s === space, onClick = { spaceId = s.optString("id") },
+                        label = { Text(s.str("name", 30), fontSize = 13.sp, maxLines = 1) })
                 }
             }
             TileSpace(core, d, space, pageOf, editing = true, full = false) { }
@@ -717,10 +723,29 @@ private fun TourDemo(step: Int, t: Float, m: Modifier) = BoxWithConstraints(m.cl
     Box(Modifier.offset(fx - 11.dp, fy - 11.dp).size(22.dp).graphicsLayer { scaleX = 1f - press * 0.2f; scaleY = scaleX }.clip(CircleShape).background(Color.White.copy(alpha = 0.55f + press * 0.3f)))
 }
 
+// Android's accessibility minimum: a control's tap area is 48 × 48 dp, even when the cap drawn
+// inside it stays smaller (Material's minimumInteractiveComponentSize).
 @Composable
-private fun CloseButton(m: Modifier, close: () -> Unit) = Box(
-    m.size(30.dp).clip(CircleShape).background(pal.card).clickable(onClick = close), contentAlignment = Alignment.Center,
-) { Icon(Ico.close, tr("Close"), tint = pal.text, modifier = Modifier.size(14.dp)) }
+private fun TapTarget(
+    modifier: Modifier = Modifier,
+    label: String? = null,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+    content: @Composable BoxScope.() -> Unit,
+) = Box(
+    modifier.minimumInteractiveComponentSize()
+        .then(if (label != null) Modifier.semantics { contentDescription = label } else Modifier)
+        .clickable(enabled = enabled, onClick = onClick),
+    contentAlignment = Alignment.Center,
+    content = content,
+)
+
+@Composable
+private fun CloseButton(m: Modifier, close: () -> Unit) = TapTarget(m, onClick = close) {
+    Box(Modifier.size(30.dp).clip(CircleShape).background(pal.card), contentAlignment = Alignment.Center) {
+        Icon(Ico.close, tr("Close"), tint = pal.text, modifier = Modifier.size(14.dp))
+    }
+}
 
 // The Deck full screen: no bars, the screen kept on, held the way the computer's Deck says
 // (landscape unless it's set to portrait), as the gamepad is held sideways.
@@ -816,16 +841,13 @@ private fun ColumnScope.TileSpace(core: Core, d: Deck, space: JSONObject, pageOf
     // The pages by name; editing: + adds one.
     if (!full) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         pages.forEachIndexed { i, p ->
-            val on = i == pager.currentPage
-            Box(Modifier.clip(RoundedCornerShape(50)).background(if (on) pal.text.copy(alpha = 0.14f) else Color.Transparent).border(1.dp, pal.line, RoundedCornerShape(50))
-                .clickable { toPage(i) }.padding(horizontal = 12.dp, vertical = 5.dp)) {
-                Text(p.str("name", 30), color = pal.text, fontSize = 12.5.sp, maxLines = 1, fontWeight = if (on) FontWeight.SemiBold else null)
-            }
+            FilterChip(selected = i == pager.currentPage, onClick = { toPage(i) },
+                label = { Text(p.str("name", 30), fontSize = 12.5.sp, maxLines = 1) })
         }
-        if (editing) Box(Modifier.clip(RoundedCornerShape(50)).border(1.dp, pal.line, RoundedCornerShape(50)).clickable {
+        if (editing) AssistChip(onClick = {
             d.edit { l -> spaceIn(l, sid)?.optJSONArray("pages")?.put(JSONObject().put("id", newId("p")).put("name", tr("Page {n}", "n" to (pages.size + 1))).put("cols", 4).put("rows", 4).put("tiles", JSONArray())) }
             scope.launch { delay(50); pager.animateScrollToPage(pages.size) }
-        }.padding(horizontal = 12.dp, vertical = 5.dp)) { Text("+", color = pal.text, fontSize = 12.5.sp) }
+        }, label = { Text("+") }, modifier = Modifier.semantics { contentDescription = tr("Add page") })
     }
 
     // The grid fills the screen: each page's cells as wide and tall as its columns and rows allow.
@@ -850,7 +872,9 @@ private fun ColumnScope.TileSpace(core: Core, d: Deck, space: JSONObject, pageOf
                     for (t in tiles) for (dx in 0 until t.optInt("w", 1)) for (dy in 0 until t.optInt("h", 1)) taken += (t.optInt("y") + dy) * cols + t.optInt("x") + dx
                     for (r in 0 until rows) for (c in 0 until cols) if (r * cols + c !in taken) Box(
                         Modifier.offset(x = (cw + gap) * c, y = (ch + gap) * r).size(cw, ch).clip(RoundedCornerShape(d.lookRadius.dp))
-                            .border(1.dp, pal.line, RoundedCornerShape(d.lookRadius.dp)).clickable {
+                            .border(1.dp, pal.line, RoundedCornerShape(d.lookRadius.dp))
+                            .semantics { contentDescription = tr("Add") }
+                            .clickable {
                                 val id = newId("t")
                                 d.edit { l -> pageIn(l, p.optString("id"))?.optJSONArray("tiles")?.put(JSONObject().put("id", id).put("x", c).put("y", r).put("w", 1).put("h", 1)
                                     .put("label", "").put("icon", "").put("color", "#0a84ff").put("action", JSONObject().put("k", "none"))) }
@@ -947,8 +971,19 @@ private fun TileView(d: Deck, t: JSONObject, cw: Dp, ch: Dp, gap: Dp, editing: B
             } else Modifier.clickable(onClick = onTap))
             .padding(if (w == 1 && h == 1) 6.dp else 12.dp),
     ) {
-        val dens = LocalDensity.current
-        CompositionLocalProvider(LocalDensity provides Density(dens.density, dens.fontScale * d.lookText)) { TileFace(d, a, t, fg, w, h, slider, value, label, icon) }
+        TileFace(d, a, t, fg, w, h, slider, value, label, icon)
+    }
+}
+
+// A key cap has a fixed face, so its label takes the Look's own text size on top of the phone's
+// font size. Every other Deck text follows the system font size alone.
+@Composable
+private fun KeyLabel(text: String, color: Color, size: TextUnit, scale: Float, lineHeight: TextUnit? = null, maxLines: Int,
+                     fontWeight: FontWeight? = null, align: TextAlign? = null, modifier: Modifier = Modifier) {
+    val dens = LocalDensity.current
+    CompositionLocalProvider(LocalDensity provides Density(dens.density, dens.fontScale * scale)) {
+        Text(text, color = color, fontSize = size, lineHeight = lineHeight ?: TextUnit.Unspecified,
+            maxLines = maxLines, overflow = TextOverflow.Ellipsis, fontWeight = fontWeight, textAlign = align, modifier = modifier)
     }
 }
 
@@ -960,13 +995,13 @@ private fun TileFace(d: Deck, a: JSONObject, t: JSONObject, fg: Color, w: Int, h
         val iconSize = if (w == 1 && h == 1) 24.dp else 28.dp
         if (w == 1) Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
             DeckGlyph(icon, fg, iconSize)
-            if (label.isNotEmpty()) Text(label, color = fg, fontSize = 11.sp, lineHeight = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 4.dp))
+            if (label.isNotEmpty()) KeyLabel(label, fg, 11.sp, d.lookText, lineHeight = 13.sp, maxLines = 2, fontWeight = FontWeight.SemiBold, align = TextAlign.Center, modifier = Modifier.padding(top = 4.dp))
             if (sub.isNotEmpty() && h > 1) Text(sub, color = fg.copy(alpha = 0.72f), fontSize = 11.sp, maxLines = 1)
         } else Column(Modifier.fillMaxSize(), verticalArrangement = if (h == 1) Arrangement.Center else Arrangement.SpaceBetween) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 DeckGlyph(icon, fg, iconSize)
                 Column(Modifier.weight(1f)) {
-                    Text(label, color = fg, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    KeyLabel(label, fg, 14.sp, d.lookText, maxLines = 1, fontWeight = FontWeight.SemiBold)
                     if (sub.isNotEmpty()) Text(sub, color = fg.copy(alpha = 0.72f), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
@@ -1000,7 +1035,7 @@ private fun WidgetFace(d: Deck, a: JSONObject, fg: Color, w: Int, h: Int, id: St
             val n = d.core.pcMedia.now
             val playing = n?.playing == true
             val btn = @Composable { icon: String, act: String, label: String, size: Dp ->
-                Box(Modifier.size(size + 14.dp).clip(CircleShape).clickable { d.core.pcMedia.control(act) }.semantics { contentDescription = label }, contentAlignment = Alignment.Center) { DeckGlyph(icon, fg, size) }
+                TapTarget(label = label, onClick = { d.core.pcMedia.control(act) }) { DeckGlyph(icon, fg, size) }
             }
             if (!big) Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                 DeckGlyph(if (playing) "pause" else "play", fg, 24.dp)
@@ -1113,9 +1148,8 @@ private fun ListWidget(d: Deck, a: JSONObject, fg: Color, w: Int, h: Int, id: St
                     val lvl = drag ?: if (off) 0f else x.optDouble("level", 0.0).toFloat()
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.alpha(if (off) 0.55f else 1f)) {
                         // The symbol mutes or unmutes it; the bar is its level to drag or tap.
-                        Box(Modifier.size(26.dp).clip(CircleShape).clickable { d.muteApp(id, name, !off) }, contentAlignment = Alignment.Center) {
-                            DeckGlyph(if (off) "mute" else "volume", fg, 16.dp)
-                        }
+                        TapTarget(label = "$name: " + if (off) tr("Muted") else tr("Volume"),
+                            onClick = { d.muteApp(id, name, !off) }) { DeckGlyph(if (off) "mute" else "volume", fg, 16.dp) }
                         Column(Modifier.weight(1f)) {
                             Text(name, color = fg, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Box(Modifier.padding(top = 3.dp).fillMaxWidth().height(14.dp)
@@ -1361,10 +1395,9 @@ private fun WindowSpace(d: Deck, space: JSONObject) {
                 if (one != null && windows.size > 1) Row(Modifier.horizontalScroll(rememberScrollState()).padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     for (x in windows) {
                         val on = x === windowOf(one)
-                        Box(Modifier.clip(RoundedCornerShape(50)).background(if (on) pal.accent else pal.card).clickable { pref = pref + (one.optString("key") to x.optLong("wid")) }.padding(horizontal = 12.dp, vertical = 6.dp)
-                            .alpha(if (x.optBoolean("min") && !on) 0.5f else 1f)) {
-                            Text(x.str("title", 40).ifEmpty { tr("Window") }, color = if (on) Color.White else pal.text, fontSize = 12.sp, maxLines = 1)
-                        }
+                        FilterChip(selected = on, onClick = { pref = pref + (one.optString("key") to x.optLong("wid")) },
+                            label = { Text(x.str("title", 40).ifEmpty { tr("Window") }, fontSize = 12.sp, maxLines = 1) },
+                            modifier = Modifier.alpha(if (x.optBoolean("min") && !on) 0.5f else 1f))
                     }
                 }
             }
@@ -1455,7 +1488,9 @@ private fun WindowSpace(d: Deck, space: JSONObject) {
                         val now = last?.let { it.first == sel && it.second == c.take(picked.size) } == true
                         Column(Modifier.width(bestW), horizontalAlignment = Alignment.CenterHorizontally) {
                             Box(Modifier.fillMaxWidth().aspectRatio(ratio).clip(RoundedCornerShape(12.dp))
-                                .border(if (now) 2.5.dp else 0.dp, if (now) pal.accent else Color.Transparent, RoundedCornerShape(12.dp)).clickable { arrange(c) }) {
+                                .border(if (now) 2.5.dp else 0.dp, if (now) pal.accent else Color.Transparent, RoundedCornerShape(12.dp))
+                                .semantics { contentDescription = names[c.toString()].orEmpty().ifEmpty { tr("Arrange…") } }
+                                .clickable { arrange(c) }) {
                                 Mini(c, picked, Modifier.fillMaxSize(), 48.dp)
                             }
                             Text(names[c.toString()] ?: "", color = pal.muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.height(18.dp).padding(top = 3.dp))
@@ -1493,12 +1528,11 @@ private fun WindowSpace(d: Deck, space: JSONObject) {
         val ctl = one?.let(windowOf) ?: apps.firstNotNullOfOrNull { a -> a.optJSONArray("windows").objs().firstOrNull { it.optLong("wid") == front } }
         Column(Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(vertical = 24.dp), horizontalAlignment = Alignment.End,
             verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically)) {
-            if (ctl != null && !shelf) Column(Modifier.width(30.dp).clip(RoundedCornerShape(topStart = 12.dp, bottomStart = 12.dp)).background(pal.card).padding(vertical = 4.dp),
+            if (ctl != null && !shelf) Column(Modifier.width(48.dp).clip(RoundedCornerShape(topStart = 12.dp, bottomStart = 12.dp)).background(pal.card).padding(vertical = 4.dp),
                 horizontalAlignment = Alignment.CenterHorizontally) {
                 val wd = ctl.optLong("wid")
                 @Composable fun btn(label: String, op: String, glyph: @Composable () -> Unit) =
-                    Box(Modifier.size(30.dp, 36.dp).clickable { haptic.performHapticFeedback(HapticFeedbackType.LongPress); d.winOp(wd, op); if (op == "close" || op == "min") clear() }
-                        .semantics { contentDescription = label }, contentAlignment = Alignment.Center) { glyph() }
+                    TapTarget(label = label, onClick = { haptic.performHapticFeedback(HapticFeedbackType.LongPress); d.winOp(wd, op); if (op == "close" || op == "min") clear() }) { glyph() }
                 btn(tr("Close"), "close") { Icon(Ico.close, null, tint = pal.bad, modifier = Modifier.size(13.dp)) }
                 btn(tr("Minimize"), "min") { DeckGlyph("minimize", pal.text, 15.dp) }
                 btn(tr("Maximize"), "max") { DeckGlyph("maximize", pal.text, 15.dp) }
@@ -1518,7 +1552,7 @@ private fun WindowSpace(d: Deck, space: JSONObject) {
 @Composable
 private fun shelfView(d: Deck, sets: List<JSONObject>, shelf: Boolean, setShelf: (Boolean) -> Unit, byKey: (String) -> JSONObject?, known: List<JSONObject>,
                       displays: List<JSONObject>, shown: String, dropSet: (String) -> Unit) {
-    if (!shelf) Box(Modifier.width(30.dp).height(96.dp).clip(RoundedCornerShape(topStart = 12.dp, bottomStart = 12.dp)).background(pal.card).clickable { setShelf(true) },
+    if (!shelf) Box(Modifier.width(48.dp).height(96.dp).clip(RoundedCornerShape(topStart = 12.dp, bottomStart = 12.dp)).background(pal.card).clickable { setShelf(true) },
         contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Icon(Ico.left, tr("Saved sets"), tint = pal.text, modifier = Modifier.size(14.dp))
@@ -1527,7 +1561,7 @@ private fun shelfView(d: Deck, sets: List<JSONObject>, shelf: Boolean, setShelf:
     } else Column(Modifier.width(220.dp).fillMaxHeight().clip(RoundedCornerShape(topStart = 14.dp, bottomStart = 14.dp)).background(pal.card).padding(10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(tr("Saved sets"), color = pal.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-            Box(Modifier.size(28.dp).clip(CircleShape).clickable { setShelf(false) }, contentAlignment = Alignment.Center) { Icon(Ico.right, tr("Close"), tint = pal.muted, modifier = Modifier.size(14.dp)) }
+            TapTarget(onClick = { setShelf(false) }) { Icon(Ico.right, tr("Close"), tint = pal.muted, modifier = Modifier.size(14.dp)) }
         }
         if (sets.isEmpty()) Text(tr("Pick apps, choose how they sit, then Save: they wait here, ready to arrange (and open) in one tap."), color = pal.muted, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1540,8 +1574,8 @@ private fun shelfView(d: Deck, sets: List<JSONObject>, shelf: Boolean, setShelf:
                 }.padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Mini(items.map { it.optJSONObject("zone") ?: JSONObject() }, items.map { look(it.optString("key")) }, Modifier.width(64.dp).aspectRatio(1.6f))
                     Text(s.str("name", 60), color = pal.text, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(horizontal = 8.dp))
-                    Box(Modifier.size(26.dp).clip(CircleShape).clickable { dropSet(s.optString("id")) }, contentAlignment = Alignment.Center) {
-                        Icon(Ico.close, tr("Remove"), tint = pal.muted, modifier = Modifier.size(12.dp))
+                    TapTarget(label = tr("Remove"), onClick = { dropSet(s.optString("id")) }) {
+                        Icon(Ico.close, null, tint = pal.muted, modifier = Modifier.size(12.dp))
                     }
                 }
             }
@@ -1550,9 +1584,14 @@ private fun shelfView(d: Deck, sets: List<JSONObject>, shelf: Boolean, setShelf:
 }
 
 @Composable
-private fun Chip(text: String, accent: Boolean = false, onClick: () -> Unit) = Box(
-    Modifier.clip(RoundedCornerShape(50)).background(if (accent) pal.accent else pal.card).clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 8.dp),
-) { Text(text, color = if (accent) Color.White else pal.text, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1) }
+private fun Chip(text: String, accent: Boolean = false, onClick: () -> Unit) = AssistChip(
+    onClick = onClick,
+    label = { Text(text, maxLines = 1) },
+    colors = AssistChipDefaults.assistChipColors(
+        containerColor = if (accent) pal.accent else pal.card,
+        labelColor = if (accent) Color.White else pal.text,
+    ),
+)
 
 // A small picture of zones on a display, each with its app's icon (a zone with no app left free).
 @Composable
@@ -1699,17 +1738,30 @@ private fun TileEditor(core: Core, d: Deck, t: JSONObject, page: JSONObject, clo
                 Text(tr("Symbol"), color = pal.muted, fontSize = 12.sp)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     val auto = icon.isEmpty()
-                    Box(Modifier.size(34.dp).clip(RoundedCornerShape(8.dp)).background(if (auto) pal.accent else pal.content).clickable { icon = "" }, contentAlignment = Alignment.Center) {
-                        Text(tr("Auto"), color = if (auto) Color.White else pal.text, fontSize = 9.sp)
+                    TapTarget(onClick = { icon = "" }) {
+                        Box(Modifier.size(34.dp).clip(RoundedCornerShape(8.dp)).background(if (auto) pal.accent else pal.content), contentAlignment = Alignment.Center) {
+                            Text(tr("Auto"), color = if (auto) Color.White else pal.text, fontSize = 9.sp)
+                        }
                     }
-                    for (s in DeckCatalog.SYMBOLS) Box(Modifier.size(34.dp).clip(RoundedCornerShape(8.dp)).background(if (icon == s) pal.accent else pal.content).clickable { icon = s }, contentAlignment = Alignment.Center) {
-                        DeckGlyph(s, if (icon == s) Color.White else pal.text, 18.dp)
+                    for (s in DeckCatalog.SYMBOLS) TapTarget(label = tr("Symbol") + " " + s, onClick = { icon = s }) {
+                        Box(Modifier.size(34.dp).clip(RoundedCornerShape(8.dp)).background(if (icon == s) pal.accent else pal.content), contentAlignment = Alignment.Center) {
+                            DeckGlyph(s, if (icon == s) Color.White else pal.text, 18.dp)
+                        }
                     }
                 }
                 OutlinedTextField(if (DeckCatalog.symbol(icon) == null) icon else "", { icon = it.take(16) }, label = { Text(tr("Or an emoji")) }, singleLine = true)
                 Text(tr("Colour"), color = pal.muted, fontSize = 12.sp)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (c in DECK_COLORS) Box(Modifier.size(28.dp).clip(CircleShape).background(deckColor(c)).border(if (c == color) 2.5.dp else 0.dp, pal.text, CircleShape).clickable { color = c })
+                    for (c in DECK_COLORS) {
+                        val on = c == color
+                        TapTarget(
+                            modifier = Modifier.semantics { role = Role.RadioButton; selected = on },
+                            label = tr("Colour") + " " + c,
+                            onClick = { color = c },
+                        ) {
+                            Box(Modifier.size(28.dp).clip(CircleShape).background(deckColor(c)).border(if (on) 2.5.dp else 0.dp, pal.text, CircleShape))
+                        }
+                    }
                 }
                 Text(tr("Size"), color = pal.muted, fontSize = 12.sp)
                 Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1721,7 +1773,7 @@ private fun TileEditor(core: Core, d: Deck, t: JSONObject, page: JSONObject, clo
                         Text(tr("In the Overview’s shortcuts"), color = pal.text, fontSize = 14.sp)
                         Text(tr("Runs from the Overview too"), color = pal.muted, fontSize = 12.sp)
                     }
-                    Switch(pinned, { pinned = it })
+                    Switch(pinned, { pinned = it }, modifier = Modifier.semantics { contentDescription = tr("In the Overview’s shortcuts") })
                 }
             }
         },
@@ -1758,13 +1810,17 @@ private fun Stepper(name: String, value: Int, range: IntRange, ok: (Int) -> Bool
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(name, color = pal.text, fontSize = 13.sp)
         val less = value - 1; val more = value + 1
-        Box(Modifier.size(30.dp).clip(CircleShape).background(pal.content).clickable(enabled = less in range) { set(less) }, contentAlignment = Alignment.Center) {
-            Text("−", color = if (less in range) pal.text else pal.faint)
+        TapTarget(label = "$name −", enabled = less in range, onClick = { set(less) }) {
+            Box(Modifier.size(30.dp).clip(CircleShape).background(pal.content), contentAlignment = Alignment.Center) {
+                Text("−", color = if (less in range) pal.text else pal.faint)
+            }
         }
         Text("$value", color = pal.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
         val can = more in range && ok(more)
-        Box(Modifier.size(30.dp).clip(CircleShape).background(pal.content).clickable(enabled = can) { set(more) }, contentAlignment = Alignment.Center) {
-            Text("+", color = if (can) pal.text else pal.faint)
+        TapTarget(label = "$name +", enabled = can, onClick = { set(more) }) {
+            Box(Modifier.size(30.dp).clip(CircleShape).background(pal.content), contentAlignment = Alignment.Center) {
+                Text("+", color = if (can) pal.text else pal.faint)
+            }
         }
     }
 }
@@ -1780,9 +1836,8 @@ private fun ActionOptions(d: Deck, a: JSONObject, page: JSONObject, put: (Array<
     @Composable fun pick(opts: List<Pair<String, String>>, chosen: String, fn: (String) -> Unit) {
         if (opts.isEmpty()) { Text(tr("Nothing to choose from yet"), color = pal.muted, fontSize = 12.sp); return }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            for ((id, name) in opts) Box(Modifier.clip(RoundedCornerShape(50)).background(if (id == chosen) pal.accent else pal.content).clickable { fn(id) }.padding(horizontal = 10.dp, vertical = 6.dp)) {
-                Text(name, color = if (id == chosen) Color.White else pal.text, fontSize = 12.sp, maxLines = 1)
-            }
+            for ((id, name) in opts) FilterChip(selected = id == chosen, onClick = { fn(id) },
+                label = { Text(name, fontSize = 12.sp, maxLines = 1) })
         }
     }
     @Composable fun amount(name: String, key: String, def: Int, range: IntRange) {
