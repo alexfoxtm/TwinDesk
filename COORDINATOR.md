@@ -50,22 +50,20 @@ The Routing section of `~/.t3/MODEL_LEDGER.md` lists the routes by kind of task,
 
 **Free route.** Requests on the free SubQ route have a daily limit and may be read by the vendor. Never put a signing key, a token, or `.env` contents in a SubQ task.
 
-**Review.** Delivery Manager, 2026-12-18 1:25 PM ET. SubQ always does the first pass: build and run the tests, and check the diff against the issue. A fail goes back to the writer. Then one paid review: Sonnet 5.5 on `claudeAgent`. Grok 4.7 on `cursor` only when `t3-quota` shows `claudeAgent` low. Two paid reviews (Sonnet and Grok), or Opus instead, only for networking, pairing, crypto, a release, signing, a deploy script, secrets, or a diff over about 400 lines. A UI-only pull request gets the first pass, one paid review, and device or simulator screenshots. After changes, only the reviewer who asked for them re-checks, and only the new commits. Do not run Grok and Sonnet together on an ordinary pull request.
+**Review.** Delivery Manager, 2026-12-18 1:25 PM ET, provider moved 8:50 PM ET. SubQ always does the first pass: build and run the tests, and check the diff against the issue. A fail goes back to the writer. Then one paid review: Sonnet 5.5 on `claudeAgent_almatech`. Run `t3-quota claudeAgent_almatech` first. Grok 4.7 on `cursor` only when that quota shows no room. Two paid reviews (Sonnet and Grok), or Opus instead, only for networking, pairing, crypto, a release, signing, a deploy script, secrets, or a diff over about 400 lines. A UI-only pull request gets the first pass, one paid review, and device or simulator screenshots. After changes, only the reviewer who asked for them re-checks, and only the new commits. Do not run Grok and Sonnet together on an ordinary pull request. `claudeAgent` (Claude-Almatech) is banned until Aleksandr says: no new task, no retry, no probe. A Claude task already running there finishes.
 
 **Judgment calls.** The coordinator dispatches. For whether a milestone is ready to cut, two plans that conflict, abandoning an issue, or a disputed finding, delegate a read-only Opus task, `role: "design"`, and post its verdict on the issue. The person's gates do not change.
 
 | Role | providerInstanceId | model | options |
 | --- | --- | --- | --- |
-| Planner, Almatech | `claudeAgent` | `claude-opus-5-5` | `effort: high` |
-| Planner, 3205 | `claudeAgent_almatech` | `claude-opus-5-5` | `effort: high` |
+| Planner | `claudeAgent_almatech` | `claude-opus-5-5` | `effort: high`. Claude-3205. |
 | Writer | `opencode` | `opencode-go/subq-savant-1.4-free` | `variant: high` |
-| Reviewer, Sonnet | `claudeAgent` | `claude-sonnet-5-5` | `effort: high` |
-| Reviewer, Grok Build | `cursor` | `grok-4.7` | `reasoning_effort: high`, `fastMode: false`. Only when `claudeAgent` is low, or as the second paid review on a high-risk diff. |
-| Escalation writer, Almatech | `claudeAgent` | `claude-sonnet-5-5` | `effort: high` |
-| Escalation writer, 3205 | `claudeAgent_almatech` | `claude-sonnet-5-5` | `effort: high` |
-| Second reviewer and judgment calls | `claudeAgent` | `claude-opus-5-5` | `effort: high`. Opus instead of the two paid reviews, only for the high-risk list. |
+| Reviewer, Sonnet | `claudeAgent_almatech` | `claude-sonnet-5-5` | `effort: high`. Run `t3-quota claudeAgent_almatech` first. |
+| Reviewer, Grok Build | `cursor` | `grok-4.7` | `reasoning_effort: high`, `fastMode: false`. Only when `claudeAgent_almatech` has no room, or as the second paid review on a high-risk diff. |
+| Escalation | `claudeAgent_almatech` | `claude-sonnet-5-5` | `effort: high`. A read-only plan, then SubQ writes. |
+| Second reviewer and judgment calls | `claudeAgent_almatech` | `claude-opus-5-5` | `effort: high`. Opus instead of the two paid reviews, only for the high-risk list. |
 
-Route by `providerInstanceId`, never by label. `claudeAgent` is the Almatech account. `claudeAgent_almatech` is the 3205 account, despite its name.
+Route by `providerInstanceId`, never by label. `claudeAgent_almatech` is Claude-3205, despite its name. `claudeAgent` is Claude-Almatech and is banned until Aleksandr says. Delivery Manager, 2026-12-18 8:50 PM ET.
 
 Pick every helper's route from the Routing section of `~/.t3/MODEL_LEDGER.md`: the first route with room, the next one on a limit error, and record that error in the ledger. A role stops only when it has no route left. The writer uses `isolation: "worktree"` and `role: "implementation"`. Planners and reviewers use a read-only task on the shared checkout. Pass the issue, the Opus plan, and `AGENTS.md` in the task. The child has no parent history.
 
@@ -110,7 +108,7 @@ After round two with a material finding still open, hand the lane to Sonnet. Thr
 1. Take the highest open priority that is `status:planned`, or a stale `status:in-progress` issue with no open pull request.
 2. The issue needs a platform, a priority, a milestone, and a way to tell it is done. If one is missing, ask on the issue and set `status:needs-human`.
 3. After the plan gate, set `status:in-progress` and delegate one writer. Branch `issue-<n>-<slug>`. The writer opens a pull request that says `Fixes #<n>`, comments the check output, and stops.
-4. Set `status:in-review` and delegate the SubQ first pass, then one paid review: Sonnet on `claudeAgent`, or Grok on `cursor` when `claudeAgent` is low. Add the second paid review, or Opus instead, only for the high-risk list in the Review paragraph. The lane's writer fixes material findings.
+4. Set `status:in-review` and delegate the SubQ first pass, then one paid review: Sonnet on `claudeAgent_almatech`, or Grok on `cursor` when `t3-quota claudeAgent_almatech` shows no room. Add the second paid review, or Opus instead, only for the high-risk list in the Review paragraph. The lane's writer fixes material findings.
 5. When review is clean, follow the release rule in `AGENTS.md` for an unblocked cut. Mirror the milestone and the issues to Notion.
 
 ## Standing rules
