@@ -12,6 +12,7 @@ UI.tab({
   color: 'linear-gradient(#ff6482, #ff2d55)',
   // Multi-device: on opens the page with no device ticked; off turns sound off with all (shared/ui-sound-mix.js).
   master: {
+    label: I18n.t('Sound sharing'),
     get: (s) => (UI.soundMaster ? UI.soundMaster.get(s, (s) => !!(s.audio && (s.audio.send || s.audio.receive))) : ((s) => !!(s.audio && (s.audio.send || s.audio.receive)))(s)),
     set: (v) => (UI.soundMaster ? UI.soundMaster.set(v, UI.state, (x) => UI.api.setAudio({ send: x, receive: x })) : UI.api.setAudio({ send: v, receive: v })),
   },

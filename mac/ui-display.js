@@ -18,7 +18,7 @@ UI.tab({
   color: 'linear-gradient(#5ac8fa, #0a84ff)',
   // Without Screen Recording the switch starts nothing and is disabled; while sharing is on it
   // stays usable, as it is the way to stop.
-  master: { get: (s) => s.sharing && s.sharing.on, set: (v) => UI.api.setSharing(v), disabled: (s) => screenDenied(s) && !(s.sharing && s.sharing.on) },
+  master: { label: I18n.t('Screen sharing'), get: (s) => s.sharing && s.sharing.on, set: (v) => UI.api.setSharing(v), disabled: (s) => screenDenied(s) && !(s.sharing && s.sharing.on) },
   badge: (s) => (s.sharing && s.sharing.on ? 'on' : ''),
   build(body) {
     const { el, api } = UI;

@@ -23,6 +23,7 @@ UI.tab({
   for: ['android', 'ios'], // a phone's: Android, iPhone or iPad (shared/ui-kinds.js)
   badge: (s) => (s.remote && s.remote.using ? 'on' : ''),
   master: {
+    label: tr('Phone as a remote'),
     get: (s) => !!(s.remote && s.remote.allow),
     set: (v) => UI.api.setRemote({ allow: v }),
     disabled: (s) => !s.remote,

@@ -357,11 +357,12 @@ function createDom() {
   return { document, Node, counters };
 }
 
-function makeContext() {
+function makeContext(apiOverrides = {}) {
   const { document, Node, counters } = createDom();
   const api = new Proxy({}, {
     get: (_t, key) => {
       if (key === 'then') return undefined;
+      if (Object.hasOwn(apiOverrides, key)) return apiOverrides[key];
       return () => Promise.resolve();
     },
   });

@@ -158,9 +158,15 @@ fun ArrangeDialog(store: Store, items: List<ArrangeItem>, barNow: Int, onClose: 
 }
 
 @Composable
-private fun Step(label: String, enabled: Boolean, onClick: () -> Unit) {
+internal fun Step(label: String, enabled: Boolean, onClick: () -> Unit) {
+    // A 32 dp circle drawn inside a 48 dp touch target.
     Box(
-        Modifier.size(32.dp).clip(RoundedCornerShape(50)).background(pal.chip).clickable(enabled = enabled, onClick = onClick),
+        Modifier.size(48.dp).clip(RoundedCornerShape(50)).clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
-    ) { Text(label, color = if (enabled) pal.text else pal.faint, fontSize = 16.sp) }
+    ) {
+        Box(
+            Modifier.size(32.dp).clip(RoundedCornerShape(50)).background(pal.chip),
+            contentAlignment = Alignment.Center,
+        ) { Text(label, color = if (enabled) pal.text else pal.faint, fontSize = 16.sp) }
+    }
 }
