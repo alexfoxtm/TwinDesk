@@ -135,9 +135,9 @@ fun SearchScreen(pages: List<Pair<String, String>>, unlockAvailable: Boolean, go
     val focus = remember { FocusRequester() }
     val close = { Search.open.value = false }
     val searchLabel = tr("Search settings and features")
-    androidx.activity.compose.BackHandler { close() }
+    val back = rememberBackPreview(close)
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
-    Column(Modifier.fillMaxSize().background(pal.content).auroraCanvas(pal.text.luminance() > 0.5f).safeDrawingPadding()) {
+    Column(Modifier.fillMaxSize().then(back).background(pal.content).auroraCanvas(pal.text.luminance() > 0.5f).safeDrawingPadding()) {
         Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 4.dp), horizontalArrangement = Arrangement.End) {
             TextButton(onClick = close, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text(tr("Cancel"), color = pal.accent)
