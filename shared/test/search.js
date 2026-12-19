@@ -223,6 +223,20 @@ assert.ok(/guard let s = NavOrder\.load\(\) else/.test(tabsSource), 'the phone t
   assert.ok([...generated.matchAll(/^ {8}Entry\("[^"]*\{device\}[^"]*", \{ tr\(("[^"]*")(.*?)\) \}/gm)].every((m) => m[2] === ', "device" to "phone"'), 'a {device} title must pass the phone word');
 }
 
+// The setting composables are one list in gen-search.js: a group's title, a row's label, a switch
+// row. A composable that draws settings and is left out of it drops its rows from Android search
+// without a word, so the list must cover every one the sources define.
+{
+  const { SETTING_COMPOSABLES, settingShapes, source } = require(path.join(ROOT, 'android/tools/gen-search.js'));
+  const listed = new Set([...SETTING_COMPOSABLES.groups, ...SETTING_COMPOSABLES.rows, ...SETTING_COMPOSABLES.switchRows]);
+  const unlisted = settingShapes().filter((n) => !listed.has(n));
+  assert.deepStrictEqual(unlisted, [], `gen-search.js misses setting composables: ${unlisted.join(', ')}`);
+  // Prove it catches a rename: the same source with one row called something else is unlisted.
+  const renamed = source().replaceAll('SettingsRow(', 'SettingsRowRenamed(');
+  assert.notStrictEqual(renamed, source(), 'the rename applies');
+  assert.deepStrictEqual(settingShapes(renamed).filter((n) => !listed.has(n)), ['SettingsRowRenamed'], 'a renamed row is caught');
+}
+
 // About draws Material 3 rows (AboutPage.kt) instead of the Mac look-alikes, and Search still
 // finds every one of them from About, the last row too: the Files page owns the longer LocalSend
 // label, so About names its own.
