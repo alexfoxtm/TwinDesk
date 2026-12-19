@@ -38,6 +38,8 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
@@ -58,11 +60,15 @@ internal fun SettingsGroup(
             Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            // A group title is a heading, so TalkBack can jump between sections. An empty title
+            // adds no heading node; the row can still be drawn for its action.
             Text(
                 title,
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).then(
+                    if (title.isNotEmpty()) Modifier.semantics { heading() } else Modifier,
+                ),
             )
             action?.invoke()
         }
