@@ -176,6 +176,11 @@ button.au-dev:focus-visible, .au-command:focus-visible, .au-grip:focus-visible, 
   outline: 3px solid color-mix(in srgb, var(--accent) 65%, transparent);
   outline-offset: 1px;
 }
+@media (forced-colors: active) {
+  button.au-dev:focus-visible, .au-command:focus-visible, .au-grip:focus-visible, .au-shell .search-input:focus-visible {
+    outline: 3px solid Highlight;
+  }
+}
 
 /* The top bar shares the scrollport with the existing notices, which stick below it. */
 .au-shell #content {

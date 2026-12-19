@@ -55,7 +55,9 @@ button, input, select { font: inherit; color: inherit; -webkit-app-region: no-dr
   background: var(--nav-hover); text-align: left; cursor: default; outline: none;
 }
 .phone-tile:hover { background: var(--accent-soft); }
-.phone-tile:focus-visible { box-shadow: 0 0 0 3px var(--accent-soft); }
+/* Keyboard focus is one visible ring, 2 px of the system accent, inside the rounded row (#292).
+   A soft accent tint is far under the 3:1 a focus indicator needs. */
+.phone-tile:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .phone-tile.active { background: var(--accent); color: #fff; }
 .phone-wall {
   width: 26px; height: 46px; border-radius: 6px; flex: none; display: grid; place-items: center;
@@ -83,7 +85,7 @@ button, input, select { font: inherit; color: inherit; -webkit-app-region: no-dr
   border: 0; border-radius: 7px; background: none; text-align: left; cursor: default; outline: none;
 }
 .nav-item:hover { background: var(--nav-hover); }
-.nav-item:focus-visible { box-shadow: 0 0 0 3px var(--accent-soft); }
+.nav-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .nav-item.active { background: var(--accent); color: #fff; }
 .nav-item .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tile {
@@ -140,7 +142,11 @@ button, input, select { font: inherit; color: inherit; -webkit-app-region: no-dr
 .switch:checked { background: var(--accent); }
 .switch:checked::after { transform: translateX(16px); }
 .switch:disabled { opacity: 0.45; }
-.switch:focus-visible, .btn:focus-visible, select:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--accent-soft); }
+.switch:focus-visible, .btn:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (forced-colors: active) {
+  .switch:focus-visible, .btn:focus-visible, select:focus-visible,
+  .nav-item:focus-visible, .phone-tile:focus-visible, .tile-forget:focus-visible { outline: 2px solid Highlight; }
+}
 .btn { padding: 4px 12px; border-radius: 6px; border: 1px solid var(--control-line); background: var(--control); box-shadow: var(--shadow); cursor: default; white-space: nowrap; }
 .btn:active { filter: brightness(0.94); }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
@@ -257,7 +263,7 @@ dialog.pair-pop::backdrop { background: rgba(0, 0, 0, 0.35); }
 }
 .phone-item:hover .tile-forget, .phone-item:focus-within .tile-forget,
 .tile-forget:focus-visible { opacity: 1; pointer-events: auto; }
-.tile-forget:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--accent-soft); }
+.tile-forget:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .tile-forget:hover { background: var(--bad); color: #fff; }
 @media (hover: none) { .tile-forget { opacity: 1; pointer-events: auto; } }
 
