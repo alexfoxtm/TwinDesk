@@ -296,7 +296,13 @@ class LockPage(private val activity: ComponentActivity, private val core: Core, 
                 if (value != "rfb-disconnected") usedSavedHost = null
                 if (value == "rfb-connected" && pending != null && core.host?.let { it.id == pending.first.id && it.fp == pending.first.fp } == true) {
                     if (!vault.save(pending.first, pending.second, pending.third)) {
-                        android.widget.Toast.makeText(activity, tr("Could not save password on this phone"), android.widget.Toast.LENGTH_LONG).show()
+                        // Not the shell's Compose host: this page is a Views overlay in ViewerActivity,
+                        // so its Material Snackbar anchors to the viewer's content view.
+                        com.google.android.material.snackbar.Snackbar.make(
+                            activity.findViewById(android.R.id.content),
+                            tr("Could not save password on this phone"),
+                            com.google.android.material.snackbar.Snackbar.LENGTH_LONG,
+                        ).show()
                     }
                 }
             }
