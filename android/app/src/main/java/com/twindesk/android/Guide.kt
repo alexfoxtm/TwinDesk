@@ -39,6 +39,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -141,7 +142,7 @@ private fun WirelessSteps(core: Core, ctx: Context, title: String, foot: @Compos
         )
         // Settings side by side (tablets, split screen): type the code here instead.
         if (!a.paired && connected) {
-            var code by remember { mutableStateOf("") }
+            var code by rememberSaveable { mutableStateOf("") } // a half-typed pairing code survives a fold
             Box(Modifier.fillMaxWidth().height(1.dp).background(pal.line))
             Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
