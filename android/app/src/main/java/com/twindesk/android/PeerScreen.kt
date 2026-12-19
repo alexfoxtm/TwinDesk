@@ -9,7 +9,6 @@
 package com.twindesk.android
 
 import android.Manifest
-import android.app.Activity
 import android.app.Notification
 import android.app.PendingIntent
 import android.app.Service
@@ -464,7 +463,7 @@ internal fun captureOwnedBy(serviceGrant: CaptureGrant?, connected: Boolean, pee
     captureGrantCurrent(serviceGrant, connected, peer, proof)
 
 // Android's prompt for the screen capture, then the service with its answer.
-class PeerGrantActivity : Activity() {
+class PeerGrantActivity : ComponentActivity() {
     // The pairing that opened this prompt. Android's answer belongs to it, not to whatever
     // pairing is current when the answer arrives.
     private var askedFor: CaptureGrant? = null
@@ -488,10 +487,25 @@ class PeerGrantActivity : Activity() {
         val mic = Manifest.permission.RECORD_AUDIO
         if (!stillOurs(peer)) { finish(); return }
         if (PeerScreen.wantsAudio(peer) && RuntimeGrant.requestable(this, peer.core.store, listOf(mic)).isNotEmpty()) {
-            requestPermissions(arrayOf(mic), 2)
+            explainMicrophone(peer, mic)
         } else {
             continueGrant(peer)
         }
+    }
+
+    // What the microphone is for, before Android's prompt: the other phone wants this one's sound.
+    // Allow is the only path to the request; Not now leaves the sound off, and the screen's own
+    // consent still runs when it was asked for.
+    private fun explainMicrophone(peer: Peer, mic: String) {
+        showPermissionRationale("peerSound", peer.peerName,
+            onAllow = {
+                clearPermissionRationale()
+                if (stillOurs(peer)) requestPermissions(arrayOf(mic), 2) else finish()
+            },
+            onNotNow = {
+                clearPermissionRationale()
+                continueGrant(peer)
+            })
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -500,7 +514,7 @@ class PeerGrantActivity : Activity() {
         outState.putString(GRANT_PROOF, askedFor?.proof)
     }
 
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode != 2) return
         val peer = Core.get(this).peer

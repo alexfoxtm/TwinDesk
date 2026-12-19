@@ -449,7 +449,11 @@ class Hub(core: Core) : Feature(core) {
             else -> wanted(what).first()
         }
 
-        fun label(what: String) = when (what) { "calls" -> tr("Calls"); "messages" -> tr("Messages"); "files" -> tr("Files"); "bt" -> tr("Calls on the computer"); else -> tr("Photos and videos") }
+        fun label(what: String) = when (what) {
+            "calls" -> tr("Calls"); "messages" -> tr("Messages"); "files" -> tr("Files"); "bt" -> tr("Calls on the computer")
+            "sound", "voice", "peerSound" -> tr("Microphone")
+            else -> tr("Photos and videos")
+        }
     }
 }
 
