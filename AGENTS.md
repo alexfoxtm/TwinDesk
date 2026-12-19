@@ -156,4 +156,4 @@ The person at each device confirms pairing and each feature switch. A paired pee
 
 - Stage: fork maintenance. System docs for agents live in `docs/architecture.md`, `docs/permissions.md`, and `docs/tests.md`.
 - Tree build is 3.3.4 (217) so the feature-page switches can be told from the installed 216. Android versionCode is 100217. The published tag is `v3.3.4-212`. The iPad is on 209. The Duo is on 209. The Galaxy is on 216. The Mac app is on 216.
-- The shared suite on `5655fd39` is red on Node v22.24.0 with `NODE_PATH` set to a checkout's `mac/node_modules`: `pass=482`, `fail=2`, `check_bad=0` over `shared/test/*.js` except `movebench.js`. `shared/test/search.js` (#262) and `shared/test/a11y-transport-labels.js` (#288) fail; `mac/test/about-fork-link.js` is also red (#262).
+- The shared suite on `5cb230a0` is red on Node 22.24.0 with `NODE_PATH` set to a checkout's `mac/node_modules`: `pass=483`, `fail=1` over `shared/test/*.js` except `movebench.js`. `shared/test/a11y-transport-labels.js` is #288.

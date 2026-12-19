@@ -292,7 +292,7 @@ Known issues: the iPhone Duo unfolded vertical pose and one pushed page were not
 
 ## [3.3.4 (204)](https://github.com/alexfoxtm/TwinDesk/milestone/28)
 
-Stability and the follow-through on the Mac HIG and Android Material 3 redesigns. Bug fixes only, no new features; the marketing version stays 3.3.4. The device-guidance trackers [#173](https://github.com/alexfoxtm/TwinDesk/issues/173) and [#184](https://github.com/alexfoxtm/TwinDesk/issues/184) and the redesign trackers [#225](https://github.com/alexfoxtm/TwinDesk/issues/225) and [#226](https://github.com/alexfoxtm/TwinDesk/issues/226) stay open. The latest published build is [`v3.3.4-212`](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-212).
+Stability. Bug fixes only. No new features. The marketing version stays 3.3.4. The redesign trackers [#225](https://github.com/alexfoxtm/TwinDesk/issues/225) and [#226](https://github.com/alexfoxtm/TwinDesk/issues/226), and the device-guidance trackers [#173](https://github.com/alexfoxtm/TwinDesk/issues/173) and [#184](https://github.com/alexfoxtm/TwinDesk/issues/184), stay open. The latest published build is [`v3.3.4-212`](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-212).
 
 | Issue | What | Status |
 | --- | --- | --- |
@@ -322,7 +322,7 @@ Stability and the follow-through on the Mac HIG and Android Material 3 redesigns
 | [#231](https://github.com/alexfoxtm/TwinDesk/issues/231) | Android Connection Material 3 rows and rationale | done |
 | [#232](https://github.com/alexfoxtm/TwinDesk/issues/232) | Android Screen, Mouse, Keyboard and Remote | done |
 | [#233](https://github.com/alexfoxtm/TwinDesk/issues/233) | Android share pages | done |
-| [#234](https://github.com/alexfoxtm/TwinDesk/issues/234) | Android About and settings search | in review |
+| [#234](https://github.com/alexfoxtm/TwinDesk/issues/234) | Android About and settings search | needs device proof |
 | [#235](https://github.com/alexfoxtm/TwinDesk/issues/235) | Android viewer fold postures stay on the hinge | needs-human |
 | [#236](https://github.com/alexfoxtm/TwinDesk/issues/236) | Mac window and sidebar follow the HIG | needs device proof |
 | [#237](https://github.com/alexfoxtm/TwinDesk/issues/237) | Mac app menus and keyboard shortcuts | done |
@@ -335,26 +335,26 @@ Stability and the follow-through on the Mac HIG and Android Material 3 redesigns
 | [#259](https://github.com/alexfoxtm/TwinDesk/issues/259) | Android #232 string translation (android-i18n) | done |
 | [#260](https://github.com/alexfoxtm/TwinDesk/issues/260) | Mac empty Size cell has no name (mac-window-a11y) | needs device proof |
 | [#261](https://github.com/alexfoxtm/TwinDesk/issues/261) | android-relay-routes read only 900 chars of setupIpc | done |
-| [#262](https://github.com/alexfoxtm/TwinDesk/issues/262) | Android search generator and About test (search.js, about-fork-link) | in review |
+| [#262](https://github.com/alexfoxtm/TwinDesk/issues/262) | Android search generator and About test (search.js, about-fork-link) | done |
 | [#263](https://github.com/alexfoxtm/TwinDesk/issues/263) | Mac sidebar has no New pills | needs device proof |
 | [#264](https://github.com/alexfoxtm/TwinDesk/issues/264) | Mac feature pages master switch and layout | needs device proof |
-| [#265](https://github.com/alexfoxtm/TwinDesk/issues/265) | Mac one accent, no hard-coded blue | planned |
+| [#265](https://github.com/alexfoxtm/TwinDesk/issues/265) | Mac one accent, no hard-coded blue | in review |
 | [#266](https://github.com/alexfoxtm/TwinDesk/issues/266) | Mac File Shelf utility panel | needs device proof |
 | [#267](https://github.com/alexfoxtm/TwinDesk/issues/267) | Mac view window toolbar names the device | done, needs device proof |
 | [#268](https://github.com/alexfoxtm/TwinDesk/issues/268) | Android General 48 dp and labels | needs device proof |
 | [#269](https://github.com/alexfoxtm/TwinDesk/issues/269) | Android Deck 48 dp, M3 chips and labels | needs device proof |
-| [#270](https://github.com/alexfoxtm/TwinDesk/issues/270) | Android mic rationale and share/voice-note dialogs | planned |
+| [#270](https://github.com/alexfoxtm/TwinDesk/issues/270) | Android mic rationale and share/voice-note dialogs | in review |
 | [#271](https://github.com/alexfoxtm/TwinDesk/issues/271) | Android phone and media pages in Material 3 | needs device proof |
-| [#272](https://github.com/alexfoxtm/TwinDesk/issues/272) | Android Snackbars instead of Toasts | planned |
-| [#273](https://github.com/alexfoxtm/TwinDesk/issues/273) | Android fold keeps typed text and open sections | in review |
+| [#272](https://github.com/alexfoxtm/TwinDesk/issues/272) | Android Snackbars instead of Toasts | in review |
+| [#273](https://github.com/alexfoxtm/TwinDesk/issues/273) | Android fold keeps typed text and open sections | needs device proof |
 | [#276](https://github.com/alexfoxtm/TwinDesk/issues/276) | Android system light still showed the dark palette | done, needs device proof |
-| [#288](https://github.com/alexfoxtm/TwinDesk/issues/288) | a11y-transport-labels misses the Deck TapTarget label | planned |
-| [#289](https://github.com/alexfoxtm/TwinDesk/issues/289) | Docs: the 204 section and the measured suite status | in review (this PR) |
-| [#290](https://github.com/alexfoxtm/TwinDesk/issues/290) | Android page and group titles as TalkBack headings | planned |
-| [#291](https://github.com/alexfoxtm/TwinDesk/issues/291) | Android predictive back in search and clipboard history | planned |
+| [#288](https://github.com/alexfoxtm/TwinDesk/issues/288) | a11y-transport-labels misses the Deck TapTarget label | in review |
+| [#289](https://github.com/alexfoxtm/TwinDesk/issues/289) | Docs: the 204 section and the measured suite status | in review |
+| [#290](https://github.com/alexfoxtm/TwinDesk/issues/290) | Android page and group titles as TalkBack headings | in review |
+| [#291](https://github.com/alexfoxtm/TwinDesk/issues/291) | Android predictive back in search and clipboard history | in review |
 | [#292](https://github.com/alexfoxtm/TwinDesk/issues/292) | Mac one visible focus ring | planned |
 | [#293](https://github.com/alexfoxtm/TwinDesk/issues/293) | Redesign owner decisions: Glass, swatches, font, intro cards | needs-human |
 
-`v3.3.4-212` shipped [#220](https://github.com/alexfoxtm/TwinDesk/issues/220), [#227](https://github.com/alexfoxtm/TwinDesk/issues/227) through [#229](https://github.com/alexfoxtm/TwinDesk/issues/229), [#232](https://github.com/alexfoxtm/TwinDesk/issues/232), [#236](https://github.com/alexfoxtm/TwinDesk/issues/236) through [#240](https://github.com/alexfoxtm/TwinDesk/issues/240), and [#242](https://github.com/alexfoxtm/TwinDesk/issues/242). [#230](https://github.com/alexfoxtm/TwinDesk/issues/230), [#233](https://github.com/alexfoxtm/TwinDesk/issues/233), [#234](https://github.com/alexfoxtm/TwinDesk/issues/234), and [#241](https://github.com/alexfoxtm/TwinDesk/issues/241) were not in it; #230 and #233 landed after that cut, and #234 is still in review.
+`v3.3.4-212` shipped [#220](https://github.com/alexfoxtm/TwinDesk/issues/220), [#227](https://github.com/alexfoxtm/TwinDesk/issues/227) through [#229](https://github.com/alexfoxtm/TwinDesk/issues/229), [#232](https://github.com/alexfoxtm/TwinDesk/issues/232), [#236](https://github.com/alexfoxtm/TwinDesk/issues/236) through [#240](https://github.com/alexfoxtm/TwinDesk/issues/240), and [#242](https://github.com/alexfoxtm/TwinDesk/issues/242). [#230](https://github.com/alexfoxtm/TwinDesk/issues/230), [#233](https://github.com/alexfoxtm/TwinDesk/issues/233), [#234](https://github.com/alexfoxtm/TwinDesk/issues/234), and [#241](https://github.com/alexfoxtm/TwinDesk/issues/241) were not in it; #230 and #233 landed after that cut, and #234 waits for device proof.
 
-The shared suite on `5655fd39` is red on Node v22.24.0 with `NODE_PATH` set to a checkout's `mac/node_modules`: `pass=482`, `fail=2`, `check_bad=0` over `shared/test/*.js` except `movebench.js`. `shared/test/search.js` and `mac/test/about-fork-link.js` are [#262](https://github.com/alexfoxtm/TwinDesk/issues/262); `shared/test/a11y-transport-labels.js` is [#288](https://github.com/alexfoxtm/TwinDesk/issues/288).
+The shared suite on `5cb230a0` is red on Node 22.24.0 with `NODE_PATH` set to a checkout's `mac/node_modules`: `pass=483`, `fail=1` over `shared/test/*.js` except `movebench.js`. `shared/test/a11y-transport-labels.js` is [#288](https://github.com/alexfoxtm/TwinDesk/issues/288).
