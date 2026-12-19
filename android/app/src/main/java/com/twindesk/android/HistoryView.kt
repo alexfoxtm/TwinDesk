@@ -57,10 +57,10 @@ fun HistoryScreen(core: Core, v: Int, what: String) {
     val name = core.host?.name ?: tr("the computer")
     var q by rememberSaveable { mutableStateOf("") }
     val close = { History.view.value = null }
-    androidx.activity.compose.BackHandler { close() }
+    val back = rememberBackPreview(close)
     val all = if (clip) core.history.clip() else core.history.notifs()
     val list = if (q.isBlank()) all else all.filter { e -> listOf(e.text, e.title, e.app).any { it.contains(q.trim(), ignoreCase = true) } }
-    Column(Modifier.fillMaxSize().background(pal.content).safeDrawingPadding()) {
+    Column(Modifier.fillMaxSize().then(back).background(pal.content).safeDrawingPadding()) {
         Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 12.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("‹ " + tr("Back"), color = pal.accent, fontSize = 16.sp, modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { close() }.padding(10.dp))
             Box(Modifier.weight(1f))
