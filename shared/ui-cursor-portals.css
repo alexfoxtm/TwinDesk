@@ -8,13 +8,13 @@
 .cp-stage { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .cp-panel { flex: 1 1 220px; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .cp-panel-head { display: flex; align-items: center; justify-content: center; gap: 6px; flex-wrap: wrap; }
-.cp-panel-role { font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; padding: 1px 6px; border-radius: 99px; background: var(--accent-soft, rgba(10,132,255,.14)); color: var(--accent, #0a84ff); }
+.cp-panel-role { font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; padding: 1px 6px; border-radius: 99px; background: var(--accent-soft, rgba(10,132,255,.14)); color: var(--accent, AccentColor); }
 .cp-theirs .cp-panel-role { background: var(--track-off, rgba(127,127,127,.16)); color: var(--muted); }
 .cp-panel-title { font-size: 12px; font-weight: 600; color: var(--muted); text-align: center; }
 .cp-arrow { color: var(--muted); font-size: 18px; flex: none; }
 .cp-svg { width: 100%; height: auto; aspect-ratio: 300 / 180; display: block; touch-action: none; user-select: none; background: var(--control, rgba(127,127,127,.08)); border-radius: 10px; }
 .cp-disp { fill: #8e8e93; stroke: var(--card); stroke-width: 1.5; }
-.cp-mine .cp-disp { fill: #0a84ff; }
+.cp-mine .cp-disp { fill: var(--accent, AccentColor); }
 .cp-disp-n { fill: #fff; font: 600 13px -apple-system, system-ui, sans-serif; pointer-events: none; }
 .cp-disp-name { font-size: 9.5px; font-weight: 600; }
 .cp-disp-glyph { fill: none; stroke: rgba(255,255,255,.88); stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
@@ -58,7 +58,7 @@
 .cp-list:empty { display: none; }
 .cp-rule { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: 8px; background: var(--control, rgba(127,127,127,.08)); font-size: 12.5px; cursor: pointer; border: 1px solid transparent; transition: border-color .12s ease, background .12s ease; }
 .cp-rule:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--accent-soft, rgba(10,132,255,.35)); }
-.cp-rule-open { box-shadow: inset 0 0 0 1px var(--accent, #0a84ff); }
+.cp-rule-open { box-shadow: inset 0 0 0 1px var(--accent, AccentColor); }
 .cp-rule.cp-hover { border-color: var(--cp-color, #bf5af2); background: color-mix(in srgb, var(--cp-color, #bf5af2) 14%, transparent); }
 .cp-rule.cp-editing { border-color: var(--cp-color, #bf5af2); box-shadow: inset 0 0 0 1px var(--cp-color, #bf5af2); }
 .cp-rule.cp-conflict { border-color: var(--bad, #ff453a); background: rgba(255,69,58,.14); }

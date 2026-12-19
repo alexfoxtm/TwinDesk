@@ -1,7 +1,7 @@
 /* TwinDesk — Copyright (C) 2026 inukaasith, Erdoğan Yeşil. GPL-3.0, see LICENSE. */
 /* macOS System Settings look: vibrant sidebar, grouped cards, native-feeling controls. */
 :root {
-  --accent: #0a84ff; --accent-soft: color-mix(in srgb, var(--accent) 12%, transparent);
+  --accent: AccentColor; --accent-soft: color-mix(in srgb, var(--accent) 12%, transparent);
   --content: #f2f2f5; --card: #ffffff; --line: rgba(0, 0, 0, 0.08); --row-line: rgba(0, 0, 0, 0.06);
   --text: #1d1d1f; --muted: #6e6e73; --faint: #a1a1a6;
   --good: #30b94d; --warn: #e8a10c; --bad: #e5373a; --idle: #a1a1a6;
@@ -337,7 +337,7 @@ dialog.pair-pop::backdrop { background: rgba(0, 0, 0, 0.35); }
 .no-peer #page-files .switch:not(.local-setting) { transition: none; }
 
 /* The sidebar's Show more: offline devices folded away (shared/sidebar-model.js fold) */
-.phones-more { display: block; width: 100%; margin: 2px 0 6px; padding: 6px 10px; border: 0; border-radius: 8px; background: transparent; color: var(--accent, #0a84ff); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
+.phones-more { display: block; width: 100%; margin: 2px 0 6px; padding: 6px 10px; border: 0; border-radius: 8px; background: transparent; color: var(--accent); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
 .phones-more:hover { background: rgba(127, 127, 127, 0.12); }
 /* Mesh managers (shared/ui-meshmgr.js) and TwinDesk Professional's pill (shared/ui-fullkvm.js) */
 .mgr-gray .text { opacity: 0.55; }
