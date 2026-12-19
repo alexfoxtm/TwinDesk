@@ -194,7 +194,7 @@
 .deck-w-meta { grid-column: 1 / -1; font-size: calc(10.5px * var(--deck-text, 1)); opacity: 0.7; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .deck-w-row:has(.deck-w-dot) .deck-w-meta { grid-column: 2; }
 .deck-w-dot { width: 8px; height: 8px; border-radius: 50%; background: #8e8e93; flex: none; }
-.deck-w-dot.working { background: #0a84ff; box-shadow: 0 0 0 3px rgba(10, 132, 255, 0.25); }
+.deck-w-dot.working { background: var(--accent, AccentColor); box-shadow: 0 0 0 3px rgba(10, 132, 255, 0.25); }
 .deck-w-dot.waiting, .deck-w-dot.ok { background: #30d158; }
 .deck-w-dot.bad { background: #ff453a; }
 .deck-w-runs { display: flex; gap: 4px; margin-top: auto; }

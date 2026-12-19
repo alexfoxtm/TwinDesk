@@ -22,10 +22,10 @@
 .smx-vol { display: flex; align-items: center; gap: 10px; min-width: 160px; }
 .smx-vol[hidden] { display: none; }
 .smx-pct { width: 40px; text-align: right; color: var(--muted, #888); font-variant-numeric: tabular-nums; font-size: 12px; }
-.smx-check { width: 16px; height: 16px; margin: 0; flex: none; accent-color: var(--accent, #0a84ff); }
+.smx-check { width: 16px; height: 16px; margin: 0; flex: none; accent-color: var(--accent, AccentColor); }
 .smx-range {
   flex: 1; min-width: 0; height: 4px; margin: 0; appearance: none; -webkit-appearance: none; border-radius: 2px;
-  background: linear-gradient(to right, var(--accent, #0a84ff) var(--fill, 0%), var(--track-off, rgba(127, 127, 127, 0.2)) var(--fill, 0%));
+  background: linear-gradient(to right, var(--accent, AccentColor) var(--fill, 0%), var(--track-off, rgba(127, 127, 127, 0.2)) var(--fill, 0%));
 }
 .smx-range::-webkit-slider-thumb {
   -webkit-appearance: none; width: 16px; height: 16px; border-radius: 50%; background: #fff;
