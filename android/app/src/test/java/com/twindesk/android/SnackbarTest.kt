@@ -37,19 +37,24 @@ import org.robolectric.shadows.ShadowToast
 class SnackbarTest {
     @Test
     fun theHelperShowsASnackbarInTheHostAndNoToast() {
+        var retried = 0
         withContent({
             val host = remember { SnackbarHostState() }
             CompositionLocalProvider(LocalSnackbarHostState provides host) {
                 Box {
                     SnackbarHost(host)
                     val snack = rememberSnack()
-                    TextButton(onClick = { snack.show("No computer found nearby") }) { Text("Link") }
+                    TextButton(onClick = { snack.show("No computer found nearby", "Retry") { retried++ } }) { Text("Link") }
                 }
             }
         }) { now ->
             click(now(), "Link")
             val after = now()
             assertTrue("the message is in the host: ${texts(after)}", texts(after).contains("No computer found nearby"))
+            assertEquals("the action has not run yet", 0, retried)
+            click(after, "Retry")
+            now()
+            assertEquals("the action runs when clicked", 1, retried)
             assertEquals("no Toast is shown", 0, ShadowToast.shownToastCount())
         }
     }
@@ -72,7 +77,8 @@ class SnackbarTest {
     }
 
     private fun click(nodes: List<SemanticsNode>, text: String) {
-        val node = nodes.first { texts(listOf(it)).contains(text) && it.config.contains(SemanticsActions.OnClick) }
+        val node = nodes.firstOrNull { texts(listOf(it)).contains(text) && it.config.contains(SemanticsActions.OnClick) }
+            ?: error("no clickable \"$text\" in ${nodes.map { texts(listOf(it)) to it.config.contains(SemanticsActions.OnClick) }}")
         node.config[SemanticsActions.OnClick].action?.invoke()
     }
 
@@ -98,7 +104,7 @@ class SnackbarTest {
             // A snackbar arrives through a coroutine and an animation, so every read idles the
             // looper and lays the view out again before it collects the semantics.
             val now = {
-                repeat(2) {
+                repeat(5) {
                     shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300))
                     layout(compose)
                 }
@@ -107,8 +113,7 @@ class SnackbarTest {
             try {
                 check(now)
             } finally {
-                // Dismiss anything the test opened before the next test's composition.
-                compose.disposeComposition()
+                // Let anything the test opened settle before the next test's composition.
                 shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
             }
         }

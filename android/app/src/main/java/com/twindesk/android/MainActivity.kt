@@ -1288,13 +1288,15 @@ internal fun scanQr(ctx: android.content.Context, snack: Snack) {
     val ok = runCatching<Boolean> {
         QrScan.start(ctx,
             { code -> if (!QrActivity.open(ctx, code)) snack.show(tr("That isn’t a TwinDesk pairing code")) },
-            { openCamera(ctx, snack) })
+            { openCamera(ctx) })
     }.getOrDefault(false)
-    if (!ok) openCamera(ctx, snack)
+    if (!ok) openCamera(ctx)
 }
 
-private fun openCamera(ctx: android.content.Context, snack: Snack) {
-    snack.show(tr("Scan it with the Camera app to open TwinDesk"))
+private fun openCamera(ctx: android.content.Context) {
+    // A Toast, not the shell's Snackbar: the camera opens in the same frame, so TwinDesk is gone
+    // before a Snackbar could be read.
+    android.widget.Toast.makeText(ctx, tr("Scan it with the Camera app to open TwinDesk"), android.widget.Toast.LENGTH_LONG).show()
     runCatching { ctx.startActivity(Intent(android.provider.MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
 }
 

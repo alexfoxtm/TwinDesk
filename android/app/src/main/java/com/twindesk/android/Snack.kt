@@ -11,9 +11,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
 // In-app feedback while TwinDesk is in front is a Material 3 Snackbar from the one host in the
-// shell. A Toast is for work that finishes while the app is in the background, so the Toasts in
-// ShareActivity, QrActivity, MirrorRail, QuickActions, LocalSend, VoiceNote and PeerScreen stay:
-// each runs in its own activity or window, outside the shell, where no Snackbar host is composed.
+// shell. A Toast stays where no Snackbar host is composed or the message cannot be seen:
+// ShareActivity, QrActivity, MirrorRail, QuickActions, LocalSend, VoiceNote and PeerScreen run in
+// their own activity or window, outside the shell; the camera message is shown as TwinDesk leaves
+// for the camera app (MainActivity.openCamera); and Deck's clipboard confirmation comes from its
+// protocol message handler (Deck.kt), which is not a composition and has no host above it.
 internal val LocalSnackbarHostState = compositionLocalOf<SnackbarHostState?> { null }
 
 // The message channel the shell's pages use. With no host above it (a preview or a test) a
