@@ -26,7 +26,7 @@ gh pr list --state open
 gh release list --limit 5
 ```
 
-As of 2026-12-18 the cut in progress is milestone **3.3.4 (203)**. The shared suite on `a75a7ec2` is green (`pass=479`, `fail=0`, `check_bad=0`) on Node 22.24.0, running `shared/test/*.js` except `movebench.js` with `NODE_PATH` set to the checkout's `mac/node_modules`. Product issues on milestone 27 have landed. The prerelease `v3.3.4-203` is not published yet. Close milestone 27 only after it exists. Do not staff work in another repository.
+As of 2026-12-18 the open milestone is **3.3.4 (204)** (milestone 28), and `v3.3.4-203` and `v3.3.4-212` are published; 212 is the latest build. The shared suite on `5cb230a0` is red on Node 22.24.0 with `NODE_PATH` set to a checkout's `mac/node_modules` (`pass=483`, `fail=1` over `shared/test/*.js` except `movebench.js`): `shared/test/a11y-transport-labels.js` is #288. Milestone 28's issues stay open for device proof, and the redesign trackers #225 and #226 stay open. Do not staff work in another repository.
 
 | Label | Meaning |
 | --- | --- |
