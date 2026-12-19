@@ -47,6 +47,16 @@ class SoundRationaleTest {
         assertTrue("the activity closes", activity.isFinishing)
     }
 
+    // Back is Not now: no request, the sound stays off, and the activity closes.
+    @Test fun backLeavesTheSoundOff() = withCore { core ->
+        core.sound.write("wanted", true)
+        val activity = Robolectric.buildActivity(SoundActivity::class.java).setup().get()
+        activity.onBackPressedDispatcher.onBackPressed()
+        assertNull("Back never prompts", shadowOf(activity).lastRequestedPermission)
+        assertTrue("the computer is told the sound stays off", core.sound.error.isNotEmpty())
+        assertTrue("the activity closes", activity.isFinishing)
+    }
+
     private fun withCore(block: (Core) -> Unit) {
         val core = core()
         instance.set(null, core)

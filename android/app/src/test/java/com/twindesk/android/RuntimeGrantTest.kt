@@ -160,6 +160,15 @@ class RuntimeGrantTest {
         assertTrue("the activity closes", activity.isFinishing)
     }
 
+    // Back is Not now: no request, and the sound request is cleared rather than left active.
+    @Test fun peerSoundBackClearsTheRequest() = withPeer { _, _ ->
+        val activity = openSound(RuntimeEnvironment.getApplication())
+        activity.onBackPressedDispatcher.onBackPressed()
+        assertNull("Back never prompts", shadowOf(activity).lastRequestedPermission)
+        assertFalse("Back clears the sound request like Not now", PeerScreen.standaloneSoundActive)
+        assertTrue("the activity closes", activity.isFinishing)
+    }
+
     private fun textsOf(node: SemanticsNode) = node.prop(SemanticsProperties.Text)?.map { it.text }.orEmpty()
 
     private fun click(nodes: List<SemanticsNode>, label: String) {

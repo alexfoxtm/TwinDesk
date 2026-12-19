@@ -4,6 +4,7 @@
 package com.twindesk.android
 
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -39,6 +40,8 @@ internal fun permissionWho(asker: String): String =
 
 @Composable
 internal fun PermissionRationale(what: String, asker: String, onAllow: () -> Unit, onNotNow: () -> Unit) {
+    // Back is Not now: an activity's Not now cleanup (clearing a sound request, closing) runs too.
+    BackHandler { onNotNow() }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
         Column(Modifier.safeDrawingPadding().padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Text(tr("Allow {feature}?", "feature" to Hub.label(what)), style = MaterialTheme.typography.headlineSmall)

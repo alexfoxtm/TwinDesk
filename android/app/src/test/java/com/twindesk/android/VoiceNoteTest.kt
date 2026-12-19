@@ -355,6 +355,14 @@ class VoiceNoteTest {
         assertTrue("the screen closes", activity.isFinishing)
     }
 
+    // Back is Not now: nothing is requested and the screen closes.
+    @Test fun micBackRequestsNothingAndCloses() = withVoiceEnv(grantMic = false) { _, _ ->
+        val activity = Robolectric.buildActivity(VoiceNoteActivity::class.java).setup().get()
+        activity.onBackPressedDispatcher.onBackPressed()
+        assertNull("Back never prompts", shadowOf(activity).lastRequestedPermission)
+        assertTrue("the screen closes", activity.isFinishing)
+    }
+
     private fun messageOf(dialog: AlertDialog): String =
         dialog.findViewById<TextView>(android.R.id.message)?.text?.toString().orEmpty()
 

@@ -13,6 +13,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -31,7 +32,7 @@ class PermissionRationaleTest {
         var notNow = false
         withNodes({
             PermissionRationale("calls", "Mac-Studio", onAllow = { allowed = true }, onNotNow = { notNow = true })
-        }) { nodes ->
+        }) { nodes, _ ->
             val all = nodes.flatMap(::textsOf)
             assertTrue("the feature is named: $all", all.contains("Allow Calls?"))
             assertTrue("the purpose is said: $all", all.contains(permissionPurpose("calls")))
@@ -41,6 +42,20 @@ class PermissionRationaleTest {
             assertTrue("Allow runs its callback", allowed)
             nodes.single { textsOf(it).contains("Not now") }.config[SemanticsActions.OnClick].action?.invoke()
             assertTrue("Not now runs its callback", notNow)
+        }
+    }
+
+    // Back is the same answer as Not now, so an activity's Not now cleanup runs for Back too.
+    @Test
+    fun backAnswersNotNow() {
+        var allowed = false
+        var notNow = false
+        withNodes({
+            PermissionRationale("voice", "", onAllow = { allowed = true }, onNotNow = { notNow = true })
+        }) { _, activity ->
+            activity.onBackPressedDispatcher.onBackPressed()
+            assertTrue("Back runs Not now's callback", notNow)
+            assertFalse("Back never allows", allowed)
         }
     }
 
@@ -60,7 +75,7 @@ class PermissionRationaleTest {
 
     private fun textsOf(node: SemanticsNode) = node.prop(SemanticsProperties.Text)?.map { it.text }.orEmpty()
 
-    private fun withNodes(content: @Composable () -> Unit, check: (List<SemanticsNode>) -> Unit) {
+    private fun withNodes(content: @Composable () -> Unit, check: (List<SemanticsNode>, ComponentActivity) -> Unit) {
         Robolectric.buildActivity(ComponentActivity::class.java).setup().use { controller ->
             val activity = controller.get()
             val compose = ComposeView(activity).apply { setContent { content() } }
@@ -82,7 +97,7 @@ class PermissionRationaleTest {
                 node.children.forEach(::collect)
             }
             collect(root)
-            check(nodes)
+            check(nodes, activity)
         }
     }
 }
