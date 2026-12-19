@@ -1720,5 +1720,8 @@
   "Read and send your texts on your computer.": "Читать и отправлять сообщения на компьютере.",
   "Show and copy your photos and videos on your computer.": "Показывать и копировать фото и видео на компьютере.",
   "You turned this on in TwinDesk.": "Вы включили это в TwinDesk.",
-  "{name} asked for this.": "{name} запросил это."
+  "{name} asked for this.": "{name} запросил это.",
+  "Play this phone’s sound on your computer.": "Воспроизводить звук этого телефона на компьютере.",
+  "Record a voice note to send to your computer.": "Записать голосовую заметку и отправить её на компьютер.",
+  "Share this phone’s sound with the other phone.": "Передавать звук этого телефона на другой телефон."
 }

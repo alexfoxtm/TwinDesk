@@ -1720,5 +1720,8 @@
   "Read and send your texts on your computer.": "Kısa mesajlarınızı bilgisayarınızda okuyun ve gönderin.",
   "Show and copy your photos and videos on your computer.": "Fotoğraflarınızı ve videolarınızı bilgisayarınızda gösterin ve kopyalayın.",
   "You turned this on in TwinDesk.": "Bunu TwinDesk'te sen açtın.",
-  "{name} asked for this.": "{name} bunu istedi."
+  "{name} asked for this.": "{name} bunu istedi.",
+  "Play this phone’s sound on your computer.": "Bu telefonun sesini bilgisayarında çal.",
+  "Record a voice note to send to your computer.": "Bilgisayarına göndermek için sesli not kaydet.",
+  "Share this phone’s sound with the other phone.": "Bu telefonun sesini diğer telefonla paylaş."
 }

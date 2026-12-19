@@ -89,7 +89,9 @@ class ShareActivity : Activity() {
             sendTo(core, uris, copy, host.name)
             return
         }
-        android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        com.google.android.material.dialog.MaterialAlertDialogBuilder(
+            this, com.google.android.material.R.style.Theme_Material3_DayNight_Dialog_Alert,
+        )
             .setTitle(tr("Send to"))
             .setItems(destinations.mapIndexed { index, destination ->
                 if (index == 0) tr("{name} (connected)", "name" to destination.name) else destination.name

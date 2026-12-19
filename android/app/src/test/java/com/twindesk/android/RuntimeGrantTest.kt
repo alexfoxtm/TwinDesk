@@ -7,6 +7,14 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.provider.Settings
 import android.os.Looper
+import android.view.View
+import android.view.ViewGroup
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewRootForTest
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -62,6 +70,8 @@ class RuntimeGrantTest {
             val before = core.version.value
             val activity = openSound(app)
             if (!suppressed) {
+                assertNull("Android is not prompted before the explanation", shadowOf(activity).lastRequestedPermission)
+                click(semantics(activity), "Allow")
                 assertEquals(2, nextForResult(activity)?.requestCode)
                 activity.onRequestPermissionsResult(2, arrayOf(mic), intArrayOf(PackageManager.PERMISSION_DENIED))
             }
@@ -75,6 +85,7 @@ class RuntimeGrantTest {
         // The same denial after the pairing was replaced: no prompt, no service, new request kept.
         RuntimeGrant.record(core.store, mic, granted = true)
         val activity = openSound(app)
+        click(semantics(activity), "Allow")
         assertEquals(2, nextForResult(activity)?.requestCode)
         replaceGuest(core, guest, "a-newer-pairing")
         PeerScreen.asked(core.peer, 1600)
@@ -94,6 +105,7 @@ class RuntimeGrantTest {
             PeerScreen.remoteWantsAudio = false
             RuntimeGrant.record(core.store, mic, granted = true)
             val activity = openSound(app)
+            click(semantics(activity), "Allow")
             assertEquals(2, nextForResult(activity)?.requestCode)
             PeerScreen.asked(core.peer, 1600)
             drain(app)
@@ -117,6 +129,7 @@ class RuntimeGrantTest {
         PeerScreen.screenActive = false
         RuntimeGrant.record(core.store, mic, granted = true)
         val activity = openSound(app)
+        click(semantics(activity), "Allow")
         assertEquals(2, nextForResult(activity)?.requestCode)
         replaceGuest(core, guest, "a-newer-pairing")
         PeerScreen.asked(core.peer, 1600)
@@ -126,6 +139,50 @@ class RuntimeGrantTest {
         result.invoke(activity, 1, Activity.RESULT_OK, Intent())
         assertNull("a replaced pairing starts no service", shadowOf(activity).nextStartedService)
         assertTrue("the new pairing's request stays", PeerScreen.screenActive)
+    }
+
+    // The explanation comes before Android's microphone prompt: no request until Allow, then one.
+    @Test fun peerSoundIsExplainedBeforeAndroidAsks() = withPeer { _, _ ->
+        val activity = openSound(RuntimeEnvironment.getApplication())
+        assertNull("Android is not prompted before the explanation", shadowOf(activity).lastRequestedPermission)
+        val all = semantics(activity).flatMap(::textsOf)
+        assertTrue("the purpose is said: $all", all.contains(permissionPurpose("peerSound")))
+        click(semantics(activity), "Allow")
+        assertEquals("Allow is the path to Android's prompt", 2, shadowOf(activity).lastRequestedPermission?.requestCode)
+    }
+
+    // Not now requests nothing, and the sound stays off.
+    @Test fun peerSoundNotNowRequestsNothing() = withPeer { _, _ ->
+        val activity = openSound(RuntimeEnvironment.getApplication())
+        click(semantics(activity), "Not now")
+        assertNull("Not now never prompts", shadowOf(activity).lastRequestedPermission)
+        assertTrue("nothing is captured", !PeerScreen.standaloneSoundActive)
+        assertTrue("the activity closes", activity.isFinishing)
+    }
+
+    private fun textsOf(node: SemanticsNode) = node.prop(SemanticsProperties.Text)?.map { it.text }.orEmpty()
+
+    private fun click(nodes: List<SemanticsNode>, label: String) {
+        nodes.single { textsOf(it).contains(label) }.config[SemanticsActions.OnClick].action?.invoke()
+    }
+
+    private fun semantics(activity: ComponentActivity): List<SemanticsNode> {
+        shadowOf(Looper.getMainLooper()).idle()
+        val compose = find(activity.findViewById<ViewGroup>(android.R.id.content)) ?: error("no ComposeView")
+        val root = (compose.getChildAt(0) as ViewRootForTest).semanticsOwner.rootSemanticsNode
+        val nodes = mutableListOf<SemanticsNode>()
+        fun collect(node: SemanticsNode) {
+            nodes += node
+            node.children.forEach(::collect)
+        }
+        collect(root)
+        return nodes
+    }
+
+    private fun find(view: View): ComposeView? {
+        if (view is ComposeView) return view
+        if (view is ViewGroup) for (i in 0 until view.childCount) find(view.getChildAt(i))?.let { return it }
+        return null
     }
 
     // The consent-launch Intent can sit in the activity's own queue; skip only that entry.
@@ -180,7 +237,7 @@ class RuntimeGrantTest {
     private fun openSoundController(app: Application): org.robolectric.android.controller.ActivityController<PeerGrantActivity> {
         PeerScreen.startStandaloneSound(Core.get(app).peer, app)
         val intent = shadowOf(app).nextStartedActivity
-        return Robolectric.buildActivity(PeerGrantActivity::class.java, intent).create()
+        return Robolectric.buildActivity(PeerGrantActivity::class.java, intent).setup()
     }
 
     private fun drain(app: Application) { shadowOf(app).nextStartedActivity }
@@ -208,6 +265,7 @@ class RuntimeGrantTest {
         )
         Peer::class.java.getDeclaredField("role").apply { isAccessible = true }.set(core.peer, "host")
         Peer::class.java.getDeclaredField("peerId").apply { isAccessible = true }.set(core.peer, guest.id)
+        Peer::class.java.getDeclaredField("peerName").apply { isAccessible = true }.set(core.peer, "Phone")
         try {
             test(core, guest)
         } finally {

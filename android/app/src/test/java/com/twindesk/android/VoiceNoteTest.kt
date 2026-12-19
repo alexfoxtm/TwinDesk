@@ -1,7 +1,6 @@
 package com.twindesk.android
 
 import android.Manifest
-import android.app.AlertDialog
 import android.content.ContentProvider
 import android.content.ContentUris
 import android.content.ContentValues
@@ -16,9 +15,20 @@ import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import android.view.View
+import android.view.ViewGroup
+import android.widget.TextView
+import androidx.activity.ComponentActivity
+import androidx.appcompat.app.AlertDialog
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewRootForTest
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -138,9 +148,9 @@ class VoiceNoteTest {
         fun downloadEntries(): List<Entry> = entries.values.filter { it.collection == MediaStore.Downloads.EXTERNAL_CONTENT_URI }
     }
 
-    private fun withVoiceEnv(block: (Core, FakeMediaProvider) -> Unit) {
+    private fun withVoiceEnv(grantMic: Boolean = true, block: (Core, FakeMediaProvider) -> Unit) {
         val app = RuntimeEnvironment.getApplication()
-        shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO)
+        if (grantMic) shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO)
         val tmp = File(app.cacheDir, "voicenote-test-${System.nanoTime()}").apply { mkdirs() }
         val provider = FakeMediaProvider(tmp)
         provider.attachInfo(app, ProviderInfo().apply { authority = MediaStore.AUTHORITY })
@@ -177,12 +187,12 @@ class VoiceNoteTest {
         elapsed = 54_600L
         dlg.getButton(DialogInterface.BUTTON_NEUTRAL).performClick()
         assertTrue("Add marker keeps dialog open", dlg.isShowing)
-        assertEquals("0:04\n1 marker · last at 0:04", shadowOf(dlg).message.toString())
+        assertEquals("0:04\n1 marker · last at 0:04", messageOf(dlg))
 
         elapsed = 115_200L
         dlg.getButton(DialogInterface.BUTTON_NEUTRAL).performClick()
         assertTrue(dlg.isShowing)
-        assertEquals("1:05\n2 markers · last at 1:05", shadowOf(dlg).message.toString())
+        assertEquals("1:05\n2 markers · last at 1:05", messageOf(dlg))
 
         // Send finalizes .m4a, publishes matching UTF-8 .txt in Downloads/TwinDesk, and queues both in one batch.
         elapsed = 117_000L
@@ -324,5 +334,52 @@ class VoiceNoteTest {
         assertEquals(2, provider.audioEntries().size)
         assertTrue(provider.downloadEntries().isEmpty())
         assertTrue(core.files.waiting.isEmpty())
+    }
+
+    // The explanation comes before Android's microphone prompt: no request until Allow, then one.
+    @Test fun micIsExplainedBeforeAndroidAsks() = withVoiceEnv(grantMic = false) { _, _ ->
+        val activity = Robolectric.buildActivity(VoiceNoteActivity::class.java).setup().get()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertNull("Android is not prompted before the explanation", shadowOf(activity).lastRequestedPermission)
+        val all = semantics(activity).flatMap(::textsOf)
+        assertTrue("the purpose is said: $all", all.contains(permissionPurpose("voice")))
+        click(semantics(activity), "Allow")
+        assertEquals("Allow is the path to Android's prompt", 1, shadowOf(activity).lastRequestedPermission?.requestCode)
+    }
+
+    // Not now requests nothing and closes, leaving the feature off.
+    @Test fun micNotNowRequestsNothingAndCloses() = withVoiceEnv(grantMic = false) { _, _ ->
+        val activity = Robolectric.buildActivity(VoiceNoteActivity::class.java).setup().get()
+        click(semantics(activity), "Not now")
+        assertNull("Not now never prompts", shadowOf(activity).lastRequestedPermission)
+        assertTrue("the screen closes", activity.isFinishing)
+    }
+
+    private fun messageOf(dialog: AlertDialog): String =
+        dialog.findViewById<TextView>(android.R.id.message)?.text?.toString().orEmpty()
+
+    private fun textsOf(node: SemanticsNode) = node.prop(SemanticsProperties.Text)?.map { it.text }.orEmpty()
+
+    private fun click(nodes: List<SemanticsNode>, label: String) {
+        nodes.single { textsOf(it).contains(label) }.config[SemanticsActions.OnClick].action?.invoke()
+    }
+
+    private fun semantics(activity: ComponentActivity): List<SemanticsNode> {
+        shadowOf(Looper.getMainLooper()).idle()
+        val compose = find(activity.findViewById<ViewGroup>(android.R.id.content)) ?: error("no ComposeView")
+        val root = (compose.getChildAt(0) as ViewRootForTest).semanticsOwner.rootSemanticsNode
+        val nodes = mutableListOf<SemanticsNode>()
+        fun collect(node: SemanticsNode) {
+            nodes += node
+            node.children.forEach(::collect)
+        }
+        collect(root)
+        return nodes
+    }
+
+    private fun find(view: View): ComposeView? {
+        if (view is ComposeView) return view
+        if (view is ViewGroup) for (i in 0 until view.childCount) find(view.getChildAt(i))?.let { return it }
+        return null
     }
 }

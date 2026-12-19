@@ -74,7 +74,7 @@ On Mac, **Notifications › One-time code shortcut** is off until the person rec
 
 The app asks when the feature is turned on. The operating system still decides.
 
-On Android, a request is explained first (`PermActivity`, `Hub.kt`): what the feature does, and which computer or phone asked when another device started it. Allow is the only path to Android's own prompt; Not now requests nothing, and a permission refused for good opens TwinDesk's page in Settings instead.
+On Android, a request is explained first (`PermActivity`, `Hub.kt`): what the feature does, and which computer or phone asked when another device started it. Allow is the only path to Android's own prompt; Not now requests nothing, and a permission refused for good opens TwinDesk's page in Settings instead. The microphone requests for sound capture, voice notes and Connect with Android show the same explanation (`PermissionUi.kt`): `SoundActivity`, `VoiceNoteActivity` and `PeerGrantActivity` request nothing before Allow, and Not now leaves that feature off.
 
 | Platform | Permission | What it gates |
 |---|---|---|
@@ -85,7 +85,7 @@ On Android, a request is explained first (`PermActivity`, `Hub.kt`): what the fe
 | iOS | Local network, camera, microphone, photo library, Face ID, location, Bluetooth | The strings in `ios/TwinDesk/Info.plist`. Face ID confirms a mesh power action or a pairing answer. Rough location (no GPS) keeps the connection while TwinDesk is off screen. Bluetooth keeps a link for background notifications and away from Wi-Fi |
 | Android | Nearby Wi-Fi / Bluetooth / location (legacy) | Discovery. The manifest sets `neverForLocation` on the modern nearby permissions |
 | Android | Notifications, contacts, call log, phone | Calls and notifications, only for those features |
-| Android | Media projection, record audio | Mirroring and sound |
+| Android | Media projection, record audio | Mirroring and sound. The microphone is explained first for sound capture, voice notes and a phone-to-phone sound share; Not now leaves it off |
 | Android | All files, photos | Phone storage and photo backup. Backup also needs photo location because the copy keeps metadata |
 | Android | Folder access (Storage Access Framework) | Folder sync reads one tree the person picked. Only a read grant to that tree is kept; no other folder is read (`FolderSync.kt`) |
 | Android wireless debugging | The phone's own ADB approval | Screen and app control that the Accessibility path cannot do. TwinDesk Network does not enroll a new ADB key (`network/README.md`) |
