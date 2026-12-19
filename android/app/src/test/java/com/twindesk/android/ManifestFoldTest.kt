@@ -35,6 +35,16 @@ class ManifestFoldTest {
                 assertTrue("$host does not declare $flag", flag in changes)
             }
         }
+        // MainActivity hosts the shell in Compose. The cover and inner displays can differ in
+        // density, and a recreation there would reset text input and open sections (#273).
+        // Compose updates LocalConfiguration on onConfigurationChanged, so the shell re-reads
+        // its window size class without a recreation.
+        val main = (0 until activities.length).map { activities.item(it) as Element }
+            .first { it.getAttributeNS(androidNs, "name") == ".MainActivity" }
+        assertTrue(
+            "MainActivity does not declare density",
+            "density" in main.getAttributeNS(androidNs, "configChanges").split("|"),
+        )
     }
 
     // One writer: every orientation request goes through OrientationPolicy (hold or user), so a
