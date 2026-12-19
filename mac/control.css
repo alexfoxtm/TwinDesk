@@ -52,6 +52,9 @@ button, input, select { font: inherit; color: inherit; -webkit-app-region: no-dr
    A soft accent tint is far under the 3:1 a focus indicator needs. */
 .phone-tile:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .phone-tile.active { background: var(--accent); color: #fff; }
+/* An active tile is filled with the accent, so the accent ring disappears on it. White is the
+   ring that contrasts, matching the tile's white text, still 2 px inside (#292). */
+.phone-tile.active:focus-visible { outline: 2px solid #fff; outline-offset: -2px; }
 .phone-wall {
   width: 26px; height: 46px; border-radius: 6px; flex: none; display: grid; place-items: center;
   background: linear-gradient(160deg, #8e8e93, #48484a) center / cover; box-shadow: inset 0 0 0 1.5px rgba(0, 0, 0, 0.35);
@@ -75,6 +78,9 @@ button, input, select { font: inherit; color: inherit; -webkit-app-region: no-dr
 .nav-item:hover { background: var(--nav-hover); }
 .nav-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .nav-item.active { background: var(--accent); color: #fff; }
+/* An active row is filled with the accent, so the accent ring disappears on it. White is the
+   ring that contrasts, matching the row's white text, still 2 px inside (#292). */
+.nav-item.active:focus-visible { outline: 2px solid #fff; outline-offset: -2px; }
 .nav-item .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tile {
   width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center; flex: none;
