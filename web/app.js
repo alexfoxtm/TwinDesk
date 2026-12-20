@@ -1872,7 +1872,7 @@
       if (view === 'send') {
         const out = files().filter((x) => x.from !== 'pc').reverse();
         prog.replaceChildren(...ups.map((u) => {
-          const r = row(u.name, tr('{sent} of {size}', { sent: bytes(u.sent), size: bytes(u.size) }), [el('span', { class: 'spin' })]);
+          const r = row(u.name, tr('{sent} of {size}', { sent: bytes(u.sent), size: bytes(u.size) }), [cancelBtn(u), el('span', { class: 'spin' })]);
           r.querySelector('.text').append(el('div', { class: 'bar' }, [el('i', { style: `width:${Math.round(u.sent / Math.max(1, u.size) * 100)}%` })]));
           return r;
         }));
@@ -1941,7 +1941,7 @@
         kids.push(bubble(x));
       }
       for (const u of ups) {
-        kids.push(el('div', { class: 'msg me' }, [el('div', { class: 'file' }, [el('div', { class: 'ext', text: (u.name.split('.').pop() || '').slice(0, 4) }), el('div', { style: 'min-width:0' }, [el('div', { class: 'nm', text: u.name }), el('div', { class: 'sz', text: tr('{sent} of {size}', { sent: bytes(u.sent), size: bytes(u.size) }) }), el('div', { class: 'bar' }, [el('i', { style: `width:${Math.round(u.sent / Math.max(1, u.size) * 100)}%` })])]), el('span', { class: 'spin' })])]));
+        kids.push(el('div', { class: 'msg me' }, [el('div', { class: 'file' }, [el('div', { class: 'ext', text: (u.name.split('.').pop() || '').slice(0, 4) }), el('div', { style: 'min-width:0' }, [el('div', { class: 'nm', text: u.name }), el('div', { class: 'sz', text: tr('{sent} of {size}', { sent: bytes(u.sent), size: bytes(u.size) }) }), el('div', { class: 'bar' }, [el('i', { style: `width:${Math.round(u.sent / Math.max(1, u.size) * 100)}%` })])]), cancelBtn(u), el('span', { class: 'spin' })])]));
       }
       if (!kids.length) kids.push(el('div', { class: 'empty' }, [tile('drop', PAGE.drop.c, 54), el('div', { text: tr('No messages yet. Send a note, link or photo to {name}.', { name: pcName() }) })]));
       thread.replaceChildren(...kids);
@@ -1993,13 +1993,20 @@
     if (!stay && cur !== 'files' && cur !== 'drop') go('files');
     for (const f of files) {
       const id = ++upSeq;
-      const u = { name: f.name || 'photo.jpg', size: f.size, sent: 0, to: to === 'drop' ? 'drop' : 'files' };
+      const u = { name: f.name || 'photo.jpg', size: f.size, sent: 0, to: to === 'drop' ? 'drop' : 'files', cancelled: false };
       S.uploads.set(id, u);
       const x = new XMLHttpRequest();
+      // This upload's own cancel: it aborts once, and its loadend is not an error to report.
+      u.cancel = () => {
+        if (u.cancelled || !S.uploads.has(id)) return;
+        u.cancelled = true;
+        x.abort();
+      };
       x.open('POST', `/api/up?name=${encodeURIComponent(u.name)}&t=${encodeURIComponent(S.creds.token)}${to === 'drop' ? '&to=drop' : ''}`);
-      x.upload.onprogress = (e) => { u.sent = e.loaded; progressSoon(); };
+      x.upload.onprogress = (e) => { if (u.cancelled) return; u.sent = e.loaded; progressSoon(); };
       x.onloadend = () => {
         S.uploads.delete(id);
+        if (u.cancelled) { refresh('files', 'drop', 'overview'); return; }
         if (x.status !== 200) toast(tr('Could not send {name}', { name: u.name }));
         else haptic();
         refresh('files', 'drop', 'overview');
@@ -2007,6 +2014,13 @@
       x.send(f);
     }
     refresh('files', 'drop');
+  }
+
+  // One upload's own cancel, named with its file so several rows are told apart.
+  function cancelBtn(u) {
+    const b = btn(tr('Cancel'), () => u.cancel(), 'small');
+    b.setAttribute('aria-label', `${tr('Cancel')} ${u.name}`);
+    return b;
   }
 
   async function pastePhone(asMessage) {
