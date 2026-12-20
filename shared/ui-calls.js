@@ -269,7 +269,8 @@ UI.tab({
         }
         setText(who, c.name || c.number || tr('Unknown number'));
         const bt = !!(h.audio && h.audio.state === 'ready');
-        const here = !!(h.audio && h.audio.here);
+        // Only a ready route carries the call's sound here: a dropped or connecting one is back on the phone.
+        const here = bt && !!(h.audio && h.audio.here);
         setText(sub, c.app ? (c.state === 'ringing' ? tr('Incoming {app} call', { app: c.app }) : tr('{app} call · {time}', { app: c.app, time: UI.duration((Date.now() - c.since) / 1000) }))
           : c.state === 'ringing' ? c.name && c.number ? tr('Incoming call · {number}', { number: c.number }) : tr('Incoming call')
           : tr(here ? '{state} · {duration} · Sound here' : '{state} · {duration} · Sound on the phone', { state: tr(c.dir === 'out' ? 'Calling' : 'On a call'), duration: UI.duration((Date.now() - c.since) / 1000) }));

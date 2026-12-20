@@ -52,7 +52,8 @@
     if (show.photo) { a.style.backgroundImage = `url("${show.photo}")`; a.textContent = ''; } else { a.style.backgroundImage = ''; a.textContent = (show.name || '#').trim().charAt(0).toUpperCase(); }
     const route = st.audio;
     const bt = !!route && route.state === 'ready';
-    const here = !!route && route.here;
+    // Only a ready route carries the call's sound here: a dropped or connecting one is back on the phone.
+    const here = bt && !!route.here;
     if (!c) i18n.text($('sub'), e.missed ? 'Missed call' : 'Call ended');
     else if (c.state === 'ringing') {
       if (c.app) i18n.text($('sub'), 'Incoming {app} call', { app: c.app });

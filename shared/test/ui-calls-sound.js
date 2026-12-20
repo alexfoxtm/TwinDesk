@@ -84,6 +84,21 @@ assert.strictEqual(ui.where.disabled, true);
 ui.where.onclick();
 assert.strictEqual(sent.length, 0);
 
+// A dropped route that still says here: not here, move disabled, nothing sent.
+ui = show({ state: 'failed', here: true });
+assert.match(ui.sub.textContent, /Sound on the phone$/);
+assert.strictEqual(ui.where.hidden, false);
+assert.strictEqual(ui.where.disabled, true);
+ui.where.onclick();
+assert.strictEqual(sent.length, 0);
+
+// A route still connecting: the same, even with here true.
+ui = show({ state: 'connecting', here: true });
+assert.match(ui.sub.textContent, /Sound on the phone$/);
+assert.strictEqual(ui.where.disabled, true);
+ui.where.onclick();
+assert.strictEqual(sent.length, 0);
+
 // No audio module at all reads the same way.
 ui = show(null);
 assert.match(ui.sub.textContent, /Sound on the phone$/);

@@ -91,6 +91,21 @@ const inCall = (audio) => ({ call: { state: 'active', name: 'Ada', number: '1', 
   t.$('where').onclick();
   assert.strictEqual(t.acts.length, 0);
 
+  // A dropped route that still says here: the sound is not here, and move stays disabled.
+  t.push(inCall({ state: 'failed', here: true }));
+  assert.strictEqual(t.$('sound').textContent, 'Sound on the phone', 'a failed route is not here');
+  assert.strictEqual(t.$('where').hidden, false);
+  assert.strictEqual(t.$('where').disabled, true);
+  t.$('where').onclick();
+  assert.strictEqual(t.acts.length, 0);
+
+  // A route still connecting: the same, even if here arrives true.
+  t.push(inCall({ state: 'connecting', here: true }));
+  assert.strictEqual(t.$('sound').textContent, 'Sound on the phone');
+  assert.strictEqual(t.$('where').disabled, true);
+  t.$('where').onclick();
+  assert.strictEqual(t.acts.length, 0);
+
   // No audio module at all (Calls' Bluetooth option off) reads the same way.
   t.push(inCall(null));
   assert.strictEqual(t.$('sound').textContent, 'Sound on the phone');
