@@ -1723,5 +1723,8 @@
   "Read and send your texts on your computer.": "Leer y enviar tus mensajes de texto en tu computadora.",
   "Show and copy your photos and videos on your computer.": "Mostrar y copiar tus fotos y videos en tu computadora.",
   "You turned this on in TwinDesk.": "Lo activaste en TwinDesk.",
-  "{name} asked for this.": "{name} lo solicitó."
+  "{name} asked for this.": "{name} lo solicitó.",
+  "Play this phone’s sound on your computer.": "Reproduce el sonido de este teléfono en tu computadora.",
+  "Record a voice note to send to your computer.": "Graba una nota de voz para enviarla a tu computadora.",
+  "Share this phone’s sound with the other phone.": "Comparte el sonido de este teléfono con el otro teléfono."
 }

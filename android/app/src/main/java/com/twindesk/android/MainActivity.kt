@@ -87,6 +87,8 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -94,6 +96,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -436,6 +439,8 @@ internal fun App(core: Core, resumed: Int, focusGains: State<Int>) {
     val book = sideNav && hinge?.splitsWindow == true && hinge.vertical
     val showDock = windowClass.width != WidthClass.Compact
     val pageState = rememberSaveableStateHolder()
+    // The shell's one Snackbar host: pages speak through LocalSnackbarHostState (Snack.kt).
+    val snackbarHost = remember { SnackbarHostState() }
     // Ask once when wireless debugging turns off, unless this device opted out of the reminder.
     var adbAsked by rememberSaveable { mutableStateOf(false) }
     if (!shell.adbOff) adbAsked = false
@@ -572,11 +577,14 @@ internal fun App(core: Core, resumed: Int, focusGains: State<Int>) {
                 // An expanded window caps the page column so rows don't stretch across 1000+ dp.
                 val capPage = windowClass.width == WidthClass.Expanded && !windowClass.compactHeight
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = if (capPage) Alignment.TopCenter else Alignment.TopStart) {
-                    pageState.SaveableStateProvider(if (more) "more" else tab.name) {
-                        val pageModifier = if (capPage) Modifier.widthIn(max = 840.dp).fillMaxSize() else Modifier.fillMaxSize()
-                        if (more) CoreUpdates(core) { version -> MoreList(core, version, BOTTOM, pageModifier) { go(it, false) } }
-                        else Page(core, resumed, tab, pageModifier) { if (shown(core, it)) go(it, false) }
+                    CompositionLocalProvider(LocalSnackbarHostState provides snackbarHost) {
+                        pageState.SaveableStateProvider(if (more) "more" else tab.name) {
+                            val pageModifier = if (capPage) Modifier.widthIn(max = 840.dp).fillMaxSize() else Modifier.fillMaxSize()
+                            if (more) CoreUpdates(core) { version -> MoreList(core, version, BOTTOM, pageModifier) { go(it, false) } }
+                            else Page(core, resumed, tab, pageModifier) { if (shown(core, it)) go(it, false) }
+                        }
                     }
+                    SnackbarHost(snackbarHost, Modifier.align(Alignment.BottomCenter).padding(16.dp))
                 }
                 if (showDock) AuroraCommandBar(
                     Modifier.padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth(),
@@ -950,8 +958,9 @@ private fun NearbyComputers(core: Core, version: Int) {
 @Composable
 private fun PairComputer(core: Core, address: String, onAddress: (String) -> Unit) {
     val context = LocalContext.current
+    val snack = rememberSnack()
     SettingsGroup(tr("Pair a computer"), action = {
-        TextButton(onClick = { scanQr(context) }, modifier = Modifier.heightIn(min = 48.dp)) {
+        TextButton(onClick = { scanQr(context, snack) }, modifier = Modifier.heightIn(min = 48.dp)) {
             Text(tr("Scan QR code"), color = pal.accent)
         }
     }) {
@@ -975,6 +984,7 @@ private fun EmbeddedNetworkCard(core: Core, version: Int, connection: Boolean = 
     val network = core.embeddedNetwork
     val status = network.status
     val context = LocalContext.current
+    val snack = rememberSnack()
     val label = when (status.state) {
         "starting" -> tr("Starting…")
         "needsLogin" -> tr("Sign in to Tailscale")
@@ -999,7 +1009,7 @@ private fun EmbeddedNetworkCard(core: Core, version: Int, connection: Boolean = 
                             Text(tr("Scan the TwinDesk Network pairing code shown on the Mac."), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
                         }
                     },
-                    onClick = { dismiss(); scanQr(context) },
+                    onClick = { dismiss(); scanQr(context, snack) },
                 )
                 if (status.state != "stopped") DropdownMenuItem(
                     text = { Text(tr("Stop")) },
@@ -1274,16 +1284,18 @@ private fun UnlockCard(core: Core, name: String) {
 
 // TwinDesk's own Scan QR code: Google's code scanner where the build and the phone have it (no
 // camera permission here, QrScan.kt), else the camera app (it opens twindesk:// links too: QrActivity).
-fun scanQr(ctx: android.content.Context) {
+internal fun scanQr(ctx: android.content.Context, snack: Snack) {
     val ok = runCatching<Boolean> {
         QrScan.start(ctx,
-            { code -> if (!QrActivity.open(ctx, code)) android.widget.Toast.makeText(ctx, tr("That isn’t a TwinDesk pairing code"), android.widget.Toast.LENGTH_SHORT).show() },
+            { code -> if (!QrActivity.open(ctx, code)) snack.show(tr("That isn’t a TwinDesk pairing code")) },
             { openCamera(ctx) })
     }.getOrDefault(false)
     if (!ok) openCamera(ctx)
 }
 
 private fun openCamera(ctx: android.content.Context) {
+    // A Toast, not the shell's Snackbar: the camera opens in the same frame, so TwinDesk is gone
+    // before a Snackbar could be read.
     android.widget.Toast.makeText(ctx, tr("Scan it with the Camera app to open TwinDesk"), android.widget.Toast.LENGTH_LONG).show()
     runCatching { ctx.startActivity(Intent(android.provider.MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
 }
@@ -2573,6 +2585,7 @@ private fun LinkedCard(core: Core, v: Int) {
     if (!CompanionLink.supported(ctx)) return
     var rev by remember { mutableStateOf(0) }
     val linked = remember(v, rev) { CompanionLink.linked(ctx) }
+    val snack = rememberSnack()
     val ask = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.StartIntentSenderForResult(),
     ) { CompanionLink.watch(ctx); rev++; core.changed() }
@@ -2584,9 +2597,13 @@ private fun LinkedCard(core: Core, v: Int) {
             first = true,
         ) {
             Secondary(tr("Link…")) {
-                CompanionLink.link(ctx, { ask.launch(androidx.activity.result.IntentSenderRequest.Builder(it).build()) }) { err ->
-                    android.widget.Toast.makeText(ctx, if (err.isBlank()) tr("No computer found nearby") else tr("Couldn’t link: {error}", "error" to err), android.widget.Toast.LENGTH_LONG).show()
+                fun link() {
+                    CompanionLink.link(ctx, { ask.launch(androidx.activity.result.IntentSenderRequest.Builder(it).build()) }) { err ->
+                        val message = if (err.isBlank()) tr("No computer found nearby") else tr("Couldn’t link: {error}", "error" to err)
+                        snack.show(message, tr("Retry")) { link() }
+                    }
                 }
+                link()
             }
         }
         linked.forEach { l ->

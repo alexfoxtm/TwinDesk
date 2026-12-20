@@ -10,7 +10,6 @@
 package com.twindesk.android
 
 import android.Manifest
-import android.app.Activity
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -28,6 +27,7 @@ import android.os.Bundle
 import android.os.IBinder
 import android.util.Base64
 import android.util.Log
+import androidx.activity.ComponentActivity
 import org.json.JSONArray
 
 private const val RATE = 48000
@@ -87,7 +87,7 @@ class PhoneSound(core: Core) : Feature(core) {
 
 // The grant: microphone permission (Android wants it for any capture), then the screen capture
 // prompt (which, for sound, is the only way in).
-class SoundActivity : Activity() {
+class SoundActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Notify.cancelSound(this)
@@ -98,14 +98,29 @@ class SoundActivity : Activity() {
         if (!core.sound.wanted || RuntimeGrant.granted(this, Manifest.permission.RECORD_AUDIO)) {
             ask()
         } else if (RuntimeGrant.requestable(this, core.store, listOf(Manifest.permission.RECORD_AUDIO)).isNotEmpty()) {
-            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
+            explainMicrophone(core)
         } else {
             if (!core.mirror.wanted) RuntimeGrant.openSettings(this)
             microphoneMissing(core)
         }
     }
 
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+    // What the microphone is for, before Android's prompt: Allow is the only path to the request.
+    // Not now leaves the sound off (and the screen may still start, with its own consent).
+    private fun explainMicrophone(core: Core) {
+        val mic = Manifest.permission.RECORD_AUDIO
+        showPermissionRationale("sound", "",
+            onAllow = {
+                clearPermissionRationale()
+                requestPermissions(arrayOf(mic), 1)
+            },
+            onNotNow = {
+                clearPermissionRationale()
+                microphoneMissing(core)
+            })
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode != 1) return
         val core = Core.get(this)

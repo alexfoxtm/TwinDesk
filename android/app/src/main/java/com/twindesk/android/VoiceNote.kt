@@ -10,8 +10,6 @@
 package com.twindesk.android
 
 import android.Manifest
-import android.app.Activity
-import android.app.AlertDialog
 import android.content.ContentValues
 import android.content.DialogInterface
 import android.content.pm.PackageManager
@@ -27,6 +25,8 @@ import android.os.SystemClock
 import android.provider.MediaStore
 import android.util.Log
 import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.appcompat.app.AlertDialog
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -60,7 +60,7 @@ internal object VoiceNoteMarkers {
     }
 }
 
-class VoiceNoteActivity : Activity() {
+class VoiceNoteActivity : ComponentActivity() {
     private var rec: MediaRecorder? = null
     private var pfd: ParcelFileDescriptor? = null
     private var uri: Uri? = null
@@ -88,14 +88,28 @@ class VoiceNoteActivity : Activity() {
         if (RuntimeGrant.granted(this, Manifest.permission.RECORD_AUDIO)) {
             begin()
         } else if (RuntimeGrant.requestable(this, Core.get(this).store, listOf(Manifest.permission.RECORD_AUDIO)).isNotEmpty()) {
-            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
+            explainMicrophone()
         } else {
             RuntimeGrant.openSettings(this)
             finish()
         }
     }
 
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+    // What the microphone is for, before Android's prompt. Not now records nothing and closes.
+    private fun explainMicrophone() {
+        val mic = Manifest.permission.RECORD_AUDIO
+        showPermissionRationale("voice", "",
+            onAllow = {
+                clearPermissionRationale()
+                requestPermissions(arrayOf(mic), 1)
+            },
+            onNotNow = {
+                clearPermissionRationale()
+                finish()
+            })
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode != 1) return
         grantResults.firstOrNull()?.let {
@@ -105,6 +119,7 @@ class VoiceNoteActivity : Activity() {
     }
 
     private fun begin() {
+        clearPermissionRationale()
         val core = Core.get(this)
         val name = core.host?.name ?: core.hosts().firstOrNull()?.name ?: tr("your computer")
         val ok = runCatching { start() }.onFailure { Log.w("TwinDesk", "voice note: ${it.message}") }.isSuccess
@@ -113,9 +128,10 @@ class VoiceNoteActivity : Activity() {
             discard()
             return finish()
         }
-        // The system's own dialog look, light or dark as the phone is.
-        val night = (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES
-        val dlg = AlertDialog.Builder(this, if (night) android.R.style.Theme_DeviceDefault_Dialog_Alert else android.R.style.Theme_DeviceDefault_Light_Dialog_Alert)
+        // Material 3, following light and dark like the rest of the app.
+        val dlg = com.google.android.material.dialog.MaterialAlertDialogBuilder(
+            this, com.google.android.material.R.style.Theme_Material3_DayNight_Dialog_Alert,
+        )
             .setTitle(tr("Voice note for {name}", "name" to name))
             .setMessage("0:00")
             .setPositiveButton(tr("Send")) { _, _ -> finishNote(send = true) }

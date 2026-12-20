@@ -3,6 +3,9 @@
 // for, what it does, and who asked when it came from another device.
 package com.twindesk.android
 
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -25,6 +28,9 @@ internal fun permissionPurpose(what: String): String = when (what) {
     "messages" -> tr("Read and send your texts on your computer.")
     "media" -> tr("Show and copy your photos and videos on your computer.")
     "bt" -> tr("Check this phone’s Bluetooth pairing with your computer, so call sound can play there.")
+    "sound" -> tr("Play this phone’s sound on your computer.")
+    "voice" -> tr("Record a voice note to send to your computer.")
+    "peerSound" -> tr("Share this phone’s sound with the other phone.")
     else -> ""
 }
 
@@ -34,6 +40,8 @@ internal fun permissionWho(asker: String): String =
 
 @Composable
 internal fun PermissionRationale(what: String, asker: String, onAllow: () -> Unit, onNotNow: () -> Unit) {
+    // Back is Not now: an activity's Not now cleanup (clearing a sound request, closing) runs too.
+    BackHandler { onNotNow() }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
         Column(Modifier.safeDrawingPadding().padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Text(tr("Allow {feature}?", "feature" to Hub.label(what)), style = MaterialTheme.typography.headlineSmall)
@@ -46,3 +54,17 @@ internal fun PermissionRationale(what: String, asker: String, onAllow: () -> Uni
         }
     }
 }
+
+// An activity that has no Compose UI of its own (Sound, Voice note, Connect with Android's
+// microphone grant) shows the same explanation before Android's prompt. Only onAllow may request.
+internal fun ComponentActivity.showPermissionRationale(
+    what: String,
+    asker: String,
+    onAllow: () -> Unit,
+    onNotNow: () -> Unit,
+) {
+    setContent { Theme { PermissionRationale(what, asker, onAllow, onNotNow) } }
+}
+
+// The explanation is answered: take it down before the system prompt or the feature's own screen.
+internal fun ComponentActivity.clearPermissionRationale() = setContent {}

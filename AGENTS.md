@@ -22,9 +22,9 @@ Precedence: current session owner instruction > this file > user-level instructi
 
 Standing choices:
 
-- **Plan:** Claude Opus 5.5 on Claude-Almatech (`claudeAgent`) or Claude-3205 (`claudeAgent_almatech`), whichever has room. Opus does not write code.
+- **Plan:** Claude Opus 5.5 on Claude-3205 (`claudeAgent_almatech`, `claude-opus-5-5`, `effort: high`). Opus does not write code. `claudeAgent` (Claude-Almatech) is banned until Aleksandr says. Delivery Manager, 2026-12-18 8:50 PM ET.
 - **Implementation and fixes:** OpenCode SubQ Savant 1.4 Free (`opencode-go/subq-savant-1.4-free`) only, and only the Opus plan. The anonymous `opencode/subq-savant-1.4-free` id is not a writer route.
-- **Review:** SubQ first pass, then one paid review. Sonnet 5.5 on Claude-Almatech (`claudeAgent`, `claude-sonnet-5-5`, `effort: high`) is that review. Grok 4.7 on Grok Build (`cursor`, `reasoning_effort: high`, `fastMode: false`) only when `t3-quota` shows `claudeAgent` low. Sonnet and Grok together, or Opus instead, only for networking, pairing, crypto, a release, signing, a deploy script, secrets, or a diff over about 400 lines. A UI-only change gets the first pass, one paid review, and device or simulator screenshots. Only the reviewer who asked for changes re-checks, and only the new commits. Review is read-only, and the session that wrote the code never reviews it. Delivery Manager, 2026-12-18 1:25 PM ET.
+- **Review:** A fresh `opencode` / `opencode-go/subq-savant-1.4-free` session, not the writer's. It runs the tests and checks the diff against the issue. No Sonnet, Opus, Grok, or GLM unless Aleksandr says. A normal-risk pull request gets one session. A high-risk pull request (networking, pairing, crypto, a release, signing, a deploy script, secrets, or a diff over about 400 lines) gets two separate fresh sessions, plus device or emulator evidence. A fold or UI-only change also needs screenshots. Only a fresh session re-checks new commits. Review is read-only, and the session that wrote the code never reviews it. Delivery Manager, 2026-12-18 9:10 PM ET.
 
 Installed packs this file routes to: `agent-instructions`, `shipping-artifacts`, `document-app`, `derive-tests`, `ui-design`, `test-harness`, `code-review`, `independent-review`, `release-gate`, `delegation`. They update themselves. Nothing pins a version. Another agent may not have loaded them; open the skill by name when a row says to.
 
@@ -156,4 +156,4 @@ The person at each device confirms pairing and each feature switch. A paired pee
 
 - Stage: fork maintenance. System docs for agents live in `docs/architecture.md`, `docs/permissions.md`, and `docs/tests.md`.
 - Tree build is 3.3.4 (217) so the feature-page switches can be told from the installed 216. Android versionCode is 100217. The published tag is `v3.3.4-212`. The iPad is on 209. The Duo is on 209. The Galaxy is on 216. The Mac app is on 216.
-- The shared suite on `a75a7ec2` passed on Node 22.24.0 with `NODE_PATH` set to the checkout's `mac/node_modules`, pass=479, fail=0, check_bad=0.
+- The shared suite on `5cb230a0` is red on Node 22.24.0 with `NODE_PATH` set to a checkout's `mac/node_modules`: `pass=483`, `fail=1` over `shared/test/*.js` except `movebench.js`. `shared/test/a11y-transport-labels.js` is #288.

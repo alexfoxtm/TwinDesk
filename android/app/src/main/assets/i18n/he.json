@@ -1723,5 +1723,8 @@
   "Read and send your texts on your computer.": "לקרוא ולשלוח הודעות טקסט במחשב שלך.",
   "Show and copy your photos and videos on your computer.": "להציג ולהעתיק את התמונות והסרטונים שלך במחשב.",
   "You turned this on in TwinDesk.": "הפעלת את זה ב-TwinDesk.",
-  "{name} asked for this.": "{name} ביקש את זה."
+  "{name} asked for this.": "{name} ביקש את זה.",
+  "Play this phone’s sound on your computer.": "נגן את הצליל של הטלפון הזה במחשב שלך.",
+  "Record a voice note to send to your computer.": "הקלט הודעת קולית כדי לשלוח אותה למחשב שלך.",
+  "Share this phone’s sound with the other phone.": "שתף את הצליל של הטלפון הזה עם הטלפון האחר."
 }

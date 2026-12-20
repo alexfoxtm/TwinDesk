@@ -1722,5 +1722,8 @@
   "Read and send your texts on your computer.": "在电脑上阅读和发送短信。",
   "Show and copy your photos and videos on your computer.": "在电脑上查看和复制你的照片和视频。",
   "You turned this on in TwinDesk.": "你在 TwinDesk 中开启了此功能。",
-  "{name} asked for this.": "{name} 请求了此功能。"
+  "{name} asked for this.": "{name} 请求了此功能。",
+  "Play this phone’s sound on your computer.": "在电脑上播放此手机的声音。",
+  "Record a voice note to send to your computer.": "录制语音备忘并发送到电脑。",
+  "Share this phone’s sound with the other phone.": "将此手机的声音分享给另一台手机。"
 }
