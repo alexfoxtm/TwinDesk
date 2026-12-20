@@ -44,11 +44,25 @@ function rules(css) {
 }
 
 const isNone = (value) => /^(none|0(px)?)(\s|$)/i.test(value);
-function read(rule) {
+// The last outline wins: a later declaration overrides an earlier one, so only it is read.
+function lastOutline(rule) {
   const outlines = rule.decls.filter(([p]) => p === 'outline').map(([, v]) => v);
+  return outlines.length ? outlines[outlines.length - 1] : '';
+}
+const OUTLINE_WORDS = /\b\d+(?:\.\d+)?px\b|\b(?:solid|dashed|dotted|double|groove|ridge|inset|outset|none|auto)\b/g;
+// A fully transparent color draws nothing. `transparent` inside color-mix is only a component,
+// so the color is compared whole, after the width and style words are removed.
+function isTransparent(value) {
+  if (isNone(value)) return false;
+  const color = value.replace(OUTLINE_WORDS, '').trim();
+  return /^transparent$/i.test(color) || /^rgba?\([^)]*,\s*0(?:\.0+)?\s*\)$/i.test(color);
+}
+const isVisible = (value) => value !== '' && !isNone(value) && !isTransparent(value);
+function read(rule) {
+  const value = lastOutline(rule);
   return {
-    noneOutline: outlines.some(isNone),
-    realOutline: outlines.some((v) => !isNone(v) && !/--accent-soft/.test(v)),
+    noneOutline: value !== '' && (isNone(value) || isTransparent(value)),
+    realOutline: isVisible(value) && !/--accent-soft/.test(value),
     soft: rule.decls.some(([, v]) => /--accent-soft/.test(v)),
   };
 }
@@ -57,11 +71,11 @@ const focuses = (rule, base) =>
 const focusedActive = (rule, base) =>
   rule.parts.some((part) => part.includes(':focus-visible') && part.includes(base) && part.includes('.active'));
 
-const OUTLINE_WORDS = /\b\d+(?:\.\d+)?px\b|\b(?:solid|dashed|dotted|double|groove|ridge|inset|outset|none|auto)\b/g;
-// The color of a rule's real outline, with the width and style words removed.
+// The color of a rule's winning outline, with the width and style words removed. A cleared or
+// invisible outline has no color.
 function outlineColor(rule) {
-  const value = rule.decls.filter(([p]) => p === 'outline').map(([, v]) => v).find((v) => !isNone(v));
-  return value ? value.replace(OUTLINE_WORDS, '').trim() : '';
+  const value = lastOutline(rule);
+  return isVisible(value) ? value.replace(OUTLINE_WORDS, '').trim() : '';
 }
 function outlineOffset(rule) {
   const found = rule.decls.find(([p]) => p === 'outline-offset');
@@ -79,7 +93,7 @@ for (const rel of FILES) {
   for (const rule of focused) {
     const { noneOutline, realOutline, soft } = read(rule);
     if (noneOutline && !realOutline) {
-      problems.push(`${rel}: "${rule.selector}" sets outline: none with no replacement outline`);
+      problems.push(`${rel}: "${rule.selector}" clears the outline (none or transparent) with no replacement outline`);
     }
     if (soft && !realOutline) {
       problems.push(`${rel}: "${rule.selector}" uses --accent-soft as its only focus indicator`);
