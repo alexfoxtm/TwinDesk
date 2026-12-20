@@ -87,17 +87,25 @@ async function run(language) {
         assert.equal(await text('sub'), t(dir === 'out' ? 'Calling · {time}' : 'On a call · {time}', { time: '0:00' }));
         assert.equal(await read('document.getElementById("mute").title'), t('Mute'));
         assert.equal(await read('document.getElementById("where").title'), t('Move the sound to the phone'));
+        assert.equal(await read('document.getElementById("sound").textContent'), t('Sound here'));
       }
       await click('mute'); await click('where'); await click('end');
       await update({ ...state, muted: true, audio: { state: 'ready', here: false } });
       assert.equal(await read('document.getElementById("mute").title'), t('Unmute'));
       assert.equal(await read('document.getElementById("where").title'), t('Move the sound here'));
+      assert.equal(await read('document.getElementById("sound").textContent'), t('Sound on the phone'));
+      // A route that does not support a move keeps the button, disabled, and sends nothing.
+      await update({ ...state, muted: true, audio: { state: 'ready', here: false, canMove: false } });
+      assert.equal(await read('document.getElementById("where").hidden'), false);
+      assert.equal(await read('document.getElementById("where").disabled'), true);
+      await click('where');
       win.webContents.send('ui-language', other); await delay(25);
       assert.equal(await text('sub'), I18n.create(other).t('Calling · {time}', { time: '0:00' }));
       assert.equal(await read('document.getElementById("mute").title'), I18n.create(other).t('Unmute'), 'muted tooltip survives static retranslation');
       assert.equal(await read('document.getElementById("where").title'), I18n.create(other).t('Move the sound here'));
       assert.equal(await text('who'), name);
       win.webContents.send('ui-language', locale); await delay(25);
+      await update({ ...state, muted: true, audio: { state: 'ready', here: false } });
       await click('mute'); await click('where');
       for (const missed of [true, false]) {
         await update({ ...state, call: null, ended: { name, number, missed } });

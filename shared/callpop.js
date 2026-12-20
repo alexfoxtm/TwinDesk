@@ -50,7 +50,9 @@
     else i18n.text($('who'), 'Unknown number');
     const a = $('avatar');
     if (show.photo) { a.style.backgroundImage = `url("${show.photo}")`; a.textContent = ''; } else { a.style.backgroundImage = ''; a.textContent = (show.name || '#').trim().charAt(0).toUpperCase(); }
-    const bt = st.audio && st.audio.state === 'ready';
+    const route = st.audio;
+    const bt = !!route && route.state === 'ready';
+    const here = !!route && route.here;
     if (!c) i18n.text($('sub'), e.missed ? 'Missed call' : 'Call ended');
     else if (c.state === 'ringing') {
       if (c.app) i18n.text($('sub'), 'Incoming {app} call', { app: c.app });
@@ -71,8 +73,11 @@
     $('hold').classList.toggle('on', !!(c && c.held));
     set($('mute'), st.muted ? 'muted' : 'mute', st.muted ? 'Unmute' : 'Mute');
     $('mute').classList.toggle('on', !!st.muted);
-    $('where').hidden = !c || c.state === 'ringing' || !bt || st.audio.canMove === false;
-    if (bt) set($('where'), st.audio.here ? 'phone' : 'here', st.audio.here ? 'Move the sound to the phone' : 'Move the sound here');
+    $('where').hidden = !c || c.state === 'ringing';
+    $('where').disabled = !(bt && route.canMove !== false);
+    set($('where'), here ? 'phone' : 'here', here ? 'Move the sound to the phone' : 'Move the sound here');
+    $('sound').hidden = !c || c.state === 'ringing';
+    if (!$('sound').hidden) i18n.text($('sound'), here ? 'Sound here' : 'Sound on the phone');
   }
 
   $('answer').onclick = () => window.callpop.act({ do: 'call', a: 'answer' });
@@ -81,7 +86,11 @@
   $('silence').onclick = () => window.callpop.act({ do: 'call', a: 'silence' });
   $('hold').onclick = () => window.callpop.act({ do: 'call', a: 'hold', on: !(st && st.call && st.call.held) });
   $('mute').onclick = () => window.callpop.act({ do: 'call', a: 'mute', on: !(st && st.muted) });
-  $('where').onclick = () => window.callpop.act({ do: 'audio', a: st && st.audio && st.audio.here ? 'phone' : 'here' });
+  $('where').onclick = () => {
+    const a = st && st.audio;
+    if (!a || a.state !== 'ready' || a.canMove === false) return;
+    window.callpop.act({ do: 'audio', a: a.here ? 'phone' : 'here' });
+  };
   $('close').onclick = () => window.callpop.close();
   document.querySelector('.cp-text').onclick = () => window.callpop.open();
 

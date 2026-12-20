@@ -37,7 +37,11 @@ UI.tab({
     const answer = UI.button(tr('Answer'), () => act('answer'), 'primary');
     const decline = UI.button(tr('Decline'), () => act('end'), 'danger');
     const mute = UI.button(tr('Mute'), () => act('mute', { on: !(UI.state.hub && UI.state.hub.muted) }));
-    const where = UI.button(tr('Sound here'), () => api.hub({ do: 'audio', a: UI.state.hub.audio && UI.state.hub.audio.here ? 'phone' : 'here' }));
+    const where = UI.button(tr('Sound here'), () => {
+      const a = UI.state.hub && UI.state.hub.audio;
+      if (!a || a.state !== 'ready' || a.canMove === false) return;
+      api.hub({ do: 'audio', a: a.here ? 'phone' : 'here' });
+    });
     const end = UI.button(tr('End'), () => act('end'), 'danger');
     // What the phone app can do on the call (call.state can): Silence while it rings; Hold and the
     // keypad once the phone allowed TwinDesk the calls themselves (over wireless debugging, once).
@@ -264,18 +268,20 @@ UI.tab({
           avatarSlot.replaceChildren(UI.avatar(c.name || c.number, c.photo));
         }
         setText(who, c.name || c.number || tr('Unknown number'));
-        const bt = h.audio && h.audio.state === 'ready';
+        const bt = !!(h.audio && h.audio.state === 'ready');
+        const here = !!(h.audio && h.audio.here);
         setText(sub, c.app ? (c.state === 'ringing' ? tr('Incoming {app} call', { app: c.app }) : tr('{app} call · {time}', { app: c.app, time: UI.duration((Date.now() - c.since) / 1000) }))
           : c.state === 'ringing' ? c.name && c.number ? tr('Incoming call · {number}', { number: c.number }) : tr('Incoming call')
-          : tr(bt ? (h.audio.here ? '{state} · {duration} · Sound here' : '{state} · {duration} · Sound on the phone') : '{state} · {duration}', { state: tr(c.dir === 'out' ? 'Calling' : 'On a call'), duration: UI.duration((Date.now() - c.since) / 1000) }));
+          : tr(here ? '{state} · {duration} · Sound here' : '{state} · {duration} · Sound on the phone', { state: tr(c.dir === 'out' ? 'Calling' : 'On a call'), duration: UI.duration((Date.now() - c.since) / 1000) }));
         const ringing = c.state === 'ringing';
         setHidden(answer, !ringing);
         setHidden(decline, !ringing);
         setHidden(end, ringing);
         setHidden(mute, ringing);
         setText(mute, h.muted ? tr('Unmute') : tr('Mute'));
-        setHidden(where, ringing || !bt || h.audio.canMove === false);
-        setText(where, bt && h.audio.here ? tr('Sound on the phone') : tr('Sound here'));
+        setHidden(where, ringing);
+        setDisabled(where, !bt || h.audio.canMove === false);
+        setText(where, here ? tr('Sound on the phone') : tr('Sound here'));
         const can = c.can || [];
         setHidden(silence, !ringing || !can.includes('silence'));
         setDisabled(silence, !!c.silenced);

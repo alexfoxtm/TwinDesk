@@ -301,6 +301,7 @@ body.callpop {
 .cp-btn.bad { background: var(--bad); color: #fff; }
 .cp-btn.on { background: var(--accent); color: #fff; }
 .cp-btn:active { filter: brightness(0.9); }
+.cp-btn:disabled { opacity: 0.45; }
 .cp-x {
   position: absolute; top: 3px; right: 6px; border: 0; background: none; color: var(--muted); font-size: 15px; line-height: 1;
   padding: 2px 4px; cursor: default; -webkit-app-region: no-drag; opacity: 0; transition: opacity 0.15s;
