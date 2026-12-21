@@ -2,7 +2,7 @@
 
 The embedded Go engine, device-name validation, one-use local bridge, and private-tailnet fixtures come from AppShare at `acf64930eac04c976f204441e64dc25a67c69b6d`. TwinDesk uses its own node identities, profile directory, and TCP port 47800. Build outputs include the Go and dependency notices.
 
-Sign in to the same Tailscale account in each TwinDesk installation. The Mac's embedded Tailscale pairing QR names its stable node and pins its TwinDesk TLS certificate. The Mac must approve new pairings. An embedded session requires the approved TwinDesk token from the device on the witnessed Tailscale route. Each dial uses a short-lived local bridge with a one-use proof before TLS. Stop closes the bridges. Sign out removes only the local TwinDesk network profile.
+Sign in to the same Tailscale account in each TwinDesk installation. The Mac's embedded Tailscale pairing QR names its stable node and pins its TwinDesk TLS certificate. The Mac must approve new pairings. An embedded session requires the approved TwinDesk token from the device on the witnessed Tailscale route. Each dial uses a short-lived local bridge with a one-use proof before TLS. Stop closes the bridges. Startup serializes profile lock acquisition with a bounded handover wait and fails closed if an initialized account directory has a missing, empty, or corrupt `tailscaled.state` rather than registering a new node. Sign out revokes only this device's embedded node when reachable (including when stopped) and removes only the local TwinDesk network profile.
 
 Commands are `./build.sh mac arm64 <output>` (or `x64`), `./build.sh ios`, and `./build.sh android <output>`. Use Go from go.mod, Xcode for Apple builds, and the pinned NDK for Android.
 
