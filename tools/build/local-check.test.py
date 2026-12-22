@@ -490,7 +490,7 @@ class Proof(unittest.TestCase):
                 "require('child_process')", "require('node:child_process')",
                 "import x from 'child_process'", "await import('child_process')",
                 "const name = 'x'; require(name)", "require('./' + x)", "const r = require; r('fs')",
-                "module.require(x)", "require('vm')", "require('cluster')",
+                "module.require(x)", "require.main.require(x)", "process.execve(a)", "require('vm')", "require('cluster')",
                 "require('worker_threads')", "eval(src)", "new Function(src)()",
                 "process.binding('spawn_sync')", "process.mainModule.x", "require('electron')",
                 "require('./missing')", "require('../outside')", "await import(name)",

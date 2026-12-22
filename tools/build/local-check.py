@@ -175,7 +175,7 @@ PURE_BUILTINS = {
 }
 PURE_PACKAGES = {'ws'}
 JS_ESCAPES = re.compile(
-    r'child_process|cluster|worker_threads|\bvm\b|process\s*\.\s*(binding|dlopen|mainModule)|module\s*\.\s*require|'
+    r'child_process|cluster|worker_threads|\bvm\b|process\s*\.\s*(binding|dlopen|mainModule)|\.\s*require\b|\bexecve\b|'
     r'\beval\b|\bFunction\s*\(|createRequire|\bModule\b|getBuiltinModule|\bglobal(This)?\s*\[')
 JS_REQUIRE = re.compile(r'(?<![\w$.])require\b(?!\s*\.\s*(?:resolve|cache|main)\b)')
 JS_LITERAL_CALL = re.compile(r'\s*\(\s*([\'"])([^\'"\n\\]+)\1\s*\)')
