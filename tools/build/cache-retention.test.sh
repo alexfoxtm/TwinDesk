@@ -83,7 +83,7 @@ export PATH="$WORK/repo/stub:$PATH" TWINDESK_COMPILE_WAIT_SECONDS=0
 run_build() {
   local label=$1 link=$2 slot=$3; shift 3
   env STUB_LABEL="$label" STUB_LINK="$link" CACHE_LOG="$WORK/cache-log" \
-    TWINDESK_COMPILE_SLOT="$slot" "$@" \
+    TWINDESK_COMPILE_SLOT="$slot" TWINDESK_XCODE_LOCK="$slot.xcode.lock" "$@" \
     tools/build/local-build.sh ios "$head"
 }
 cache_of() { awk -F'|' -v l="$1" '$1 == l { c = $2 } END { print c }' "$WORK/cache-log" 2>/dev/null; }
@@ -288,7 +288,8 @@ printf 'ios/Vendor/\n' >> "$WORK/repo-b/.git/info/exclude"
 run_build_b() {
   local label=$1 link=$2 slot=$3; shift 3
   ( cd "$WORK/repo-b" && env STUB_LABEL="$label" STUB_LINK="$link" CACHE_LOG="$WORK/cache-log" \
-      TWINDESK_COMPILE_SLOT="$slot" "$@" tools/build/local-build.sh ios "$head" )
+      TWINDESK_COMPILE_SLOT="$slot" TWINDESK_XCODE_LOCK="$slot.xcode.lock" "$@" \
+      tools/build/local-build.sh ios "$head" )
 }
 run_build_b b1 replace "$WORK/slot-shared"
 cache_b1=$(cache_of b1)

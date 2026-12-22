@@ -1,6 +1,6 @@
 # Areas
 
-A lane names one area. Lanes in different areas start at once. Two lanes in one area run one after the other. A pull request runs that area's fast check. The full shared suite, the one that reports `pass`, `fail`, and `check_bad`, runs once on the release commit.
+A lane names one area. Lanes in different areas start at once. Two lanes in one area run one after the other. A pull request runs that area's fast check. The full shared suite, the one that reports `pass`, `fail`, and `check_bad`, runs once on the release commit. `tools/build/local-check.py` runs both and posts `local-check` ([tests.md](tests.md), Gate).
 
 | Area | Paths | Fast check |
 | --- | --- | --- |

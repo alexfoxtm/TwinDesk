@@ -37,6 +37,9 @@ git -c user.name=fixture -c user.email=fixture@example.invalid commit -qm fixtur
 head=$(git rev-parse HEAD)
 unset TWINDESK_NETWORK_CACHE
 export PATH="$WORK/repo/stub:$PATH" TWINDESK_COMPILE_SLOT="$WORK/slot" TWINDESK_COMPILE_WAIT_SECONDS=0
+# Never the real shared locks: these fixtures compile nothing and must not wait on AppShare.
+export TWINDESK_XCODE_LOCK="$WORK/xcode.lock" TWINDESK_GRADLE_LOCK="$WORK/gradle.lock"
+export TWINDESK_SHARED_LOCK_WAIT_SECONDS=0
 tools/build/local-build.sh android "$head" --check
 test ! -e "$TWINDESK_COMPILE_SLOT"
 if tools/build/local-build.sh android 0000000000000000000000000000000000000000 --check; then exit 1; fi
@@ -48,14 +51,59 @@ test ! -e "$TWINDESK_COMPILE_SLOT"
 tools/build/local-build.sh android "$head"
 test ! -e "$TWINDESK_COMPILE_SLOT"
 
+# A held shared lock refuses the build before the slot is taken, and the lock file stays.
+hold_lock() { # lockfile: holds it until $WORK/release exists
+  rm -f "$WORK/held" "$WORK/release"
+  python3 -c 'import fcntl,os,sys,time
+f = open(sys.argv[1], "a"); fcntl.flock(f, fcntl.LOCK_EX); open(sys.argv[2], "w").close()
+while not os.path.exists(sys.argv[3]): time.sleep(0.05)' "$1" "$WORK/held" "$WORK/release" &
+  pid_a=$!
+  for _ in $(seq 1 100); do [ -e "$WORK/held" ] && return 0; sleep 0.05; done
+  echo 'the lock holder never started' >&2; exit 1
+}
+release_lock() { touch "$WORK/release"; wait "$pid_a"; pid_a=""; }
+hold_lock "$TWINDESK_GRADLE_LOCK"
+for platform in android tv; do
+  if out=$(tools/build/local-build.sh "$platform" "$head" 2>&1); then exit 1; fi
+  grep -q 'shared gradle lock busy' <<< "$out"
+done
+test ! -e "$TWINDESK_COMPILE_SLOT"
+test -f "$TWINDESK_GRADLE_LOCK"
+release_lock
+
+# The lock is held for the build, and a process the build leaves behind does not keep it.
+cp android/gradlew "$WORK/gradlew.fixture"
+cat > android/gradlew <<'STUB'
+#!/bin/bash
+python3 -c 'import fcntl,sys
+try:
+    fcntl.flock(open(sys.argv[1], "a"), fcntl.LOCK_EX | fcntl.LOCK_NB)
+except BlockingIOError:
+    sys.exit(0)
+sys.exit(1)' "$TWINDESK_GRADLE_LOCK" || exit 12
+sleep 30 >/dev/null 2>&1 &
+echo $! > "$DAEMON_PID"
+STUB
+git -c user.name=fixture -c user.email=fixture@example.invalid commit -qam daemon
+DAEMON_PID="$WORK/daemon.pid" tools/build/local-build.sh android "$(git rev-parse HEAD)"
+kill -0 "$(cat "$WORK/daemon.pid")"
+python3 -c 'import fcntl,sys; fcntl.flock(open(sys.argv[1], "a"), fcntl.LOCK_EX | fcntl.LOCK_NB)' \
+  "$TWINDESK_GRADLE_LOCK" || { echo 'a leftover daemon kept the shared lock' >&2; exit 1; }
+kill "$(cat "$WORK/daemon.pid")"
+cp "$WORK/gradlew.fixture" android/gradlew
+git -c user.name=fixture -c user.email=fixture@example.invalid commit -qam restore
+head=$(git rev-parse HEAD)
+
 # Two concurrent candidates get separate caches, and the first to finish removes only its own.
 CACHE_LOG="$WORK/cache-log"
 HOLD_A="$WORK/hold-a"
 HOLD_B="$WORK/hold-b"
 HOLD="$HOLD_A" CACHE_LOG="$CACHE_LOG" TWINDESK_COMPILE_SLOT="$WORK/slot-a" \
+  TWINDESK_GRADLE_LOCK="$WORK/gradle-a.lock" \
   tools/build/local-build.sh android "$head" &
 pid_a=$!
 HOLD="$HOLD_B" CACHE_LOG="$CACHE_LOG" TWINDESK_COMPILE_SLOT="$WORK/slot-b" \
+  TWINDESK_GRADLE_LOCK="$WORK/gradle-b.lock" \
   tools/build/local-build.sh android "$head" &
 pid_b=$!
 for _ in $(seq 1 100); do
@@ -118,6 +166,10 @@ git update-ref refs/remotes/origin/main "$ios_head"
 git update-ref refs/heads/coordinator "$ios_head"
 git update-ref refs/fork-main "$ios_head"
 export TWINDESK_COORDINATOR_REF=refs/heads/coordinator TWINDESK_FORK_REF=refs/fork-main
+hold_lock "$TWINDESK_XCODE_LOCK"
+if out=$(tools/build/local-build.sh ios "$ios_head" 2>&1); then exit 1; fi
+grep -q 'shared xcode lock busy' <<< "$out"
+release_lock
 tools/build/local-build.sh ios "$ios_head"
 test -e ios/Vendor/CTwinDeskNetwork.xcframework || { echo 'the linked cache was removed'; exit 1; }
 first_target=$(readlink ios/Vendor/CTwinDeskNetwork.xcframework)
