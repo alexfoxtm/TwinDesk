@@ -31,6 +31,7 @@ Module._load = function (name, ...args) {
             { t: P.T.RTC_OFFER, session: config.session, sdp: 'fixture-sdp' }))
         },
       })
+      once() {}
       isDestroyed() { return false }
       async loadFile() {}
     },
@@ -88,7 +89,7 @@ async function present(offer, answer) {
 }
 
 test('paired Mesh WSS cut recovers to a fresh offer and a mocked presentation within four seconds', { timeout: 9000 }, async t => {
-  const phoneId = 'fixture-phone-netem'
+  const phoneId = '34'.repeat(16) // a device id: 32 lowercase hex
   const calls = []
   t.mock.method(console, 'log', (line) => calls.push(String(line)))
   const prior = process.env.TWINDESK_NETEM_PHONE
@@ -151,5 +152,5 @@ test('paired Mesh WSS cut recovers to a fresh offer and a mocked presentation wi
   assert.match(trace(), /stage=stream_policy .*accept=1 .*sharing=0/)
   assert.match(trace(), /stage=capture_starting/)
   assert.match(trace(), /stage=tx_rtc_offer .*test_turn=1/)
-  assert.doesNotMatch(trace(), /fixture-phone-netem|fixture-sdp|fixture-answer|credential/)
+  assert.doesNotMatch(trace(), new RegExp(`${phoneId}|fixture-sdp|fixture-answer|credential`))
 })
