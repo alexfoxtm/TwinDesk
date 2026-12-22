@@ -20,11 +20,11 @@ Precedence: current session owner instruction > this file > user-level instructi
 
 ## 1.1 Model routing and review
 
-Active model, provider, account, quota, and role assignments live in `~/.t3/MODEL_LEDGER.md` — never hardcode them here or in `COORDINATOR.md`.
+Active model, provider, account, quota, and role assignments live in `~/.t3/MODEL_LEDGER.md` (its newest "Active" sections win) — never hardcode them here or in `COORDINATOR.md`.
 
-- **Dispatch:** Only the existing dispatcher admits lanes per `~/.t3/MODEL_LEDGER.md` and `~/.t3/bin/t3-quota`. One writer per issue and surface.
+- **Dispatch:** Only the existing dispatcher admits lanes per `~/.t3/MODEL_LEDGER.md` and `~/.t3/bin/t3-quota`. One writer per issue and surface. Prefer free routes; included paid-subscription quotas are allowed, and no extra spend (paid API, extra usage, billing changes) is allowed without Alex's OK.
 - **No automatic fallbacks or merges.** On no room or any limit, quota, or billing error, hold that role and update the ledger rather than switching routes. Merge only after all required gates pass.
-- **Plan and review (exact SHA):** Plan before code (`Risk: high` plans—pairing, permissions, protocol, signing—get a second independent planner approval). Wait for exact-SHA `local-check` = `success` (`~/.t3/LOCAL_CHECK_GATE.md`). The author never reviews their change; read-only review runs the tests and checks the diff against the issue in a fresh independent session (re-checks only new commits). Normal-risk: 1 session. High-risk (networking, pairing, crypto, release, signing, deploy script, secrets, or diff > ~400 lines): 2 separate fresh sessions plus device or emulator evidence. Fold or UI-only: screenshots.
+- **Plan and review (exact SHA):** Plan before code (`Risk: high` plans—pairing, permissions, protocol, signing—get a second independent planner approval). Wait for exact-SHA `local-check` = `success` (`~/.t3/LOCAL_CHECK_GATE.md`). Review uses a fresh independent reviewer, never the author's session; it is read-only, runs the tests, and checks the diff against the issue (re-checks only new commits). Normal-risk: 1 session. High-risk (networking, pairing, crypto, release, signing, deploy script, secrets, or diff > ~400 lines): 2 separate fresh sessions plus device or emulator evidence. Fold or UI-only: screenshots.
 
 Installed packs this file routes to: `agent-instructions`, `shipping-artifacts`, `document-app`, `derive-tests`, `ui-design`, `test-harness`, `code-review`, `independent-review`, `release-gate`, `delegation`. They update themselves. Nothing pins a version. Another agent may not have loaded them; open the skill by name when a row says to.
 
@@ -98,7 +98,7 @@ At the start of every new task, find the moment you are in — several can hold 
 | installing on a device, or driving a screen | Screen state never blocks the install. Never send screen input or taps. Never message real contacts. Heavy builds take the compile slot in § 1.2. | `docs/permissions.md` |
 | delegating a build or a review | If the brief would be nearly as long as the diff, write the diff. | the `delegation` skill |
 | starting, restarting, or cleaning up a lane | One worktree per writing lane. Before removing any worktree or checkout, follow `~/.t3/SAFE_WORKTREE_REMOVAL.md` for that tree. Never use force. A helper brief that might remove one includes that line. | § 1.7 |
-| choosing a model for a helper | Read `~/.t3/MODEL_LEDGER.md` first. Only the dispatcher admits lanes. No automatic fallbacks. Never use a banned or paid route without Aleksandr's OK. On a limit, quota, or billing error, hold and update that row with the time in ET. | § 1.8 |
+| choosing a model for a helper | Read `~/.t3/MODEL_LEDGER.md` first (its newest "Active" sections win). Only the dispatcher admits lanes. No automatic fallbacks. Prefer free routes; included paid-subscription quotas are allowed, and no extra spend (paid API, extra usage, billing changes) is allowed without Alex's OK. Never use banned routes without Alex's OK. On a limit, quota, or billing error, hold and update that row with the time in ET. | § 1.8 |
 | reading a doc that disagrees with the code | Say so in the summary. The owner decides which side moves. Check mode writes nothing. | the `document-app` skill · the `derive-tests` skill |
 | adding a doc under `docs/` | Link it from the file a session has open at that moment (a router row, or Related Documents in `docs/architecture.md`), then run `python3 ~/.agents/skills/agent-instructions/scripts/check_reachable.py` on this repo. | the `agent-instructions` skill · `docs/architecture.md` |
 | editing this file, or after a mistake this file should have prevented | Fix it in the moment with the receipt. Route, don't summarize. A rule that depends on memory at the decisive moment becomes a test or a script. | the `agent-instructions` skill |
@@ -128,9 +128,9 @@ Aleksandr, 2026-12-17 about 9:00 AM ET. A helper deleted a main checkout, and a 
 
 ## 1.8 Helper models
 
-Scope is the bug-fix rule in § 1.2; routing and capacity live in `~/.t3/MODEL_LEDGER.md` (§ 1.1).
+Scope is the bug-fix rule in § 1.2; routing and capacity live in `~/.t3/MODEL_LEDGER.md` (§ 1.1; its newest "Active" sections win).
 
-- **Dispatcher admits** after checking `~/.t3/MODEL_LEDGER.md` and `~/.t3/bin/t3-quota`. Never use banned or paid routes without Aleksandr's OK.
+- **Dispatcher admits** after checking `~/.t3/MODEL_LEDGER.md` and `~/.t3/bin/t3-quota`. Prefer free routes; included paid-subscription quotas are allowed, and no extra spend (paid API, extra usage, billing changes) is allowed without Alex's OK. Never use banned routes without Alex's OK.
 - **No automatic fallbacks.** On limit, quota, or billing errors, hold and update the ledger row (Status, Notes, Last checked in ET).
 - **Secrets:** Never put signing keys, tokens, or `.env` contents in external or free-tier tasks.
 

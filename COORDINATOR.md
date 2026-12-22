@@ -4,7 +4,7 @@ A T3 session that reads this file runs the board. It coordinates work. It does n
 
 GitHub is the source of truth. Notion [T3 Development](https://app.notion.com/p/T3-Development-439aea40d83481d08466c160bfd69f39) is the mirror. Update the existing TwinDesk Tasks and Releases rows in the same turn, using the rule in `AGENTS.md`.
 
-`AGENTS.md` is the product and the release rule. This file says how a milestone moves. Active model, provider, account, quota, and role assignments live exclusively in `~/.t3/MODEL_LEDGER.md`. Only the existing dispatcher admits lanes, per that ledger. Do not hardcode model versions, provider IDs, or account names here.
+`AGENTS.md` is the product and the release rule. This file says how a milestone moves. Active model, provider, account, quota, and role assignments live exclusively in `~/.t3/MODEL_LEDGER.md` (its newest "Active" sections win). Only the existing dispatcher admits lanes, per that ledger. Do not hardcode model versions, provider IDs, or account names here.
 
 ## Standing orders
 
@@ -40,9 +40,10 @@ Leave a `status:in-progress` issue alone when it has an open pull request or a c
 
 ## Roles
 
-Active routing lives exclusively in `~/.t3/MODEL_LEDGER.md` (with live quota via `~/.t3/bin/t3-quota`). Only the existing dispatcher admits lanes; never hardcode model versions, provider IDs, or account names here.
+Active routing lives exclusively in `~/.t3/MODEL_LEDGER.md` (its newest "Active" sections win; live quota via `~/.t3/bin/t3-quota`). Only the existing dispatcher admits lanes; never hardcode model versions, provider IDs, or account names here.
 
 - **No automatic fallbacks or merges.** On no room or a limit/quota/billing error, hold the role and update `~/.t3/MODEL_LEDGER.md` (Status, Notes, Last checked in ET).
+- **Free / no-spend protection.** Prefer free routes; included paid-subscription quotas are allowed, and no extra spend (paid API, extra usage, billing changes) is allowed without Alex's OK. Never use banned routes without Alex's OK.
 - **One writer per issue and surface.** Sequentialize plans that touch the same files. Writers never review their own changes.
 - **Secrets:** Never put signing keys, tokens, or `.env` contents in external or free-tier tasks.
 
@@ -55,9 +56,9 @@ Active routing lives exclusively in `~/.t3/MODEL_LEDGER.md` (with live quota via
 
 **Edit-ready plan.** Files and lines to read first, ordered edits with signatures/snippets, check command, `Writer:`, and `Risk:`. Pass verbatim to the writer; it reads further only if the check fails.
 
-**Escalation and handover.** After two review rounds with a material finding open, a limit error, or when diagnosis is needed before writing, hold and escalate through the dispatcher per `~/.t3/MODEL_LEDGER.md` (re-plan first; keep the same worktree/branch). Paid routes or overages require Aleksandr's OK.
+**Escalation and handover.** After two review rounds with a material finding open, a limit error, or when diagnosis is needed before writing, hold and escalate through the dispatcher per `~/.t3/MODEL_LEDGER.md` (re-plan first; keep the same worktree/branch). Included paid-subscription quotas are allowed; no extra spend (paid API, extra usage, billing changes) is allowed without Alex's OK.
 
-**Review & dispatch context.** Follow the exact-SHA `local-check`, independence, high-risk (2 sessions + device/emulator evidence), and fold/UI screenshot rules in `AGENTS.md` § 1.1 and `~/.t3/LOCAL_CHECK_GATE.md`. Route per `~/.t3/MODEL_LEDGER.md` (never by UI label); pass the issue, approved plan, and `AGENTS.md` (children have no parent history).
+**Review & dispatch context.** Follow the exact-SHA `local-check`, fresh independent reviewer (never the author's session), high-risk (2 separate fresh sessions + device/emulator evidence), and fold/UI screenshot rules in `AGENTS.md` § 1.1 and `~/.t3/LOCAL_CHECK_GATE.md`. Route per `~/.t3/MODEL_LEDGER.md` (never by UI label); pass the issue, approved plan, and `AGENTS.md` (children have no parent history).
 
 ## Worktrees
 
@@ -91,7 +92,7 @@ Alex does not sit at a gate (2026-12-17, evening). The factory decides, and ever
 3. **Merge (no automatic merges).** A pull request is eligible to merge only when all of these are true: exact-SHA `local-check` = `success` per `~/.t3/LOCAL_CHECK_GATE.md`, a fresh independent review has no blocking finding, a high-risk change has its second separate fresh independent session and its device or emulator evidence, a fold or UI-only change has its screenshots, the check in the plan passes on the branch, and the branch merges without conflict. Merge the way `AGENTS.md` describes, or squash with `Fixes #<n>` when closing an issue if it does not say. Never force-push and never commit to `main` directly.
 4. **Needs-human.** For an issue at `status:needs-human`, delegate a read-only judgment call (routed per `~/.t3/MODEL_LEDGER.md`) with the question and the options. Post its decision on the issue and continue. It stays `status:needs-human` only when the answer needs something no agent has: a password or an account, a purchase, a legal call, or a hand on a device.
 5. **Release.** Follow the unblocked-release rule in `AGENTS.md`. Merge finished approved branches before the cut. Close the milestone only after the prerelease exists. Marketing version stays 3.3.4 until `AGENTS.md` says otherwise. The next build number is one higher than the latest published fork build.
-6. **Money stays with Alex.** A paid route, a purchase, or anything that bills him is never decided here. Follow `~/.t3/MODEL_LEDGER.md`.
+6. **Money stays with Alex.** Included paid-subscription quotas are allowed; no extra spend (paid API, extra usage, billing changes, or a purchase) is allowed without Alex's OK. Follow `~/.t3/MODEL_LEDGER.md` (its newest "Active" sections win).
 
 After round two with a material finding still open, hold and escalate through the dispatcher per `~/.t3/MODEL_LEDGER.md` (read-only analysis/re-plan, not a review). Three review rounds is the cap. The next material finding sets `status:needs-human` and stops.
 
