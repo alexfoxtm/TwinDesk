@@ -1,8 +1,10 @@
 package engine
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
@@ -10,15 +12,23 @@ import (
 	"regexp"
 	"strings"
 	"syscall"
+	"time"
 
 	"golang.org/x/sys/unix"
+	"tailscale.com/ipn"
 )
 
 const (
 	profileName    = "twindesk-tsnet"
 	identityName   = "installation-name"
 	accountName    = "account"
+	stateFileName  = "tailscaled.state"
 	maxDeviceLabel = 28
+)
+
+var (
+	lockWaitTimeout  = 2 * time.Second
+	lockPollInterval = 25 * time.Millisecond
 )
 
 var hostName = regexp.MustCompile(`^twindesk-(mac|ipad|android)-(?:([a-z0-9](?:[a-z0-9-]{0,26}[a-z0-9])?)-)?([0-9a-f]{16})$`)
@@ -82,11 +92,11 @@ type profile struct {
 	accountPath string
 }
 
-func (i installation) openProfile(displayName string) (*profile, error) {
-	return i.open(true, sanitizeDeviceLabel(displayName))
+func (i installation) openProfile(ctx context.Context, displayName string) (*profile, error) {
+	return i.open(ctx, true, sanitizeDeviceLabel(displayName))
 }
 
-func (i installation) open(create bool, label string) (*profile, error) {
+func (i installation) open(ctx context.Context, create bool, label string) (*profile, error) {
 	if create {
 		if err := os.MkdirAll(i.dir, 0700); err != nil {
 			return nil, err
@@ -149,7 +159,7 @@ func (i installation) open(create bool, label string) (*profile, error) {
 	if lockInfo, err := lock.Stat(); err != nil || !private(lockInfo, false) {
 		return nil, errors.New("unsafe profile lock")
 	}
-	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+	if err := acquireLock(ctx, lock); err != nil {
 		return nil, err
 	}
 
@@ -248,8 +258,59 @@ func (i installation) writeIdentity(root *os.Root, label, suffix string) (string
 	return name, nil
 }
 
+func acquireLock(ctx context.Context, lock *os.File) error {
+	deadline := time.Now().Add(lockWaitTimeout)
+	for {
+		err := unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB)
+		if err == nil {
+			return nil
+		}
+		if errors.Is(err, unix.EINTR) {
+			continue
+		}
+		if !errors.Is(err, unix.EWOULDBLOCK) && !errors.Is(err, unix.EAGAIN) {
+			return err
+		}
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return err
+		}
+		timer := time.NewTimer(min(lockPollInterval, remaining))
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+	}
+}
+
+func readStateMap(root *os.Root) (map[ipn.StateKey][]byte, error) {
+	statePath := filepath.Join(accountName, stateFileName)
+	info, err := root.Lstat(statePath)
+	if err != nil {
+		return nil, err
+	}
+	if !private(info, false) || info.Size() == 0 {
+		return nil, errors.New("invalid account state file")
+	}
+	raw, err := root.ReadFile(statePath)
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) == 0 {
+		return nil, errors.New("empty account state file")
+	}
+	var state map[ipn.StateKey][]byte
+	if err := json.Unmarshal(raw, &state); err != nil || state == nil {
+		return nil, errors.New("corrupt account state file")
+	}
+	return state, nil
+}
+
 func checkAccount(root *os.Root) error {
-	return fs.WalkDir(root.FS(), accountName, func(_ string, entry fs.DirEntry, err error) error {
+	entries := 0
+	err := fs.WalkDir(root.FS(), accountName, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -260,8 +321,53 @@ func checkAccount(root *os.Root) error {
 		if !private(info, entry.IsDir()) {
 			return errors.New("unsafe account entry")
 		}
+		if path != accountName {
+			entries++
+		}
 		return nil
 	})
+	if err != nil {
+		return err
+	}
+	if entries == 0 {
+		return nil
+	}
+	// Fail closed when an initialized account directory has a missing,
+	// zero-byte or corrupt tailscaled.state; tsnet's FileStore would otherwise
+	// treat a 0-byte or missing file as fresh and mint a brand-new node.
+	_, err = readStateMap(root)
+	return err
+}
+
+func hasPersistedNodeKey(root *os.Root) bool {
+	if err := checkAccount(root); err != nil {
+		return false
+	}
+	state, err := readStateMap(root)
+	if err != nil {
+		return false
+	}
+	var keys []ipn.StateKey
+	if cur := ipn.StateKey(strings.TrimSpace(string(state[ipn.CurrentProfileStateKey]))); cur != "" {
+		keys = append(keys, cur)
+	}
+	if _, ok := state[ipn.LegacyGlobalDaemonStateKey]; ok {
+		keys = append(keys, ipn.LegacyGlobalDaemonStateKey)
+	}
+	for _, k := range keys {
+		raw, ok := state[k]
+		if !ok || len(raw) == 0 {
+			continue
+		}
+		var prefs ipn.Prefs
+		if err := json.Unmarshal(raw, &prefs); err != nil {
+			continue
+		}
+		if !prefs.LoggedOut && prefs.Persist != nil && !prefs.Persist.PrivateNodeKey.IsZero() {
+			return true
+		}
+	}
+	return false
 }
 
 func (p *profile) removeAccount() error {
@@ -274,7 +380,7 @@ func (p *profile) close() {
 }
 
 func (i installation) removeAccount() error {
-	p, err := i.open(false, "")
+	p, err := i.open(context.Background(), false, "")
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}

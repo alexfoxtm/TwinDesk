@@ -122,7 +122,7 @@ class EmbeddedTailnet {
         this.pending.delete(id);
         resolve(null);
       };
-      const timer = setTimeout(complete, 8000);
+      const timer = setTimeout(complete, op === 'logout' ? 12000 : 8000);
       timer.unref();
       this.pending.set(id, { resolve, timer });
       child.stdin.write(JSON.stringify({ id, request: { op, ...params } }) + '\n', (err) => { if (err) complete(); });
@@ -146,6 +146,7 @@ class EmbeddedTailnet {
     clearInterval(this.timer);
     this.timer = null;
     this.refreshing = null;
+    this.starting = null;
     this.wantLogin = false;
     for (const request of this.pending.values()) {
       clearTimeout(request.timer);
@@ -259,13 +260,34 @@ class EmbeddedTailnet {
 
   async start(interactive = false) {
     if (!this.available || this.stopping) return this.view();
-    if (!this.child) this._launch();
-    const epoch = this.epoch;
     if (interactive) {
       this.enabled = true;
       this.remember(true);
       this.wantLogin = true;
     }
+    if (this.starting) {
+      const epoch = this.epoch;
+      await this.starting;
+      if (interactive && epoch === this.epoch && this.child && !this.stopping &&
+          (this.state === 'starting' || this.state === 'needsLogin')) {
+        await this._request('login');
+        await this._refresh(epoch);
+      }
+      return this.view();
+    }
+    if (this.child && this.state === 'running') return this.view();
+    const run = this._start(interactive);
+    this.starting = run;
+    try {
+      return await run;
+    } finally {
+      if (this.starting === run) this.starting = null;
+    }
+  }
+
+  async _start(interactive = false) {
+    if (!this.child) this._launch();
+    const epoch = this.epoch;
     this.state = 'starting';
     this.onChange();
     const reply = await this._request('start', { dir: this.dir, role: 'mac', displayName: this.identity.macName });
@@ -275,7 +297,7 @@ class EmbeddedTailnet {
       this.onChange();
       return this.view();
     }
-    if (interactive) await this._request('login');
+    if (interactive || this.wantLogin) await this._request('login');
     if (epoch !== this.epoch) return this.view();
     if (!this.timer) {
       this.timer = setInterval(() => { void this._refresh(epoch); }, 1200);

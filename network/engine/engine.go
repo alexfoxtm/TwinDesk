@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"net/url"
 	"os"
 	"regexp"
@@ -81,11 +82,12 @@ var success = reply{OK: true}
 func failed(code string) reply { return reply{Error: code} }
 
 type engine struct {
-	mu         sync.Mutex
-	lifecycle  sync.Mutex
-	node       *node
-	last       installation
-	controlURL string
+	mu                sync.Mutex
+	lifecycle         sync.Mutex
+	node              *node
+	last              installation
+	controlURL        string
+	revokeStoppedHook func(*profile) bool
 }
 
 // controlURL is injected only by same-package tests. The ABI has no override.
@@ -169,26 +171,40 @@ func (e *engine) start(dir, role, displayName string) reply {
 	defer e.lifecycle.Unlock()
 
 	e.mu.Lock()
-	defer e.mu.Unlock()
-	if e.node != nil {
-		if e.node.spec != spec {
+	existing := e.node
+	e.mu.Unlock()
+	if existing != nil {
+		if existing.spec != spec {
 			return failed("already-started")
 		}
-		e.node.mu.Lock()
-		isFailed := e.node.state == "error"
-		e.node.mu.Unlock()
-		if isFailed {
-			return failed("engine-error")
+		existing.mu.Lock()
+		isFailed := existing.state == "error"
+		existing.mu.Unlock()
+		if !isFailed {
+			return success
 		}
-		return success
+		// Retire the failed node so a retry reuses the same installation
+		// instead of wedging on engine-error and forcing a sign-out.
+		existing.mu.Lock()
+		existing.closing = true
+		existing.revokeLocked()
+		existing.cancel()
+		existing.mu.Unlock()
+		<-existing.ready
+		existing.shutdown(false)
+		e.mu.Lock()
+		e.node = nil
+		e.mu.Unlock()
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	n := &node{
 		spec: spec, state: "starting", ctx: ctx, cancel: cancel,
 		ready: make(chan struct{}), bridges: make(map[string]*tunnel),
 	}
+	e.mu.Lock()
 	e.node = n
 	e.last = spec
+	e.mu.Unlock()
 	go n.start(e.controlURL, displayName)
 	return success
 }
@@ -206,6 +222,9 @@ func (e *engine) stop(logout bool, requested installation) reply {
 		}
 		spec = requested
 	}
+	var remoteRevoked bool
+	var logoutErr error
+	var accountRemoved bool
 	if n != nil {
 		n.mu.Lock()
 		n.closing = true
@@ -215,26 +234,84 @@ func (e *engine) stop(logout bool, requested installation) reply {
 		<-n.ready
 		n.shutdown(logout)
 
+		remoteRevoked = n.remoteRevoked
+		logoutErr = n.logoutErr
+		accountRemoved = n.accountRemoved
+
 		e.mu.Lock()
 		e.node = nil
 		e.mu.Unlock()
-	} else if logout && spec.dir != "" {
-		if err := spec.removeAccount(); err != nil {
+	}
+	if logout && !accountRemoved && spec.dir != "" {
+		revoked, err := e.logoutStopped(spec)
+		if err != nil {
 			return failed("logout-state")
 		}
+		remoteRevoked = revoked
 	}
 	if logout {
-		if n != nil && n.logoutErr != nil {
+		if logoutErr != nil {
 			return failed("logout-state")
 		}
-		revoked := n != nil && n.remoteRevoked
-		result := reply{OK: true, RemoteRevoked: &revoked}
-		if !revoked {
+		result := reply{OK: true, RemoteRevoked: &remoteRevoked}
+		if !remoteRevoked {
 			result.Warning = "remote-revocation-unconfirmed"
 		}
 		return result
 	}
 	return success
+}
+
+func (e *engine) logoutStopped(spec installation) (bool, error) {
+	p, err := spec.open(context.Background(), false, "")
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer p.close()
+
+	remoteRevoked := false
+	if hasPersistedNodeKey(p.root) {
+		remoteRevoked = e.revokeStoppedProfile(p)
+	}
+	return remoteRevoked, p.removeAccount()
+}
+
+func (e *engine) revokeStoppedProfile(p *profile) bool {
+	if e.revokeStoppedHook != nil {
+		return e.revokeStoppedHook(p)
+	}
+	if checkRuntimeSafety(e.controlURL) != nil {
+		return false
+	}
+	srv := &tsnet.Server{
+		Dir: p.accountPath, Hostname: p.name, ControlURL: e.controlURL,
+		UserLogf: logger.Discard, Logf: logger.Discard,
+	}
+	lc, err := startPrivateBackend(srv, p.accountPath)
+	defer func() {
+		if sys := srv.Sys(); sys != nil {
+			if monitor, ok := sys.NetMon.GetOK(); ok {
+				mobileif.Detach(monitor)
+			}
+		}
+		_ = srv.Close()
+	}()
+	if err != nil || lc == nil {
+		return false
+	}
+	if sys := srv.Sys(); sys != nil {
+		if monitor, ok := sys.NetMon.GetOK(); ok {
+			mobileif.Attach(monitor)
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), apiTimeout)
+	defer cancel()
+	status, err := lc.StatusWithoutPeers(ctx)
+	hadNodeKey := err == nil && status != nil && status.HaveNodeKey
+	return lc.Logout(ctx) == nil && hadNodeKey
 }
 
 type node struct {
@@ -276,7 +353,7 @@ func (n *node) start(controlURL, displayName string) {
 	n.watch()
 }
 
-func (n *node) initialize(controlURL, displayName string) error {
+func checkRuntimeSafety(controlURL string) error {
 	if buildfeatures.HasLogTail {
 		return errors.New("embedded builds must omit logtail")
 	}
@@ -293,7 +370,14 @@ func (n *node) initialize(controlURL, displayName string) error {
 			return errors.New("unexpected inherited provision credentials")
 		}
 	}
-	p, err := n.spec.openProfile(displayName)
+	return nil
+}
+
+func (n *node) initialize(controlURL, displayName string) error {
+	if err := checkRuntimeSafety(controlURL); err != nil {
+		return err
+	}
+	p, err := n.spec.openProfile(n.ctx, displayName)
 	if err != nil {
 		return err
 	}
@@ -432,7 +516,7 @@ func (n *node) shutdown(logout bool) {
 			}
 			_ = n.server.Close()
 		}
-		if logout && n.profile != nil {
+		if logout && n.local != nil && n.profile != nil {
 			n.logoutErr = n.profile.removeAccount()
 			n.accountRemoved = true
 		}
@@ -440,11 +524,6 @@ func (n *node) shutdown(logout bool) {
 			n.profile.close()
 		}
 	})
-	// The worker may have already closed the server after a fatal error.
-	// Local logout must still clear the account of that installation.
-	if logout && !n.accountRemoved {
-		n.logoutErr = n.spec.removeAccount()
-	}
 }
 
 func statusReply(state, name string) reply {
