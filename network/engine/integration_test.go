@@ -158,9 +158,8 @@ func checkPrivateTransport(t *testing.T) {
 	}
 	conn, _ = transfer(phone, phoneIdentity.StableID, false)
 	loggedOut := phone.ok(request{Op: "logout"})
-	if loggedOut.RemoteRevoked == nil || (*loggedOut.RemoteRevoked && loggedOut.Warning != "") ||
-		(!*loggedOut.RemoteRevoked && loggedOut.Warning != "remote-revocation-unconfirmed") {
-		t.Fatal("logout did not distinguish local cleanup from confirmed remote revocation")
+	if loggedOut.RemoteRevoked == nil || !*loggedOut.RemoteRevoked || loggedOut.Warning != "" {
+		t.Fatal("logout with reachable control did not confirm remote revocation")
 	}
 	requireStreamClosed(t, conn)
 	phone.exit()
@@ -289,7 +288,22 @@ func startPrivateControl(t *testing.T, sameOwner, interactive bool) (*testcontro
 
 func privateNodeLauncher(t *testing.T, control *testcontrol.Server, backendPort int) func(string, string) *isolatedNode {
 	t.Helper()
+	launch := privateProcessLauncher(t, control, backendPort)
+	return func(role, displayName string) *isolatedNode {
+		p := launch(role)
+		p.ok(request{Op: "start", Dir: p.profile, Role: role, DisplayName: displayName})
+		return p
+	}
+}
+
+// privateProcessLauncher starts an engine process for a role without sending
+// start, so a test can send logout to a cold process.
+func privateProcessLauncher(t *testing.T, control *testcontrol.Server, backendPort int) func(string) *isolatedNode {
+	t.Helper()
 	scratch := os.Getenv("TWINDESK_NETWORK_TEST_ROOT")
+	if scratch == "" {
+		scratch = t.TempDir()
+	}
 	scratch, err := filepath.EvalSymlinks(scratch)
 	if err != nil || !filepath.IsAbs(scratch) {
 		t.Fatal("need an existing, absolute scratch directory")
@@ -307,6 +321,15 @@ func privateNodeLauncher(t *testing.T, control *testcontrol.Server, backendPort 
 	// A synthetic standalone socket represents the daemon's local API. A
 	// second loopback listener verifies that the sandbox allows only fixture ports.
 	daemonSocket := filepath.Join(root, "daemon.sock")
+	// Darwin limits a unix socket path to 104 bytes; t.TempDir is longer.
+	if len(daemonSocket) >= 104 {
+		short, err := os.MkdirTemp("/tmp", "tdsock-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.RemoveAll(short) })
+		daemonSocket = filepath.Join(short, "daemon.sock")
+	}
 	daemon, err := net.Listen("unix", daemonSocket)
 	if err != nil {
 		t.Fatal(err)
@@ -326,14 +349,12 @@ func privateNodeLauncher(t *testing.T, control *testcontrol.Server, backendPort 
 	t.Cleanup(cancel)
 	derpNode := control.DERPMap.Regions[1].Nodes[0]
 	ports := []int{control.HTTPTestServer.Listener.Addr().(*net.TCPAddr).Port, derpNode.DERPPort, backendPort}
-	return func(role, displayName string) *isolatedNode {
+	return func(role string) *isolatedNode {
 		home := filepath.Join(root, role)
 		if err := os.Mkdir(home, 0700); err != nil && !errors.Is(err, os.ErrExist) {
 			t.Fatal(err)
 		}
-		p := launchIsolatedNode(t, ctx, home, root, control.BaseURL(), daemonSocket, other.Addr().String(), privateFile, ports, derpNode.STUNPort)
-		p.ok(request{Op: "start", Dir: p.profile, Role: role, DisplayName: displayName})
-		return p
+		return launchIsolatedNode(t, ctx, home, root, control.BaseURL(), daemonSocket, other.Addr().String(), privateFile, ports, derpNode.STUNPort)
 	}
 }
 

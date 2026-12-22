@@ -16,6 +16,8 @@ import (
 
 	"golang.org/x/sys/unix"
 	"tailscale.com/ipn"
+	"tailscale.com/types/key"
+	"tailscale.com/types/persist"
 )
 
 const (
@@ -27,7 +29,9 @@ const (
 )
 
 var (
-	lockWaitTimeout  = 2 * time.Second
+	// Must exceed the 3 s after which the Mac kills a slow outgoing helper,
+	// which still holds the lock. Stop and logout cancel a starting node's wait.
+	lockWaitTimeout  = 4 * time.Second
 	lockPollInterval = 25 * time.Millisecond
 )
 
@@ -339,35 +343,30 @@ func checkAccount(root *os.Root) error {
 	return err
 }
 
-func hasPersistedNodeKey(root *os.Root) bool {
+// persistedNode returns the keys of the node this account registered, or a nil
+// node when there is none to revoke.
+func persistedNode(root *os.Root) (key.MachinePrivate, *persist.Persist) {
+	var machine key.MachinePrivate
 	if err := checkAccount(root); err != nil {
-		return false
+		return machine, nil
 	}
 	state, err := readStateMap(root)
-	if err != nil {
-		return false
+	if err != nil || machine.UnmarshalText(state[ipn.MachineKeyStateKey]) != nil || machine.IsZero() {
+		return machine, nil
 	}
-	var keys []ipn.StateKey
-	if cur := ipn.StateKey(strings.TrimSpace(string(state[ipn.CurrentProfileStateKey]))); cur != "" {
-		keys = append(keys, cur)
-	}
-	if _, ok := state[ipn.LegacyGlobalDaemonStateKey]; ok {
-		keys = append(keys, ipn.LegacyGlobalDaemonStateKey)
-	}
-	for _, k := range keys {
-		raw, ok := state[k]
-		if !ok || len(raw) == 0 {
-			continue
-		}
+	current := ipn.StateKey(strings.TrimSpace(string(state[ipn.CurrentProfileStateKey])))
+	for _, k := range []ipn.StateKey{current, ipn.LegacyGlobalDaemonStateKey} {
 		var prefs ipn.Prefs
-		if err := json.Unmarshal(raw, &prefs); err != nil {
+		if json.Unmarshal(state[k], &prefs) != nil {
 			continue
 		}
-		if !prefs.LoggedOut && prefs.Persist != nil && !prefs.Persist.PrivateNodeKey.IsZero() {
-			return true
+		// LoggedOut is not checked: the SDK can persist it before control expires
+		// the key, so it does not show that the node was revoked.
+		if prefs.Persist != nil && !prefs.Persist.PrivateNodeKey.IsZero() {
+			return machine, prefs.Persist
 		}
 	}
-	return false
+	return machine, nil
 }
 
 func (p *profile) removeAccount() error {

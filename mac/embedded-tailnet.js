@@ -122,7 +122,7 @@ class EmbeddedTailnet {
         this.pending.delete(id);
         resolve(null);
       };
-      const timer = setTimeout(complete, op === 'logout' ? 12000 : 8000);
+      const timer = setTimeout(complete, op === 'logout' ? 20000 : 8000);
       timer.unref();
       this.pending.set(id, { resolve, timer });
       child.stdin.write(JSON.stringify({ id, request: { op, ...params } }) + '\n', (err) => { if (err) complete(); });
@@ -147,6 +147,8 @@ class EmbeddedTailnet {
     this.timer = null;
     this.refreshing = null;
     this.starting = null;
+    this.retryStart = false;
+    this.loginRun = null;
     this.wantLogin = false;
     for (const request of this.pending.values()) {
       clearTimeout(request.timer);
@@ -258,6 +260,11 @@ class EmbeddedTailnet {
     }
   }
 
+  // One login per startup, however many callers ask for it.
+  _login() {
+    return (this.loginRun ||= this._request('login'));
+  }
+
   async start(interactive = false) {
     if (!this.available || this.stopping) return this.view();
     if (interactive) {
@@ -267,10 +274,11 @@ class EmbeddedTailnet {
     }
     if (this.starting) {
       const epoch = this.epoch;
+      if (interactive) this.retryStart = true;
       await this.starting;
       if (interactive && epoch === this.epoch && this.child && !this.stopping &&
           (this.state === 'starting' || this.state === 'needsLogin')) {
-        await this._request('login');
+        await this._login();
         await this._refresh(epoch);
       }
       return this.view();
@@ -281,23 +289,31 @@ class EmbeddedTailnet {
     try {
       return await run;
     } finally {
-      if (this.starting === run) this.starting = null;
+      if (this.starting === run) {
+        this.starting = null;
+        this.retryStart = false;
+      }
     }
   }
 
   async _start(interactive = false) {
     if (!this.child) this._launch();
     const epoch = this.epoch;
+    this.loginRun = null;
     this.state = 'starting';
     this.onChange();
-    const reply = await this._request('start', { dir: this.dir, role: 'mac', displayName: this.identity.macName });
+    const request = () => this._request('start', { dir: this.dir, role: 'mac', displayName: this.identity.macName });
+    let reply = await request();
+    // A start(true) that joined this startup gets one more attempt; the engine
+    // retires a failed node on the next start.
+    if (epoch === this.epoch && !reply?.ok && this.retryStart) reply = await request();
     if (epoch !== this.epoch) return this.view();
     if (!reply?.ok) {
       this.state = 'error';
       this.onChange();
       return this.view();
     }
-    if (interactive || this.wantLogin) await this._request('login');
+    if (interactive || this.wantLogin) await this._login();
     if (epoch !== this.epoch) return this.view();
     if (!this.timer) {
       this.timer = setInterval(() => { void this._refresh(epoch); }, 1200);
@@ -318,6 +334,9 @@ class EmbeddedTailnet {
     }
     const result = await this._request(logout ? 'logout' : 'stop', logout ? { dir: this.dir, role: 'mac' } : {});
     this.close();
+    // A sign-out the helper never completed stays retryable here. The stored
+    // choice stays off, so the next launch does not start the network again.
+    if (logout && !result?.ok) this.enabled = true;
     this.state = logout && !result?.ok ? 'error' : 'stopped';
     this.stopping = false;
     this.onChange();

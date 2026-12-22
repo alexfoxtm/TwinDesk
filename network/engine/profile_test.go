@@ -60,9 +60,10 @@ func TestLogoutLeavesSymlinkTargetIntact(t *testing.T) {
 	}
 }
 
-func writeSyntheticAccountState(t *testing.T, accountPath string) []byte {
+func writeSyntheticAccountState(t *testing.T, accountPath string, loggedOut bool) []byte {
 	t.Helper()
 	prefs := ipn.NewPrefs()
+	prefs.LoggedOut = loggedOut
 	prefs.Persist = &persist.Persist{
 		PrivateNodeKey: key.NewNode(),
 	}
@@ -70,8 +71,13 @@ func writeSyntheticAccountState(t *testing.T, accountPath string) []byte {
 	if err != nil {
 		t.Fatal(err)
 	}
+	machineKey, err := key.NewMachine().MarshalText()
+	if err != nil {
+		t.Fatal(err)
+	}
 	state := map[ipn.StateKey][]byte{
-		ipn.CurrentProfileStateKey: []byte("profile-fixture"),
+		ipn.MachineKeyStateKey:          machineKey,
+		ipn.CurrentProfileStateKey:      []byte("profile-fixture"),
 		ipn.StateKey("profile-fixture"): prefsBytes,
 	}
 	raw, err := json.Marshal(state)
@@ -98,7 +104,7 @@ func TestProfileRestartLockHandoverAndStoppedLogoutRevokesOwnedNode(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	savedState := writeSyntheticAccountState(t, p1.accountPath)
+	savedState := writeSyntheticAccountState(t, p1.accountPath, false)
 	firstName := p1.name
 
 	// Hold the lock briefly to simulate an outgoing process finishing shutdown
@@ -131,7 +137,7 @@ func TestProfileRestartLockHandoverAndStoppedLogoutRevokesOwnedNode(t *testing.T
 	e := newEngine("http://127.0.0.1:1")
 	revokedCount := 0
 	var revokedPath, revokedName string
-	e.revokeStoppedHook = func(p *profile) bool {
+	e.revokeHook = func(p *profile) bool {
 		revokedCount++
 		revokedPath = p.accountPath
 		revokedName = p.name
@@ -250,7 +256,7 @@ func TestProfileFailsClosedOnCorruptEmptyStateAndContendedLock(t *testing.T) {
 	e.call(`{"op":"stop"}`)
 
 	// 5. Sustained lock contention must fail closed after bounded wait.
-	_ = writeSyntheticAccountState(t, p.accountPath)
+	_ = writeSyntheticAccountState(t, p.accountPath, false)
 	holder, err := spec.openProfile(context.Background(), "Desk Mac")
 	if err != nil {
 		t.Fatalf("expected valid restored state to open cleanly: %v", err)
@@ -259,5 +265,28 @@ func TestProfileFailsClosedOnCorruptEmptyStateAndContendedLock(t *testing.T) {
 	if contended, err := spec.openProfile(context.Background(), "Desk Mac"); err == nil {
 		contended.close()
 		t.Fatal("concurrent openProfile succeeded while another holder kept the lock")
+	}
+}
+
+// Earlier builds signed out through the SDK, which persists LoggedOut before
+// control answers. A process killed in between leaves a node still to revoke.
+func TestLogoutRevokesNodeMarkedLoggedOut(t *testing.T) {
+	spec, err := installationAt(filepath.Join(t.TempDir(), "installation"), "mac")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := spec.openProfile(context.Background(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeSyntheticAccountState(t, p.accountPath, true)
+	p.close()
+
+	e := newEngine("http://127.0.0.1:1")
+	revocations := 0
+	e.revokeHook = func(*profile) bool { revocations++; return true }
+	got := e.dispatch(request{Op: "logout", Dir: spec.dir, Role: spec.role})
+	if revocations != 1 || !got.OK || got.RemoteRevoked == nil || !*got.RemoteRevoked {
+		t.Fatalf("interrupted sign-out was not revoked on retry: revocations=%d reply=%+v", revocations, got)
 	}
 }

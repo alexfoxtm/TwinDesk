@@ -459,3 +459,126 @@ test('interactive iOS viewer binds Direct input and display requests to one live
   ctx.canShareMacRoute = () => false;
   assert.equal(receive({ ...next, inputEpoch: sent.at(-1).inputEpoch }), false);
 });
+
+// A controller over a fake helper: every RPC is recorded, and a test decides
+// when `start` answers.
+function startupFixture(t) {
+  const remembered = [];
+  const host = new EmbeddedTailnet({
+    server: new EventEmitter(), dir: os.tmpdir(), identity: { macId: 'fixture-mac', macName: 'Fixture Mac', fp: 'a'.repeat(64) },
+    openLogin() { assert.fail('no real login'); }, onChange() {}, remember: (on) => remembered.push(on),
+  });
+  host.available = true;
+  host._launch = () => { host.child = { stdin: { end() {} }, exitCode: 0, once() {}, kill() {} }; };
+  const calls = [], starts = [];
+  host._request = (op) => {
+    calls.push(op);
+    if (op === 'start') return new Promise((resolve) => starts.push(resolve));
+    return Promise.resolve(op === 'status' ? { ok: true, state: 'needsLogin' } : { ok: true });
+  };
+  const tick = () => new Promise((resolve) => setImmediate(resolve));
+  const answer = async (reply = { ok: true }) => {
+    await tick();
+    assert.ok(starts.length, 'no start is waiting for an answer');
+    starts.shift()(reply);
+    await tick();
+  };
+  const count = (op) => calls.filter((name) => name === op).length;
+  t.after(() => host.close());
+  return { host, calls, count, answer, tick, remembered };
+}
+
+for (const [name, first] of [['start(false) and start(true)', false], ['two start(true) calls', true]]) {
+  test(`overlapping ${name} send one start and one login`, async (t) => {
+    const f = startupFixture(t);
+    const a = f.host.start(first);
+    const b = f.host.start(true);
+    await f.answer();
+    await Promise.all([a, b]);
+    assert.equal(f.count('start'), 1);
+    assert.equal(f.count('login'), 1);
+  });
+}
+
+test('two start(true) calls joining a background start after its login point send one login', async (t) => {
+  const f = startupFixture(t);
+  const status = [];
+  const request = f.host._request;
+  f.host._request = (op) => op === 'status'
+    ? (f.calls.push(op), new Promise((resolve) => status.push(resolve)))
+    : request(op);
+  const background = f.host.start(false);
+  await f.answer();
+  const a = f.host.start(true), b = f.host.start(true);
+  f.host._request = request;
+  status.shift()({ ok: true, state: 'needsLogin' });
+  await Promise.all([background, a, b]);
+  assert.equal(f.count('login'), 1);
+});
+
+for (const [name, first] of [['background', false], ['interactive', true]]) {
+  test(`a failed ${name} first start is retried once for a waiting start(true)`, async (t) => {
+    const f = startupFixture(t);
+    const a = f.host.start(first);
+    const b = f.host.start(true);
+    const c = f.host.start(true);
+    await f.answer({ ok: false, error: 'engine-error' });
+    await f.answer();
+    await Promise.all([a, b, c]);
+    assert.equal(f.count('start'), 2);
+    assert.equal(f.count('login'), 1);
+    assert.equal(f.host.view().state, 'needsLogin');
+  });
+}
+
+for (const [name, end] of [['stop()', (host) => host.stop()], ['close()', (host) => host.close()]]) {
+  test(`${name} during a startup leaves no retry or login behind`, async (t) => {
+    const f = startupFixture(t);
+    const a = f.host.start(false);
+    const b = f.host.start(true);
+    await f.tick();
+    await end(f.host);
+    await f.answer(null);
+    await Promise.all([a, b]);
+    await f.tick();
+    assert.equal(f.count('start'), 1);
+    assert.equal(f.count('login'), 0);
+  });
+}
+
+for (const [name, reply] of [['failed', { ok: false, error: 'logout-state' }], ['timed-out', null]]) {
+  test(`a ${name} sign-out keeps Sign out available without restarting at launch`, async (t) => {
+    const f = startupFixture(t);
+    f.host.enabled = true;
+    f.host._request = async () => reply;
+    const view = await f.host.stop(true);
+    assert.equal(view.state, 'error');
+    assert.equal(view.enabled, true);
+    assert.equal(f.remembered.at(-1), false);
+  });
+}
+
+test('a completed sign-out hides Sign out, including when revocation is unconfirmed', async (t) => {
+  const f = startupFixture(t);
+  f.host.enabled = true;
+  f.host._request = async () => ({ ok: true, remoteRevoked: false, warning: 'remote-revocation-unconfirmed' });
+  const view = await f.host.stop(true);
+  assert.equal(view.enabled, false);
+  assert.equal(view.warning, 'remote-revocation-unconfirmed');
+});
+
+test('sign-out waits 20 seconds for the helper and other requests 8', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const f = startupFixture(t);
+  delete f.host._request;
+  f.host.child = { stdin: { write() {}, end() {} }, exitCode: 0, once() {}, kill() {} };
+  for (const [op, ms] of [['logout', 20000], ['status', 8000]]) {
+    let settled = false;
+    const request = f.host._request(op).then(() => { settled = true; });
+    t.mock.timers.tick(ms - 1);
+    await f.tick();
+    assert.equal(settled, false, `${op} gave up early`);
+    t.mock.timers.tick(1);
+    await request;
+  }
+});

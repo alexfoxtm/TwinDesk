@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -16,11 +17,20 @@ import (
 
 	"twindesk.local/embedded/mobileif"
 	"tailscale.com/client/local"
+	"tailscale.com/control/controlclient"
 	"tailscale.com/feature/buildfeatures"
+	"tailscale.com/hostinfo"
 	"tailscale.com/ipn"
 	"tailscale.com/ipn/ipnstate"
+	"tailscale.com/logpolicy"
+	"tailscale.com/net/netmon"
+	"tailscale.com/net/tsdial"
+	"tailscale.com/tsd"
 	"tailscale.com/tsnet"
+	"tailscale.com/types/key"
 	"tailscale.com/types/logger"
+	"tailscale.com/types/logid"
+	"tailscale.com/types/persist"
 	"tailscale.com/wgengine/netstack"
 )
 
@@ -82,12 +92,12 @@ var success = reply{OK: true}
 func failed(code string) reply { return reply{Error: code} }
 
 type engine struct {
-	mu                sync.Mutex
-	lifecycle         sync.Mutex
-	node              *node
-	last              installation
-	controlURL        string
-	revokeStoppedHook func(*profile) bool
+	mu         sync.Mutex
+	lifecycle  sync.Mutex
+	node       *node
+	last       installation
+	controlURL string
+	revokeHook func(*profile) bool // replaces the control request in unit tests
 }
 
 // controlURL is injected only by same-package tests. The ABI has no override.
@@ -191,7 +201,7 @@ func (e *engine) start(dir, role, displayName string) reply {
 		existing.cancel()
 		existing.mu.Unlock()
 		<-existing.ready
-		existing.shutdown(false)
+		existing.shutdown(nil)
 		e.mu.Lock()
 		e.node = nil
 		e.mu.Unlock()
@@ -232,7 +242,11 @@ func (e *engine) stop(logout bool, requested installation) reply {
 		n.cancel()
 		n.mu.Unlock()
 		<-n.ready
-		n.shutdown(logout)
+		if logout {
+			n.shutdown(e.signOut)
+		} else {
+			n.shutdown(nil)
+		}
 
 		remoteRevoked = n.remoteRevoked
 		logoutErr = n.logoutErr
@@ -271,47 +285,69 @@ func (e *engine) logoutStopped(spec installation) (bool, error) {
 		return false, err
 	}
 	defer p.close()
-
-	remoteRevoked := false
-	if hasPersistedNodeKey(p.root) {
-		remoteRevoked = e.revokeStoppedProfile(p)
-	}
-	return remoteRevoked, p.removeAccount()
+	return e.signOut(p)
 }
 
-func (e *engine) revokeStoppedProfile(p *profile) bool {
-	if e.revokeStoppedHook != nil {
-		return e.revokeStoppedHook(p)
+// signOut revokes the profile's persisted node in control, then removes the
+// account even when control could not confirm it. The profile's own server
+// must already be closed.
+func (e *engine) signOut(p *profile) (revoked bool, err error) {
+	if machine, node := persistedNode(p.root); node != nil {
+		if e.revokeHook != nil {
+			revoked = e.revokeHook(p)
+		} else {
+			revoked = e.revoke(p, machine, *node)
+		}
 	}
+	return revoked, p.removeAccount()
+}
+
+// revoke sends the SDK's logout request and nothing else. A tsnet server would
+// log in first. If that login meets an expired key, because an interrupted
+// sign-out had reached control or because this logout overtook it, the SDK
+// registers a replacement node key.
+func (e *engine) revoke(p *profile, machine key.MachinePrivate, node persist.Persist) bool {
 	if checkRuntimeSafety(e.controlURL) != nil {
 		return false
 	}
-	srv := &tsnet.Server{
-		Dir: p.accountPath, Hostname: p.name, ControlURL: e.controlURL,
-		UserLogf: logger.Discard, Logf: logger.Discard,
-	}
-	lc, err := startPrivateBackend(srv, p.accountPath)
-	defer func() {
-		if sys := srv.Sys(); sys != nil {
-			if monitor, ok := sys.NetMon.GetOK(); ok {
-				mobileif.Detach(monitor)
-			}
-		}
-		_ = srv.Close()
-	}()
-	if err != nil || lc == nil {
+	monitor := netmon.NewStatic()
+	if monitor.InterfaceState() == nil {
 		return false
 	}
-	if sys := srv.Sys(); sys != nil {
-		if monitor, ok := sys.NetMon.GetOK(); ok {
-			mobileif.Attach(monitor)
-		}
+	dialer := tsdial.NewDialer(monitor)
+	dialer.Logf = logger.Discard
+	defer dialer.Close()
+	sys := tsd.NewSystem()
+	defer sys.Bus.Get().Close()
+
+	// The SDK does not register without a log ID, even with uploads compiled out.
+	var logID logid.PublicID
+	if conf, err := logpolicy.ConfigFromFile(filepath.Join(p.accountPath, "tailscaled.log.conf")); err == nil {
+		logID = conf.PublicID
 	}
+	info := hostinfo.New()
+	info.Hostname = p.name
+	info.BackendLogID = logID.String()
+
+	client, err := controlclient.NewDirect(controlclient.Options{
+		Persist:              node,
+		GetMachinePrivateKey: func() (key.MachinePrivate, error) { return machine, nil },
+		ServerURL:            e.controlURL,
+		Hostinfo:             info,
+		Logf:                 logger.Discard,
+		HealthTracker:        sys.HealthTracker.Get(),
+		Dialer:               dialer,
+		Bus:                  sys.Bus.Get(),
+	})
+	if err != nil {
+		return false
+	}
+	defer client.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), apiTimeout)
 	defer cancel()
-	status, err := lc.StatusWithoutPeers(ctx)
-	hadNodeKey := err == nil && status != nil && status.HaveNodeKey
-	return lc.Logout(ctx) == nil && hadNodeKey
+	// The SDK also reports success when control answers that the key has already
+	// expired. Success means key expiry; roster deletion is a separate operation.
+	return client.TryLogout(ctx) == nil
 }
 
 type node struct {
@@ -346,7 +382,7 @@ func (n *node) start(controlURL, displayName string) {
 	if err := n.initialize(controlURL, displayName); err != nil {
 		n.setState("error")
 		close(n.ready)
-		n.shutdown(false)
+		n.shutdown(nil)
 		return
 	}
 	close(n.ready)
@@ -450,7 +486,7 @@ func (n *node) watch() {
 	}
 	if n.ctx.Err() == nil {
 		n.setState("error")
-		n.shutdown(false)
+		n.shutdown(nil)
 	}
 }
 
@@ -494,20 +530,12 @@ func (n *node) setState(state string) {
 	}
 }
 
-func (n *node) shutdown(logout bool) {
+// shutdown closes the node once. A non-nil signOut runs after the server has
+// closed, so no login is in flight, and while the profile lock is still held.
+func (n *node) shutdown(signOut func(*profile) (bool, error)) {
 	n.shutdownOnce.Do(func() {
 		n.cancel()
 		n.active.Wait()
-		if logout && n.local != nil {
-			ctx, cancel := context.WithTimeout(context.Background(), apiTimeout)
-			status, err := n.local.StatusWithoutPeers(ctx)
-			hadNodeKey := err == nil && status != nil && status.HaveNodeKey
-			// LocalAPI returns success without a control RPC when no key is
-			// present. Only an existing key plus SDK logout success confirms
-			// key expiry in control; roster deletion is a separate operation.
-			n.remoteRevoked = n.local.Logout(ctx) == nil && hadNodeKey
-			cancel()
-		}
 		if n.server != nil {
 			if sys := n.server.Sys(); sys != nil {
 				if monitor, ok := sys.NetMon.GetOK(); ok {
@@ -516,8 +544,8 @@ func (n *node) shutdown(logout bool) {
 			}
 			_ = n.server.Close()
 		}
-		if logout && n.local != nil && n.profile != nil {
-			n.logoutErr = n.profile.removeAccount()
+		if signOut != nil && n.profile != nil {
+			n.remoteRevoked, n.logoutErr = signOut(n.profile)
 			n.accountRemoved = true
 		}
 		if n.profile != nil {
