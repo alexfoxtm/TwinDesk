@@ -4,12 +4,30 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/twindesk-build-contract.XXXXXX")
 pid_a=""
 pid_b=""
+sentinel=""
+# Signal only a job this shell started and still lists as running, then confirm it ended.
+end_job() {
+  [ -n "$1" ] && jobs -pr | grep -qx "$1" || return 0
+  kill "$1" 2>/dev/null || true
+  local n=0
+  while jobs -pr | grep -qx "$1"; do
+    n=$((n + 1))
+    [ "$n" -lt 100 ] || { echo "cleanup failed: job $1 is still running" >&2; return 1; }
+    sleep 0.1
+  done
+}
 cleanup() {
-  [ -z "$pid_a" ] || kill "$pid_a" 2>/dev/null || true
-  [ -z "$pid_b" ] || kill "$pid_b" 2>/dev/null || true
+  local status=$?
+  end_job "$pid_a" || status=1
+  end_job "$pid_b" || status=1
+  end_job "$sentinel" || status=1
   rm -rf "$WORK"
+  exit "$status"
 }
 trap cleanup EXIT
+# An unrelated process of the same name the fixtures use. Nothing below may stop it.
+sleep 300 &
+sentinel=$!
 mkdir "$WORK/repo"
 cd "$WORK/repo"
 mkdir -p tools/build ios mac/scripts android stub
@@ -81,15 +99,19 @@ try:
 except BlockingIOError:
     sys.exit(0)
 sys.exit(1)' "$TWINDESK_GRADLE_LOCK" || exit 12
-sleep 30 >/dev/null 2>&1 &
-echo $! > "$DAEMON_PID"
+# The stand-in daemon ends when asked, or on its own; nothing signals it.
+( n=0
+  while [ ! -e "$DAEMON_STOP" ] && [ "$n" -lt 300 ]; do sleep 0.1; n=$((n + 1)); done
+  : > "$DAEMON_STOP.done" ) >/dev/null 2>&1 &
 STUB
 git -c user.name=fixture -c user.email=fixture@example.invalid commit -qam daemon
-DAEMON_PID="$WORK/daemon.pid" tools/build/local-build.sh android "$(git rev-parse HEAD)"
-kill -0 "$(cat "$WORK/daemon.pid")"
+DAEMON_STOP="$WORK/daemon.stop" tools/build/local-build.sh android "$(git rev-parse HEAD)"
+test ! -e "$WORK/daemon.stop.done" # still running, so the next check means something
 python3 -c 'import fcntl,sys; fcntl.flock(open(sys.argv[1], "a"), fcntl.LOCK_EX | fcntl.LOCK_NB)' \
   "$TWINDESK_GRADLE_LOCK" || { echo 'a leftover daemon kept the shared lock' >&2; exit 1; }
-kill "$(cat "$WORK/daemon.pid")"
+touch "$WORK/daemon.stop"
+for _ in $(seq 1 100); do [ -e "$WORK/daemon.stop.done" ] && break; sleep 0.1; done
+test -e "$WORK/daemon.stop.done" || { echo 'the stand-in daemon did not end' >&2; exit 1; }
 cp "$WORK/gradlew.fixture" android/gradlew
 git -c user.name=fixture -c user.email=fixture@example.invalid commit -qam restore
 head=$(git rev-parse HEAD)
@@ -176,4 +198,5 @@ first_target=$(readlink ios/Vendor/CTwinDeskNetwork.xcframework)
 tools/build/local-build.sh ios "$ios_head"
 test -e ios/Vendor/CTwinDeskNetwork.xcframework || { echo 'the second run removed the first link target'; exit 1; }
 test "$(readlink ios/Vendor/CTwinDeskNetwork.xcframework)" = "$first_target"
+jobs -pr | grep -qx "$sentinel" || { echo 'an unrelated process was stopped' >&2; exit 1; }
 echo 'ios cache ownership fixtures passed'

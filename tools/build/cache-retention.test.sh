@@ -24,7 +24,13 @@ bg_pids=()
 cleanup() {
   local pid
   # The + guard: macOS bash 3.2 treats an empty array as unbound under set -u.
-  for pid in ${bg_pids[@]+"${bg_pids[@]}"}; do kill "$pid" 2>/dev/null || true; done
+  # Only a job this shell started and still lists as running.
+  for pid in ${bg_pids[@]+"${bg_pids[@]}"}; do
+    if jobs -pr | grep -qx "$pid"; then
+      kill "$pid" 2>/dev/null || true
+      wait "$pid" 2>/dev/null || true
+    fi
+  done
   chmod -R u+rwX "$WORK" 2>/dev/null || true
   rm -rf "$WORK"
 }

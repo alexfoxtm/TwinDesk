@@ -6,14 +6,20 @@ Every run uses a disposable git repo, a stub `gh` that only records what it is a
 log and scratch paths inside the fixture. No status is posted, no shared lock is taken and
 nothing is compiled. Needs git and node.
 
+A test here signals only a process it started itself, through that process's handle. Processes a
+fixture leaves behind end on their own.
+
 Run from the repository root: python3 tools/build/local-check.test.py
 """
 
+import contextlib
 import fcntl
 import glob
 import importlib.util
+import io
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -21,6 +27,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SCRIPT = os.path.join(ROOT, 'tools/build/local-check.py')
@@ -32,6 +39,17 @@ SPEC.loader.exec_module(LC)
 _PINNED = LC.find_node(ROOT)
 NODE = os.path.join(_PINNED, 'node') if _PINNED else shutil.which('node')
 NODE_VERSION = subprocess.check_output([NODE, '--version'], text=True).strip()[1:]
+
+
+
+def sandbox_works():
+    with tempfile.TemporaryDirectory(prefix='lcs-') as work, open(os.devnull, 'wb') as log:
+        if not os.path.exists(LC.Isolation.SANDBOX):
+            return False
+        return LC.Isolation(work, os.path.dirname(NODE), None).works(log, [])
+
+
+SANDBOX = sandbox_works()
 
 GH_STUB = r'''#!/usr/bin/env python3
 import json, os, sys
@@ -59,10 +77,13 @@ function locked(file) {
     'except BlockingIOError:\n sys.exit(0)\nsys.exit(1)';
   try { execFileSync('python3', ['-c', probe, file]); return true; } catch (e) { return false; }
 }
+// Both ignore nothing they need not and end on their own, so no test has to signal them.
 function orphan() {
-  const child = spawn(process.execPath, ['-e', 'process.on("SIGTERM",()=>{});setInterval(()=>{},1000)'],
-    { stdio: 'ignore' });
+  const life = Number(process.env.ORPHAN_MS || 60000);
+  const child = spawn(process.execPath,
+    ['-e', 'process.on("SIGTERM",()=>{});setTimeout(()=>{},' + life + ')'], { stdio: 'ignore' });
   child.unref();
+  spawn('sleep', [String(Math.ceil(life / 1000))], { stdio: 'ignore' }).unref();
   fs.writeFileSync(process.env.SEEN + '.child', String(child.pid));
 }
 if (act === 'fail') { console.log('token=hunter2 ghp_abcdef123456 assertion failed'); process.exit(1); }
@@ -70,13 +91,19 @@ if (act === 'dirty') fs.writeFileSync(path.join(root, 'left-behind.txt'), 'x');
 if (act === 'commit') execFileSync('git', ['-C', root, '-c', 'user.name=f', '-c',
   'user.email=f@example.invalid', 'commit', '-qm', 'moved', '--allow-empty']);
 if (act === 'move-pr') fs.writeFileSync(process.env.GH_HEAD_FILE, 'f'.repeat(40));
-if (act === 'hang') { orphan(); setInterval(() => {}, 1000); }
+if (act === 'hang') { orphan(); setTimeout(() => {}, 60000); }
 if (act === 'orphan') orphan();
 const other = process.env['TWINDESK_' + 'GRA' + 'DLE_LOCK']; // the word itself picks that lock
 if (act === 'locks' && !(locked(process.env.TWINDESK_XCODE_LOCK) && !locked(other))) process.exit(7);
 '''
 
 PURE = "require('assert').strictEqual(require('../thing.js'), 1);\n"
+
+
+def end_own(process):
+    if process.poll() is None:
+        process.kill()
+    process.wait(timeout=10)
 
 
 def alive(pid):
@@ -175,6 +202,18 @@ class Gate(unittest.TestCase):
     def assert_no_scratch(self):
         self.assertEqual(glob.glob(os.path.join(self.scratch, '*')), [])
 
+    def sentinels(self):
+        """Unrelated `sleep`s of our own, in our group and in another. Ended by their handles."""
+        started = [subprocess.Popen(['sleep', '120']),
+                   subprocess.Popen(['sleep', '120'], start_new_session=True)]
+        for process in started:
+            self.addCleanup(end_own, process)
+        return started
+
+    def assert_untouched(self, processes):
+        self.assertEqual([p.poll() for p in processes], [None, None],
+                         'an unrelated process was signalled')
+
     # --- the commit under test ----------------------------------------------------------------
 
     def test_success_posts_the_exact_sha_once(self):
@@ -194,7 +233,9 @@ class Gate(unittest.TestCase):
                          os.path.join(self.checks, 'pr-7-%s.log' % self.sha[:8]))
         for step in receipt['steps']:
             self.assertLessEqual({'name', 'command', 'exit', 'seconds', 'locks'}, set(step))
-        self.assertEqual(self.step('shared/test/pure.js')['locks'], [])
+        if SANDBOX:
+            self.assertEqual(self.step('shared/test/pure.js')['locks'], [])
+            self.assertTrue(self.step('shared/test/pure.js')['isolated'])
         self.assertEqual(self.step('shared/test/actor.js')['locks'],
                          [self.env['TWINDESK_XCODE_LOCK']])
         with open(self.seen) as handle:
@@ -346,10 +387,10 @@ class Gate(unittest.TestCase):
             if not alive(pid):
                 return True
             time.sleep(0.05)
-        os.kill(pid, signal.SIGKILL)
         return False
 
     def test_timeout_kills_the_whole_group_and_cleans_scratch(self):
+        others = self.sentinels()
         started = time.monotonic()
         code, out = self.gate('--pr', '7', '--post-status', '--timeout-total', '4', act='hang')
         self.assertEqual(code, 1, out)
@@ -358,13 +399,17 @@ class Gate(unittest.TestCase):
         self.assertIn('timed out', self.fields(self.posts()[0])['description'])
         self.assertTrue(self.gone(self.orphan_pid()), 'a grandchild survived the timeout')
         self.assert_no_scratch()
+        self.assert_untouched(others)
 
     def test_a_child_left_by_a_passing_step_is_killed(self):
+        others = self.sentinels()
         code, out = self.gate(act='orphan')
         self.assertEqual(code, 0, out)
         self.assertTrue(self.gone(self.orphan_pid()), 'a grandchild outlived its step')
+        self.assert_untouched(others)
 
     def test_termination_posts_nothing_and_cleans_up(self):
+        others = self.sentinels()
         running = subprocess.Popen(self.command('--pr', '7', '--post-status'),
                                    env=dict(self.env, ACT='hang'), stdout=subprocess.PIPE,
                                    stderr=subprocess.STDOUT, text=True)
@@ -373,12 +418,16 @@ class Gate(unittest.TestCase):
                 break
             time.sleep(0.1)
         running.send_signal(signal.SIGTERM)
-        out, _ = running.communicate(timeout=60)
+        try:
+            out, _ = running.communicate(timeout=60)
+        finally:
+            end_own(running)
         self.assertEqual(running.returncode, 2, out)
         self.assertEqual(self.posts(), [])
         self.assertTrue(self.gone(self.orphan_pid()), 'a grandchild survived SIGTERM')
         self.assert_no_scratch()
         self.assert_free(self.env['TWINDESK_XCODE_LOCK'])
+        self.assert_untouched(others)
 
     def assert_free(self, path):
         with open(path, 'a') as handle:
@@ -406,6 +455,54 @@ class Gate(unittest.TestCase):
                                   env={'TWINDESK_SHARED_LOCK_WAIT_SECONDS': '60'})
         self.assertEqual(code, 2, out)
 
+    def test_cleanup_that_cannot_finish_is_not_a_success(self):
+        others = self.sentinels()
+        env = dict(self.env, TWINDESK_ISOLATION='off')
+        args = self.command('--pr', '7', '--post-status', '--plan-check',
+                            'sleep 8 >/dev/null 2>&1 &', '--plan-check', 'true')[2:]
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(LC, 'GRACE', 0.3), \
+                mock.patch.object(LC, 'signal_group', lambda process, sig: None), \
+                contextlib.redirect_stdout(out):
+            code = LC.execute(LC.parse_args(args), time.monotonic())
+        out = out.getvalue()
+        self.assertEqual(code, 2, out)
+        receipt = self.receipt()
+        self.assertEqual(receipt['result'], 'environment')
+        [survivor] = receipt['survivors']
+        self.assertRegex(survivor, r'^pid \d+ \(.*sleep\)$')
+        self.assertIn('still running: ' + survivor, out)
+        self.assertNotIn('plan-check-2', [s['name'] for s in receipt['steps']])
+        self.assertEqual(self.fields(self.posts()[0])['state'], 'failure')
+        self.assertTrue(os.path.isdir(self.env['TWINDESK_COMPILE_SLOT']), 'the slot was released')
+        self.assertTrue(glob.glob(os.path.join(self.scratch, '*')), 'scratch was removed')
+        self.assert_untouched(others)
+        self.assertTrue(self.gone_within(int(survivor.split()[1]), 20))
+
+    def gone_within(self, pid, seconds):
+        end = time.monotonic() + seconds
+        while alive(pid) and time.monotonic() < end:
+            time.sleep(0.2)
+        return not alive(pid)
+
+    def test_a_reaped_leader_is_never_signalled(self):
+        process = subprocess.Popen(['true'], start_new_session=True)
+        process.wait(timeout=10)
+        with mock.patch.object(os, 'killpg') as killpg:
+            LC.signal_group(process, signal.SIGKILL)
+        killpg.assert_not_called()
+
+    def test_a_group_that_cannot_be_listed_fails_closed(self):
+        process = subprocess.Popen(['true'], start_new_session=True)
+        with mock.patch.object(LC, 'process_table', lambda: None), mock.patch.object(LC, 'GRACE', 0.3):
+            self.assertIn('could not be listed', LC.end_group(process)[0])
+
+    def test_without_the_sandbox_every_run_step_is_locked(self):
+        code, out = self.gate(env={'TWINDESK_ISOLATION': 'off'})
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.step('shared/test/pure.js')['locks'],
+                         [self.env['TWINDESK_XCODE_LOCK']])
+
     def test_the_step_holds_its_lock_and_releases_it(self):
         code, out = self.gate(act='locks')
         self.assertEqual(code, 0, out)
@@ -423,8 +520,7 @@ class Gate(unittest.TestCase):
             self.assertEqual(code, 2, out)
             self.assertIn('lock busy', open(self.receipt()['log']).read())
         finally:
-            os.killpg(holder.pid, signal.SIGKILL)
-            holder.wait()
+            self.assertEqual(LC.end_group(holder), [])
             holder.stdout.close()
         self.assertTrue(os.path.exists(path))
 
@@ -472,60 +568,100 @@ class Gate(unittest.TestCase):
         self.assertEqual(self.step('docs-budget')['outcome'], 'failure')
 
 
-class Proof(unittest.TestCase):
+@unittest.skipUnless(SANDBOX, 'needs macOS sandbox-exec')
+class Sandbox(unittest.TestCase):
     def setUp(self):
-        self.work = os.path.realpath(tempfile.mkdtemp(prefix='lcp-'))
+        self.work = os.path.realpath(tempfile.mkdtemp(prefix='lcx-'))
         self.addCleanup(shutil.rmtree, self.work, True)
+        self.tree = os.path.join(self.work, 'tree')
+        os.makedirs(self.tree)
+        self.log_path = os.path.join(self.work, 'log')
+        self.log = open(self.log_path, 'ab')
+        self.addCleanup(self.log.close)
+        self.survivors = []
+        self.iso = LC.Isolation(self.work, os.path.dirname(NODE), None)
 
-    def pure(self, text, **others):
-        for name, body in dict(others, main=text).items():
-            with open(os.path.join(self.work, name + '.js'), 'w') as handle:
-                handle.write(body)
-        return LC.js_graph_is_pure(self.work, 'main.js')
+    def run_js(self, text, name='t.js'):
+        with open(os.path.join(self.tree, name), 'w') as handle:
+            handle.write(text)
+        offset = self.log.tell()
+        code, attempts = self.iso.run(['node', name], self.tree, 30, self.log, self.survivors)
+        return code, attempts, LC.log_tail(self.log_path, offset)
 
-    def test_only_a_closed_graph_without_processes_is_pure(self):
-        self.assertTrue(self.pure("const fs = require('fs'); require('./lib');",
-                                  lib="module.exports = require('node:path');"))
-        for text in (
-                "require('child_process')", "require('node:child_process')",
-                "import x from 'child_process'", "await import('child_process')",
-                "const name = 'x'; require(name)", "require('./' + x)", "const r = require; r('fs')",
-                "module.require(x)", "require.main.require(x)", "process.execve(a)", "require('vm')", "require('cluster')",
-                "require('worker_threads')", "eval(src)", "new Function(src)()",
-                "process.binding('spawn_sync')", "process.mainModule.x", "require('electron')",
-                "require('./missing')", "require('../outside')", "await import(name)",
-                "globalThis['requ' + 'ire']", "process.getBuiltinModule(x)"):
-            self.assertFalse(self.pure(text), text)
+    def test_the_kernel_refuses_programs_outside_writes_and_signals(self):
+        other = subprocess.Popen(['sleep', '120'])
+        self.addCleanup(end_own, other)
+        outside = os.path.join(self.work, 'outside')
+        code, attempts, out = self.run_js('''
+const cp = require('child_process'), fs = require('fs'), os = require('os');
+function denied(name, f) { try { f(); console.log(name, 'ALLOWED'); } catch (e) { console.log(name, e.code); } }
+denied('write', () => fs.writeFileSync(%s, 'x'));
+denied('tree', () => fs.writeFileSync('inside-tree', 'x'));
+denied('signal', () => process.kill(%d, 'SIGTERM'));
+denied('compiler', () => { const r = cp.spawnSync('/usr/bin/swiftc', ['--version']); if (r.error) throw r.error; });
+denied('own-temp', () => fs.writeFileSync(os.tmpdir() + '/ok', 'x'));
+''' % (json.dumps(outside), other.pid))
+        self.assertEqual(code, 0, out)
+        for line in ('write EPERM', 'tree EPERM', 'signal EPERM', 'compiler EPERM',
+                     'own-temp ALLOWED'):
+            self.assertIn(line, out)
+        self.assertEqual(attempts, ['/usr/bin/swiftc'])
+        self.assertFalse(os.path.exists(outside))
+        self.assertIsNone(other.poll())
 
-    def test_a_process_two_imports_away_is_found(self):
-        self.assertFalse(self.pure("require('./a')", a="require('./b')",
-                                   b="require('child_process')"))
+    def test_a_swallowed_attempt_is_still_recorded(self):
+        for text in ("require('child_process').execFileSync('/usr/bin/true')",
+                     "require('child_process').execSync('swiftc -version')",
+                     "require('child_process').spawnSync('xcrun', ['swiftc'])",
+                     "require('child_process').spawn('/bin/sh', ['-c', ':']).on('error', () => {})",
+                     "require('child_process').execFile('git', ['status'], () => {})"):
+            code, attempts, out = self.run_js('try { %s } catch (e) {}' % text)
+            self.assertTrue(attempts, (text, code, out))
+        code, attempts, out = self.run_js(
+            "import { spawnSync } from 'node:child_process';\nspawnSync('/usr/bin/make');", 't.mjs')
+        self.assertEqual(attempts, ['/usr/bin/make'], out)
 
-    def test_python_proof(self):
-        path = os.path.join(self.work, 'x.py')
-        for text, expected in (
-                ('import os, re\nos.path.join("a")\n', True),
-                ('import subprocess\n', False), ('import os\nos.system("cc")\n', False),
-                ('from os import system\n', False), ('__import__("subprocess")\n', False),
-                ('import helper\n', False)):
-            with open(path, 'w') as handle:
-                handle.write(text)
-            self.assertEqual(LC.python_is_pure(path), expected, text)
+    def test_node_may_start_node(self):
+        code, attempts, out = self.run_js(
+            "require('child_process').execFileSync(process.execPath, ['-e', '0']);"
+            "require('child_process').execFileSync('node', ['-e', '0']);")
+        self.assertEqual((code, attempts), (0, []), out)
 
-    def test_a_lock_that_came_back_is_waited_for_again(self):
-        context = {'root': self.work, 'scratch': self.work, 'node': None, 'node_path': None,
-                   'deadline': time.monotonic() + 30, 'lock_wait': 5, 'busy': {'xcode'},
-                   'starved': True, 'excerpts': [], 'log_path': os.path.join(self.work, 'log'),
-                   'paths': {'xcode': os.path.join(self.work, 'xcode.lock')}}
-        with open(context['log_path'], 'ab') as context['log']:
-            record = LC.run_step(LC.Step('s', [['true']], ['xcode']), context)
-        self.assertEqual(record['outcome'], 'pass')
-        self.assertEqual(context['busy'], set())
 
-    def test_lock_choice(self):
-        self.assertEqual(LC.locks_for("spawnSync('bash', [x])"), ['xcode'])
-        self.assertEqual(LC.locks_for('./gradlew test'), ['gradle'])
-        self.assertEqual(LC.locks_for('gradlew; xcodebuild'), ['xcode', 'gradle'])
+class Unproven(Gate):
+    """What the sandbox run does not prove is run again under its lock."""
+
+    def rerun_of(self, body):
+        self.write('shared/test/unproven.js', '// thing.js\n' + body)
+        self.sha = self.commit('unproven')
+        code, out = self.gate()
+        self.assertEqual(code, 0, out)
+        step = self.step('shared/test/unproven.js')
+        self.assertNotIn('isolated', step)
+        self.assertEqual(step['locks'], [self.env['TWINDESK_XCODE_LOCK']])
+
+
+for _name in [n for n in dir(Gate) if n.startswith('test_')]:
+    setattr(Unproven, _name, None)
+
+
+def _unproven(body):
+    return lambda self: self.rerun_of(body)
+
+
+Unproven.test_an_outside_write = _unproven(
+    "require('fs').writeFileSync(require('path').join(__dirname, '../../../note'), 'x');\n")
+Unproven.test_a_swallowed_program = _unproven(
+    "try { require('child_process').execFileSync('/usr/bin/true'); } catch (e) {}\n")
+Unproven.test_a_reported_skip = _unproven("console.log('skipped: no Chrome');\n")
+
+
+class NoNameKills(unittest.TestCase):
+    def test_nothing_looks_a_process_up_by_name_to_signal_it(self):
+        banned = re.compile(r'\b(%s)\b' % '|'.join(('p' + 'kill', 'kill' + 'all', 'p' + 'grep')))
+        for rel in ('local-check.py', 'local-check.test.py', 'local-build.sh',
+                    'local-build.test.sh', 'cache-retention.test.sh', 'launcher-status.test.sh'):
+            self.assertIsNone(banned.search(LC.read(ROOT, 'tools/build/' + rel)), rel)
 
 
 class Tree(unittest.TestCase):
@@ -564,17 +700,32 @@ class Tree(unittest.TestCase):
         self.assertIn('tools/build/local-build.test.sh', self.names(['tools/build/local-build.sh']))
         self.assertIn('gradle-android-tv', self.names(['android-tv/app/build.gradle.kts']))
 
-    def test_no_compiling_step_is_unlocked(self):
+    def test_only_proof_or_a_parse_runs_without_a_lock(self):
         steps = self.plan(['network/a.go', 'android/a', 'android-tv/a', 'native/tdfast/a'], 'full')
         self.assertGreater(len(steps), 300)
         for step in steps:
             if step.locks or step.skip or step.check or step.problem:
                 continue
-            for command in step.commands:
-                if command[:2] == ['node', '--check'] or command[0] == 'python3':
-                    continue
-                self.assertEqual(command[0], 'node', step.name)
-                self.assertTrue(LC.js_graph_is_pure(ROOT, command[-1]), step.name)
+            self.assertEqual({tuple(c[:2]) for c in step.commands}, {('node', '--check')},
+                             step.name)
+
+    def test_a_lock_that_came_back_is_waited_for_again(self):
+        work = os.path.realpath(tempfile.mkdtemp(prefix='lcb-'))
+        self.addCleanup(shutil.rmtree, work, True)
+        context = {'root': work, 'scratch': work, 'node': None, 'node_path': None,
+                   'deadline': time.monotonic() + 30, 'lock_wait': 5, 'busy': {'xcode'},
+                   'starved': True, 'excerpts': [], 'survivors': [], 'isolation': None,
+                   'log_path': os.path.join(work, 'log'),
+                   'paths': {'xcode': os.path.join(work, 'xcode.lock')}}
+        with open(context['log_path'], 'ab') as context['log']:
+            record = LC.run_step(LC.Step('s', [['true']], ['xcode']), context)
+        self.assertEqual(record['outcome'], 'pass')
+        self.assertEqual(context['busy'], set())
+
+    def test_lock_choice(self):
+        self.assertEqual(LC.locks_for("spawnSync('bash', [x])"), ['xcode'])
+        self.assertEqual(LC.locks_for('./gradlew test'), ['gradle'])
+        self.assertEqual(LC.locks_for('gradlew; xcodebuild'), ['xcode', 'gradle'])
 
     def test_every_swift_fixture_has_a_recipe_or_a_runner(self):
         runners = ''.join(LC.read(ROOT, f) for f in self.tracked

@@ -24,17 +24,25 @@ Receipt, shared with AppShare and WayPair (schema 1). It is written beside the l
 "steps", "clean_before", "clean_after", "result" and "log" are always present. "base",
 "areas", "status_posted" and "note" are extra.
 
-Locks. A step runs without a lock only when this file can show it compiles nothing: an
-in-process check, `node --check`, or a script whose whole static import graph cannot start a
-process. Everything else holds a shared lock for the length of that step. The locks are kernel
-flock(2), compatible with `lockf -k`, never unlinked and never preempted:
-~/orca/tmp/appshare-xcode.lock and ~/orca/tmp/appshare-gradle.lock. A wait that runs out is an
-environment result. A process that calls setsid() leaves its step's process group and is
-outside the timeout kill.
+Locks. A step runs without a shared lock only when it cannot have built anything: an in-process
+check, `node --check` (which only parses), or a run that passed inside a macOS sandbox. In the
+sandbox the kernel allows no program but the interpreter and failing compiler shims, no write
+outside the step's own temporary directory, no read of shared build output, no mach lookup and no
+signal to anything outside; HOME and TMPDIR are private. A run that does not exit 0 there, tries
+to start anything, or says it skipped something is run again under its lock, and only that second
+run counts. Every other step holds a shared lock for its length. Without a working sandbox every
+step that executes code is locked. The locks are kernel flock(2), compatible with `lockf -k`,
+never unlinked and never preempted: ~/orca/tmp/appshare-xcode.lock and
+~/orca/tmp/appshare-gradle.lock. A wait that runs out is an environment result.
+
+Processes. This script signals only the process group of a step it started, and only while that
+step's leader is still its unreaped child, so the group id cannot belong to anyone else. It never
+looks a process up by name. When something in a group survives the kill, the run stops, is not a
+success, names what survived, and keeps its scratch directory and compile slot. A process that
+calls setsid() leaves its group and is neither seen nor signalled.
 """
 
 import argparse
-import ast
 import fcntl
 import json
 import os
@@ -166,104 +174,47 @@ SWIFT = {
 }
 
 
-# --- proof that a step compiles nothing -------------------------------------------------------
-
-PURE_BUILTINS = {
-    'assert', 'assert/strict', 'buffer', 'crypto', 'dgram', 'dns', 'events', 'fs', 'fs/promises',
-    'http', 'https', 'net', 'os', 'path', 'perf_hooks', 'querystring', 'readline', 'stream',
-    'string_decoder', 'test', 'timers', 'timers/promises', 'tls', 'tty', 'url', 'util', 'zlib',
-}
-PURE_PACKAGES = {'ws'}
-JS_ESCAPES = re.compile(
-    r'child_process|cluster|worker_threads|\bvm\b|process\s*\.\s*(binding|dlopen|mainModule)|\.\s*require\b|\bexecve\b|'
-    r'\beval\b|\bFunction\s*\(|createRequire|\bModule\b|getBuiltinModule|\bglobal(This)?\s*\[')
-JS_REQUIRE = re.compile(r'(?<![\w$.])require\b(?!\s*\.\s*(?:resolve|cache|main)\b)')
-JS_LITERAL_CALL = re.compile(r'\s*\(\s*([\'"])([^\'"\n\\]+)\1\s*\)')
-JS_IMPORT_CALL = re.compile(r'(?<![\w$.])import\s*\(')
-JS_FROM = re.compile(r'(?:\bfrom|^\s*import)\s+([\'"])([^\'"\n]+)\1', re.M)
-
-
-def js_graph_is_pure(root, rel):
-    """True only when the file and everything it statically imports cannot start a process."""
-    root = os.path.realpath(root)
-    todo, seen = [os.path.join(root, rel)], set()
-    while todo:
-        path = os.path.realpath(todo.pop())
-        if path in seen:
-            continue
-        seen.add(path)
-        if not path.startswith(root + os.sep):
-            return False
-        if path.endswith('.json'):
-            continue
-        try:
-            with open(path, encoding='utf-8') as handle:
-                text = handle.read()
-        except (OSError, UnicodeDecodeError):
-            return False
-        if JS_ESCAPES.search(text):
-            return False
-        specs = []
-        for match in JS_REQUIRE.finditer(text):
-            literal = JS_LITERAL_CALL.match(text, match.end())
-            if not literal:
-                return False
-            specs.append(literal.group(2))
-        for match in JS_IMPORT_CALL.finditer(text):
-            literal = JS_LITERAL_CALL.match(text, match.end() - 1)
-            if not literal:
-                return False
-            specs.append(literal.group(2))
-        specs += [m.group(2) for m in JS_FROM.finditer(text)]
-        for spec in specs:
-            bare = spec[5:] if spec.startswith('node:') else spec
-            if bare in PURE_BUILTINS or spec in PURE_PACKAGES:
-                continue
-            if not spec.startswith(('./', '../', '/')) and spec not in ('.', '..'):
-                return False
-            base = os.path.normpath(os.path.join(os.path.dirname(path), spec))
-            for suffix in ('', '.js', '.json', '.mjs', '.cjs', '/index.js'):
-                if os.path.isfile(base + suffix):
-                    todo.append(base + suffix)
-                    break
-            else:
-                return False
-    return True
-
-
-PY_PURE_MODULES = {'__future__', 'argparse', 'collections', 'dataclasses', 'fnmatch', 'json', 'os',
-                   'pathlib', 're', 'sys', 'typing'}
-
-
-def python_is_pure(path):
-    try:
-        with open(path, encoding='utf-8') as handle:
-            tree = ast.parse(handle.read())
-    except (OSError, SyntaxError, UnicodeDecodeError):
-        return False
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            if any(a.name.split('.')[0] not in PY_PURE_MODULES for a in node.names):
-                return False
-        elif isinstance(node, ast.ImportFrom):
-            if node.level or (node.module or '').split('.')[0] not in PY_PURE_MODULES:
-                return False
-            if (node.module == 'os'):
-                return False
-        elif isinstance(node, ast.Attribute):
-            if re.match(r'(system|popen|exec\w*|spawn\w*|posix_spawn\w*|fork\w*|startfile)$', node.attr):
-                return False
-        elif isinstance(node, ast.Name) and node.id in ('eval', 'exec', '__import__', 'getattr'):
-            return False
-    return True
-
+# --- which lock, and the sandbox that can make one unnecessary --------------------------------
 
 GRADLE_WORDS = re.compile(r'gradle|kotlinc|javac|\bjava\b', re.I)
 APPLE_WORDS = re.compile(r'swiftc|xcrun|xcodebuild|xcodegen|\bcargo\b|\bclang\b|\bgo\b|build\.sh|build-app')
+SHIMS = ('swiftc', 'swift', 'xcrun', 'xcodebuild', 'xcodegen', 'gradle', 'go', 'cargo', 'rustc',
+         'java', 'javac', 'kotlinc', 'clang', 'cc', 'gcc', 'make')
+SHARED_OUTPUT = ('Library/Developer', 'Library/Caches', '.gradle', '.cargo', '.m2', 'go')
+SKIPPED = re.compile(r'\bskipp?(ed|ing)\b', re.I)
+ISOLATED_LIMIT = 60
+
+# Loaded into every sandboxed Node. The kernel already refuses the program; this records the
+# attempt, so a test that swallows the refusal is not counted as proven.
+PROBE = ''''use strict';
+const cp = require('child_process');
+const fs = require('fs');
+const append = fs.appendFileSync.bind(fs);
+const mark = process.env.TLC_ATTEMPTS;
+function note(file, shell) {
+  if (mark && (shell || (file !== process.execPath && file !== 'node'))) {
+    append(mark, String(file).slice(0, 200) + '\\n');
+  }
+}
+const start = cp.ChildProcess.prototype.spawn;
+cp.ChildProcess.prototype.spawn = function (options) {
+  note(options && options.file, false);
+  return start.apply(this, arguments);
+};
+for (const name of ['spawnSync', 'execFileSync', 'execSync']) {
+  const real = cp[name];
+  cp[name] = function (file, ...rest) {
+    const options = rest.find((r) => r && typeof r === 'object' && !Array.isArray(r));
+    note(file, name === 'execSync' || Boolean(options && options.shell));
+    return real.call(this, file, ...rest);
+  };
+}
+require('module').syncBuiltinESMExports();
+'''
 
 
 def locks_for(text):
-    """Which shared locks an unproven step holds. An unrecognised child gets the Apple lock."""
+    """Which shared locks a step holds. An unrecognised child gets the Apple lock."""
     gradle = bool(GRADLE_WORDS.search(text))
     locks = ['gradle'] if gradle else []
     if not gradle or APPLE_WORDS.search(text):
@@ -271,15 +222,88 @@ def locks_for(text):
     return locks
 
 
+def quoted(path):
+    return json.dumps(path, ensure_ascii=False)
+
+
+class Isolation:
+    """Runs a check so that the kernel, not a reading of its source, shows it built nothing."""
+
+    SANDBOX = '/usr/bin/sandbox-exec'
+
+    def __init__(self, scratch, node_dir, node_path):
+        self.base = os.path.join(os.path.realpath(scratch), 'iso')
+        self.node = os.path.realpath(os.path.join(node_dir, 'node'))
+        self.node_path = node_path
+        self.shims = os.path.join(self.base, 'shims')
+        self.probe = os.path.join(self.base, 'probe.js')
+        os.makedirs(self.shims)
+        with open(self.probe, 'w') as handle:
+            handle.write(PROBE)
+        for name in SHIMS:
+            path = os.path.join(self.shims, name)
+            with open(path, 'w') as handle:
+                handle.write('#!%s\nif (process.env.TLC_ATTEMPTS) require("fs").appendFileSync('
+                             'process.env.TLC_ATTEMPTS, "shim %s\\n");\nprocess.exit(97);\n'
+                             % (self.node, name))
+            os.chmod(path, 0o755)
+
+    def command(self, argv, temp, marker):
+        programs = ['(literal %s)' % quoted(self.node), '(subpath %s)' % quoted(self.shims),
+                    '(literal %s)' % quoted(os.path.realpath(sys.executable)),
+                    '(subpath %s)' % quoted(os.path.realpath(sys.base_prefix))]
+        if argv[0] == 'node':
+            programs = programs[:2]
+        profile = ('(version 1)(allow default)'
+                   '(deny process-exec*)(allow process-exec* %s)'
+                   '(deny file-write*)(allow file-write* (subpath %s) (literal %s) (literal "/dev/null"))'
+                   '(deny file-read* %s)'
+                   '(deny mach-lookup)'
+                   '(deny signal)(allow signal (target same-sandbox))') % (
+            ' '.join(programs), quoted(temp), quoted(marker),
+            ' '.join('(subpath %s)' % quoted(os.path.join(os.path.realpath(HOME), d))
+                     for d in SHARED_OUTPUT))
+        real = self.node if argv[0] == 'node' else argv[0]
+        return [self.SANDBOX, '-p', profile, real] + argv[1:]
+
+    def run(self, argv, cwd, seconds, log, survivors):
+        """Returns (exit code or None, what it tried to start)."""
+        temp = tempfile.mkdtemp(dir=self.base)
+        marker = temp + '.attempts'
+        os.mkdir(os.path.join(temp, 'home'))
+        env = {'PATH': os.path.dirname(self.node) + os.pathsep + self.shims,
+               'HOME': os.path.join(temp, 'home'), 'TMPDIR': temp, 'TLC_ATTEMPTS': marker,
+               'NODE_OPTIONS': '--require="%s"' % self.probe, 'PYTHONDONTWRITEBYTECODE': '1',
+               'LANG': os.environ.get('LANG', 'en_US.UTF-8')}
+        if self.node_path:
+            env['NODE_PATH'] = self.node_path
+        code, _ = spawn(self.command(argv, temp, marker), cwd, env, log, seconds, survivors)
+        attempts = read(os.path.dirname(marker), os.path.basename(marker)).split('\n')
+        return code, [a for a in attempts if a]
+
+    def works(self, log, survivors):
+        """The sandbox must refuse a program and an outside write here, or it proves nothing."""
+        outside = os.path.join(self.base, 'outside')
+        script = ('const fs=require("fs"),cp=require("child_process");'
+                  'const t=cp.spawnSync("/usr/bin/true");if(!t.error)process.exit(3);'
+                  'try{fs.writeFileSync(%s,"x");process.exit(4)}catch(e){}'
+                  'fs.writeFileSync(require("os").tmpdir()+"/in","x")' % json.dumps(outside))
+        if not os.path.exists(self.SANDBOX):
+            return False
+        code, _ = self.run(['node', '-e', script], self.base, 30, log, survivors)
+        return code == 0 and not os.path.exists(outside)
+
+
 # --- steps ------------------------------------------------------------------------------------
 
 class Step:
     def __init__(self, name, commands=(), locks=(), cwd='', timeout=180, env=None, slot=False,
-                 node=False, check=None, skip=None, problem=None, prepare=None, show=None):
+                 node=False, check=None, skip=None, problem=None, prepare=None, show=None,
+                 isolate=False):
         self.name, self.commands, self.locks, self.cwd = name, list(commands), list(locks), cwd
         self.timeout, self.env, self.slot, self.node = timeout, env or {}, slot, node
         self.check, self.skip, self.problem, self.prepare = check, skip, problem, prepare
-        self.show = show
+        self.show, self.isolate = show, isolate
 
     @property
     def command(self):
@@ -302,8 +326,7 @@ def node_step(root, rel):
         return Step(rel, skip=GATED[rel])
     text = read(root, rel)
     runner = ['node', '--test', rel] if re.search(r'node --test|node:test', text) else ['node', rel]
-    locks = [] if js_graph_is_pure(root, rel) else locks_for(text)
-    return Step(rel, [runner], locks, node=True)
+    return Step(rel, [runner], locks_for(text), node=True, isolate=True)
 
 
 def syntax_step(name, files):
@@ -327,8 +350,8 @@ def baseline_steps(root):
     reach = os.environ.get('TWINDESK_REACHABLE') or os.path.join(
         HOME, '.agents/skills/agent-instructions/scripts/check_reachable.py')
     if os.path.isfile(reach):
-        steps.append(Step('docs-reachable', [['python3', reach, '.']],
-                          [] if python_is_pure(reach) else ['xcode']))
+        steps.append(Step('docs-reachable', [[sys.executable, reach, '.']], ['xcode'],
+                          isolate=True, show='python3 %s .' % shlex.quote(reach)))
     else:
         steps.append(Step('docs-reachable', skip='check_reachable.py is not installed'))
     return steps
@@ -629,31 +652,81 @@ class CompileSlot:
         self.token = None
 
 
-def kill_group(process):
-    """End the step's whole process group, including children that outlived their parent."""
-    for sig, grace in ((signal.SIGTERM, 5), (signal.SIGKILL, 5)):
-        try:
-            os.killpg(process.pid, sig)
-        except (ProcessLookupError, PermissionError):
-            break
-        end = time.monotonic() + grace
-        while time.monotonic() < end:
-            process.poll()
-            try:
-                os.killpg(process.pid, 0)
-            except (ProcessLookupError, PermissionError):
-                break
-            time.sleep(0.05)
-        else:
-            continue
-        break
+GRACE = 5
+
+
+def process_table():
+    """(pid, group, state, name) for every process, or None when ps cannot say."""
     try:
-        process.wait(timeout=5)
-    except subprocess.TimeoutExpired:
+        done = subprocess.run(['/bin/ps', '-A', '-o', 'pid=,pgid=,stat=,comm='],
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+                              errors='replace', timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if done.returncode:
+        return None
+    rows = [line.split(None, 3) for line in done.stdout.splitlines()]
+    return [(int(r[0]), int(r[1]), r[2], r[3] if len(r) > 3 else '?') for r in rows if len(r) > 2]
+
+
+def members(group):
+    """The live processes of one group, described. None when that cannot be told."""
+    table = process_table()
+    if table is None:
+        return None
+    return ['pid %d (%s)' % (pid, name) for pid, pgid, state, name in table
+            if pgid == group and not state.startswith('Z')]
+
+
+def exited(process, seconds):
+    """Wait for the step's leader without reaping it, so its pid and group id stay ours."""
+    end = time.monotonic() + seconds
+    while True:
+        if hasattr(os, 'waitid'):
+            if os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT):
+                return True
+        else:  # Python before 3.13 on macOS
+            if any(pid == process.pid and state.startswith('Z')
+                   for pid, _, state, _ in process_table() or []):
+                return True
+        if time.monotonic() >= end:
+            return False
+        time.sleep(0.02 if hasattr(os, 'waitid') else 0.2)
+
+
+def signal_group(process, sig):
+    """Signal a group this run started, only while its leader is still our unreaped child."""
+    if process.returncode is not None:
+        return
+    try:
+        os.killpg(process.pid, sig)
+    except (ProcessLookupError, PermissionError):
         pass
 
 
-def spawn(argv, cwd, env, log, seconds):
+def end_group(process):
+    """End what is left of a step's group. Returns what survived; empty only when verified."""
+    alive = members(process.pid)
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        if alive == []:
+            break
+        signal_group(process, sig)
+        end = time.monotonic() + GRACE
+        while True:
+            alive = members(process.pid)
+            if alive == [] or time.monotonic() >= end:
+                break
+            time.sleep(0.05)
+    try:
+        process.wait(timeout=GRACE)
+    except subprocess.TimeoutExpired:
+        return alive or ['pid %d (step leader)' % process.pid]
+    if alive is None:
+        return ['process group %d could not be listed' % process.pid]
+    return alive
+
+
+def spawn(argv, cwd, env, log, seconds, survivors):
     """Returns (exit code or None on timeout, environment reason or None)."""
     program = argv[0]
     if os.sep not in program:
@@ -666,12 +739,12 @@ def spawn(argv, cwd, env, log, seconds):
     log.flush()
     process = subprocess.Popen([program] + argv[1:], cwd=cwd, env=env, stdin=subprocess.DEVNULL,
                                stdout=log, stderr=log, start_new_session=True)
+    done = False
     try:
-        return process.wait(timeout=seconds), None
-    except subprocess.TimeoutExpired:
-        return None, None
+        done = exited(process, seconds)
     finally:
-        kill_group(process)
+        survivors.extend(end_group(process))
+    return (process.returncode if done else None), None
 
 
 ENVIRONMENT_OUTPUT = re.compile(
@@ -723,6 +796,12 @@ def remove_tree(path):
     shutil.rmtree(path, ignore_errors=True)
 
 
+def log_tail(path, offset):
+    with open(path, 'rb') as handle:
+        handle.seek(offset)
+        return handle.read().decode('utf-8', 'replace')
+
+
 def run_step(step, context):
     root, scratch, log = context['root'], context['scratch'], context['log']
     deadline, paths = context['deadline'], context['paths']
@@ -754,6 +833,27 @@ def run_step(step, context):
     if step.node and not context['node']:
         return finish('environment', 'Node %s from .node-version was not found'
                       % read(root, '.node-version').strip())
+
+    survivors = context['survivors']
+    if step.isolate and context['isolation']:
+        started = time.monotonic()
+        offset = log.tell()
+        seconds = min(deadline - started, step.timeout, ISOLATED_LIMIT)
+        code, attempts = None, []
+        if seconds > 0:
+            code, attempts = context['isolation'].run(
+                step.commands[0], os.path.join(root, step.cwd), seconds, log, survivors)
+        record['seconds'] = round(time.monotonic() - started, 1)
+        output = log_tail(context['log_path'], offset)
+        output = re.sub(r'(?m)^\W*skipped 0\s*$', '', output)
+        if survivors:
+            return finish('environment', 'cleanup: survived: ' + ', '.join(survivors))
+        if code == 0 and not attempts and not SKIPPED.search(output):
+            record['isolated'] = True
+            return finish('pass', code=0)
+        why = ('tried to start ' + ', '.join(attempts[:3]) if attempts else
+               'exit %s' % code if code != 0 else 'it reported a skip')
+        log.write(('not proven inside the sandbox (%s); running under its lock\n' % why).encode())
 
     held = []
     try:
@@ -793,15 +893,15 @@ def run_step(step, context):
             argv = [a.replace('{scratch}', scratch) for a in argv]
             left = step_deadline - time.monotonic()
             code, reason = (None, None) if left <= 0 else \
-                spawn(argv, os.path.join(root, step.cwd), env, log, left)
-            if code != 0:
+                spawn(argv, os.path.join(root, step.cwd), env, log, left, survivors)
+            if code != 0 or survivors:
                 break
         record['seconds'] = round(time.monotonic() - started, 1)
-        if code == 0:
+        if code == 0 and not survivors:
             return finish('pass', code=0)
-        with open(context['log_path'], 'rb') as handle:
-            handle.seek(offset)
-            output = handle.read().decode('utf-8', 'replace')
+        if code == 0:
+            return finish('environment', 'cleanup: survived: ' + ', '.join(survivors), code)
+        output = log_tail(context['log_path'], offset)
         context['excerpts'].append([step.name] + [sanitize(l) for l in output.splitlines()[-39:]])
         if code is None:
             # The run's budget, not the step's limit, ran out after a lock starved the run.
@@ -812,7 +912,9 @@ def run_step(step, context):
         return finish('environment' if environment else 'failure', reason, code)
     finally:
         for lock in reversed(held):
-            lock.release()
+            # Something of this step may still be building: leave the slot for a person to inspect.
+            if not (survivors and isinstance(lock, CompileSlot)):
+                lock.release()
 
 
 # --- the run ----------------------------------------------------------------------------------
@@ -901,7 +1003,7 @@ class Run:
                         'mode': args.mode, 'steps': [], 'clean_before': False,
                         'clean_after': False, 'result': 'environment', 'log': self.log_path,
                         'status_posted': None}
-        self.areas, self.excerpts = [], []
+        self.areas, self.excerpts, self.survivors = [], [], []
         self.final = False  # True only when the tested commit was checked again after the run.
 
     def say(self, line):
@@ -961,8 +1063,15 @@ def check(run, deadline, paths):
                    'deadline': deadline,
                    'paths': paths, 'lock_wait': lock_wait(), 'busy': set(), 'starved': False,
                    'node': find_node(root), 'node_path': node_path(root),
-                   'excerpts': run.excerpts}
+                   'excerpts': run.excerpts, 'survivors': run.survivors, 'isolation': None}
+        if context['node'] and os.environ.get('TWINDESK_ISOLATION') != 'off':
+            isolation = Isolation(scratch, context['node'], context['node_path'])
+            if isolation.works(run.log, run.survivors):
+                context['isolation'] = isolation
+        run.say('sandbox=%s' % ('on' if context['isolation'] else 'off, every run step is locked'))
         for step in steps:
+            if run.survivors:
+                break
             if time.monotonic() >= deadline:
                 # A budget spent waiting for a shared lock says nothing about the commit.
                 outcome = 'environment' if context['starved'] else 'timeout'
@@ -985,12 +1094,14 @@ def check(run, deadline, paths):
         if after or outcomes & {'failure', 'timeout'}:
             receipt['result'] = 'failure'
             return FAILURE
-        if 'environment' in outcomes or 'pass' not in outcomes:
+        if 'environment' in outcomes or 'pass' not in outcomes or run.survivors:
             return ENVIRONMENT
         receipt['result'] = 'success'
         return SUCCESS
     finally:
-        if scratch:
+        if scratch and run.survivors:
+            run.say('kept the scratch directory: ' + scratch)
+        elif scratch:
             remove_tree(scratch)
         gate.release()
 
@@ -1012,6 +1123,12 @@ def execute(args, started):
     except Exception as error:  # a fault in the gate is never a verdict on the commit
         run.say('environment: %s: %s' % (type(error).__name__, error))
         run.receipt['note'] = str(error)
+    if run.survivors:
+        for survivor in run.survivors:
+            run.say('cleanup failed, still running: ' + survivor)
+        run.receipt['survivors'] = run.survivors
+        if code == SUCCESS:
+            run.receipt['result'], code = 'environment', ENVIRONMENT
     if run.excerpts:
         print('--- failing output (sanitized) ---')
         print('\n'.join([line for block in run.excerpts for line in block][:40]))
