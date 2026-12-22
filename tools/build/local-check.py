@@ -1064,6 +1064,16 @@ def description(mode, areas, records, result, log_path):
     return text[:140 - len(tail)] + tail
 
 
+def tell(text):
+    """Print for whoever is watching. A reader that went away must not cost the receipt."""
+    try:
+        print(text, flush=True)
+    except OSError:
+        null = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(null, sys.stdout.fileno())  # also takes what is still buffered
+        os.close(null)
+
+
 class Run:
     """One gate run: its log, its receipt and the line it prints."""
 
@@ -1085,7 +1095,7 @@ class Run:
     def say(self, line):
         self.log.write((line + '\n').encode())
         self.log.flush()
-        print('local-check: ' + line, flush=True)
+        tell('local-check: ' + line)
 
     def close(self, code):
         self.say('result=%s exit=%d log=%s' % (self.receipt['result'], code, self.log_path))
@@ -1208,8 +1218,8 @@ def execute(args, started):
         if code == SUCCESS:
             run.receipt['result'], code = 'environment', ENVIRONMENT
     if run.excerpts:
-        print('--- failing output (sanitized) ---')
-        print('\n'.join([line for block in run.excerpts for line in block][:40]))
+        tell('--- failing output (sanitized) ---')
+        tell('\n'.join([line for block in run.excerpts for line in block][:40]))
     if args.post_status:
         if SIGNALS:
             run.say('no status posted: interrupted')

@@ -469,6 +469,22 @@ class Gate(unittest.TestCase):
         self.assertEqual((self.receipt()['status_posted'], self.receipt()['note']),
                          ('success', 'interrupted'))
 
+    def test_a_reader_that_went_away_does_not_cost_the_receipt(self):
+        running = subprocess.Popen(self.command(), env=dict(self.env, ACT='hang'),
+                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        for _ in range(300):
+            if os.path.exists(self.seen + '.child') and os.path.getsize(self.seen + '.child'):
+                break
+            time.sleep(0.1)
+        running.stdout.close()  # a caller's `| tail` dies with the same signal
+        running.send_signal(signal.SIGTERM)
+        try:
+            running.wait(timeout=60)
+        finally:
+            end_own(running)
+        self.assertEqual(running.returncode, 2)
+        self.assertEqual(self.receipt()['note'], 'interrupted')
+
     # --- time, processes, locks ----------------------------------------------------------------
 
     def orphan_pid(self):
