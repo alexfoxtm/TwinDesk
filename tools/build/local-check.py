@@ -764,7 +764,9 @@ def run_step(step, context):
             wait = 0 if name in context['busy'] else context['lock_wait']
             if not lock.acquire(min(deadline, time.monotonic() + wait)):
                 context['busy'].add(name)
+                context['starved'] = True
                 return finish('environment', 'lock busy: ' + paths[name])
+            context['busy'].discard(name)
             held.append(lock)
             record['locks'].append(paths[name])
         log.write(('locks=%s\n' % ','.join(record['locks'])).encode())
@@ -802,6 +804,9 @@ def run_step(step, context):
             output = handle.read().decode('utf-8', 'replace')
         context['excerpts'].append([step.name] + [sanitize(l) for l in output.splitlines()[-39:]])
         if code is None:
+            # The run's budget, not the step's limit, ran out after a lock starved the run.
+            if context['starved'] and time.monotonic() >= deadline:
+                return finish('environment', 'out of time after a shared lock wait')
             return finish('timeout', 'timed out')
         environment = reason or ENVIRONMENT_OUTPUT.search(output)
         return finish('environment' if environment else 'failure', reason, code)
@@ -954,13 +959,13 @@ def check(run, deadline, paths):
         scratch = tempfile.mkdtemp(prefix='tlc-', dir=scratch_root)
         context = {'root': root, 'scratch': scratch, 'log': run.log, 'log_path': run.log_path,
                    'deadline': deadline,
-                   'paths': paths, 'lock_wait': lock_wait(), 'busy': set(),
+                   'paths': paths, 'lock_wait': lock_wait(), 'busy': set(), 'starved': False,
                    'node': find_node(root), 'node_path': node_path(root),
                    'excerpts': run.excerpts}
         for step in steps:
             if time.monotonic() >= deadline:
                 # A budget spent waiting for a shared lock says nothing about the commit.
-                outcome = 'environment' if context['busy'] else 'timeout'
+                outcome = 'environment' if context['starved'] else 'timeout'
                 receipt['steps'].append({'name': step.name, 'command': step.command, 'exit': None,
                                          'seconds': 0.0, 'locks': [], 'outcome': outcome})
                 run.say('timed out before ' + step.name)

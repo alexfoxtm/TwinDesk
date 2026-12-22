@@ -512,6 +512,16 @@ class Proof(unittest.TestCase):
                 handle.write(text)
             self.assertEqual(LC.python_is_pure(path), expected, text)
 
+    def test_a_lock_that_came_back_is_waited_for_again(self):
+        context = {'root': self.work, 'scratch': self.work, 'node': None, 'node_path': None,
+                   'deadline': time.monotonic() + 30, 'lock_wait': 5, 'busy': {'xcode'},
+                   'starved': True, 'excerpts': [], 'log_path': os.path.join(self.work, 'log'),
+                   'paths': {'xcode': os.path.join(self.work, 'xcode.lock')}}
+        with open(context['log_path'], 'ab') as context['log']:
+            record = LC.run_step(LC.Step('s', [['true']], ['xcode']), context)
+        self.assertEqual(record['outcome'], 'pass')
+        self.assertEqual(context['busy'], set())
+
     def test_lock_choice(self):
         self.assertEqual(LC.locks_for("spawnSync('bash', [x])"), ['xcode'])
         self.assertEqual(LC.locks_for('./gradlew test'), ['gradle'])
