@@ -38,6 +38,9 @@ const (
 	appPort    = 47800
 	apiTimeout = 5 * time.Second
 	maxRequest = 16 * 1024
+	// Sign-out opens its own control connection, about six round trips. With
+	// up to 5 s to close the node, it must stay under the Mac's 20 s limit.
+	revokeTimeout = 10 * time.Second
 )
 
 var defaultEngine = newEngine("")
@@ -343,7 +346,7 @@ func (e *engine) revoke(p *profile, machine key.MachinePrivate, node persist.Per
 		return false
 	}
 	defer client.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), apiTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), revokeTimeout)
 	defer cancel()
 	// The SDK also reports success when control answers that the key has already
 	// expired. Success means key expiry; roster deletion is a separate operation.

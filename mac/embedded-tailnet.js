@@ -147,7 +147,6 @@ class EmbeddedTailnet {
     this.timer = null;
     this.refreshing = null;
     this.starting = null;
-    this.retryStart = false;
     this.loginRun = null;
     this.wantLogin = false;
     for (const request of this.pending.values()) {
@@ -274,7 +273,6 @@ class EmbeddedTailnet {
     }
     if (this.starting) {
       const epoch = this.epoch;
-      if (interactive) this.retryStart = true;
       await this.starting;
       if (interactive && epoch === this.epoch && this.child && !this.stopping &&
           (this.state === 'starting' || this.state === 'needsLogin')) {
@@ -289,10 +287,7 @@ class EmbeddedTailnet {
     try {
       return await run;
     } finally {
-      if (this.starting === run) {
-        this.starting = null;
-        this.retryStart = false;
-      }
+      if (this.starting === run) this.starting = null;
     }
   }
 
@@ -302,11 +297,7 @@ class EmbeddedTailnet {
     this.loginRun = null;
     this.state = 'starting';
     this.onChange();
-    const request = () => this._request('start', { dir: this.dir, role: 'mac', displayName: this.identity.macName });
-    let reply = await request();
-    // A start(true) that joined this startup gets one more attempt; the engine
-    // retires a failed node on the next start.
-    if (epoch === this.epoch && !reply?.ok && this.retryStart) reply = await request();
+    const reply = await this._request('start', { dir: this.dir, role: 'mac', displayName: this.identity.macName });
     if (epoch !== this.epoch) return this.view();
     if (!reply?.ok) {
       this.state = 'error';

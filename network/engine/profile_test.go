@@ -198,8 +198,11 @@ func TestProfileFailsClosedOnCorruptEmptyStateAndContendedLock(t *testing.T) {
 		t.Fatalf("zero-byte tailscaled.state was modified on failed open: err=%v", err)
 	}
 
-	// 2. Non-empty account dir missing tailscaled.state must fail closed without creating one.
+	// 2. An enrolled account missing tailscaled.state must fail closed without creating one.
 	if err := os.Remove(statePath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(p.accountPath, "profile-data", "0000", "netmap-cache"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(p.accountPath, "tailscaled.log.conf"), []byte("x"), 0600); err != nil {
@@ -288,5 +291,49 @@ func TestLogoutRevokesNodeMarkedLoggedOut(t *testing.T) {
 	got := e.dispatch(request{Op: "logout", Dir: spec.dir, Role: spec.role})
 	if revocations != 1 || !got.OK || got.RemoteRevoked == nil || !*got.RemoteRevoked {
 		t.Fatalf("interrupted sign-out was not revoked on retry: revocations=%d reply=%+v", revocations, got)
+	}
+}
+
+func TestAccountWithoutState(t *testing.T) {
+	const conf = "tailscaled.log.conf"
+	for _, tc := range []struct {
+		name  string
+		files map[string]string
+		fresh bool
+	}{
+		{"log config only", map[string]string{conf: "{}"}, true},
+		{"interrupted log config", map[string]string{conf + ".tmp1": ""}, true},
+		{"interrupted first state", map[string]string{conf: "{}", stateFileName + ".tmp1": "{}"}, true},
+		{"interrupted later state", map[string]string{conf: "{}", stateFileName + ".tmp1": `{"_machinekey":""}`}, false},
+		{"profile data", map[string]string{conf: "{}", "profile-data/0000/x": ""}, false},
+		{"unknown file", map[string]string{conf: "{}", "other": ""}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec, err := installationAt(filepath.Join(t.TempDir(), "installation"), "mac")
+			if err != nil {
+				t.Fatal(err)
+			}
+			p, err := spec.openProfile(context.Background(), "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			p.close()
+			for name, data := range tc.files {
+				path := filepath.Join(p.accountPath, name)
+				if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			p, err = spec.openProfile(context.Background(), "")
+			if err == nil {
+				p.close()
+			}
+			if (err == nil) != tc.fresh {
+				t.Fatalf("open error %v, want accepted %v", err, tc.fresh)
+			}
+		})
 	}
 }

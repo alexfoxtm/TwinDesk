@@ -8,10 +8,12 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -161,7 +163,8 @@ func isRunning(r reply) bool { return r.State == "running" }
 type lifecycleLab struct {
 	control *testcontrol.Server
 	witness *registrationWitness
-	launch  func(string) *isolatedNode
+	launch  func(string, ...childMode) *isolatedNode
+	mode    childMode
 	phone   *isolatedNode
 	id      *tailcfg.Node // the phone's first enrolled identity
 }
@@ -188,7 +191,7 @@ func start(p *isolatedNode, role string) {
 }
 
 func (l *lifecycleLab) started(role string) *isolatedNode {
-	p := l.launch(role)
+	p := l.launch(role, l.mode)
 	start(p, role)
 	return p
 }
@@ -322,6 +325,59 @@ func TestLifecycleDamagedState(t *testing.T) {
 			start(l.phone, "android")
 			l.retained(t, l.phone.waitFor(isRunning))
 		})
+	}
+}
+
+// tsnet writes tailscaled.log.conf before it creates tailscaled.state. A start
+// that ends in between has no node to lose and must not block later starts.
+func TestLifecycleInterruptedFirstStart(t *testing.T) {
+	for _, signedOut := range []bool{false, true} {
+		name := "new"
+		if signedOut {
+			name = "after sign-out"
+		}
+		t.Run(name, func(t *testing.T) {
+			var l *lifecycleLab
+			if signedOut {
+				l = newLab(t)
+				l.revoked(t, l.logout())
+				l.phone.exit()
+			} else {
+				l = newBareLab(t)
+			}
+			l.mode = childMode{shippedSDK: true, denyState: true}
+			l.phone = l.started("android")
+			l.phone.waitError()
+			l.phone.exit()
+			entries, err := os.ReadDir(l.accountPath())
+			if err != nil || len(entries) != 1 || entries[0].Name() != "tailscaled.log.conf" {
+				t.Fatalf("fixture did not stop between the two files: %v %v", entries, err)
+			}
+			l.mode = childMode{shippedSDK: true}
+			l.phone = l.started("android")
+			approvePrivateNode(t, l.phone, l.control, false)
+			if live := liveNodes(l.control); live != 1 {
+				t.Errorf("live nodes after recovery: %d", live)
+			}
+		})
+	}
+}
+
+// The counterpart: an enrolled account that lost only its state must not
+// register a second node. The SDK's profile-data directory tells them apart.
+func TestLifecycleLostStateFailsClosed(t *testing.T) {
+	l := newBareLab(t)
+	l.mode = childMode{shippedSDK: true}
+	l.phone = l.started("android")
+	approvePrivateNode(t, l.phone, l.control, false)
+	l.stopAndExit()
+	if err := os.Remove(filepath.Join(l.accountPath(), stateFileName)); err != nil {
+		t.Fatal(err)
+	}
+	l.phone = l.started("android")
+	l.phone.waitError()
+	if keys, _ := l.witness.totals(); keys != 1 || l.control.NumNodes() != 1 {
+		t.Errorf("a lost state registered another node: keys=%d nodes=%d", keys, l.control.NumNodes())
 	}
 }
 
@@ -475,6 +531,79 @@ func TestLifecycleLogoutOvertakesLogin(t *testing.T) {
 	}
 }
 
+// slowLink proxies control and adds rtt/2 each way, plus one rtt to a
+// connection's first bytes for the TCP handshake loopback does not charge.
+func slowLink(t *testing.T, to string, rtt *atomic.Int64) string {
+	t.Helper()
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { listener.Close() })
+	pump := func(dst, src net.Conn, first time.Duration) {
+		type chunk struct {
+			at   time.Time
+			data []byte
+		}
+		queue := make(chan chunk, 1024)
+		go func() {
+			for c := range queue {
+				time.Sleep(time.Until(c.at))
+				_, _ = dst.Write(c.data)
+			}
+			dst.Close()
+		}()
+		for {
+			data := make([]byte, 32<<10)
+			n, err := src.Read(data)
+			if n > 0 {
+				queue <- chunk{time.Now().Add(first + time.Duration(rtt.Load())/2), data[:n]}
+			}
+			if err != nil {
+				close(queue)
+				return
+			}
+		}
+	}
+	go func() {
+		for {
+			client, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			server, err := net.Dial("tcp4", to)
+			if err != nil {
+				client.Close()
+				continue
+			}
+			go pump(server, client, time.Duration(rtt.Load()))
+			go pump(client, server, 0)
+		}
+	}()
+	return "http://" + listener.Addr().String()
+}
+
+// Sign-out takes about six control round trips, so at 1 s it outlasts the
+// 5 s the engine allows its other calls and must still be confirmed.
+func TestLifecycleSlowLinkLogout(t *testing.T) {
+	control, _ := startPrivateControl(t, true, true)
+	var rtt atomic.Int64
+	control.ExplicitBaseURL = slowLink(t, control.HTTPTestServer.Listener.Addr().String(), &rtt)
+	l := &lifecycleLab{control: control, witness: witnessRegistrations(control), launch: privateProcessLauncher(t, control, 9)}
+	l.phone = l.started("android")
+	l.id = fixtureIdentity(t, l.control, approvePrivateNode(t, l.phone, l.control, false).Name)
+	time.Sleep(300 * time.Millisecond) // let enrollment traffic settle
+	rtt.Store(int64(time.Second))
+	began := time.Now()
+	r := l.logout()
+	took := time.Since(began)
+	t.Logf("sign-out at 1000 ms round trip took %v", took.Round(10*time.Millisecond))
+	if took <= apiTimeout {
+		t.Errorf("the link was not slow enough to exercise the sign-out limit: %v", took)
+	}
+	l.revoked(t, r)
+}
+
 // Known limitation: with control unreachable, sign-out wipes this device and
 // warns, but the node stays registered until removed in the Tailscale admin.
 func TestLifecycleOfflineLogoutKnownLimitation(t *testing.T) {
@@ -497,7 +626,7 @@ func TestLifecycleOfflineLogoutKnownLimitation(t *testing.T) {
 			if r.RemoteRevoked == nil || *r.RemoteRevoked || r.Warning != "remote-revocation-unconfirmed" {
 				t.Error("offline sign-out did not warn that revocation is unconfirmed")
 			}
-			if took >= 8*time.Second {
+			if took >= revokeTimeout+3*time.Second {
 				t.Errorf("offline sign-out took %v", took)
 			}
 			if keys, logouts := l.witness.totals(); keys != 1 || logouts != 0 || liveNodes(l.control) != 1 {

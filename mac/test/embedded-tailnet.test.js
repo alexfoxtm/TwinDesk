@@ -516,21 +516,6 @@ test('two start(true) calls joining a background start after its login point sen
   assert.equal(f.count('login'), 1);
 });
 
-for (const [name, first] of [['background', false], ['interactive', true]]) {
-  test(`a failed ${name} first start is retried once for a waiting start(true)`, async (t) => {
-    const f = startupFixture(t);
-    const a = f.host.start(first);
-    const b = f.host.start(true);
-    const c = f.host.start(true);
-    await f.answer({ ok: false, error: 'engine-error' });
-    await f.answer();
-    await Promise.all([a, b, c]);
-    assert.equal(f.count('start'), 2);
-    assert.equal(f.count('login'), 1);
-    assert.equal(f.host.view().state, 'needsLogin');
-  });
-}
-
 for (const [name, end] of [['stop()', (host) => host.stop()], ['close()', (host) => host.close()]]) {
   test(`${name} during a startup leaves no retry or login behind`, async (t) => {
     const f = startupFixture(t);

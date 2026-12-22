@@ -12,12 +12,14 @@ import (
 	"encoding/json"
 	"errors"
 	"expvar"
+	"flag"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -37,6 +39,7 @@ import (
 	"tailscale.com/tstest/integration/testcontrol"
 	"tailscale.com/types/key"
 	"tailscale.com/types/logger"
+	"tailscale.com/util/testenv"
 )
 
 // TestPrivateTailnet uses the exported native ABI in three independent processes.
@@ -298,7 +301,7 @@ func privateNodeLauncher(t *testing.T, control *testcontrol.Server, backendPort 
 
 // privateProcessLauncher starts an engine process for a role without sending
 // start, so a test can send logout to a cold process.
-func privateProcessLauncher(t *testing.T, control *testcontrol.Server, backendPort int) func(string) *isolatedNode {
+func privateProcessLauncher(t *testing.T, control *testcontrol.Server, backendPort int) func(string, ...childMode) *isolatedNode {
 	t.Helper()
 	scratch := os.Getenv("TWINDESK_NETWORK_TEST_ROOT")
 	if scratch == "" {
@@ -349,12 +352,26 @@ func privateProcessLauncher(t *testing.T, control *testcontrol.Server, backendPo
 	t.Cleanup(cancel)
 	derpNode := control.DERPMap.Regions[1].Nodes[0]
 	ports := []int{control.HTTPTestServer.Listener.Addr().(*net.TCPAddr).Port, derpNode.DERPPort, backendPort}
-	return func(role string) *isolatedNode {
+	// A test may put a proxy in front of control through ExplicitBaseURL.
+	advertised, err := url.Parse(control.BaseURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	advertisedPort, err := strconv.Atoi(advertised.Port())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ports = append(ports, advertisedPort)
+	return func(role string, modes ...childMode) *isolatedNode {
+		var mode childMode
+		if len(modes) > 0 {
+			mode = modes[0]
+		}
 		home := filepath.Join(root, role)
 		if err := os.Mkdir(home, 0700); err != nil && !errors.Is(err, os.ErrExist) {
 			t.Fatal(err)
 		}
-		return launchIsolatedNode(t, ctx, home, root, control.BaseURL(), daemonSocket, other.Addr().String(), privateFile, ports, derpNode.STUNPort)
+		return launchIsolatedNode(t, ctx, home, root, control.BaseURL(), daemonSocket, other.Addr().String(), privateFile, ports, derpNode.STUNPort, mode)
 	}
 }
 
@@ -369,6 +386,14 @@ func fixtureIdentity(t *testing.T, control *testcontrol.Server, hostname string)
 	return nil
 }
 
+// childMode changes how one engine process runs.
+type childMode struct {
+	// shippedSDK makes the SDK write the files it skips in a test binary.
+	shippedSDK bool
+	// denyState refuses writes of tailscaled.state, as a full disk would.
+	denyState bool
+}
+
 type isolatedNode struct {
 	t       *testing.T
 	ctx     context.Context
@@ -379,7 +404,7 @@ type isolatedNode struct {
 	profile string
 }
 
-func launchIsolatedNode(t *testing.T, ctx context.Context, home, fixtureRoot, control, daemon, other, privateFile string, tcpPorts []int, stunPort int) *isolatedNode {
+func launchIsolatedNode(t *testing.T, ctx context.Context, home, fixtureRoot, control, daemon, other, privateFile string, tcpPorts []int, stunPort int, mode childMode) *isolatedNode {
 	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
@@ -412,6 +437,9 @@ func launchIsolatedNode(t *testing.T, ctx context.Context, home, fixtureRoot, co
 		policy += fmt.Sprintf("\n(allow network-outbound (remote tcp \"localhost:%d\"))", port)
 	}
 	policy += fmt.Sprintf("\n(allow network-outbound (remote udp \"localhost:%d\"))", stunPort)
+	if mode.denyState {
+		policy += "\n(deny file-write* (regex \"/account/tailscaled[.]state\"))"
+	}
 	cmd := exec.CommandContext(ctx, "/usr/bin/sandbox-exec", "-p", policy, exe, "-test.run=^TestPrivateTailnetChild$")
 	cmd.Env = []string{
 		"HOME=" + home, "TMPDIR=" + home, "GODEBUG=netdns=go",
@@ -421,6 +449,9 @@ func launchIsolatedNode(t *testing.T, ctx context.Context, home, fixtureRoot, co
 		"TWINDESK_NETWORK_TEST_DENIED_FILE=" + privateFile,
 		"TS_PANIC_IF_HIT_MAIN_CONTROL=1", "TS_ASSUME_NETWORK_UP_FOR_TEST=1",
 		"TS_DEBUG_NEVER_DIRECT_UDP=1", "TS_DEBUG_OMIT_LOCAL_ADDRS=1",
+	}
+	if mode.shippedSDK {
+		cmd.Env = append(cmd.Env, "TWINDESK_NETWORK_TEST_SHIPPED_SDK=1")
 	}
 	cmd.Dir = home
 	cmd.Stderr = os.Stderr
@@ -500,6 +531,13 @@ func TestPrivateTailnetChild(t *testing.T) {
 	control := os.Getenv("TWINDESK_NETWORK_TEST_CONTROL")
 	if control == "" {
 		t.Skip("subprocess only")
+	}
+	if os.Getenv("TWINDESK_NETWORK_TEST_SHIPPED_SDK") != "" {
+		// The SDK looks for the test.v flag once and remembers the answer.
+		flag.CommandLine = flag.NewFlagSet("engine", flag.ContinueOnError)
+		if testenv.InTest() {
+			t.Fatal("the SDK decided that it runs in a test before this point")
+		}
 	}
 	address, httpControl := strings.CutPrefix(control, "http://")
 	host, portText, err := net.SplitHostPort(address)

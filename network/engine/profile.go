@@ -313,7 +313,7 @@ func readStateMap(root *os.Root) (map[ipn.StateKey][]byte, error) {
 }
 
 func checkAccount(root *os.Root) error {
-	entries := 0
+	neverStarted := true
 	err := fs.WalkDir(root.FS(), accountName, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -325,15 +325,15 @@ func checkAccount(root *os.Root) error {
 		if !private(info, entry.IsDir()) {
 			return errors.New("unsafe account entry")
 		}
-		if path != accountName {
-			entries++
+		if path != accountName && !beforeState(entry.Name(), info) {
+			neverStarted = false
 		}
 		return nil
 	})
 	if err != nil {
 		return err
 	}
-	if entries == 0 {
+	if neverStarted {
 		return nil
 	}
 	// Fail closed when an initialized account directory has a missing,
@@ -341,6 +341,17 @@ func checkAccount(root *os.Root) error {
 	// treat a 0-byte or missing file as fresh and mint a brand-new node.
 	_, err = readStateMap(root)
 	return err
+}
+
+// beforeState reports whether tsnet writes this entry before it first creates
+// tailscaled.state. Both files are written through a temporary name.
+func beforeState(name string, info fs.FileInfo) bool {
+	if !info.Mode().IsRegular() {
+		return false
+	}
+	return name == "tailscaled.log.conf" || strings.HasPrefix(name, "tailscaled.log.conf.tmp") ||
+		// The first state is "{}". A larger one belonged to a real node.
+		strings.HasPrefix(name, stateFileName+".tmp") && info.Size() <= 2
 }
 
 // persistedNode returns the keys of the node this account registered, or a nil
