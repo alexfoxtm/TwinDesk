@@ -4,6 +4,7 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/twindesk-build-contract.XXXXXX")
 pid_a=""
 pid_b=""
+pid_c=""
 sentinel=""
 # Signal only a job this shell started and still lists as running, then confirm it ended.
 end_job() {
@@ -20,6 +21,7 @@ cleanup() {
   local status=$?
   end_job "$pid_a" || status=1
   end_job "$pid_b" || status=1
+  end_job "$pid_c" || status=1
   end_job "$sentinel" || status=1
   rm -rf "$WORK"
   exit "$status"
@@ -88,6 +90,28 @@ done
 test ! -e "$TWINDESK_COMPILE_SLOT"
 test -f "$TWINDESK_GRADLE_LOCK"
 release_lock
+
+# A lock file replaced while a build waits on the old one: the build must lock the new one.
+hold_lock "$TWINDESK_GRADLE_LOCK"
+TWINDESK_SHARED_LOCK_WAIT_SECONDS=6 tools/build/local-build.sh android "$head" \
+  > "$WORK/replaced.out" 2>&1 &
+pid_b=$!
+sleep 2 # let it open the old file and start waiting
+rm "$TWINDESK_GRADLE_LOCK"
+python3 -c 'import fcntl,os,sys,time
+f = open(sys.argv[1], "a"); fcntl.flock(f, fcntl.LOCK_EX); open(sys.argv[2], "w").close()
+while not os.path.exists(sys.argv[3]): time.sleep(0.05)' \
+  "$TWINDESK_GRADLE_LOCK" "$WORK/held-new" "$WORK/release-new" &
+pid_c=$!
+for _ in $(seq 1 100); do [ -e "$WORK/held-new" ] && break; sleep 0.05; done
+test -e "$WORK/held-new"
+release_lock
+if wait "$pid_b"; then echo 'the build ran on a replaced lock file' >&2; exit 1; fi
+pid_b=""
+grep -q 'shared gradle lock busy' "$WORK/replaced.out"
+touch "$WORK/release-new"
+wait "$pid_c"
+pid_c=""
 
 # The lock is held for the build, and a process the build leaves behind does not keep it.
 cp android/gradlew "$WORK/gradlew.fixture"

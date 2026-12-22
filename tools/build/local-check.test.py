@@ -52,12 +52,15 @@ def sandbox_works():
 SANDBOX = sandbox_works()
 
 GH_STUB = r'''#!/usr/bin/env python3
-import json, os, sys
+import json, os, signal, sys, time
 with open(os.environ['GH_LOG'], 'a') as log:
     log.write(json.dumps(sys.argv[1:]) + '\n')
 if sys.argv[1:3] == ['pr', 'view']:
     print(json.dumps({'headRefOid': open(os.environ['GH_HEAD_FILE']).read().strip()}))
 elif sys.argv[1] == 'api':
+    if os.environ.get('GH_API_SIGNAL'):  # our parent is the gate the test started
+        os.kill(os.getppid(), signal.SIGTERM)
+        time.sleep(0.5)
     sys.exit(int(os.environ.get('GH_API_EXIT', '0')))
 else:
     sys.exit(9)
@@ -138,6 +141,7 @@ class Gate(unittest.TestCase):
             TWINDESK_CHECK_LOCK=os.path.join(self.work, 'gate.lock'),
             TWINDESK_COMPILE_SLOT=os.path.join(self.work, 'slot'),
             TWINDESK_SHARED_LOCK_WAIT_SECONDS='1')
+        self.env.pop('TWINDESK_ISOLATION', None)  # an inherited `off` would change the fixtures
         self.git('init', '-q')
         self.write('AGENTS.md', 'rules\n')
         self.write('CLAUDE.md', '@AGENTS.md\n')
@@ -376,6 +380,95 @@ class Gate(unittest.TestCase):
         self.assertEqual(self.gate()[0], 0)
         self.assertEqual(self.step('shared/test/mac-sidebar-hidden.js')['outcome'], 'skip')
 
+    def printed(self, line):
+        self.write('shared/test/printed.js', "// thing.js\nconsole.log(%s);\n" % json.dumps(line))
+        self.sha = self.commit('printed')
+        code, out = self.gate()
+        return code, self.step('shared/test/printed.js')
+
+    def test_a_bare_skip_is_never_a_pass(self):
+        code, step = self.printed('skip the hub case')
+        self.assertEqual((code, step['outcome']), (0, 'skip'), step)
+
+    def test_a_locked_run_that_skips_is_not_a_pass(self):
+        code, step = self.printed('printed: skipped (no openssl)')
+        self.assertEqual((code, step['outcome'], step['locks']),
+                         (0, 'skip', [self.env['TWINDESK_XCODE_LOCK']]), step)
+
+    def test_a_skip_for_a_missing_ws_is_the_environment(self):
+        for line in ('skip ws', "hub skipped (Cannot find module 'ws')", 'obs: skipped (no ws)'):
+            code, step = self.printed(line)
+            self.assertEqual((code, step['outcome']), (2, 'environment'), (line, step))
+
+    def test_a_count_of_no_skips_is_a_pass(self):
+        code, step = self.printed('# skipped 0\n0 skipped\n> Task :app:preBuild SKIPPED')
+        self.assertEqual((code, step['outcome']), (0, 'pass'), step)
+
+    def test_a_step_that_cannot_be_started_is_recorded(self):
+        self.write('android/gradlew', '#!/bin/sh\n', mode=0o644)
+        self.sha = self.commit('not executable')
+        code, out = self.gate('--pr', '7', '--post-status')
+        self.assertEqual(code, 2, out)
+        self.assertEqual(self.step('gradle-android')['outcome'], 'environment')
+        self.assertEqual(self.fields(self.posts()[0])['state'], 'failure')
+
+    # --- signals ------------------------------------------------------------------------------
+
+    def signalled(self, hook, *args, act=''):
+        """Run the gate in our own child, which sends SIGTERM to itself where `hook` says."""
+        program = ('import importlib.util, os, signal, subprocess, sys\n'
+                   'sys.dont_write_bytecode = True\n'
+                   'spec = importlib.util.spec_from_file_location("lc", sys.argv[1])\n'
+                   'lc = importlib.util.module_from_spec(spec); spec.loader.exec_module(lc)\n'
+                   'fired = []\n'
+                   'def fire():\n'
+                   '    if not fired:\n'
+                   '        fired.append(1); os.kill(os.getpid(), signal.SIGTERM)\n'
+                   + hook + 'sys.exit(lc.main(sys.argv[2:]))\n')
+        done = subprocess.run([sys.executable, '-c', program] + self.command(*args)[1:],
+                              env=dict(self.env, ACT=act), stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, text=True, timeout=90)
+        self.assertEqual(done.returncode, 2, done.stdout)
+        self.assertNotIn('Traceback', done.stdout)
+        self.assertEqual(self.receipt()['note'], 'interrupted')
+        return done.stdout
+
+    def test_a_signal_during_cleanup_does_not_abort_it(self):
+        self.signalled('real = lc.members\n'
+                       'def members(group):\n'
+                       '    if os.path.exists(os.environ["SEEN"] + ".child"): fire()\n'
+                       '    return real(group)\n'
+                       'lc.members = members\n', act='orphan')
+        self.assertTrue(self.gone(self.orphan_pid()), 'cleanup was cut short')
+        self.assert_no_scratch()
+
+    def test_a_signal_as_a_step_starts_still_ends_it(self):
+        self.signalled('class Popen(subprocess.Popen):\n'
+                       '    def __init__(self, argv, *a, **k):\n'
+                       '        super().__init__(argv, *a, **k)\n'
+                       '        if argv[0].endswith("node") and argv[1:] == ["shared/test/actor.js"]:\n'
+                       '            open(os.environ["SEEN"] + ".leader", "w").write(str(self.pid))\n'
+                       '            fire()\n'
+                       'subprocess.Popen = Popen\n', act='hang')
+        with open(self.seen + '.leader') as handle:
+            self.assertTrue(self.gone(int(handle.read())), 'the step was left running')
+
+    def test_a_signal_as_the_slot_is_taken_does_not_leave_it(self):
+        self.signalled('real = os.mkdir\n'
+                       'def mkdir(path, *a, **k):\n'
+                       '    real(path, *a, **k)\n'
+                       '    if path == os.environ["TWINDESK_COMPILE_SLOT"]: fire()\n'
+                       'os.mkdir = mkdir\n', '--plan-check', 'true')
+        self.assertFalse(os.path.exists(self.env['TWINDESK_COMPILE_SLOT']))
+
+    def test_a_signal_during_the_status_post_keeps_the_receipt(self):
+        code, out = self.gate('--pr', '7', '--post-status', env={'GH_API_SIGNAL': '1'})
+        self.assertEqual(code, 2, out)
+        self.assertNotIn('Traceback', out)
+        self.assertEqual(len(self.posts()), 1)
+        self.assertEqual((self.receipt()['status_posted'], self.receipt()['note']),
+                         ('success', 'interrupted'))
+
     # --- time, processes, locks ----------------------------------------------------------------
 
     def orphan_pid(self):
@@ -568,6 +661,46 @@ class Gate(unittest.TestCase):
         self.assertEqual(self.step('docs-budget')['outcome'], 'failure')
 
 
+class Text(unittest.TestCase):
+    def test_credentials_are_redacted(self):
+        secret = 'FAKEfake0123456789'
+        for line in ('Authorization: Bearer ' + secret, 'authorization: Basic ' + secret,
+                     '{"Authorization": "Bearer %s"}' % secret, 'key sk-ant-api03-' + secret,
+                     'key sk-' + secret, 'join tskey-auth-' + secret, 'Cookie: session=' + secret,
+                     'Set-Cookie: id=%s; Path=/' % secret,
+                     'https://someone:%s@example.invalid/x' % secret,
+                     'AWS_SECRET_ACCESS_KEY=' + secret, 'NPM_TOKEN=' + secret,
+                     'CLIENT_SECRET=' + secret, 'DB_PASSWORD="two words %s"' % secret,
+                     'OPENAI_API_KEY=' + secret, "{'X_TOKEN': '%s'}" % secret):
+            self.assertNotIn(secret, LC.sanitize(line), line)
+
+    def test_ordinary_text_is_kept(self):
+        for line in ('AssertionError: expected 1 to equal 2', 'disk-usage-report failed',
+                     'https://example.invalid/a@b'):
+            self.assertEqual(LC.sanitize(line), line)
+
+
+class Locks(unittest.TestCase):
+    def test_a_replaced_lock_file_is_locked_again(self):
+        work = os.path.realpath(tempfile.mkdtemp(prefix='lcl-'))
+        self.addCleanup(shutil.rmtree, work, True)
+        path = os.path.join(work, 'some.lock')
+        real, calls = fcntl.flock, []
+
+        def flock(fd, how):
+            if not calls:  # replaced between our open and our lock
+                os.unlink(path)
+                open(path, 'w').close()
+            calls.append(fd)
+            return real(fd, how)
+
+        lock = LC.FileLock(path)
+        with mock.patch.object(LC.fcntl, 'flock', flock):
+            self.assertTrue(lock.acquire(time.monotonic() + 5))
+        self.addCleanup(lock.release)
+        self.assertEqual(os.fstat(lock.fd).st_ino, os.stat(path).st_ino)
+
+
 @unittest.skipUnless(SANDBOX, 'needs macOS sandbox-exec')
 class Sandbox(unittest.TestCase):
     def setUp(self):
@@ -621,6 +754,20 @@ denied('own-temp', () => fs.writeFileSync(os.tmpdir() + '/ok', 'x'));
             "import { spawnSync } from 'node:child_process';\nspawnSync('/usr/bin/make');", 't.mjs')
         self.assertEqual(attempts, ['/usr/bin/make'], out)
 
+    def test_node_started_without_the_probe_is_recorded(self):
+        head = "const cp = require('child_process'), node = process.execPath;"
+        for env in ("{}", "{ TLC_ATTEMPTS: process.env.TLC_ATTEMPTS }",
+                    "{ NODE_OPTIONS: process.env.NODE_OPTIONS }",
+                    "{ ...process.env, NODE_OPTIONS: '' }"):
+            for call in ("cp.execFileSync(node, ['-e', '0'], { env: %s })",
+                         "cp.spawnSync(node, { env: %s, input: '' })",
+                         "cp.spawn(node, ['-e', '0'], { env: %s })"):
+                code, attempts, out = self.run_js(head + call % env)
+                self.assertTrue(attempts, (call % env, code, out))
+        code, attempts, out = self.run_js(
+            head + "cp.execFileSync(node, ['-e', '0'], { env: { ...process.env, X: '1' } });")
+        self.assertEqual((code, attempts), (0, []), out)
+
     def test_node_may_start_node(self):
         code, attempts, out = self.run_js(
             "require('child_process').execFileSync(process.execPath, ['-e', '0']);"
@@ -654,6 +801,8 @@ Unproven.test_an_outside_write = _unproven(
 Unproven.test_a_swallowed_program = _unproven(
     "try { require('child_process').execFileSync('/usr/bin/true'); } catch (e) {}\n")
 Unproven.test_a_reported_skip = _unproven("console.log('skipped: no Chrome');\n")
+Unproven.test_a_child_without_the_probe = _unproven(
+    "require('child_process').execFileSync(process.execPath, ['-e', '0'], { env: {} });\n")
 
 
 class NoNameKills(unittest.TestCase):
@@ -721,6 +870,21 @@ class Tree(unittest.TestCase):
             record = LC.run_step(LC.Step('s', [['true']], ['xcode']), context)
         self.assertEqual(record['outcome'], 'pass')
         self.assertEqual(context['busy'], set())
+
+    def test_gradle_fallback_filters_match_real_tests(self):
+        for project in ('android', 'android-tv'):
+            stems = {os.path.basename(f).rsplit('.', 1)[0] for f in self.tracked
+                     if f.startswith(project + '/') and f.endswith(('Test.kt', 'Test.java'))}
+            self.assertTrue(stems, project)
+            for name in LC.gradle_filters(ROOT, project, [project + '/app/build.gradle.kts']):
+                self.assertIn(name.lstrip('*'), stems, project)
+
+    def test_the_full_syntax_check_covers_every_javascript_suffix(self):
+        [syntax] = [s for s in self.plan([], 'full') if s.name == 'syntax']
+        checked = {c[2] for c in syntax.commands}
+        wanted = [f for f in self.tracked
+                  if f.endswith(('.js', '.mjs', '.cjs')) and '/node_modules/' not in f]
+        self.assertEqual(set(wanted) - checked, set())
 
     def test_lock_choice(self):
         self.assertEqual(LC.locks_for("spawnSync('bash', [x])"), ['xcode'])

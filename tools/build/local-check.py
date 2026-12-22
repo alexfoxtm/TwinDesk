@@ -9,8 +9,15 @@ Run the copy from a trusted checkout against the lane's worktree:
       [--post-status] [--allow-primary]
 
 It refuses (exit 3, no status) unless HEAD equals --sha, the tree is clean, and, with --pr,
-the pull request head equals --sha. It repeats those three checks after the run.
+the pull request head equals --sha. After the run it checks all three again: a moved HEAD or
+pull request is stale (exit 3), a tree left dirty is a failure (exit 1).
 Exit codes: 0 success, 1 failure, 2 environment, 3 refused or stale.
+
+A step that reports a skip is never a pass, whatever it exits with: it is `skip`, or
+`environment` when the reason is a missing ws or mac/node_modules.
+
+SIGINT, SIGTERM and SIGHUP only set a flag, so they cannot cut cleanup, a status post or the
+receipt short. The run stops at its next safe point and exits 2.
 
 Receipt, shared with AppShare and WayPair (schema 1). It is written beside the log as
 <log stem>.json:
@@ -33,7 +40,8 @@ to start anything, or says it skipped something is run again under its lock, and
 run counts. Every other step holds a shared lock for its length. Without a working sandbox every
 step that executes code is locked. The locks are kernel flock(2), compatible with `lockf -k`,
 never unlinked and never preempted: ~/orca/tmp/appshare-xcode.lock and
-~/orca/tmp/appshare-gradle.lock. A wait that runs out is an environment result.
+~/orca/tmp/appshare-gradle.lock. A lock taken on a file that was replaced meanwhile is dropped
+and taken again on the new one. A wait that runs out is an environment result.
 
 Processes. This script signals only the process group of a step it started, and only while that
 step's leader is still its unreaped child, so the group id cannot belong to anyone else. It never
@@ -181,7 +189,10 @@ APPLE_WORDS = re.compile(r'swiftc|xcrun|xcodebuild|xcodegen|\bcargo\b|\bclang\b|
 SHIMS = ('swiftc', 'swift', 'xcrun', 'xcodebuild', 'xcodegen', 'gradle', 'go', 'cargo', 'rustc',
          'java', 'javac', 'kotlinc', 'clang', 'cc', 'gcc', 'make')
 SHARED_OUTPUT = ('Library/Developer', 'Library/Caches', '.gradle', '.cargo', '.m2', 'go')
-SKIPPED = re.compile(r'\bskipp?(ed|ing)\b', re.I)
+SKIPPED = re.compile(r'\bskip(ped|ping|ed|ing)?\b', re.I)
+# A count of none, and Gradle's own line for a task it had no work for: neither skipped a check.
+NO_SKIP = re.compile(r'(?im)\bskipped[ :=]+0\b|\b0 skipped\b|^> Task \S+ SKIPPED$')
+MISSING_WS = re.compile(r'(?i)(\bno |cannot find module |\bskip )\W?ws\b|mac/node_modules')
 ISOLATED_LIMIT = 60
 
 # Loaded into every sandboxed Node. The kernel already refuses the program; this records the
@@ -191,21 +202,30 @@ const cp = require('child_process');
 const fs = require('fs');
 const append = fs.appendFileSync.bind(fs);
 const mark = process.env.TLC_ATTEMPTS;
-function note(file, shell) {
-  if (mark && (shell || (file !== process.execPath && file !== 'node'))) {
-    append(mark, String(file).slice(0, 200) + '\\n');
-  }
+function record(what) {
+  if (mark) append(mark, String(what).slice(0, 200) + '\\n');
+}
+// A Node given its own environment may run without this file, so nothing it starts is seen.
+function bare(env) {
+  return env.TLC_ATTEMPTS !== mark || !String(env.NODE_OPTIONS || '').includes(__filename);
+}
+function note(file, shell, env) {
+  if (shell || (file !== process.execPath && file !== 'node')) record(file);
+  else if (bare(env)) record('node without the probe');
 }
 const start = cp.ChildProcess.prototype.spawn;
 cp.ChildProcess.prototype.spawn = function (options) {
-  note(options && options.file, false);
+  const pairs = (options && options.envPairs) || [];
+  const env = Object.fromEntries(pairs.map((p) => [p.split('=', 1)[0], p.slice(p.indexOf('=') + 1)]));
+  note(options && options.file, false, env);
   return start.apply(this, arguments);
 };
 for (const name of ['spawnSync', 'execFileSync', 'execSync']) {
   const real = cp[name];
   cp[name] = function (file, ...rest) {
     const options = rest.find((r) => r && typeof r === 'object' && !Array.isArray(r));
-    note(file, name === 'execSync' || Boolean(options && options.shell));
+    note(file, name === 'execSync' || Boolean(options && options.shell),
+      (options && options.env) || process.env);
     return real.call(this, file, ...rest);
   };
 }
@@ -401,6 +421,10 @@ def gradle_step(root, project, task, filters):
     return Step('gradle-' + project, [command], ['gradle'], cwd=project, timeout=900, slot=True)
 
 
+# What runs when no test matches the change. An empty list runs the module's whole unit suite.
+GRADLE_FALLBACK = {'android': ['*DiagnosticFilesTest'], 'android-tv': []}
+
+
 def gradle_filters(root, project, changed):
     tests = {}
     for folder, _, names in os.walk(os.path.join(root, project, 'app/src')):
@@ -414,7 +438,7 @@ def gradle_filters(root, project, changed):
             for candidate in (stem, stem + 'Test'):
                 if candidate in tests:
                     wanted.add('*' + candidate)
-    return sorted(wanted) or ['*DiagnosticFilesTest']
+    return sorted(wanted) or list(GRADLE_FALLBACK[project])
 
 
 def network_steps(root):
@@ -469,10 +493,8 @@ def plan_steps(root, tracked, changed, mode, plan_checks):
     live = [f for f in changed if f in exists]
     steps = baseline_steps(root)
 
-    js = [f for f in live if f.endswith(('.js', '.mjs', '.cjs')) and '/node_modules/' not in f]
-    if full:
-        js = [f for f in tracked if f.endswith('.js') and not f.startswith('web/')
-              and '/node_modules/' not in f] + [f for f in tracked if re.match(r'web/.*\.js$', f)]
+    js = [f for f in (tracked if full else live)
+          if f.endswith(('.js', '.mjs', '.cjs')) and '/node_modules/' not in f]
     if js:
         steps.append(syntax_step('syntax', js))
 
@@ -563,6 +585,17 @@ class Interrupted(BaseException):
     pass
 
 
+# The handler only records the signal. Raising from it could land anywhere, including between
+# taking a slot or starting a process and the code that gives it back.
+SIGNALS = []
+
+
+def interrupt_point():
+    """Stop here if a signal arrived. Call only where nothing is held that no `finally` frees."""
+    if SIGNALS:
+        raise Interrupted(SIGNALS[0])
+
+
 def git(root, *args):
     env = dict(clean_env(), GIT_OPTIONAL_LOCKS='0')
     done = subprocess.run(['git', '-C', root, '-c', 'core.fsmonitor=false',
@@ -604,16 +637,28 @@ class FileLock:
 
     def acquire(self, deadline):
         os.makedirs(os.path.dirname(self.path), exist_ok=True)
-        self.fd = os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
         while True:
+            if self.fd is None:
+                self.fd = os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
             try:
                 fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                return True
+                if self.current():
+                    return True
+                self.release()  # the file was replaced: this lock excludes nobody
             except BlockingIOError:
-                if time.monotonic() >= deadline:
-                    self.release()
-                    return False
                 time.sleep(0.2)
+            interrupt_point()
+            if time.monotonic() >= deadline:
+                self.release()
+                return False
+
+    def current(self):
+        held = os.fstat(self.fd)
+        try:
+            named = os.stat(self.path)
+        except FileNotFoundError:
+            return False
+        return (held.st_dev, held.st_ino) == (named.st_dev, named.st_ino)
 
     def release(self):
         if self.fd is not None:
@@ -634,6 +679,7 @@ class CompileSlot:
                 os.mkdir(self.path)
                 break
             except FileExistsError:
+                interrupt_point()
                 if time.monotonic() >= deadline:
                     return False
                 time.sleep(0.2)
@@ -689,7 +735,7 @@ def exited(process, seconds):
             if any(pid == process.pid and state.startswith('Z')
                    for pid, _, state, _ in process_table() or []):
                 return True
-        if time.monotonic() >= end:
+        if SIGNALS or time.monotonic() >= end:
             return False
         time.sleep(0.02 if hasattr(os, 'waitid') else 0.2)
 
@@ -737,13 +783,21 @@ def spawn(argv, cwd, env, log, seconds, survivors):
         log.write(('missing tool: %s\n' % argv[0]).encode())
         return 127, 'missing tool: ' + argv[0]
     log.flush()
-    process = subprocess.Popen([program] + argv[1:], cwd=cwd, env=env, stdin=subprocess.DEVNULL,
-                               stdout=log, stderr=log, start_new_session=True)
+    interrupt_point()
+    try:
+        process = subprocess.Popen([program] + argv[1:], cwd=cwd, env=env,
+                                   stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+                                   start_new_session=True)
+    except OSError as error:
+        reason = 'cannot start %s: %s' % (argv[0], error.strerror)
+        log.write((reason + '\n').encode())
+        return 126, reason
     done = False
     try:
         done = exited(process, seconds)
     finally:
         survivors.extend(end_group(process))
+    interrupt_point()
     return (process.returncode if done else None), None
 
 
@@ -777,10 +831,24 @@ def node_path(root):
     return shared if os.path.isdir(shared) else None
 
 
+# A value, quoted or bare.
+VALUE = r'("[^"]*"|\'[^\']*\'|[^\s"\',}]+)'
+REDACTIONS = (
+    # These headers carry the credential after a scheme or in several parts: drop the whole rest.
+    (r'(?i)\b((?:proxy-)?authorization|(?:set-)?cookie)(["\']?\s*[:=]\s*).*', r'\1\2<redacted>'),
+    (r'(gh[pousr]_|github_pat_)[A-Za-z0-9_]+', '<redacted>'),
+    (r'\b(sk-|tskey-)[A-Za-z0-9_-]{8,}', '<redacted>'),
+    (r'(?i)\b([a-z][a-z0-9+.-]*://)[^\s/?#]+@', r'\1<redacted>@'),
+    (r'(?i)((?:_access_key|_token|_secret|_password|_api_key)["\']?\s*[:=]\s*)' + VALUE,
+     r'\1<redacted>'),
+    (r'(?i)\b(bearer|token|secret|password|passwd|api[_-]?key)(["\']?\s*[:=]\s*|\s+)' + VALUE,
+     r'\1\2<redacted>'),
+)
+
+
 def sanitize(line):
-    line = re.sub(r'(gh[pousr]_|github_pat_)[A-Za-z0-9_]+', '<redacted>', line)
-    line = re.sub(r'(?i)(authorization|bearer|token|secret|password|passwd|api[_-]?key)'
-                  r'(["\']?\s*[:=]\s*|\s+)(\S+)', r'\1\2<redacted>', line)
+    for pattern, replacement in REDACTIONS:
+        line = re.sub(pattern, replacement, line)
     return line.replace(HOME, '~')[:300]
 
 
@@ -800,6 +868,10 @@ def log_tail(path, offset):
     with open(path, 'rb') as handle:
         handle.seek(offset)
         return handle.read().decode('utf-8', 'replace')
+
+
+def skip_lines(output):
+    return [l for l in NO_SKIP.sub('', output).splitlines() if SKIPPED.search(l)]
 
 
 def run_step(step, context):
@@ -845,10 +917,9 @@ def run_step(step, context):
                 step.commands[0], os.path.join(root, step.cwd), seconds, log, survivors)
         record['seconds'] = round(time.monotonic() - started, 1)
         output = log_tail(context['log_path'], offset)
-        output = re.sub(r'(?m)^\W*skipped 0\s*$', '', output)
         if survivors:
             return finish('environment', 'cleanup: survived: ' + ', '.join(survivors))
-        if code == 0 and not attempts and not SKIPPED.search(output):
+        if code == 0 and not attempts and not skip_lines(output):
             record['isolated'] = True
             return finish('pass', code=0)
         why = ('tried to start ' + ', '.join(attempts[:3]) if attempts else
@@ -862,12 +933,12 @@ def run_step(step, context):
             wanted.append(('slot', CompileSlot(paths['slot'])))
         for name, lock in wanted:
             wait = 0 if name in context['busy'] else context['lock_wait']
+            held.append(lock)  # before acquiring, so a stop inside it still releases
             if not lock.acquire(min(deadline, time.monotonic() + wait)):
                 context['busy'].add(name)
                 context['starved'] = True
                 return finish('environment', 'lock busy: ' + paths[name])
             context['busy'].discard(name)
-            held.append(lock)
             record['locks'].append(paths[name])
         log.write(('locks=%s\n' % ','.join(record['locks'])).encode())
 
@@ -898,7 +969,12 @@ def run_step(step, context):
                 break
         record['seconds'] = round(time.monotonic() - started, 1)
         if code == 0 and not survivors:
-            return finish('pass', code=0)
+            skipped = skip_lines(log_tail(context['log_path'], offset))
+            if not skipped:
+                return finish('pass', code=0)
+            if any(MISSING_WS.search(l) for l in skipped):
+                return finish('environment', 'skipped without ws from mac/node_modules', 0)
+            return finish('skip', 'it reported a skip', 0)
         if code == 0:
             return finish('environment', 'cleanup: survived: ' + ', '.join(survivors), code)
         output = log_tail(context['log_path'], offset)
@@ -1070,6 +1146,7 @@ def check(run, deadline, paths):
                 context['isolation'] = isolation
         run.say('sandbox=%s' % ('on' if context['isolation'] else 'off, every run step is locked'))
         for step in steps:
+            interrupt_point()
             if run.survivors:
                 break
             if time.monotonic() >= deadline:
@@ -1083,6 +1160,7 @@ def check(run, deadline, paths):
             receipt['steps'].append(record)
             run.say('%-11s %6.1fs %s' % (record['outcome'], record['seconds'], record['name']))
 
+        interrupt_point()
         # A step that moved HEAD, or a pull request that moved, makes the result stale.
         verify(root, args, 'after run, result held as stale')
         after = dirt(root)
@@ -1133,7 +1211,9 @@ def execute(args, started):
         print('--- failing output (sanitized) ---')
         print('\n'.join([line for block in run.excerpts for line in block][:40]))
     if args.post_status:
-        if not run.final:
+        if SIGNALS:
+            run.say('no status posted: interrupted')
+        elif not run.final:
             run.say('no status posted: the run has no final result for this commit')
         elif not any(r['outcome'] in ('pass', 'failure', 'timeout') for r in run.receipt['steps']):
             run.say('no status posted: no step ran')
@@ -1141,6 +1221,10 @@ def execute(args, started):
             run.receipt['status_posted'] = post(run)
             if run.receipt['status_posted'] is None and code == SUCCESS:
                 code = ENVIRONMENT
+    if SIGNALS:  # one that arrived during the post or after the last safe point
+        run.say('interrupted by signal %s' % SIGNALS[0])
+        run.receipt['note'] = 'interrupted'
+        code = ENVIRONMENT
     run.close(code)
     return code
 
@@ -1173,17 +1257,17 @@ def main(argv=None):
     started = time.monotonic()
     args = parse_args(argv)
 
+    del SIGNALS[:]
+
     def stop(number, _frame):
-        for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
-            signal.signal(sig, signal.SIG_IGN)
-        raise Interrupted(number)
+        SIGNALS.append(number)
     for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, stop)
     try:
         return execute(args, started)
     except Refused as error:
         print('local-check: refused: %s' % error, file=sys.stderr)
-        return REFUSED
+        return ENVIRONMENT if SIGNALS else REFUSED
 
 
 if __name__ == '__main__':

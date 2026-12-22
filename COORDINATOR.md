@@ -83,7 +83,7 @@ Keep the primary checkout, shared toolchains, and anything on a keep list. Never
 
 Alex does not sit at a gate (2026-12-17, evening). The factory decides, and every decision is written on the issue or pull request with its reason.
 
-**Local check gate.** Before a review or a merge, run the check on the pull request's head and post `local-check`, as in `~/.t3/LOCAL_CHECK_GATE.md`. Run `tools/build/local-check.py --worktree <lane> --sha <head> --pr <n> --post-status` from a clean checkout of `main`, not from the lane, so a pull request cannot change its own gate; on a release commit use `--mode release` without `--pr`. Its header gives the flags, locks, exit codes, and receipt.
+**Local check gate.** Before a review or a merge, run the check on the pull request's head and post `local-check`, as in `~/.t3/LOCAL_CHECK_GATE.md`. Run `tools/build/local-check.py --worktree <lane> --sha <head> --pr <n> --post-status` from a clean checkout of `main`, not from the lane, so a pull request cannot change its own gate; on a release commit use `--mode release` without `--pr`, with `--worktree` on a linked worktree that holds that commit. As `LOCAL_CHECK_GATE.md` says, not the primary checkout: the script refuses it, and `--allow-primary` overrides that only when the release commit is checked out nowhere else. Its header gives the flags, locks, exit codes, and receipt.
 
 **Factory speed.** Follow `~/.t3/FACTORY_SPEED.md` from the next dispatch. Areas are `docs/AREAS.md`. Lessons are `docs/LESSONS.md`. It does not override a gate in this file.
 
