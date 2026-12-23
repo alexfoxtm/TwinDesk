@@ -129,10 +129,12 @@ class FileClipTest {
 
             fun refused(id: String) {
                 offer(id)
+                val status = core.fclip.status
+                val asked = pastes().size
                 core.fclip.fetch(id, false)
                 assertEquals(id, core.fclip.incoming?.id)
-                assertEquals("", core.fclip.status)
-                assertEquals(emptyList<JSONObject>(), pastes())
+                assertEquals(status, core.fclip.status)
+                assertEquals(asked, pastes().size)
                 assertEquals("outside", sentinel.readText())
                 assertEquals(listOf("sentinel.txt"), outside.list()!!.toList())
             }
@@ -142,7 +144,18 @@ class FileClipTest {
             createSymbolicLink(link.toPath(), outside.toPath())
             refused("redirected")
             assertEquals("cached", kept.readText())
-            assertTrue(link.delete())
+
+            // Later copies clear the old ones, the link included, and nothing it leads to.
+            for ((n, id) in listOf("next-1", "next-2").withIndex()) {
+                offer(id)
+                core.fclip.fetch(id, false)
+                assertEquals(n + 1, pastes().size)
+                assertTrue(File(clip, id).isDirectory)
+                assertEquals("outside", sentinel.readText())
+                assertEquals(listOf("sentinel.txt"), outside.list()!!.toList())
+            }
+            assertFalse(kept.exists())
+            assertFalse(isSymbolicLink(link.toPath()))
 
             // The clipboard cache itself leads out of the cache.
             assertTrue(clip.deleteRecursively())

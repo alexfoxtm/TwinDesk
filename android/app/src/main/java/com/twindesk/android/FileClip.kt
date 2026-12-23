@@ -82,6 +82,13 @@ class FileClip(core: Core) : Feature(core) {
         }
     }.getOrNull()
 
+    // Not deleteRecursively: it walks into a linked folder and deletes what is there. A link is
+    // only unlinked, so a cleanup never leaves the cache.
+    private fun remove(f: File) {
+        if (!isSymbolicLink(f.toPath())) f.listFiles()?.forEach(::remove)
+        f.delete()
+    }
+
     // "Copy to clipboard" / "Save to Downloads" on the computer's copy.
     fun fetch(id: String, save: Boolean) {
         val o = incoming
@@ -94,7 +101,7 @@ class FileClip(core: Core) : Feature(core) {
             core.files.expect(id, Files.Target(true))
         } else {
             val dir = offerDir(id) ?: return
-            clipDir.deleteRecursively() // only the newest copy stays
+            remove(clipDir) // only the newest copy stays
             dir.mkdirs()
             core.files.expect(id, Files.Target(false, dir) { b -> onCopied(o, b, from) })
         }
