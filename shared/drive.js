@@ -18,10 +18,10 @@
 //
 // Every change goes through one queue (_run), so a scan, a merge and a download never race.
 //
-// Not being able to see a file is not a deletion. With the folder missing, unreadable, or holding no
-// file and no .twindesk/ (a stale mountpoint), nothing is merged or written there. A
-// subfolder that can't be listed keeps its entries, and so does everything when there are more files
-// than the cap.
+// Not being able to see a file is not a deletion. With the folder missing, unreadable, or not the one
+// the index is about (a stale mountpoint, another disk), nothing is merged or written there: see
+// _isOurs(). A subfolder that can't be listed keeps its entries, and so does everything when there are
+// more files than the cap.
 //
 // new Drive({me, meName, folder, indexFile, trash, watch, maxFiles, maxDepth}):
 //   me, meName: this device's id and name. folder(): the folder now. indexFile: where the index is kept.
@@ -43,6 +43,8 @@ const crypto = require('crypto');
 const { EventEmitter } = require('events');
 
 const TMP_DIR = '.twindesk';
+const ROOT_FILE = 'root'; // .twindesk/root: an id made for this folder, kept in the index too
+const ROOT_ID = /^[0-9a-f]{32}$/;
 const MAX_FILES = 100000;
 const MAX_DEPTH = 32;
 const MAX_REL = 1024;
@@ -171,6 +173,8 @@ class Drive extends EventEmitter {
     this.maxFiles = cap(maxFiles, MAX_FILES);
     this.maxDepth = cap(maxDepth, MAX_DEPTH);
     this.rootOk = false; // the last scan saw the Drive folder; only _scan sets it
+    this.rootAt = { key: '', mark: '' }; // the folder it saw: _rootKey() and _rootMark()
+    this.rootId = ''; // the .twindesk/root the index is about ('' when the index is older than that)
     this.rootEpoch = ''; // the epoch it last did, so a restart sets the folder up again
     this._scanError = ''; // what the last scan couldn't see; cleared by one that can
     this._unscanned = []; // normPrefix of every folder the last scan didn't see into
@@ -212,21 +216,15 @@ class Drive extends EventEmitter {
     let rootStat = null;
     try { rootStat = await fsp.stat(this.folder); } catch { /* not there */ }
     if (stopped()) return;
-    // With files in the index, nothing is made before the scan has looked: an empty folder, or a
-    // .twindesk/ planted in a stale mountpoint, would pass for the real one.
-    if (!hasLive && (!rootStat || rootStat.isDirectory())) {
-      if (!rootStat) {
-        try {
-          await fsp.mkdir(this.folder, { recursive: true });
-        } catch (e) {
-          if (!stopped()) this.state = 'off';
-          throw e;
-        }
-        if (stopped()) return;
+    // With files in the index the folder isn't made. .twindesk/ is the scan's to make, once it has looked.
+    if (!hasLive && !rootStat) {
+      try {
+        await fsp.mkdir(this.folder, { recursive: true });
+      } catch (e) {
+        if (!stopped()) this.state = 'off';
+        throw e;
       }
-      await this._makeTmp();
       if (stopped()) return;
-      this._clearTmp();
     }
     this.seq = 0;
     this.seqOf.clear();
@@ -267,9 +265,73 @@ class Drive extends EventEmitter {
     return [...this.index.values()].some((e) => !e.d);
   }
 
-  // .twindesk/ inside a folder that is there: never recursive, which would make the folder too.
-  async _makeTmp() {
-    try { await fsp.mkdir(path.join(this.folder, TMP_DIR)); } catch { /* there already, or read-only */ }
+  // ---- which folder this is ----
+  // The folder at this path now, as its disk knows it: throws when there is none. BigInts: APFS has
+  // inodes past 2^53. A symlink counts as what it points to. Good only while that disk stays mounted (a
+  // remount can change the device number, and another disk can get it), so it says that one scan or
+  // download had one folder throughout, never that a later one has the same. A disk without inodes says
+  // 0, which leaves the device number and the mark.
+  async _rootKey() {
+    const st = await fsp.stat(this.folder, { bigint: true });
+    if (!st.isDirectory()) throw Object.assign(new Error('not a folder'), { code: 'ENOTDIR' });
+    return `${st.dev}:${st.ino}`;
+  }
+
+  // What .twindesk/root says ('' when there's none, or it can't be read). It stays with the folder
+  // through a rename, a remount and a restart, on every computer that disk is plugged into.
+  async _rootMark() {
+    try {
+      const id = await fsp.readFile(path.join(this.folder, TMP_DIR, ROOT_FILE), 'utf8');
+      return ROOT_ID.test(id) ? id : '';
+    } catch { return ''; }
+  }
+
+  async _isRoot({ key, mark }) {
+    try { return (await this._rootMark()) === mark && (await this._rootKey()) === key; } catch { return false; }
+  }
+
+  // The folder is still the one the last scan saw. Asked right before anything is written or trashed.
+  async _rootStill() {
+    return this.rootOk && this._isRoot(this.rootAt);
+  }
+
+  // Makes .twindesk/ and its root id in the folder key, unless it has one by now. Always a new id, never
+  // the index's: if another folder takes the place just before the write, that one gets an id no index
+  // knows, and stays held. mkdir is never recursive, which would make the Drive folder too.
+  // Written beside it and renamed over: never a half-written id, and a link there is replaced, not
+  // written through.
+  async _markRoot(key) {
+    const dir = path.join(this.folder, TMP_DIR), id = crypto.randomBytes(16).toString('hex');
+    const tmp = path.join(dir, `dl-root-${id}`);
+    try {
+      if (!(await this._isRoot({ key, mark: '' }))) return '';
+      await fsp.mkdir(dir).catch((e) => { if (e.code !== 'EEXIST') throw e; });
+      try {
+        await fsp.writeFile(tmp, id, { flag: 'wx' });
+        await fsp.rename(tmp, path.join(dir, ROOT_FILE));
+      } catch (e) {
+        await fsp.rm(tmp, { force: true }).catch(() => {});
+        throw e;
+      }
+      return id;
+    } catch { return ''; } // read-only, or full: tried again at the next scan
+  }
+
+  // Whether the folder just listed is the one the index is about: only then is a file missing from it a
+  // deleted one. Its root id says so. With another id or none, it takes every file being just as the
+  // index has it (.twindesk/ was cleaned away, or the files were copied to a new disk), which deletes
+  // nothing. An index from before root ids has no id to compare: one such file is enough.
+  async _isOurs(files, mark) {
+    const live = [...this.index.values()].filter((e) => !e.d);
+    if (!live.length || (mark && mark === this.rootId)) return true;
+    const at = new Map(files.map((f) => [f.relDisk.normalize('NFC'), f.abs]));
+    const one = !this.rootId;
+    for (const L of live) {
+      const st = at.has(L.p) && await fsp.stat(at.get(L.p)).catch(() => null);
+      const same = !!st && st.size === L.s && Math.floor(st.mtimeMs) === L.m;
+      if (same === one) return one; // the one that's enough, or the first that isn't as it was
+    }
+    return !one;
   }
 
   _clearTmp() {
@@ -282,9 +344,11 @@ class Drive extends EventEmitter {
   // ---- the index on disk ----
   _load() {
     this.index.clear();
+    this.rootId = '';
     let data = null;
     try { data = JSON.parse(fs.readFileSync(this.indexFile, 'utf8')); } catch { /* none yet */ }
     if (!data || data.v !== 1 || data.folder !== this.folder || !Array.isArray(data.entries)) return; // another folder: start over
+    if (ROOT_ID.test(data.root)) this.rootId = data.root;
     for (const raw of data.entries) {
       const e = cleanEntry(raw);
       if (e) this.index.set(e.p, e);
@@ -301,7 +365,7 @@ class Drive extends EventEmitter {
     clearTimeout(this.saveTimer);
     this.saveTimer = null;
     if (!this.indexFile) return;
-    const data = { v: 1, folder: this.folder, entries: [...this.index.values()] };
+    const data = { v: 1, folder: this.folder, root: this.rootId, entries: [...this.index.values()] };
     const tmp = this.indexFile + '.tmp';
     try {
       fs.mkdirSync(path.dirname(this.indexFile), { recursive: true });
@@ -344,15 +408,16 @@ class Drive extends EventEmitter {
     const root = this.folder;
     const seen = new Set();
     const changed = [];
+    const next = []; // entries for the index, once the folder has proved to be one and the same throughout
     let unsettled = false;
     const files = [];
-    const unscanned = [];
-    let rootErr = null, hasTmpDir = false, truncated = false;
+    const unscanned = new Set(); // of prefixes: siblings that differ only in case share one
+    let key = '', rootErr = null, truncated = false;
     let unreadable = '', tooDeep = false; // why a folder is in unscanned, for the card
     const walk = async (dirAbs, relDir, depth) => {
       if (truncated) return;
       if (depth > this.maxDepth) {
-        if (relDir) { unscanned.push(normPrefix(relDir)); tooDeep = true; }
+        if (relDir) { unscanned.add(normPrefix(relDir)); tooDeep = true; }
         return;
       }
       let list;
@@ -361,13 +426,12 @@ class Drive extends EventEmitter {
       } catch (e) {
         // ENOENT too: the Drive folder itself may have gone mid-walk. A subfolder really deleted is
         // gone from its parent's listing on the retry, and is tombstoned then.
-        if (relDir) { unscanned.push(normPrefix(relDir)); unreadable = unreadable || relDir; }
+        if (relDir) { unscanned.add(normPrefix(relDir)); unreadable = unreadable || relDir; }
         else rootErr = e;
         return;
       }
       for (const ent of list) {
         if (truncated) return;
-        if (!relDir && ent.name === TMP_DIR && ent.isDirectory()) { hasTmpDir = true; continue; }
         if (ignored(ent.name)) continue;
         const abs = path.join(dirAbs, ent.name);
         const relDisk = relDir ? `${relDir}/${ent.name}` : ent.name;
@@ -379,30 +443,13 @@ class Drive extends EventEmitter {
         // symlinks and everything else: never followed, never synced
       }
     };
-    await walk(root, '', 1);
-    const wasRootOk = this.rootOk && this.rootEpoch === this.epoch;
-    // Gone, unreadable, or no file and not the .twindesk/ every Drive folder has (a stale mountpoint,
-    // whatever folders it holds): none of that is a deletion. Nothing is tombstoned, saved or sent.
-    if (rootErr || (this._hasLive() && !files.length && !hasTmpDir)) {
-      this.rootOk = false;
-      this._unscanned = [];
-      this._unwatch();
-      this._scanError = !rootErr ? 'Drive folder looks empty or unmounted (missing .twindesk)'
-        : rootErr.code === 'ENOENT' ? 'Drive folder is missing' : `Cannot read Drive folder: ${rootErr.message || rootErr.code}`;
-      this.state = 'idle';
-      this.emit('change');
-      return [];
+    try { key = await this._rootKey(); } catch (e) { rootErr = e; }
+    if (!rootErr) await walk(root, '', 1);
+    let mark = await this._rootMark();
+    if (rootErr || !(await this._isOurs(files, mark))) {
+      return this._hold(!rootErr ? 'Drive folder looks unmounted or replaced (missing, different, or unreadable .twindesk/root)'
+        : rootErr.code === 'ENOENT' ? 'Drive folder is missing' : `Cannot read Drive folder: ${rootErr.message || rootErr.code}`);
     }
-    this.rootOk = true;
-    this.rootEpoch = this.epoch;
-    if (!wasRootOk) {
-      await this._makeTmp();
-      await this._clearTmp();
-      if (this.watchOn && !this.watcher) this._watch();
-    }
-    const before = new Set(wasRootOk ? this._unscanned : []);
-    const newlyUnscanned = unscanned.length !== before.size || unscanned.some((p) => !before.has(p));
-    this._unscanned = unscanned;
     const now = this.now();
     for (const { abs, relDisk } of files) {
       const rel = relDisk.normalize('NFC');
@@ -419,16 +466,42 @@ class Drive extends EventEmitter {
       let h;
       try { h = await hashFile(abs); } catch { continue; }
       if (L && !L.d && L.h === h) { // touched, not changed
-        this.index.set(rel, { ...L, s: st.size, m });
+        next.push({ ...L, s: st.size, m });
         continue;
       }
       const e = { p: rel, s: st.size, m, h, d: false, v: bump(L ? L.v : {}, this.me), by: this.me };
-      this.index.set(rel, e);
+      next.push(e);
       changed.push(e);
     }
+    // The listing, the root id and the hashes above are of one folder only if it's the same one now,
+    // whether or not anything failed. After this, nothing waits until it's all in the index.
+    // An id is made only for files still as the index has them, before and after: a disk without inodes
+    // can't tell that another folder came in here, and an id would make that one ours.
+    if (!mark) {
+      const moved = 'Drive folder changed while it was being scanned';
+      if (!(await this._isOurs(files, ''))) return this._hold(moved);
+      mark = await this._markRoot(key);
+      if (mark && !(await this._isOurs(files, ''))) return this._hold(moved);
+    }
+    if (!(await this._isRoot({ key, mark }))) return this._hold('Drive folder changed while it was being scanned');
+    const wasRootOk = this.rootOk && this.rootEpoch === this.epoch && this.rootAt.key === key;
+    this.rootOk = true;
+    this.rootEpoch = this.epoch;
+    this.rootAt = { key, mark };
+    const newRoot = mark && mark !== this.rootId;
+    if (newRoot) this.rootId = mark;
+    if (!wasRootOk) {
+      this._clearTmp();
+      this._unwatch(); // a remount has a new device: the old watch may be of nothing
+      if (this.watchOn) this._watch();
+    }
+    const before = new Set(wasRootOk ? this._unscanned : []);
+    const newlyUnscanned = unscanned.size !== before.size || [...unscanned].some((p) => !before.has(p));
+    this._unscanned = [...unscanned];
+    for (const e of next) this.index.set(e.p, e);
     // Past the file cap there's no telling what's gone, so nothing is.
     for (const [rel, L] of truncated ? [] : this.index) {
-      if (L.d || seen.has(rel) || this.skipped.has(rel) || this.pending.has(rel) || underUnscanned(rel, unscanned)) continue;
+      if (L.d || seen.has(rel) || this.skipped.has(rel) || this.pending.has(rel) || underUnscanned(rel, this._unscanned)) continue;
       const e = { p: rel, s: 0, m: now, h: '', d: true, v: bump(L.v, this.me), by: this.me };
       this.index.set(rel, e);
       changed.push(e);
@@ -438,18 +511,29 @@ class Drive extends EventEmitter {
         : tooDeep ? `Drive folder has subfolders deeper than ${this.maxDepth} levels; deletions paused there` : '';
     // Looked at again soon when what can't be seen changes. One that stays that way waits for the
     // usual scan, rather than rescanning everything every few seconds.
-    if (unsettled || (unscanned.length && newlyUnscanned)) {
+    if (unsettled || (unscanned.size && newlyUnscanned)) {
       clearTimeout(this.retryTimer);
       this.retryTimer = setTimeout(() => this.scan(), SETTLE_MS + 500);
       if (this.retryTimer.unref) this.retryTimer.unref();
     }
     this.state = 'idle';
-    if (changed.length) {
-      this._save();
-      this._changed(changed);
-    }
+    if (newRoot) this._saveNow(); // at once: a restart must know this folder again
+    else if (changed.length) this._save();
+    if (changed.length) this._changed(changed);
     this.emit('change');
     return changed;
+  }
+
+  // The folder can't be seen, or isn't the one: nothing is tombstoned, saved, sent or made there until a
+  // scan finds it again.
+  _hold(why) {
+    this.rootOk = false;
+    this._unscanned = [];
+    this._unwatch();
+    this._scanError = why;
+    this.state = 'idle';
+    this.emit('change');
+    return [];
   }
 
   // Everything, for a device that just connected.
@@ -586,15 +670,17 @@ class Drive extends EventEmitter {
     try { await fsp.lstat(this.abs(rel)); return true; } catch { return false; }
   }
 
-  // The file is still what the index says (size and mtime), or gone. Not being allowed to look isn't
-  // gone: past the file cap a folder may be unreadable without a scan having noticed.
+  // The file is still what the index says (size and mtime), or gone, and in the folder the scan saw. Not
+  // being allowed to look isn't gone: past the file cap a folder may be unreadable without a scan having
+  // noticed.
   async _unchanged(L) {
     try {
       const st = await fsp.stat(this.abs(L.p));
-      return st.size === L.s && Math.floor(st.mtimeMs) === L.m;
+      if (st.size !== L.s || Math.floor(st.mtimeMs) !== L.m) return false;
     } catch (e) {
-      return e.code === 'ENOENT' || e.code === 'ENOTDIR';
+      if (e.code !== 'ENOENT' && e.code !== 'ENOTDIR') return false;
     }
+    return this._rootStill();
   }
 
   async _trash(rel) {
@@ -653,9 +739,6 @@ class Drive extends EventEmitter {
   async _place(pull, tmp, current) {
     const drop = () => fsp.rm(tmp, { force: true });
     if (this.state === 'off' || !this.rootOk || !current()) { await drop(); return false; }
-    try {
-      if (!(await fsp.stat(this.folder)).isDirectory()) { await drop(); return false; }
-    } catch { await drop(); return false; } // gone since the last scan
     let h;
     try { h = await hashFile(tmp); } catch { await drop(); return false; }
     if (h !== pull.h) { await drop(); return false; }
@@ -669,8 +752,9 @@ class Drive extends EventEmitter {
     if (st && pull.expect && (st.size !== pull.expect.s || Math.floor(st.mtimeMs) !== pull.expect.m)) { await drop(); return false; }
     if (st && !pull.expect && !(L && L.d)) { await drop(); return false; } // a file appeared there meanwhile
     if (await this._caseClash(pull.p)) { await drop(); this.skipped.add(pull.p); return false; }
+    if (!(await this._rootStill())) { await drop(); return false; } // gone, or another one, since the scan: nothing is made there
     try { await this._mkdirs(pull.p); } catch { await drop(); return false; }
-    if (!current()) { await drop(); return false; }
+    if (!(await this._rootStill()) || !current()) { await drop(); return false; } // nor trashed
     if (st && pull.expect) await this.trashFn(abs).catch(() => {}); // the old version to the Trash, as a deletion would
     await fsp.rename(tmp, abs);
     const m = pull.m ? new Date(pull.m) : new Date();

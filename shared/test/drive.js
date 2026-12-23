@@ -99,11 +99,26 @@ async function pair(n, files = ['sub/alpha.txt', 'top.txt'], extra) {
   return [a, b];
 }
 
-// readdir replaced for the run of fn.
-async function withReaddir(stub, fn) {
-  const real = fs.promises.readdir;
-  fs.promises.readdir = (p, o) => stub(real, p, o);
-  try { return await fn(); } finally { fs.promises.readdir = real; }
+// readdir (or another call) replaced for the run of fn.
+async function withReaddir(stub, fn, op = 'readdir') {
+  const real = fs.promises[op];
+  fs.promises[op] = (p, o) => stub(real, p, o);
+  try { return await fn(); } finally { fs.promises[op] = real; }
+}
+// Another folder in the place of d's, which goes to -away: empty, with an unmarked .twindesk/, or with
+// another Drive folder's. stray: a file of its own in it, by a name this Drive has.
+const KINDS = ['empty', 'unmarked', 'foreign'];
+const HELD = /\(missing, different, or unreadable \.twindesk\/root\)$/;
+function swap(d, kind = 'empty', stray = false) {
+  fs.renameSync(d.dir, d.dir + '-away');
+  fs.mkdirSync(d.dir);
+  if (kind !== 'empty') fs.mkdirSync(path.join(d.dir, '.twindesk'));
+  if (kind === 'foreign') fs.writeFileSync(path.join(d.dir, '.twindesk', 'root'), 'f'.repeat(32));
+  if (stray) write(d, 'top.txt', 'not from this Drive');
+}
+function swapBack(d) {
+  fs.rmSync(d.dir, { recursive: true });
+  fs.renameSync(d.dir + '-away', d.dir);
 }
 const eio = () => Object.assign(new Error('EIO: i/o error'), { code: 'EIO' });
 
@@ -133,6 +148,33 @@ const scenarios = {
     assert.ok(!fs.existsSync(a.dir), 'making the folders does not make the Drive folder');
     a._caseClash = caseClash;
     fs.renameSync(away, a.dir);
+    // Another folder there instead, at the same moment: nothing is made in it.
+    const [twice] = await a.merge(b.entries(), 'PC');
+    const inside = a.tempPath();
+    fs.copyFileSync((await b.open(twice.p, twice.h)).abs, inside);
+    a._caseClash = async () => { swap(a); return false; };
+    assert.strictEqual(await a.adopt(twice, inside).catch(() => 'threw'), false);
+    assert.deepStrictEqual(fs.readdirSync(a.dir), [], 'nothing made in the other folder');
+    a._caseClash = caseClash;
+    swapBack(a);
+    // Or a moment later, with a file of the same name in it: that one isn't trashed for the download.
+    const L = a.index.get('top.txt'), from = b.index.get('sub/alpha.txt'), mkdirs = a._mkdirs;
+    const edit = { p: 'top.txt', h: from.h, s: from.s, m: clock, entry: { ...L, h: from.h, v: { ...L.v, [b.me]: 9 } }, expect: { s: L.s, m: L.m } };
+    const later = a.tempPath();
+    fs.copyFileSync(file(b, 'sub/alpha.txt'), later);
+    a._mkdirs = async () => swap(a, 'empty', true);
+    assert.strictEqual(await a.adopt(edit, later).catch(() => 'threw'), false);
+    assert.strictEqual(read(a, 'top.txt'), 'not from this Drive');
+    a._mkdirs = mkdirs;
+    swapBack(a);
+    // Nor is a deletion from there taken as done when the folder is replaced after the merge's scan.
+    const scan = a._scan;
+    a._scan = async () => { const out = await scan.call(a); swap(a); return out; };
+    const gone = { ...a.index.get('top.txt'), d: true, h: '', s: 0, v: { ...a.index.get('top.txt').v, [b.me]: 9 } };
+    assert.strictEqual((await a.merge([gone], 'PC')).deferred, true);
+    assert.ok(live(a).includes('top.txt'));
+    a._scan = scan;
+    swapBack(a);
     // The same instance stopped and started sets the folder up again.
     await a.stop();
     const stale = path.join(a.dir, '.twindesk', 'dl-stale');
@@ -181,9 +223,27 @@ const scenarios = {
     await a2.scan();
     assert.strictEqual(a2.status().error, '');
     assert.deepStrictEqual(tombstones(a2), []);
+    // From a build without root ids: the folder is known by its files, and what's missing was deleted.
+    await a2.stop();
+    const { root, ...old } = JSON.parse(fs.readFileSync(a2.indexFile, 'utf8'));
+    assert.match(root, /^[0-9a-f]{32}$/);
+    fs.writeFileSync(a2.indexFile, JSON.stringify(old));
+    fs.rmSync(path.join(a2.dir, '.twindesk', 'root'));
+    swap(a2, 'unmarked');
+    const empty = peer('a-restart');
+    await empty.start();
+    assert.match(empty.status().error, HELD, 'none of its files: not known');
+    assert.deepStrictEqual(empty.sent, []);
+    await empty.stop();
+    swapBack(a2);
     tick();
     fs.rmSync(file(a2, 'top.txt'));
-    await sync(a2, b);
+    const a3 = peer('a-restart');
+    await a3.start();
+    assert.strictEqual(a3.status().error, '');
+    assert.deepStrictEqual(tombstones(a3), ['top.txt']);
+    assert.strictEqual(fs.readFileSync(path.join(a3.dir, '.twindesk', 'root'), 'utf8'), JSON.parse(fs.readFileSync(a3.indexFile, 'utf8')).root, 'kept at once');
+    await sync(a3, b);
     assert.strictEqual(read(b, 'top.txt'), null);
   },
 
@@ -195,7 +255,7 @@ const scenarios = {
     const a2 = peer('a-mount');
     await a2.start();
     assert.ok(!fs.existsSync(path.join(a2.dir, '.twindesk')), '.twindesk is not planted');
-    assert.match(a2.status().error, /missing \.twindesk/);
+    assert.match(a2.status().error, HELD);
     assert.deepStrictEqual(live(a2), ['sub/alpha.txt', 'top.txt']);
     assert.strictEqual((await a2.merge(b.entries(), 'PC')).deferred, true);
     await untouched(a2, b);
@@ -208,6 +268,59 @@ const scenarios = {
     assert.deepStrictEqual(tombstones(a2), []);
     assert.deepStrictEqual(fs.readdirSync(a2.dir), ['other'], '.twindesk is not planted');
     await untouched(a2, b);
+    swapBack(a2);
+    await a2.scan();
+    assert.strictEqual(a2.status().error, '');
+    // Replaced between two scans or while stopped, whatever is in the other folder.
+    let d = a2;
+    for (const kind of KINDS) for (const stray of [false, true]) for (const restart of [false, true]) {
+      const what = `${kind}${stray ? ' with a file' : ''}${restart ? ', restarted' : ''}`;
+      if (restart) await d.stop();
+      swap(d, kind, stray);
+      if (restart) await (d = peer('a-mount')).start();
+      else await d.scan();
+      await d.scan();
+      assert.match(d.status().error, HELD, what);
+      assert.deepStrictEqual(d.sent, [], what);
+      await untouched(d, b);
+      swapBack(d);
+      await d.scan();
+      assert.strictEqual(d.status().error, '', what);
+    }
+    // The disk is back as another device, or its files are on a new one: the root id is what counts.
+    const other = (real, p, o) => real(p, o).then((st) => (o && o.bigint ? Object.assign(st, { dev: st.dev + 1n }) : st));
+    await withReaddir(other, async () => {
+      assert.deepStrictEqual(await d.scan(), []);
+      assert.strictEqual(d.status().error, '');
+      tick();
+      write(b, 'top.txt', 'edited there');
+      await sync(d, b);
+      assert.strictEqual(read(d, 'top.txt'), 'edited there');
+    }, 'stat');
+    // .twindesk/ cleaned away with every file still there: marked again. With one gone, there's no telling.
+    fs.rmSync(path.join(d.dir, '.twindesk'), { recursive: true });
+    // A link where the id goes is replaced, never written through.
+    const elsewhere = path.join(base, 'elsewhere');
+    fs.writeFileSync(elsewhere, 'precious');
+    fs.mkdirSync(path.join(d.dir, '.twindesk'));
+    fs.symlinkSync(elsewhere, path.join(d.dir, '.twindesk', 'root'));
+    await d.scan();
+    assert.strictEqual(d.status().error, '');
+    assert.strictEqual(fs.readFileSync(elsewhere, 'utf8'), 'precious');
+    assert.ok(fs.lstatSync(path.join(d.dir, '.twindesk', 'root')).isFile());
+    assert.strictEqual(fs.readFileSync(path.join(d.dir, '.twindesk', 'root'), 'utf8'), d.rootId);
+    assert.deepStrictEqual(fs.readdirSync(path.join(d.dir, '.twindesk')), ['root'], 'no temp file left');
+    fs.rmSync(path.join(d.dir, '.twindesk'), { recursive: true });
+    fs.renameSync(file(d, 'top.txt'), path.join(base, 'top-aside'));
+    await d.scan();
+    assert.match(d.status().error, HELD);
+    fs.renameSync(path.join(base, 'top-aside'), file(d, 'top.txt'));
+    tick();
+    fs.rmSync(file(d, 'sub/alpha.txt'));
+    fs.mkdirSync(path.join(d.dir, '.twindesk'));
+    fs.writeFileSync(path.join(d.dir, '.twindesk', 'root'), d.rootId);
+    await sync(d, b);
+    assert.deepStrictEqual(tombstones(d), ['sub/alpha.txt'], 'the same folder again: deletions count');
   },
 
   async 'folder renamed in the middle of a scan'() {
@@ -220,6 +333,60 @@ const scenarios = {
     assert.deepStrictEqual(changed, []);
     await untouched(a, b);
     assert.strictEqual(read(b, 'sub/alpha.txt'), 'sub/alpha.txt');
+    // Another folder there instead, during the first scan after a start or after a hold: once the top is
+    // listed (with a subfolder that then fails, or with nothing failing), once the files are being looked
+    // at, or just as .twindesk/ is made.
+    const moments = {
+      listing: ['readdir', (d, p) => p === d.dir, true],
+      looking: ['stat', (d, p) => p === file(d, 'top.txt'), false],
+      upgrading: ['stat', (d, p) => p === file(d, 'top.txt'), false], // an index and a folder without a root id
+      marking: ['mkdir', (d, p) => p === path.join(d.dir, '.twindesk'), false],
+    };
+    const noInodes = (real, p, o) => real(p, o).then((st) => (o && o.bigint ? Object.assign(st, { dev: 0n, ino: 0n }) : st));
+    let n = 0;
+    // blind: a disk that says 0 for every device and inode number.
+    for (const blind of [false, true]) for (const files of [['sub/alpha.txt', 'top.txt'], ['top.txt']]) for (const [moment, [op, at, after]] of Object.entries(moments)) {
+      for (const kind of moment === 'marking' ? ['empty'] : KINDS) for (const held of [false, true]) {
+        const what = `${files.length} file(s), ${moment}, ${kind}, ${held ? 'after a hold' : 'after a start'}${blind ? ', no inodes' : ''}`;
+        const [c, e] = await pair(`swap${n++}`, files);
+        let d = c;
+        if (moment === 'upgrading') c.rootId = '';
+        if (held) {
+          fs.renameSync(c.dir, c.dir + '-off');
+          await c.scan();
+          fs.renameSync(c.dir + '-off', c.dir);
+        } else {
+          await c.stop();
+          d = peer(c.me);
+        }
+        if (moment === 'marking' || moment === 'upgrading') fs.rmSync(path.join(d.dir, '.twindesk'), { recursive: true });
+        let done = false;
+        const once = async (real, p, o) => {
+          if (done || !at(d, p)) return real(p, o);
+          done = true;
+          const out = after ? await real(p, o) : null;
+          swap(d, kind, kind === 'foreign');
+          return after ? out : real(p, o);
+        };
+        const look = () => withReaddir(once, () => (held ? d.scan() : d.start()), op);
+        await (blind ? withReaddir(noInodes, look, 'stat') : look());
+        assert.ok(done, what);
+        if (moment !== 'marking') assert.strictEqual(fs.existsSync(path.join(d.dir, '.twindesk')), kind !== 'empty', `${what}: .twindesk is not planted`);
+        await d.scan();
+        await d.scan();
+        assert.strictEqual(d.rootOk, false, what);
+        assert.deepStrictEqual(d.sent, [], what);
+        await untouched(d, e, files);
+        swapBack(d);
+        await d.scan();
+        assert.strictEqual(d.status().error, '', what);
+        assert.deepStrictEqual(d.sent, [], what);
+        tick();
+        fs.rmSync(file(d, 'top.txt'));
+        await sync(d, e);
+        assert.strictEqual(read(e, 'top.txt'), null, `${what}: a real deletion still goes`);
+      }
+    }
   },
 
   async 'unreadable subfolder (stubbed EIO)'() {
@@ -269,6 +436,18 @@ const scenarios = {
     fs.rmSync(file(a, 'secret/keep.txt'));
     await a.scan();
     assert.deepStrictEqual(tombstones(a), ['other.txt', 'secret/keep.txt'], 'readable again: deletions count');
+    // Two that differ only in case (stubbed: a Mac disk can't hold both) are looked at again once, not forever.
+    const twins = async (real, p, o) => {
+      if (path.basename(p).toLowerCase() === 'xdir') throw eio();
+      const out = await real(p, o);
+      return p === a.dir ? [...out, ...['Xdir', 'xdir'].map((name) => ({ name, isDirectory: () => true, isFile: () => false }))] : out;
+    };
+    await withReaddir(twins, async () => {
+      await a.scan();
+      const once = a.retryTimer;
+      await a.scan();
+      assert.strictEqual(a.retryTimer, once);
+    });
   },
 
   async 'unreadable subfolder (chmod 000)'() {
@@ -353,6 +532,18 @@ const scenarios = {
     assert.deepStrictEqual(list(b), []);
     assert.ok(inTrash(b, 'top.txt'));
     assert.strictEqual(a.status().error, '');
+    // While Drive is stopped too.
+    tick();
+    write(a, 'again.txt', 'again');
+    await sync(a, b);
+    await a.stop();
+    fs.rmSync(file(a, 'again.txt'));
+    const a2 = peer('a-empty');
+    await a2.start();
+    assert.strictEqual(a2.status().error, '');
+    assert.deepStrictEqual(tombstones(a2), ['again.txt']);
+    await sync(a2, b);
+    assert.deepStrictEqual(list(b), []);
   },
 
   async 'bounds are clamped, and a folder that cannot be made leaves Drive off'() {

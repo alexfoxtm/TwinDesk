@@ -97,17 +97,41 @@ downloading isn't taken for a deletion by a scan meanwhile.
 - **Missing or unreadable** (renamed, moved, an unplugged disk): Drive pauses and the card says why.
   No deletion is recorded or sent, nothing is downloaded or trashed, and the folder is not made again
   empty, at a restart either. It looks again every minute and resumes when the folder is back.
-- **No files and no `.twindesk/`**, with files in the index (a mountpoint left behind, or a folder
-  made again by hand), even if it holds folders, listable or not: the same pause. Every folder Drive has used holds `.twindesk/`. To use the
-  empty folder after all, put a file in it: the files that were in the old one then count as deleted.
+- **Another folder in its place**, with files in the index (a mountpoint left behind, another disk, a
+  folder made again by hand): the same pause, whatever that folder holds. Drive knows its own by
+  `.twindesk/root`, a random id the index file keeps too, so a rename, a restart, or a disk that comes
+  back under another device number changes nothing. With another id or none, a folder is taken only
+  when every file is there with the size and mtime in the index. An index from before these ids needs
+  one such file. The card says `Drive folder looks unmounted or replaced (missing, different, or
+  unreadable .twindesk/root)`.
+- **To use that folder after all:** for the **main Drive folder**, choose a new, empty folder, then
+  this one again. Drive starts over there, and nothing counts as deleted. Don't use a folder with
+  files in it for the step between: Drive would send those files to the other devices.
+- **A held shared folder:** one shared from this computer starts clean when you stop it and share it
+  again, under a new id. One added from another computer's offer keeps its id and index
+  (`drive-index-<id>.json`), so after Stop and Add it is still held, and nothing is deleted. There is
+  no way to choose its folder again; put the original folder back.
+- **Replaced during a scan:** the folder's device and inode numbers are read before the listing, and
+  again with the id before anything is recorded or `.twindesk/` is made. If they differ, that scan
+  counts for nothing. A new id is made only while the files are still as the index has them. A
+  download checks the same before it makes folders or replaces a file, and so does another device's
+  deletion or winning conflict.
 - **A subfolder that can't be listed:** its files keep their entries, changes other devices send for
   it wait, and everything else syncs. It is looked at again within seconds when it first fails, then
   with the usual scans. A deeper-than-the-cap subfolder is treated the same, with its own message.
-- **A file that can't be looked at** (no permission, an I/O error) isn't taken for gone: another
-  device's edit or deletion of it waits.
+- **A file that can't be looked at** (no permission, an I/O error) isn't taken for gone when another
+  device deleted it, or when both changed it and theirs wins: that waits. A newer version of a file
+  that only the other device changed doesn't wait for this.
 
 A folder that never held a synced file is made as before. Emptying a folder that still has its
-`.twindesk/` deletes the files on the other devices, as it always has.
+`.twindesk/root` deletes the files on the other devices, as it always has, while Drive is stopped
+too. With `.twindesk/` there but no `root`, or an index from before root ids and every file deleted
+while TwinDesk was closed, the folder is held instead.
+
+Two cases are not caught:
+
+- A volume mounted *inside* the Drive folder that drops to an empty directory reads as deletions.
+- A folder swapped out and back within a single scan passes the check at its start and end.
 
 ## On the session
 
