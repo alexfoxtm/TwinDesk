@@ -65,10 +65,13 @@ class Files(core: Core) : Feature(core) {
     }
 
     // Where a batch goes: Downloads (with a notification), or a folder of ours (FileClip's copy), or
-    // one on the storage the computer chose (FsBrowse: `where` names it, keepBoth: a name already
-    // there gets " 2", nothing is overwritten).
-    class Target(val toDownloads: Boolean, val dir: File? = null, val where: String = "", val keepBoth: Boolean = false, val onDone: ((Batch) -> Unit)? = null)
+    // one on the storage the computer chose (FsBrowse: `where` names it). Every folder target
+    // reserves a new name (a name already there gets " 2") and never overwrites a file.
+    class Target(val toDownloads: Boolean, val dir: File? = null, val where: String = "", val onDone: ((Batch) -> Unit)? = null)
 
+    // `file` is set only by offer() from createNew, for folder targets: abort(), a failed end() and
+    // closeKept() delete only a file this transfer created. A Downloads transfer has `uri` and no
+    // `file`, and keepForResume never keeps a folder target.
     class Incoming(val id: String, val batch: String, val name: String, val rel: String, val size: Long, val out: OutputStream, val uri: Uri?, val file: File?) {
         val hash: MessageDigest = MessageDigest.getInstance("SHA-256")
         @Volatile var got = 0L
@@ -86,7 +89,7 @@ class Files(core: Core) : Feature(core) {
         @Volatile var resumeOff = 0L
         var kept = false
         var host = ""
-        var channel: java.nio.channels.FileChannel? = null
+        @Volatile var channel: java.nio.channels.FileChannel? = null // read on io, pulls and ranges
         var writer: java.io.Closeable? = null
         val rangeHashes = ConcurrentHashMap<Int, String>()
     }
@@ -665,6 +668,7 @@ class Files(core: Core) : Feature(core) {
             pruneKept()
             kept.remove(keptKey(hostId, relText, size))
         } else null
+        var reserved: Pair<File, java.nio.channels.FileChannel>? = null // ours until `incoming` holds it
         try {
             val inc = if (prior != null) {
                 Incoming(id, batchId, name, relText, size, prior.out, prior.uri, prior.file).also { it.kept = true }
@@ -680,25 +684,24 @@ class Files(core: Core) : Feature(core) {
                 val uri = core.ctx.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: throw IllegalStateException("no space")
                 Incoming(id, batchId, name, relText, size, core.ctx.contentResolver.openOutputStream(uri)!!, uri, null)
             } else {
-                var f = File(batch.target.dir!!, relText)
-                if (batch.target.keepBoth && rel.size == 1) {
-                    var i = 2
-                    val dot = name.lastIndexOf('.')
-                    val (base, ext) = if (dot > 0) name.substring(0, dot) to name.substring(dot) else name to ""
-                    while (f.exists()) f = File(batch.target.dir, "$base ${i++}$ext")
-                }
-                f.parentFile?.mkdirs()
-                Incoming(id, batchId, name, relText, size, f.outputStream(), null, f)
+                val (f, ch) = createNew(batch.target.dir!!, rel)
+                reserved = f to ch
+                Incoming(id, batchId, name, relText, size, java.nio.channels.Channels.newOutputStream(ch), null, f).also { it.channel = ch }
             }
             inc.host = hostId
             if (prior != null) inc.proposed = Fx2.propose(size, hashesAt(size, prior.complete) { readerOf(prior.uri, prior.file) })
             incoming[id] = inc
+            reserved = null
             val resume = inc.proposed
             val extra: Array<Pair<String, Any?>> = if (resume != null) arrayOf("resume" to JSONArray(resume)) else emptyArray()
             core.send(msg(Proto.T.FILE_ACCEPT, "id" to id, *extra))
             note(batch, true)
         } catch (e: Exception) {
             Log.w("TwinDesk", "offer $name: ${e.message}")
+            reserved?.let { (f, ch) ->
+                runCatching { ch.close() }
+                runCatching { f.delete() }
+            }
             refuse(id, "not_allowed")
             fileFinished(batch, false)
         }
@@ -814,6 +817,7 @@ class Files(core: Core) : Feature(core) {
         val ok = f.got == f.size && if (h2 != null) Fx2.same(m.optJSONArray("fx2"), h2) else f.hash.digest().hex() == m.optString("sha256")
         runCatching { f.writer?.close() }
         runCatching { f.out.close() }
+        runCatching { f.channel?.close() }
         if (!ok) {
             f.uri?.let { runCatching { core.ctx.contentResolver.delete(it, null, null) } }
             f.file?.delete()
@@ -881,6 +885,7 @@ class Files(core: Core) : Feature(core) {
         f.stop?.invoke()
         runCatching { f.writer?.close() }
         runCatching { f.out.close() }
+        runCatching { f.channel?.close() }
         f.uri?.let { runCatching { core.ctx.contentResolver.delete(it, null, null) } }
         f.file?.delete()
         if (tell) core.send(msg(Proto.T.FILE_CANCEL, "id" to id))
@@ -1008,15 +1013,19 @@ class Files(core: Core) : Feature(core) {
         pulls.execute { download2(f, fx, port) }
     }
 
-    // Writes at offsets into the file the offer opened: a second descriptor on it (the stream the
-    // offer opened writes nothing then, and closing it truncates nothing).
+    // Writes at offsets into the file the offer opened: a Downloads row gets a second descriptor (the
+    // stream the offer opened writes nothing then, and closing it truncates nothing), a folder
+    // file the channel the offer reserved it with.
     private fun positional(f: Incoming): Pair<java.nio.channels.FileChannel, java.io.Closeable> {
         if (f.uri != null) {
             val pfd = core.ctx.contentResolver.openFileDescriptor(f.uri, "rw") ?: throw IOException("can’t open it")
             return java.io.FileOutputStream(pfd.fileDescriptor).channel to pfd
         }
-        val raf = java.io.RandomAccessFile(f.file!!, "rw")
-        return raf.channel to raf
+        // The offer's own channel: never open the path again, which would bring back a cancelled file.
+        // Nothing to close here: end() and abort() close it.
+        val ch = f.channel ?: throw IOException("closed")
+        if (incoming[f.id] !== f || !ch.isOpen) throw IOException("cancelled")
+        return ch to java.io.Closeable { }
     }
 
     private fun download2(f: Incoming, fx: Link.Fx, port: Int) {
@@ -1777,6 +1786,36 @@ class Files(core: Core) : Feature(core) {
         // A cut-off receive kept for a resume: a day, and at most this many.
         private const val KEPT_MS = 24 * 3600_000L
         private const val KEPT_MAX = 8
+        private const val NAMES_MAX = 10_000
+
+        // A new, empty file at dir/rel, open for writing. A name already taken (file, folder or
+        // link) gets " 2", " 3"…: CREATE_NEW is atomic, so nothing there is opened or truncated.
+        // The parent folders are made, and must stay inside dir.
+        internal fun createNew(dir: File, rel: List<String>): Pair<File, java.nio.channels.FileChannel> {
+            if (rel.isEmpty() || rel.any { s -> s.isEmpty() || s == "." || s == ".." || s.any { it == '/' || it == '\\' || it < ' ' } })
+                throw IOException("invalid path")
+            if (!dir.isDirectory) throw IOException("target missing")
+            val base = dir.canonicalFile.toPath()
+            val parent = if (rel.size == 1) dir else File(dir, rel.dropLast(1).joinToString("/"))
+            fun inside() = parent.canonicalFile.toPath().startsWith(base)
+            if (!inside()) throw IOException("outside the folder") // before mkdirs: a link must not lead it out
+            parent.mkdirs()
+            if (!parent.isDirectory) throw IOException("not a folder")
+            if (!inside()) throw IOException("outside the folder")
+            val name = rel.last()
+            val dot = name.lastIndexOf('.')
+            val (stem, ext) = if (dot > 0) name.substring(0, dot) to name.substring(dot) else name to ""
+            for (i in 1..NAMES_MAX) {
+                val candidate = File(parent, if (i == 1) name else "$stem $i$ext")
+                try {
+                    return candidate to java.nio.channels.FileChannel.open(candidate.toPath(),
+                        java.nio.file.StandardOpenOption.CREATE_NEW, java.nio.file.StandardOpenOption.WRITE)
+                } catch (e: java.nio.file.FileAlreadyExistsException) { // kotlin.io's is another class
+                    continue
+                }
+            }
+            throw IOException("no free name")
+        }
 
         fun mimeOf(name: String): String =
             MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase()) ?: "application/octet-stream"
