@@ -193,8 +193,14 @@ SHIMS = ('swiftc', 'swift', 'xcrun', 'xcodebuild', 'xcodegen', 'gradle', 'go', '
          'java', 'javac', 'kotlinc', 'clang', 'cc', 'gcc', 'make')
 SHARED_OUTPUT = ('Library/Developer', 'Library/Caches', '.gradle', '.cargo', '.m2', 'go')
 SKIPPED = re.compile(r'\bskip(ped|ping|ed|ing)?\b', re.I)
-# A count of none, and Gradle's own line for a task it had no work for: neither skipped a check.
-NO_SKIP = re.compile(r'(?im)\bskipped[ :=]+0\b|\b0 skipped\b|^> Task \S+ SKIPPED$')
+# A Gradle task that runs tests: `test`, `test…Test` (testFullDebugUnitTest), the device checks, and
+# any `…AndroidTest` that is not a step building or installing one, so a managed device's task counts.
+GRADLE_TEST = (r'(?:test(?:[A-Z0-9]\w*Test)?|connectedCheck|deviceCheck|allDevicesCheck|'
+               r'(?!(?:assemble|bundle|package|compile|javaPreCompile|generate|install|uninstall|lint)'
+               r'[A-Z])\w+AndroidTest)')
+# A count of none, and Gradle's own line for a skipped task that runs no tests: neither skipped a check.
+NO_SKIP = re.compile(r'(?m)(?i:\bskipped[ :=]+0\b|\b0 skipped\b)|'
+                     r'^> Task (?!(?:\S*:)?%s )\S+ SKIPPED$' % GRADLE_TEST)
 # A TAP header or passing line with no directive is only a test's name, which may say "skipped".
 # A test TAP did skip says so in an unescaped `# SKIP` on its result line, which this does not match.
 TAP_NAME = re.compile(r'\s*(?:# Subtest:.*|ok \d+ - (?:[^#\\]|\\.)*)')
@@ -454,7 +460,8 @@ def network_steps(root):
         go('go-vet', ['vet', './...']),
         go('go-test', ['test', '-count=1', './...']),
         go('go-test-race', ['test', '-count=1', '-race', './...']),
-        go('go-test-tags', ['test', '-tags', 'ts_omit_logtail ts_omit_portmapper', '-count=1', './...'],
+        go('go-test-tags', ['test', '-race', '-tags', 'ts_omit_logtail ts_omit_portmapper', '-count=1',
+                            './...'],
            env={'TWINDESK_NETWORK_TEST_ROOT': '{scratch}/net'}),
     ]
     for rel in ('mac/test/embedded-tailnet.test.js', 'shared/test/ui-qrpair.js',
