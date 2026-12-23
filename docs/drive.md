@@ -97,11 +97,14 @@ downloading isn't taken for a deletion by a scan meanwhile.
 - **Missing or unreadable** (renamed, moved, an unplugged disk): Drive pauses and the card says why.
   No deletion is recorded or sent, nothing is downloaded or trashed, and the folder is not made again
   empty, at a restart either. It looks again every minute and resumes when the folder is back.
-- **Empty and without `.twindesk/`**, with files in the index (a mountpoint left behind, or a folder
-  made again by hand): the same pause. Every folder Drive has used holds `.twindesk/`. To use the
+- **No files and no `.twindesk/`**, with files in the index (a mountpoint left behind, or a folder
+  made again by hand), even if it holds folders, listable or not: the same pause. Every folder Drive has used holds `.twindesk/`. To use the
   empty folder after all, put a file in it: the files that were in the old one then count as deleted.
 - **A subfolder that can't be listed:** its files keep their entries, changes other devices send for
-  it wait, and everything else syncs.
+  it wait, and everything else syncs. It is looked at again within seconds when it first fails, then
+  with the usual scans. A deeper-than-the-cap subfolder is treated the same, with its own message.
+- **A file that can't be looked at** (no permission, an I/O error) isn't taken for gone: another
+  device's edit or deletion of it waits.
 
 A folder that never held a synced file is made as before. Emptying a folder that still has its
 `.twindesk/` deletes the files on the other devices, as it always has.

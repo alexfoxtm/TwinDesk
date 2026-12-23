@@ -18,8 +18,8 @@
 //
 // Every change goes through one queue (_run), so a scan, a merge and a download never race.
 //
-// Not being able to see a file is not a deletion. With the folder missing, unreadable, or empty
-// without its .twindesk/ (a stale mountpoint), nothing is scanned, merged or written there. A
+// Not being able to see a file is not a deletion. With the folder missing, unreadable, or holding no
+// file and no .twindesk/ (a stale mountpoint), nothing is merged or written there. A
 // subfolder that can't be listed keeps its entries, and so does everything when there are more files
 // than the cap.
 //
@@ -250,6 +250,7 @@ class Drive extends EventEmitter {
     this._unwatch();
     await this.q.catch(() => {});
     this._unwatch(); // a scan still queued may have found the folder again and watched it
+    clearTimeout(this.watchTimer); // as may its watcher have asked for another
     clearTimeout(this.retryTimer);
     this._saveNow();
     this.state = 'off';
@@ -345,16 +346,13 @@ class Drive extends EventEmitter {
     const changed = [];
     let unsettled = false;
     const files = [];
-    const unscanned = [], unscannedRaw = [];
+    const unscanned = [];
     let rootErr = null, hasTmpDir = false, truncated = false;
-    const unseen = (relDir) => {
-      unscanned.push(normPrefix(relDir));
-      unscannedRaw.push(relDir);
-    };
+    let unreadable = '', tooDeep = false; // why a folder is in unscanned, for the card
     const walk = async (dirAbs, relDir, depth) => {
       if (truncated) return;
       if (depth > this.maxDepth) {
-        if (relDir) unseen(relDir);
+        if (relDir) { unscanned.push(normPrefix(relDir)); tooDeep = true; }
         return;
       }
       let list;
@@ -363,7 +361,7 @@ class Drive extends EventEmitter {
       } catch (e) {
         // ENOENT too: the Drive folder itself may have gone mid-walk. A subfolder really deleted is
         // gone from its parent's listing on the retry, and is tombstoned then.
-        if (relDir) unseen(relDir);
+        if (relDir) { unscanned.push(normPrefix(relDir)); unreadable = unreadable || relDir; }
         else rootErr = e;
         return;
       }
@@ -383,9 +381,9 @@ class Drive extends EventEmitter {
     };
     await walk(root, '', 1);
     const wasRootOk = this.rootOk && this.rootEpoch === this.epoch;
-    // Gone, unreadable, or empty without the .twindesk/ every Drive folder has (a stale mountpoint):
-    // none of that is a deletion. Nothing is tombstoned, saved or sent.
-    if (rootErr || (this._hasLive() && !files.length && !hasTmpDir && !unscanned.length && !truncated)) {
+    // Gone, unreadable, or no file and not the .twindesk/ every Drive folder has (a stale mountpoint,
+    // whatever folders it holds): none of that is a deletion. Nothing is tombstoned, saved or sent.
+    if (rootErr || (this._hasLive() && !files.length && !hasTmpDir)) {
       this.rootOk = false;
       this._unscanned = [];
       this._unwatch();
@@ -402,6 +400,8 @@ class Drive extends EventEmitter {
       await this._clearTmp();
       if (this.watchOn && !this.watcher) this._watch();
     }
+    const before = new Set(wasRootOk ? this._unscanned : []);
+    const newlyUnscanned = unscanned.length !== before.size || unscanned.some((p) => !before.has(p));
     this._unscanned = unscanned;
     const now = this.now();
     for (const { abs, relDisk } of files) {
@@ -434,8 +434,11 @@ class Drive extends EventEmitter {
       changed.push(e);
     }
     this._scanError = truncated ? `Drive folder has more than ${this.maxFiles} files; deletions paused`
-      : unscannedRaw.length ? `Cannot read subfolder: ${unscannedRaw[0]}` : '';
-    if (unsettled || unscanned.length) {
+      : unreadable ? `Cannot read subfolder: ${unreadable}`
+        : tooDeep ? `Drive folder has subfolders deeper than ${this.maxDepth} levels; deletions paused there` : '';
+    // Looked at again soon when what can't be seen changes. One that stays that way waits for the
+    // usual scan, rather than rescanning everything every few seconds.
+    if (unsettled || (unscanned.length && newlyUnscanned)) {
       clearTimeout(this.retryTimer);
       this.retryTimer = setTimeout(() => this.scan(), SETTLE_MS + 500);
       if (this.retryTimer.unref) this.retryTimer.unref();
@@ -583,13 +586,14 @@ class Drive extends EventEmitter {
     try { await fsp.lstat(this.abs(rel)); return true; } catch { return false; }
   }
 
-  // The file is still what the index says (size and mtime), or gone.
+  // The file is still what the index says (size and mtime), or gone. Not being allowed to look isn't
+  // gone: past the file cap a folder may be unreadable without a scan having noticed.
   async _unchanged(L) {
     try {
       const st = await fsp.stat(this.abs(L.p));
       return st.size === L.s && Math.floor(st.mtimeMs) === L.m;
-    } catch {
-      return true;
+    } catch (e) {
+      return e.code === 'ENOENT' || e.code === 'ENOTDIR';
     }
   }
 
