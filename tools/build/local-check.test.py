@@ -404,6 +404,15 @@ class Gate(unittest.TestCase):
         code, step = self.printed('# skipped 0\n0 skipped\n> Task :app:preBuild SKIPPED')
         self.assertEqual((code, step['outcome']), (0, 'pass'), step)
 
+    def test_a_test_named_for_skipping_is_a_pass(self):
+        code, step = self.printed('# Subtest: restore waits when frames were skipped\n'
+                                  'ok 6 - restore waits when frames were skipped\n# skipped 0')
+        self.assertEqual((code, step['outcome']), (0, 'pass'), step)
+
+    def test_a_tap_skip_directive_is_never_a_pass(self):
+        code, step = self.printed('# Subtest: some test\nok 1 - some test # SKIP missing dep\n# skipped 0')
+        self.assertEqual((code, step['outcome']), (0, 'skip'), step)
+
     def test_a_step_that_cannot_be_started_is_recorded(self):
         self.write('android/gradlew', '#!/bin/sh\n', mode=0o644)
         self.sha = self.commit('not executable')
