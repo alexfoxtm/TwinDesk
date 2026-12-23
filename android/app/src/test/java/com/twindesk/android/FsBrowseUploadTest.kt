@@ -101,11 +101,16 @@ class FsBrowseUploadTest {
     }
 
     @Test fun cancellingANestedCollisionLeavesTheOriginalAndNothingElse() = withRig {
-        put("Docs/report.txt", old)
+        val original = put("Docs/report.txt", old)
         val before = snapshot()
         upload("b")
         offer("1", "Docs/report.txt", new.size)
-        chunk("1", new.copyOf(new.size / 2))
+        // A refused offer changes nothing either: the transfer must be under way before the cancel.
+        assertEquals("1", frames(Proto.T.FILE_ACCEPT).single().getString("id"))
+        val half = new.copyOf(new.size / 2)
+        chunk("1", half)
+        assertArrayEquals(half, File(dir, "Docs/report 2.txt").readBytes())
+        assertArrayEquals(old, original.readBytes())
         send(Proto.T.FILE_CANCEL, "id" to "1")
         assertEquals(before, snapshot())
     }
