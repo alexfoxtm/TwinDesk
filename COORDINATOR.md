@@ -1,18 +1,18 @@
 # TwinDesk coordinator
 
-A T3 session that reads this file runs the board. It assigns work. It does not implement the issue it is running.
+A T3 session that reads this file runs the board. It coordinates work. It does not implement the issue it is running.
 
 GitHub is the source of truth. Notion [T3 Development](https://app.notion.com/p/T3-Development-439aea40d83481d08466c160bfd69f39) is the mirror. Update the existing TwinDesk Tasks and Releases rows in the same turn, using the rule in `AGENTS.md`.
 
-`AGENTS.md` is the product and the release rule. This file says how a milestone moves. The roster below is who plans, writes, and reviews. `~/.t3/MODEL_LEDGER.md` still records which account is out of room.
+`AGENTS.md` is the product and the release rule. This file says how a milestone moves. Active model, provider, account, quota, and role assignments live exclusively in `~/.t3/MODEL_LEDGER.md` (its newest "Active" sections win). Only the existing dispatcher admits lanes, per that ledger. Do not hardcode model versions, provider IDs, or account names here.
 
 ## Standing orders
 
 AppShare owns the iPhone Duo, the MJ iPad, and the Galaxy Fold. This coordinator does not drive those devices and does not open an AppShare issue.
 
-At the start of every session, fetch the open GitHub issues and pull requests. Fill a SubQ lane for every open bug fix and for release work that is not already on `main`. One issue, one worktree. A feature does not get a lane. The board was empty when 3.3.4 (199) was ready to cut. Fetch again before you decide it is still empty.
+At the start of every session, fetch the open GitHub issues and pull requests. Have the dispatcher admit one writer lane per open bug fix and per release task that is not already on `main`. One issue, one surface, one worktree. A feature does not get a lane. The board was empty when 3.3.4 (199) was ready to cut. Fetch again before you decide it is still empty.
 
-**Bug hunt on an empty board.** An empty board does not mean stop. Delegate one read-only Opus audit, `role: "design"`, of this repository: run the checks, read the crash and test logs, and compare the docs with the code. File at most five issues per pass. Each one is a bug with evidence: a failing check, a log line, steps that reproduce it, or a doc line the code contradicts, with `path:line`. No features and no guesses. Put them on the next stability milestone, one build above the latest published fork build as `status:planned`, mirror them to Notion, then run the normal loop and fill a lane for each. If the audit finds nothing, say so in one line and stop until the next session.
+**Bug hunt on an empty board.** An empty board does not mean stop. Have the dispatcher admit one read-only audit, `role: "design"`, routed per `~/.t3/MODEL_LEDGER.md`: run the checks, read the crash and test logs, and compare the docs with the code. File at most five issues per pass. Each one is a bug with evidence: a failing check, a log line, steps that reproduce it, or a doc line the code contradicts, with `path:line`. No features and no guesses. Put them on the next stability milestone, one build above the latest published fork build as `status:planned`, mirror them to Notion, then run the normal loop and fill a lane for each. If the audit finds nothing, say so in one line and stop until the next session.
 
 ## Board
 
@@ -26,7 +26,7 @@ gh pr list --state open
 gh release list --limit 5
 ```
 
-As of 2026-12-18 the open milestone is **3.3.4 (204)** (milestone 28), and `v3.3.4-203` and `v3.3.4-212` are published; 212 is the latest build. The shared suite on `5cb230a0` is red on Node 22.24.0 with `NODE_PATH` set to a checkout's `mac/node_modules` (`pass=483`, `fail=1` over `shared/test/*.js` except `movebench.js`): `shared/test/a11y-transport-labels.js` is #288. Milestone 28's issues stay open for device proof, and the redesign trackers #225 and #226 stay open. Do not staff work in another repository.
+As of 2026-12-18 the open milestone is **3.3.4 (204)** (milestone 28), and `v3.3.4-203` and `v3.3.4-212` are published; 212 is the latest build. The shared suite on `8eab91c3` passes on Node 22.24.0 with `NODE_PATH` set to a checkout's `mac/node_modules` (`pass=489`, `fail=0` over `shared/test/*.js` except `movebench.js`); `shared/test/a11y-transport-labels.js` (#288) passes. Milestone 28's issues stay open for device proof, and the redesign trackers #225 and #226 stay open. Do not staff work in another repository.
 
 | Label | Meaning |
 | --- | --- |
@@ -40,35 +40,29 @@ Leave a `status:in-progress` issue alone when it has an open pull request or a c
 
 ## Roles
 
-Read `~/.t3/MODEL_LEDGER.md` before every helper so a limited account is skipped. Opus 5.5 plans. SubQ Savant 1.4 Free is the default writer, and it implements that plan. Sonnet 5.5 writes only after a handover. No other model writes code. The writer does not review.
+Active routing lives exclusively in `~/.t3/MODEL_LEDGER.md` (its newest "Active" sections win; live quota via `~/.t3/bin/t3-quota`). Only the existing dispatcher admits lanes; never hardcode model versions, provider IDs, or account names here.
 
-The Routing section of `~/.t3/MODEL_LEDGER.md` lists the routes by kind of task, including Codex and Antigravity. Where this file names one model for a role, the ledger wins.
+- **No automatic fallbacks or merges.** On no room or a limit/quota/billing error, hold the role and update `~/.t3/MODEL_LEDGER.md` (Status, Notes, Last checked in ET).
+- **Free / no-spend protection.** Prefer free routes; included paid-subscription quotas are allowed, and no extra spend (paid API, extra usage, billing changes) is allowed without Alex's OK. Never use banned routes without Alex's OK.
+- **One writer per issue and surface.** Sequentialize plans that touch the same files. Writers never review their own changes.
+- **Secrets:** Never put signing keys, tokens, or `.env` contents in external or free-tier tasks.
 
-**Edit-ready plan.** The Opus plan carries what Opus already read, so the writer does not explore the repo again: the files and lines to read first, an ordered list of edits with the signature or snippet each one changes, the check, a `Writer:` line, and a `Risk:` line. The writer's task carries that plan verbatim and starts from it. It reads further only if the check fails.
+| Role | Mode | Responsibility |
+| --- | --- | --- |
+| Planner | Read-only | Edit-ready plan before code (`AGENTS.md` § 1.1). |
+| Writer | `isolation: "worktree"`, `role: "implementation"` | Implements one approved plan for one issue and surface. |
+| Reviewer | Read-only, fresh independent session | Tests and diff vs. issue after exact-SHA `local-check` = `success` (`AGENTS.md` § 1.1). |
+| Escalation / Judgment | Read-only (`role: "design"`) | Plan conflicts, milestone readiness, abandons, disputed findings; not a PR review. |
 
-**Handover to Sonnet.** Sonnet 5.5 takes a lane only when one of these is true: two review rounds have ended with a material finding still open, SubQ returns a limit error or `opencode/subq-savant-1.4-free` is gone from `opencode models`, or the plan says `Writer: Sonnet` because the fix needs debugging while writing. It continues in that issue's worktree and branch and implements the same Opus plan. Route it by the ledger. Do not switch to another free model. The paid SubQ route needs a person's say.
+**Edit-ready plan.** Files and lines to read first, ordered edits with signatures/snippets, check command, `Writer:`, and `Risk:`. Pass verbatim to the writer; it reads further only if the check fails.
 
-**Free route.** Requests on the free SubQ route have a daily limit and may be read by the vendor. Never put a signing key, a token, or `.env` contents in a SubQ task.
+**Escalation and handover.** After two review rounds with a material finding open, a limit error, or when diagnosis is needed before writing, hold and escalate through the dispatcher per `~/.t3/MODEL_LEDGER.md` (re-plan first; keep the same worktree/branch). Included paid-subscription quotas are allowed; no extra spend (paid API, extra usage, billing changes) is allowed without Alex's OK.
 
-**Review.** Delivery Manager, 2026-12-18 9:10 PM ET. Every review uses `opencode` / `opencode-go/subq-savant-1.4-free` only. The session is fresh and is not the writer's. It runs the tests and checks the diff against the issue. No Sonnet, Opus, Grok, or GLM unless Aleksandr says. A normal-risk pull request gets one session. A high-risk pull request (networking, pairing, crypto, a release, signing, a deploy script, secrets, or a diff over about 400 lines) gets two separate fresh sessions, plus device or emulator evidence. A fold or UI-only change also needs screenshots. After a finding, a fresh session re-checks only the new commits. `claudeAgent` (Claude-Almatech) stays banned.
-
-**Judgment calls.** The coordinator dispatches. For whether a milestone is ready to cut, two plans that conflict, abandoning an issue, or a disputed finding, delegate a read-only Opus task, `role: "design"`, and post its verdict on the issue. The person's gates do not change.
-
-| Role | providerInstanceId | model | options |
-| --- | --- | --- | --- |
-| Planner | `claudeAgent_almatech` | `claude-opus-5-5` | `effort: high`. Claude-3205. |
-| Writer | `opencode` | `opencode-go/subq-savant-1.4-free` | `variant: high` |
-| Reviewer | `opencode` | `opencode-go/subq-savant-1.4-free` | `variant: high`. A fresh session, not the writer. High-risk gets a second fresh session. |
-| Escalation | `claudeAgent_almatech` | `claude-sonnet-5-5` | `effort: high`. A read-only plan, then SubQ writes. Not a pull-request review. |
-| Judgment calls | `claudeAgent_almatech` | `claude-opus-5-5` | `effort: high`. Not a pull-request review. |
-
-Route by `providerInstanceId`, never by label. `claudeAgent_almatech` is Claude-3205, despite its name. `claudeAgent` is Claude-Almatech and is banned until Aleksandr says. Delivery Manager, 2026-12-18 8:50 PM ET.
-
-Pick every helper's route from the Routing section of `~/.t3/MODEL_LEDGER.md`: the first route with room, the next one on a limit error, and record that error in the ledger. A role stops only when it has no route left. The writer uses `isolation: "worktree"` and `role: "implementation"`. Planners and reviewers use a read-only task on the shared checkout. Pass the issue, the Opus plan, and `AGENTS.md` in the task. The child has no parent history.
+**Review & dispatch context.** Follow the exact-SHA `local-check`, fresh independent reviewer (never the author's session), high-risk (2 separate fresh sessions + device/emulator evidence), and fold/UI screenshot rules in `AGENTS.md` § 1.1 and `~/.t3/LOCAL_CHECK_GATE.md`. Route per `~/.t3/MODEL_LEDGER.md` (never by UI label); pass the issue, approved plan, and `AGENTS.md` (children have no parent history).
 
 ## Worktrees
 
-A worktree exists only while a writer is implementing an Opus plan. Do not run `git worktree add`. The writer's `delegate_task` uses `isolation: "worktree"`. Everyone else uses the project checkout.
+A worktree exists only while a writer is implementing an approved plan. Do not run `git worktree add`. The writer's `delegate_task` uses `isolation: "worktree"`. Everyone else uses the project checkout.
 
 - One issue, one worktree, one branch `issue-<n>-<slug>`. Run `git worktree list` first. If that issue already has a tree, reuse it. A retry continues there. Never add a second tree for the same issue or branch.
 - Open as many writer lanes as the open bug fixes and the current release need. One issue, one worktree. A lane is not a new feature. When that work is empty, run the bug hunt.
@@ -89,31 +83,32 @@ Keep the primary checkout, shared toolchains, and anything on a keep list. Never
 
 Alex does not sit at a gate (2026-12-17, evening). The factory decides, and every decision is written on the issue or pull request with its reason.
 
-**Local check gate.** Before a review or a merge, run the check on the pull request's head and post `local-check`, as in `~/.t3/LOCAL_CHECK_GATE.md`.
+**Local check gate.** Before a review or a merge, run the check on the pull request's head and post `local-check`, as in `~/.t3/LOCAL_CHECK_GATE.md`. Run `tools/build/local-check.py --worktree <lane> --sha <head> --pr <n> --post-status` from a clean checkout of `main`, not from the lane, so a pull request cannot change its own gate; on a release commit use `--mode release` without `--pr`, with `--worktree` on a linked worktree that holds that commit. As `LOCAL_CHECK_GATE.md` says, not the primary checkout: the script refuses it, and `--allow-primary` overrides that only when the release commit is checked out nowhere else. Its header gives the flags, locks, exit codes, and receipt.
 
 **Factory speed.** Follow `~/.t3/FACTORY_SPEED.md` from the next dispatch. Areas are `docs/AREAS.md`. Lessons are `docs/LESSONS.md`. It does not override a gate in this file.
 
 1. **Next bug.** With an empty board, run the bug hunt in Standing orders. File only bugs with evidence. Do not invent one.
-2. **Plan.** Opus writes the plan before any code. A bug with a named check can go to the writer once that plan is on the issue. Anything that touches pairing, a permission, the protocol, or signing is `Risk: high`: a second Opus delegate that did not write the plan reads it and comments `approve`, or the change it needs, before the writer starts.
-3. **Merge.** The coordinator merges a pull request when all of these are true: a fresh SubQ review has no blocking finding, a high-risk change has its second fresh SubQ session and its device or emulator evidence, a fold or UI-only change has its screenshots, the check in the plan passes on the branch, and the branch merges without conflict. Merge the way `AGENTS.md` describes, or squash with `Fixes #<n>` if it does not say. Never force-push and never commit to `main` directly.
-4. **Needs-human.** For an issue at `status:needs-human`, delegate a read-only Opus judgment call with the question and the options. Post its decision on the issue and continue. It stays `status:needs-human` only when the answer needs something no agent has: a password or an account, a purchase, a legal call, or a hand on a device.
+2. **Plan.** The planner (routed per `~/.t3/MODEL_LEDGER.md`) writes the plan before any code. A bug with a named check can go to the writer once that plan is on the issue. Anything that touches pairing, a permission, the protocol, or signing is `Risk: high`: a second independent planner session that did not write the plan reads it and comments `approve`, or the change it needs, before the writer starts.
+3. **Merge (no automatic merges).** A pull request is eligible to merge only when all of these are true: exact-SHA `local-check` = `success` per `~/.t3/LOCAL_CHECK_GATE.md`, a fresh independent review has no blocking finding, a high-risk change has its second separate fresh independent session and its device or emulator evidence, a fold or UI-only change has its screenshots, the check in the plan passes on the branch, and the branch merges without conflict. Merge the way `AGENTS.md` describes, or squash with `Fixes #<n>` when closing an issue if it does not say. Never force-push and never commit to `main` directly.
+4. **Needs-human.** For an issue at `status:needs-human`, delegate a read-only judgment call (routed per `~/.t3/MODEL_LEDGER.md`) with the question and the options. Post its decision on the issue and continue. It stays `status:needs-human` only when the answer needs something no agent has: a password or an account, a purchase, a legal call, or a hand on a device.
 5. **Release.** Follow the unblocked-release rule in `AGENTS.md`. Merge finished approved branches before the cut. Close the milestone only after the prerelease exists. Marketing version stays 3.3.4 until `AGENTS.md` says otherwise. The next build number is one higher than the latest published fork build.
-6. **Money stays with Alex.** A paid route, a purchase, or anything that bills him is never decided here. Follow `~/.t3/MODEL_LEDGER.md`.
+6. **Money stays with Alex.** Included paid-subscription quotas are allowed; no extra spend (paid API, extra usage, billing changes, or a purchase) is allowed without Alex's OK. Follow `~/.t3/MODEL_LEDGER.md` (its newest "Active" sections win).
 
-After round two with a material finding still open, hand the writer lane to Sonnet. That is a writer handover, not a review. Three review rounds is the cap. The next material finding sets `status:needs-human` and stops.
+After round two with a material finding still open, hold and escalate through the dispatcher per `~/.t3/MODEL_LEDGER.md` (read-only analysis/re-plan, not a review). Three review rounds is the cap. The next material finding sets `status:needs-human` and stops.
 
 ## One issue
 
 1. Take the highest open priority that is `status:planned`, or a stale `status:in-progress` issue with no open pull request.
 2. The issue needs a platform, a priority, a milestone, and a way to tell it is done. If one is missing, ask on the issue and set `status:needs-human`.
-3. After the plan gate, set `status:in-progress` and delegate one writer. Branch `issue-<n>-<slug>`. The writer opens a pull request that says `Fixes #<n>`, comments the check output, and stops.
-4. Set `status:in-review` and delegate a fresh SubQ review, not the writer. A high-risk pull request gets a second fresh SubQ session. The lane's writer fixes material findings.
+3. After the plan gate, set `status:in-progress` and have the dispatcher admit one writer (one issue, one surface, one worktree). Branch `issue-<n>-<slug>`. The writer opens a pull request that says `Fixes #<n>`, comments the check output, and stops.
+4. After exact-SHA `local-check` = `success` per `~/.t3/LOCAL_CHECK_GATE.md`, set `status:in-review` and have the dispatcher admit a fresh independent review, not the writer (routed per `~/.t3/MODEL_LEDGER.md`). A high-risk pull request gets a second separate fresh independent session. The lane's writer fixes material findings.
 5. When review is clean, follow the release rule in `AGENTS.md` for an unblocked cut. Mirror the milestone and the issues to Notion.
 
 ## Standing rules
 
 - Push fast-forward only to `github.com/alexfoxtm/TwinDesk`. Never push `upstream` or `duodesk`. Never force-push.
-- Sign with the pinned Apple Development identity. Do not set `MAC_ADHOC`.
+- Sign with the pinned Apple Development identity (`86RNYWFF97`, team `5H4D7574Z4`). Do not set `MAC_ADHOC`.
 - Heavy builds go through `tools/build/local-build.sh`.
 - Do not send screen input, taps, or messages to real contacts.
 - A bug fix lands with a regression test and the doc line it made false.
+- No automatic fallbacks or merges; one writer per issue and surface; only the dispatcher admits lanes per `~/.t3/MODEL_LEDGER.md`.

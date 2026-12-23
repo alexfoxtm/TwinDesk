@@ -29,6 +29,51 @@ if [ "$platform" = mac ]; then
 fi
 [ "$mode" != --check ] || exit 0
 
+# The heavy-build locks shared with AppShare and WayPair, the ones tools/build/local-check.py
+# takes: kernel flock(2), compatible with `lockf -k`, never unlinked and never preempted. They
+# are taken before the compile slot, the Apple lock first. This shell holds them on fd 8 and 9;
+# the build runs with both closed, so a daemon it leaves behind cannot keep a lock.
+# Exit 3 means the locked file is no longer the one at the path: reopen and lock again.
+lock_fd() { # fd, seconds, lockfile
+  python3 -c '
+import fcntl, os, sys, time
+fd, deadline = int(sys.argv[1]), time.monotonic() + int(sys.argv[2])
+while True:
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        break
+    except BlockingIOError:
+        if time.monotonic() >= deadline:
+            sys.exit(1)
+        time.sleep(0.2)
+held = os.fstat(fd)
+try:
+    named = os.stat(sys.argv[3])
+except FileNotFoundError:
+    sys.exit(3)
+sys.exit(0 if (held.st_dev, held.st_ino) == (named.st_dev, named.st_ino) else 3)
+' "$1" "$2" "$3"
+}
+shared_lock() { # fd, name, lockfile
+  local end=$((SECONDS + SHARED_WAIT)) left rc
+  mkdir -p "$(dirname "$3")"
+  while true; do
+    eval "exec $1>>\"\$3\""
+    left=$((end - SECONDS))
+    [ "$left" -gt 0 ] || left=0
+    rc=0
+    lock_fd "$1" "$left" "$3" || rc=$?
+    [ "$rc" != 0 ] || return 0
+    [ "$rc" = 3 ] && [ "$left" -gt 0 ] || die "shared $2 lock busy: $3"
+  done
+}
+SHARED_WAIT=${TWINDESK_SHARED_LOCK_WAIT_SECONDS:-600}
+[[ "$SHARED_WAIT" =~ ^[0-9]{1,5}$ ]] || die 'invalid shared lock wait limit'
+XCODE_LOCK="${TWINDESK_XCODE_LOCK:-$HOME/orca/tmp/appshare-xcode.lock}"
+GRADLE_LOCK="${TWINDESK_GRADLE_LOCK:-$HOME/orca/tmp/appshare-gradle.lock}"
+case "$platform" in ios|mac) shared_lock 8 xcode "$XCODE_LOCK";; esac
+case "$platform" in android|tv|mac) shared_lock 9 gradle "$GRADLE_LOCK";; esac
+
 # Existing release adapters use this same directory. Never clear a stale-looking lock blindly.
 LOCK="${TWINDESK_COMPILE_SLOT:-$HOME/orca/tmp/twindesk-compile-slot}"
 [ -n "$LOCK" ] && [[ "$LOCK" = /* ]] || die 'compile slot requires an absolute path'
@@ -224,10 +269,10 @@ if [ -d "$TWINDESK_NETWORK_CACHE" ]; then
 fi
 
 case "$platform" in
-  android) (cd android && ./gradlew assembleStandardDebug assembleFullDebug);;
-  tv) (cd android-tv && ./gradlew assembleDebug);;
-  ios) (unset BUILD_NUMBER VERSION; bash ios/build.sh);;
+  android) (cd android && ./gradlew assembleStandardDebug assembleFullDebug) 8>&- 9>&-;;
+  tv) (cd android-tv && ./gradlew assembleDebug) 8>&- 9>&-;;
+  ios) (unset BUILD_NUMBER VERSION; bash ios/build.sh) 8>&- 9>&-;;
   mac)
-    bash mac/fork-install.sh --no-install
+    bash mac/fork-install.sh --no-install 8>&- 9>&-
     ;;
 esac

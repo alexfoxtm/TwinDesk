@@ -4,7 +4,7 @@ Run with Node.js 18 or later. Each process forwards one fixed TCP or UDP listene
 
 ```sh
 node tools/netem/relay.mjs --protocol tcp --port 43171 --target-port 47800 --profile poor --seed 20261125
-node --test tools/netem/relay.test.mjs tools/netem/turn.test.mjs
+node --test tools/netem/relay.test.mjs tools/netem/turn.test.mjs tools/netem/recovery.test.mjs
 node tools/netem/fixture.mjs
 ```
 
