@@ -66,7 +66,8 @@ Each file has an entry in the index: `{p, s, m, h, d, v, by}`.
 
 Deleted files stay in the index as tombstones, so the deletion reaches devices that were away. They
 go to the Trash or Recycle Bin, never straight to deletion, and only when the file on disk is still
-the version that was seen. The same applies to the old version of an edited file.
+the version that was seen. The same applies to the old version of an edited file. A file that can't
+be seen isn't a deleted one ([below](#when-the-folder-cant-be-seen)).
 
 Each device sends on every change it adopts, so a change reaches a device that only ever meets a
 device in the middle (A meets B, later B meets C).
@@ -79,7 +80,9 @@ device in the middle (A meets B, later B meets C).
 - Never synced: `.twindesk/`, `.DS_Store`, `._*`, `Thumbs.db`, `desktop.ini`, `Icon\r`, Office and
   LibreOffice lock files (`~$*`, `.~lock.*#`), unfinished downloads (`.crdownload`, `.part`,
   `.partial`, `.download`), and the system folders of removable drives.
-- Up to 100,000 files, 32 folders deep, paths up to 1,024 characters.
+- Up to 100,000 files, 32 folders deep, paths up to 1,024 characters. Past either bound the card says
+  so, and what wasn't visited keeps its entries: over the file cap, no deletion is recorded at all
+  until the folder is back under it; below the depth cap, none under that subfolder.
 - Names Windows can't hold (`a:b.txt`, `con.txt`, a trailing dot or space) are skipped on Windows
   and stay on the devices that can hold them. The card counts them. A skip never comes back as a
   deletion.
@@ -88,6 +91,20 @@ device in the middle (A meets B, later B meets C).
 
 One queue (`_run`) handles every change, so a scan, a merge and a download never race. A file still
 downloading isn't taken for a deletion by a scan meanwhile.
+
+### When the folder can't be seen
+
+- **Missing or unreadable** (renamed, moved, an unplugged disk): Drive pauses and the card says why.
+  No deletion is recorded or sent, nothing is downloaded or trashed, and the folder is not made again
+  empty, at a restart either. It looks again every minute and resumes when the folder is back.
+- **Empty and without `.twindesk/`**, with files in the index (a mountpoint left behind, or a folder
+  made again by hand): the same pause. Every folder Drive has used holds `.twindesk/`. To use the
+  empty folder after all, put a file in it: the files that were in the old one then count as deleted.
+- **A subfolder that can't be listed:** its files keep their entries, changes other devices send for
+  it wait, and everything else syncs.
+
+A folder that never held a synced file is made as before. Emptying a folder that still has its
+`.twindesk/` deletes the files on the other devices, as it always has.
 
 ## On the session
 

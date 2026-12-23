@@ -11,7 +11,7 @@ const base = fs.mkdtempSync(path.join(os.tmpdir(), 'td-drive-'));
 let clock = Date.now() + 60000; // ahead, so every file counts as settled
 const tick = () => (clock += 60000);
 
-function device(id, name = id, platform = 'linux') {
+function device(id, name = id, platform = 'linux', extra = {}) {
   const dir = path.join(base, id);
   const trashDir = path.join(base, id + '-trash');
   fs.mkdirSync(trashDir, { recursive: true });
@@ -19,6 +19,7 @@ function device(id, name = id, platform = 'linux') {
     me: id, meName: name, folder: () => path.join(dir, 'Drive'), indexFile: path.join(dir, 'index.json'), watch: false, platform,
     now: () => clock,
     trash: async (abs) => fs.renameSync(abs, path.join(trashDir, path.basename(abs) + '.' + Math.random().toString(36).slice(2))),
+    ...extra,
   });
   d.dir = path.join(dir, 'Drive');
   d.trashDir = trashDir;
@@ -72,6 +73,257 @@ async function sync(...ds) {
     if (!moved) return;
   }
   throw new Error('never settled');
+}
+
+// ---- a folder that can't be seen is not a deletion (#320) ----
+// Each on its own pair, all run even when one fails, so a run names every broken rule.
+const made = [];
+const peer = (id, extra) => {
+  const d = device(id, id, 'linux', extra);
+  made.push(d);
+  return d;
+};
+const tombstones = (d) => d.sent.filter((e) => e.d).map((e) => e.p).sort();
+const live = (d) => d.entries().filter((e) => !e.d).map((e) => e.p).sort();
+const inTrash = (d, name) => fs.readdirSync(d.trashDir).some((n) => n.startsWith(name));
+
+// a and b, both holding files.
+async function pair(n, files = ['sub/alpha.txt', 'top.txt'], extra) {
+  const a = peer(`a-${n}`, extra), b = peer(`b-${n}`);
+  await a.start();
+  await b.start();
+  for (const f of files) write(a, f, f);
+  await sync(a, b);
+  assert.deepStrictEqual(list(b), [...files].sort());
+  a.sent.length = 0;
+  return [a, b];
+}
+
+// readdir replaced for the run of fn.
+async function withReaddir(stub, fn) {
+  const real = fs.promises.readdir;
+  fs.promises.readdir = (p, o) => stub(real, p, o);
+  try { return await fn(); } finally { fs.promises.readdir = real; }
+}
+const eio = () => Object.assign(new Error('EIO: i/o error'), { code: 'EIO' });
+
+// b's copy is as it was, and a sent no deletion.
+async function untouched(a, b, files = ['sub/alpha.txt', 'top.txt']) {
+  await oneWay(a, b);
+  assert.deepStrictEqual(tombstones(a), []);
+  assert.deepStrictEqual(list(b), files);
+  assert.deepStrictEqual(fs.readdirSync(b.trashDir), []);
+}
+
+const scenarios = {
+  async 'folder renamed while running, then back'() {
+    const [a, b] = await pair('run', undefined, { watch: true });
+    assert.ok(a.watcher);
+    write(b, 'new/dir/from-b.txt', 'b');
+    await b.scan();
+    const [pull, ...rest] = await a.merge(b.entries(), 'PC');
+    assert.strictEqual(rest.length, 0);
+    const tmp = path.join(base, 'dl-in-flight');
+    fs.copyFileSync((await b.open(pull.p, pull.h)).abs, tmp);
+    const away = a.dir + '-away';
+    fs.renameSync(a.dir, away);
+    assert.strictEqual(await a.adopt(pull, tmp), false, 'a download in flight is dropped');
+    assert.ok(!fs.existsSync(a.dir), 'a download does not make the folder again');
+    assert.deepStrictEqual(await a.scan(), []);
+    assert.strictEqual(a.watcher, null);
+    assert.strictEqual(a.status().error, 'Drive folder is missing');
+    const pulls = await a.merge(b.entries(), 'PC');
+    assert.strictEqual(pulls.length, 0);
+    assert.strictEqual(pulls.deferred, true);
+    assert.ok(!fs.existsSync(a.dir));
+    await untouched(a, b, ['new/dir/from-b.txt', 'sub/alpha.txt', 'top.txt']);
+    fs.renameSync(away, a.dir);
+    await sync(a, b);
+    assert.strictEqual(a.status().error, '');
+    assert.ok(a.watcher);
+    assert.strictEqual(read(a, 'new/dir/from-b.txt'), 'b');
+    tick();
+    write(a, 'top.txt', 'edited');
+    fs.rmSync(file(a, 'sub/alpha.txt'));
+    await sync(a, b);
+    assert.strictEqual(read(b, 'top.txt'), 'edited');
+    assert.strictEqual(read(b, 'sub/alpha.txt'), null);
+  },
+
+  async 'restart with the folder renamed away'() {
+    const [a, b] = await pair('restart');
+    await a.stop();
+    const away = a.dir + '-away';
+    fs.renameSync(a.dir, away);
+    const a2 = peer('a-restart');
+    await a2.start();
+    assert.ok(!fs.existsSync(a2.dir), 'not made again empty');
+    assert.deepStrictEqual(live(a2), ['sub/alpha.txt', 'top.txt']);
+    assert.strictEqual(a2.status().error, 'Drive folder is missing');
+    await untouched(a2, b);
+    fs.renameSync(away, a2.dir);
+    await a2.scan();
+    assert.strictEqual(a2.status().error, '');
+    assert.deepStrictEqual(tombstones(a2), []);
+    tick();
+    fs.rmSync(file(a2, 'top.txt'));
+    await sync(a2, b);
+    assert.strictEqual(read(b, 'top.txt'), null);
+  },
+
+  async 'restart on an empty folder without .twindesk (stale mountpoint)'() {
+    const [a, b] = await pair('mount');
+    await a.stop();
+    fs.renameSync(a.dir, a.dir + '-away');
+    fs.mkdirSync(a.dir);
+    const a2 = peer('a-mount');
+    await a2.start();
+    assert.ok(!fs.existsSync(path.join(a2.dir, '.twindesk')), '.twindesk is not planted');
+    assert.match(a2.status().error, /missing \.twindesk/);
+    assert.deepStrictEqual(live(a2), ['sub/alpha.txt', 'top.txt']);
+    assert.strictEqual((await a2.merge(b.entries(), 'PC')).deferred, true);
+    await untouched(a2, b);
+    assert.deepStrictEqual(fs.readdirSync(a2.dir), []);
+  },
+
+  async 'folder renamed in the middle of a scan'() {
+    const [a, b] = await pair('midwalk');
+    const changed = await withReaddir(async (real, p, o) => {
+      const out = await real(p, o);
+      if (p === a.dir) fs.renameSync(a.dir, a.dir + '-away');
+      return out;
+    }, () => a.scan());
+    assert.deepStrictEqual(changed, []);
+    await untouched(a, b);
+    assert.strictEqual(read(b, 'sub/alpha.txt'), 'sub/alpha.txt');
+  },
+
+  async 'unreadable subfolder (stubbed EIO)'() {
+    const files = ['other.txt', 'secret/keep.txt'];
+    const [a, b] = await pair('eio', files);
+    await withReaddir((real, p, o) => (path.basename(p).toLowerCase() === 'secret' && p.startsWith(a.dir) ? Promise.reject(eio()) : real(p, o)), async () => {
+      fs.rmSync(file(a, 'other.txt'));
+      await a.scan();
+      assert.deepStrictEqual(tombstones(a), ['other.txt']);
+      assert.match(a.status().error, /^Cannot read subfolder: secret$/);
+      await oneWay(a, b);
+      assert.strictEqual(read(b, 'other.txt'), null, 'a real deletion beside it still goes');
+      assert.strictEqual(read(b, 'secret/keep.txt'), 'secret/keep.txt');
+      // A case-only rename is the same folder on a Mac or PC.
+      fs.renameSync(file(a, 'secret'), file(a, 'Secret'));
+      await a.scan();
+      assert.deepStrictEqual(tombstones(a), ['other.txt']);
+      fs.renameSync(file(a, 'Secret'), file(a, 'secret'));
+      tick();
+      write(b, 'secret/keep.txt', 'edited there');
+      await b.scan();
+      let pulls = await a.merge(b.entries(), 'PC');
+      assert.strictEqual(pulls.length, 0);
+      assert.strictEqual(pulls.deferred, true);
+      tick();
+      fs.rmSync(file(b, 'secret/keep.txt'));
+      await b.scan();
+      pulls = await a.merge(b.entries(), 'PC');
+      assert.strictEqual(pulls.deferred, true);
+      assert.deepStrictEqual(live(a), ['secret/keep.txt']);
+      assert.strictEqual(read(a, 'secret/keep.txt'), 'secret/keep.txt');
+      assert.ok(!inTrash(a, 'keep.txt'));
+    });
+    await a.scan();
+    assert.strictEqual(a.status().error, '');
+  },
+
+  async 'unreadable subfolder (chmod 000)'() {
+    if (process.platform === 'win32' || (process.getuid && process.getuid() === 0)) return;
+    const [a, b] = await pair('chmod', ['other.txt', 'secret/keep.txt']);
+    fs.chmodSync(file(a, 'secret'), 0o000);
+    try {
+      fs.rmSync(file(a, 'other.txt'));
+      await a.scan();
+      assert.deepStrictEqual(tombstones(a), ['other.txt']);
+      assert.match(a.status().error, /Cannot read subfolder: secret/);
+      await oneWay(a, b);
+      assert.strictEqual(read(b, 'secret/keep.txt'), 'secret/keep.txt');
+      assert.strictEqual(read(b, 'other.txt'), null);
+    } finally {
+      fs.chmodSync(file(a, 'secret'), 0o755);
+    }
+  },
+
+  async 'more files than the cap'() {
+    const [a, b] = await pair('files', ['m.txt', 'z.txt'], { maxFiles: 2 });
+    write(a, '0-new.txt', 'new'); // sorts first, so z.txt falls past the cap
+    await a.scan();
+    assert.strictEqual(a.status().error, 'Drive folder has more than 2 files; deletions paused');
+    fs.rmSync(file(a, 'm.txt'));
+    write(a, '1-new.txt', 'new');
+    await a.scan();
+    await oneWay(a, b);
+    assert.deepStrictEqual(tombstones(a), []);
+    assert.strictEqual(read(b, 'm.txt'), 'm.txt');
+    assert.strictEqual(read(b, 'z.txt'), 'z.txt');
+    fs.rmSync(file(a, '1-new.txt'));
+    await a.scan();
+    assert.strictEqual(a.status().error, '');
+    assert.deepStrictEqual(tombstones(a), ['1-new.txt', 'm.txt']); // both really gone
+    await oneWay(a, b);
+    assert.strictEqual(read(b, 'm.txt'), null);
+  },
+
+  async 'deeper than the cap'() {
+    const [a, b] = await pair('depth', ['a/b/deep.txt', 'top.txt']);
+    await a.stop();
+    const a2 = peer('a-depth', { maxDepth: 2 });
+    fs.rmSync(file(a2, 'top.txt'));
+    await a2.start();
+    assert.strictEqual(a2.status().error, 'Cannot read subfolder: a/b');
+    assert.deepStrictEqual(tombstones(a2), ['top.txt']);
+    await oneWay(a2, b);
+    assert.strictEqual(read(b, 'a/b/deep.txt'), 'a/b/deep.txt');
+    assert.strictEqual(read(b, 'top.txt'), null);
+  },
+
+  async 'emptying a healthy folder still deletes'() {
+    const [a, b] = await pair('empty');
+    fs.rmSync(path.join(a.dir, 'sub'), { recursive: true });
+    await a.scan();
+    await sync(a, b);
+    assert.deepStrictEqual(tombstones(a), ['sub/alpha.txt']);
+    assert.ok(inTrash(b, 'alpha.txt'));
+    fs.rmSync(file(a, 'top.txt'));
+    await sync(a, b);
+    assert.deepStrictEqual(tombstones(a), ['sub/alpha.txt', 'top.txt']);
+    assert.deepStrictEqual(list(b), []);
+    assert.ok(inTrash(b, 'top.txt'));
+    assert.strictEqual(a.status().error, '');
+  },
+
+  async 'bounds are clamped, and a folder that cannot be made leaves Drive off'() {
+    for (const bad of [0, -1, 1.5, 1e9, NaN, '5']) {
+      const d = peer('clamp', { maxFiles: bad, maxDepth: bad });
+      assert.deepStrictEqual([d.maxFiles, d.maxDepth], [100000, 32], String(bad));
+    }
+    const blocker = path.join(base, 'a-file');
+    fs.writeFileSync(blocker, '');
+    const d = peer('blocked', { folder: () => path.join(blocker, 'Drive') });
+    await assert.rejects(d.start());
+    assert.strictEqual(d.status().state, 'off');
+  },
+};
+
+async function folderSafety() {
+  const failed = [];
+  for (const [name, run] of Object.entries(scenarios)) {
+    try {
+      await run();
+    } catch (e) {
+      failed.push(name);
+      console.error(`FAIL ${name}: ${e.message.split('\n').slice(0, 6).join(' | ')}`);
+    } finally {
+      for (const d of made.splice(0)) await d.stop();
+    }
+  }
+  assert.deepStrictEqual(failed, [], `${failed.length} folder-safety scenario(s) failed`);
 }
 
 (async () => {
@@ -248,6 +500,7 @@ async function sync(...ds) {
   c.index.delete('linkdir/.bashrc');
 
   for (const d of [a, b, c, w]) if (d) await d.stop();
+  await folderSafety();
   fs.rmSync(base, { recursive: true, force: true });
   console.log('drive: ok');
 })().catch((e) => {
