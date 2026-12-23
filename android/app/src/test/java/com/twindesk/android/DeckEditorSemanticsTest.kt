@@ -46,46 +46,47 @@ class DeckEditorSemanticsTest {
         """))
         shadowOf(Looper.getMainLooper()).idle()
 
-        Robolectric.buildActivity(ComponentActivity::class.java).setup().use { controller ->
-            val activity = controller.get()
-            val compose = ComposeView(activity).apply {
-                setContent { Theme { Column(Modifier.fillMaxSize()) { DeckEditor(core, core.deck) } } }
-            }
-            activity.setContentView(compose)
-            controller.visible()
-            compose.createComposition()
-            val main = shadowOf(Looper.getMainLooper())
-            main.idle()
-            fun layout() {
-                compose.measure(
-                    View.MeasureSpec.makeMeasureSpec(800, View.MeasureSpec.EXACTLY),
-                    View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY),
-                )
-                compose.layout(0, 0, 800, 1000)
-                roots(compose).forEach { it.measureAndLayoutForTest() }
-                main.idle()
-            }
-            layout()
+        withOwnRecomposer { frame ->
+            Robolectric.buildActivity(ComponentActivity::class.java).setup().use { controller ->
+                val activity = controller.get()
+                val compose = ComposeView(activity).apply {
+                    setContent { Theme { Column(Modifier.fillMaxSize()) { DeckEditor(core, core.deck) } } }
+                }
+                activity.setContentView(compose)
+                controller.visible()
+                compose.createComposition()
+                fun layout() {
+                    frame(16)
+                    compose.measure(
+                        View.MeasureSpec.makeMeasureSpec(800, View.MeasureSpec.EXACTLY),
+                        View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY),
+                    )
+                    compose.layout(0, 0, 800, 1000)
+                    roots(compose).forEach { it.measureAndLayoutForTest() }
+                    frame(16)
+                }
+                repeat(3) { layout() }
 
-            val findings = mutableListOf<String>()
-            findings += check("Deck editor", nodes(compose))
+                val findings = mutableListOf<String>()
+                findings += check("Deck editor", nodes(compose))
 
-            val tile = nodes(compose).first { hasText(it, "Saved fixture tile") && it.config.getOrNull(SemanticsActions.OnClick) != null }
-            assertTrue("the tile opens its editor", tile.config[SemanticsActions.OnClick].action?.invoke() == true)
-            main.idle()
-            val dialog = checkNotNull(ShadowDialog.getLatestDialog()) { "the tile editor did not open" }
-            val editor = checkNotNull(dialog.window).decorView
-            repeat(3) {
-                editor.forceLayout()
-                editor.measure(
-                    View.MeasureSpec.makeMeasureSpec(800, View.MeasureSpec.EXACTLY),
-                    View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY),
-                )
-                editor.layout(0, 0, 800, 1000)
-                main.idle()
+                val tile = nodes(compose).first { hasText(it, "Saved fixture tile") && it.config.getOrNull(SemanticsActions.OnClick) != null }
+                assertTrue("the tile opens its editor", tile.config[SemanticsActions.OnClick].action?.invoke() == true)
+                repeat(5) { frame(40) }
+                val dialog = checkNotNull(ShadowDialog.getLatestDialog()) { "the tile editor did not open" }
+                val editor = checkNotNull(dialog.window).decorView
+                repeat(3) {
+                    editor.forceLayout()
+                    editor.measure(
+                        View.MeasureSpec.makeMeasureSpec(800, View.MeasureSpec.EXACTLY),
+                        View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY),
+                    )
+                    editor.layout(0, 0, 800, 1000)
+                    frame(16)
+                }
+                findings += check("Tile editor", nodes(editor))
+                assertTrue("controls TalkBack cannot use:\n" + findings.joinToString("\n"), findings.isEmpty())
             }
-            findings += check("Tile editor", nodes(editor))
-            assertTrue("controls TalkBack cannot use:\n" + findings.joinToString("\n"), findings.isEmpty())
         }
     }
 

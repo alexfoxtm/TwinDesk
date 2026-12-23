@@ -4,7 +4,6 @@ import android.app.Activity
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.ActivityInfo
-import android.os.Looper
 import android.view.View
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -12,7 +11,6 @@ import androidx.activity.compose.setContent
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
-import java.time.Duration
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -23,7 +21,6 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
 
@@ -33,16 +30,22 @@ class DeskModeTest {
     private fun awake(activity: Activity) =
         activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0
 
-    private fun settle() = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+    // Draws one frame on this test's own recomposer; set by withCompose.
+    private lateinit var frame: (Long) -> Unit
+
+    private fun settle() = repeat(5) { frame(20) }
 
     private fun withCompose(content: @Composable () -> Unit, check: () -> Unit) {
-        Robolectric.buildActivity(ComponentActivity::class.java).setup().use { activity ->
-            // Robolectric leaves the window GONE even after it has focus.
-            val info = ReflectionHelpers.getField<Any>(activity.get().window.decorView, "mAttachInfo")
-            ReflectionHelpers.setField(info, "mWindowVisibility", View.VISIBLE)
-            activity.get().setContent(content = content)
-            settle()
-            check()
+        withOwnRecomposer { draw ->
+            frame = draw
+            Robolectric.buildActivity(ComponentActivity::class.java).setup().use { activity ->
+                // Robolectric leaves the window GONE even after it has focus.
+                val info = ReflectionHelpers.getField<Any>(activity.get().window.decorView, "mAttachInfo")
+                ReflectionHelpers.setField(info, "mWindowVisibility", View.VISIBLE)
+                activity.get().setContent(content = content)
+                settle()
+                check()
+            }
         }
     }
 
