@@ -410,13 +410,40 @@ class Gate(unittest.TestCase):
             self.assertEqual(LC.skip_lines('> Task :app:%s SKIPPED' % name), [], name)
 
     def test_a_skipped_gradle_test_task_is_never_a_pass(self):
-        code, step = self.printed('> Task :app:testFullDebugUnitTest SKIPPED\nBUILD SUCCESSFUL')
-        self.assertEqual((code, step['outcome']), (0, 'skip'), step)
+        code, step = self.printed('> Task :app:testFullDebugUnitTest SKIPPED\n'
+                                  '> Task :app:connectedCheck SKIPPED\n'
+                                  '> Task :app:testFullDebugUnitTest SKIPPED\nBUILD SUCCESSFUL')
+        self.assertEqual((code, step['outcome']), (1, 'failure'), step)
+        self.assertEqual(self.receipt()['result'], 'failure')
+        self.assertEqual(step['note'], 'skipped required Gradle test task: '
+                         ':app:testFullDebugUnitTest, :app:connectedCheck')
         for path in (':test', ':app:test', ':app:testDebugUnitTest', ':tv:testDebugUnitTest',
                      ':app:connectedCheck', ':app:connectedDebugAndroidTest',
                      ':app:pixel6DebugAndroidTest'):
             line = '> Task %s SKIPPED' % path
             self.assertEqual(LC.skip_lines(line), [line], path)
+
+    def test_a_skipped_required_test_task_fails_the_posted_status(self):
+        def run(line):
+            self.write('android-tv/gradlew', "#!/bin/sh\necho '%s'\necho BUILD SUCCESSFUL\n" % line,
+                       mode=0o755)
+            self.sha = self.commit(line)
+            code, out = self.gate('--pr', '7', '--post-status')
+            return code, self.receipt()['result'], self.fields(self.posts()[-1])
+
+        self.write('shared/test/mac-sidebar-hidden.js', '// thing.js\n')  # GATED: optional here
+        code, result, fields = run('> Task :app:preBuild SKIPPED')
+        self.assertEqual((code, result, fields['state']), (0, 'success', 'success'), fields)
+        self.assertEqual(self.step('shared/test/mac-sidebar-hidden.js')['outcome'], 'skip')
+
+        code, result, fields = run('> Task :app:testDebugUnitTest SKIPPED')
+        step = self.step('gradle-android-tv')
+        self.assertEqual((code, result, step['outcome'], step['exit'], fields['state']),
+                         (1, 'failure', 'failure', 0, 'failure'), step)
+        self.assertIn(':app:testDebugUnitTest', step['note'])
+        self.assertIn('gradle-android-tv skipped required Gradle test task: :app:testDebugUnitTest',
+                      fields['description'])
+        self.assertLessEqual(len(fields['description']), 140)
 
     def test_a_test_named_for_skipping_is_a_pass(self):
         code, step = self.printed('# Subtest: restore waits when frames were skipped\n'
