@@ -15,6 +15,7 @@ import android.content.Intent
 import android.net.Uri
 import org.json.JSONObject
 import java.io.File
+import java.nio.file.Files.isSymbolicLink
 import java.util.UUID
 
 class FileClip(core: Core) : Feature(core) {
@@ -29,10 +30,12 @@ class FileClip(core: Core) : Feature(core) {
     override fun onMessage(t: String, m: JSONObject): Boolean {
         when (t) {
             Proto.T.FCLIP_OFFER -> {
+                // The id names a folder in our cache. Not optString: it reads JSON null as "null".
+                val id = m.opt("id") as? String ?: return true
+                if (!offerId.matches(id)) return true
                 val items = m.optJSONArray("items") ?: return true
                 val names = (0 until minOf(items.length(), 1000)).map { items.getJSONObject(it).optString("name").take(200) }
-                val o = Offer(m.optString("id"), names, m.optInt("files"), m.optLong("bytes"), System.currentTimeMillis())
-                if (o.id.isEmpty()) return true
+                val o = Offer(id, names, m.optInt("files"), m.optLong("bytes"), System.currentTimeMillis())
                 incoming = o
                 Notify.fclipOffer(core.ctx, core.host?.name ?: tr("your computer"), "${describe(o)} · ${size(o.bytes)}", o.id)
             }
@@ -67,6 +70,18 @@ class FileClip(core: Core) : Feature(core) {
 
     private fun describe(o: Offer) = if (o.names.size == 1) o.names[0] else tr("{count} items", "count" to o.names.size)
 
+    // The offer's folder, only while neither it nor the clipboard cache leads anywhere else: the
+    // copy clears the cache and writes there. A save to Downloads touches neither, so is not checked.
+    private fun offerDir(id: String): File? = runCatching {
+        val base = File(core.ctx.cacheDir.canonicalFile, "clip")
+        val dir = File(clipDir, id)
+        dir.takeIf {
+            clipDir.canonicalFile == base && it.canonicalFile == File(base, id) &&
+                // A link to nothing does not resolve, so canonicalFile alone would pass it.
+                !isSymbolicLink(clipDir.toPath()) && !isSymbolicLink(it.toPath())
+        }
+    }.getOrNull()
+
     // "Copy to clipboard" / "Save to Downloads" on the computer's copy.
     fun fetch(id: String, save: Boolean) {
         val o = incoming
@@ -78,7 +93,7 @@ class FileClip(core: Core) : Feature(core) {
         if (save) {
             core.files.expect(id, Files.Target(true))
         } else {
-            val dir = File(clipDir, id)
+            val dir = offerDir(id) ?: return
             clipDir.deleteRecursively() // only the newest copy stays
             dir.mkdirs()
             core.files.expect(id, Files.Target(false, dir) { b -> onCopied(o, b, from) })
@@ -124,6 +139,8 @@ class FileClip(core: Core) : Feature(core) {
     }
 
     companion object {
+        private val offerId = Regex("[A-Za-z0-9_-]{1,128}")
+
         fun size(n: Long) = when {
             n < 1024 -> "$n B"
             n < 1024 * 1024 -> "%.1f KB".format(n / 1024.0)
