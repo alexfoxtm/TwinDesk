@@ -649,6 +649,43 @@ class Gate(unittest.TestCase):
                                                 'TWINDESK_COMPILE_SLOT')])
         self.assertFalse(os.path.exists(self.env['TWINDESK_COMPILE_SLOT']))
 
+    def test_no_lock_is_held_while_another_is_waited_for(self):
+        def free(path):
+            with open(path, 'a') as handle:
+                try:
+                    fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    return False
+            return True
+
+        running = None
+        with open(self.env['TWINDESK_GRADLE_LOCK'], 'a') as holder:
+            fcntl.flock(holder, fcntl.LOCK_EX)
+            running = subprocess.Popen(  # plan checks need the Apple lock, then Gradle, then the slot
+                self.command('--plan-check', 'true'),
+                env=dict(self.env, TWINDESK_SHARED_LOCK_WAIT_SECONDS='60'),
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            self.addCleanup(end_own, running)
+            for line in running.stdout:  # the step before the plan check
+                if line.rstrip().endswith('shared/test/pure.js'):
+                    break
+            time.sleep(1.5)
+            seen = []
+            for _ in range(20):
+                seen.append(free(self.env['TWINDESK_XCODE_LOCK']))
+                time.sleep(0.05)
+            self.assertIsNone(running.poll())
+            self.assertTrue(any(seen), 'the Apple lock was held idle while Gradle was waited for')
+            self.assertFalse(os.path.exists(self.env['TWINDESK_COMPILE_SLOT']))
+        out, _ = running.communicate(timeout=60)
+        self.assertEqual(running.returncode, 0, out)
+        step = self.step('plan-check-1')
+        self.assertEqual(step['outcome'], 'pass')
+        self.assertEqual(len(step['locks']), 3)
+        self.assertGreaterEqual(step['wait_seconds'], 1.0)
+        self.assertLess(step['seconds'], 1.0, 'the wait was counted as execution time')
+        self.assertIn('waited', out)
+
     def test_a_slot_someone_else_holds_is_not_removed(self):
         slot = self.env['TWINDESK_COMPILE_SLOT']
         os.mkdir(slot)

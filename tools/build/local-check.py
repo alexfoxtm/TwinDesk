@@ -24,12 +24,14 @@ Receipt, shared with AppShare and WayPair (schema 1). It is written beside the l
 
   {"schema": 1, "repo": "owner/name", "pr": int|null, "sha": "<40-hex>", "mode": "fast",
    "steps": [{"name": str, "command": str, "exit": int|null, "seconds": float,
-              "locks": [absolute lock path], "outcome": "pass|failure|environment|timeout|skip"}],
+              "wait_seconds": float, "locks": [absolute lock path],
+              "outcome": "pass|failure|environment|timeout|skip"}],
    "clean_before": bool, "clean_after": bool,
    "result": "success|failure|environment", "log": "<absolute log path>"}
 
 "steps", "clean_before", "clean_after", "result" and "log" are always present. "base",
-"areas", "status_posted" and "note" are extra.
+"areas", "status_posted" and "note" are extra. "seconds" is the step running; "wait_seconds" is
+the time it queued for its locks before that, and is not part of "seconds".
 
 Locks. A step runs without a shared lock only when it cannot have built anything: an in-process
 check, `node --check` (which only parses), or a run that passed inside a macOS sandbox. In the
@@ -41,7 +43,8 @@ run counts. Every other step holds a shared lock for its length. Without a worki
 step that executes code is locked. The locks are kernel flock(2), compatible with `lockf -k`,
 never unlinked and never preempted: ~/orca/tmp/appshare-xcode.lock and
 ~/orca/tmp/appshare-gradle.lock. A lock taken on a file that was replaced meanwhile is dropped
-and taken again on the new one. A wait that runs out is an environment result.
+and taken again on the new one. A step takes all its locks at once, in the order Apple, Gradle,
+compile slot, or none of them, so it never holds one while it waits for another. A wait that runs out is an environment result.
 
 Processes. This script signals only the process group of a step it started, and only while that
 step's leader is still its unreaped child, so the group id cannot belong to anyone else. It never
@@ -635,22 +638,21 @@ class FileLock:
     def __init__(self, path):
         self.path, self.fd = path, None
 
-    def acquire(self, deadline):
+    def try_acquire(self):
         os.makedirs(os.path.dirname(self.path), exist_ok=True)
-        while True:
-            if self.fd is None:
-                self.fd = os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
-            try:
-                fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                if self.current():
-                    return True
-                self.release()  # the file was replaced: this lock excludes nobody
-            except BlockingIOError:
-                time.sleep(0.2)
-            interrupt_point()
-            if time.monotonic() >= deadline:
-                self.release()
-                return False
+        if self.fd is None:
+            self.fd = os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        try:
+            fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
+        if self.current():
+            return True
+        self.release()  # the file was replaced: this lock excludes nobody
+        return False
+
+    def acquire(self, deadline):
+        return acquire_all([('lock', self)], deadline) is None
 
     def current(self):
         held = os.fstat(self.fd)
@@ -672,17 +674,12 @@ class CompileSlot:
     def __init__(self, path):
         self.path, self.token = path, None
 
-    def acquire(self, deadline):
+    def try_acquire(self):
         os.makedirs(os.path.dirname(self.path), exist_ok=True)
-        while True:
-            try:
-                os.mkdir(self.path)
-                break
-            except FileExistsError:
-                interrupt_point()
-                if time.monotonic() >= deadline:
-                    return False
-                time.sleep(0.2)
+        try:
+            os.mkdir(self.path)
+        except FileExistsError:
+            return False
         self.token = 'twindesk-local-check.%d.%d' % (os.getpid(), time.monotonic_ns())
         with open(os.path.join(self.path, self.token), 'w') as handle:
             handle.write(self.token + '\n')
@@ -696,6 +693,33 @@ class CompileSlot:
             except OSError:
                 pass
         self.token = None
+
+
+def acquire_all(wanted, deadline, known_busy=()):
+    """Take every (name, lock) of `wanted`, in order, or none of them.
+
+    Returns None when all are held. Otherwise returns the name that was busy at the deadline, or
+    at once when that lock already ran a wait out. Between attempts nothing is held.
+    """
+    while True:
+        taken, blocked, complete = [], None, False
+        try:
+            for name, lock in wanted:
+                taken.append(lock)  # before trying, so a fault inside still releases it
+                if not lock.try_acquire():
+                    blocked = name
+                    break
+            complete = blocked is None
+        finally:
+            if not complete:
+                for lock in reversed(taken):
+                    lock.release()
+        if complete:
+            return None
+        interrupt_point()
+        if blocked in known_busy or time.monotonic() >= deadline:
+            return blocked
+        time.sleep(0.2)
 
 
 GRACE = 5
@@ -878,7 +902,7 @@ def run_step(step, context):
     root, scratch, log = context['root'], context['scratch'], context['log']
     deadline, paths = context['deadline'], context['paths']
     record = {'name': step.name, 'command': step.command, 'exit': None, 'seconds': 0.0,
-              'locks': [], 'outcome': 'skip'}
+              'wait_seconds': 0.0, 'locks': [], 'outcome': 'skip'}
     log.write(('\n=== %s ===\n$ %s\n' % (step.name, step.command)).encode())
 
     def finish(outcome, note=None, code=None):
@@ -886,8 +910,8 @@ def run_step(step, context):
         if note:
             record['note'] = note
             log.write((note + '\n').encode())
-        log.write(('outcome=%s exit=%s seconds=%.1f\n'
-                   % (outcome, code, record['seconds'])).encode())
+        log.write(('outcome=%s exit=%s seconds=%.1f wait_seconds=%.1f\n'
+                   % (outcome, code, record['seconds'], record['wait_seconds'])).encode())
         log.flush()
         return record
 
@@ -931,14 +955,16 @@ def run_step(step, context):
         wanted = [(n, FileLock(paths[n])) for n in ('xcode', 'gradle') if n in step.locks]
         if step.slot:
             wanted.append(('slot', CompileSlot(paths['slot'])))
+        queued = time.monotonic()
+        blocked = acquire_all(wanted, min(deadline, queued + context['lock_wait']), context['busy'])
+        record['wait_seconds'] = round(time.monotonic() - queued, 1)
+        if blocked:
+            context['busy'].add(blocked)
+            context['starved'] = True
+            return finish('environment', 'lock busy: ' + paths[blocked])
         for name, lock in wanted:
-            wait = 0 if name in context['busy'] else context['lock_wait']
-            held.append(lock)  # before acquiring, so a stop inside it still releases
-            if not lock.acquire(min(deadline, time.monotonic() + wait)):
-                context['busy'].add(name)
-                context['starved'] = True
-                return finish('environment', 'lock busy: ' + paths[name])
             context['busy'].discard(name)
+            held.append(lock)
             record['locks'].append(paths[name])
         log.write(('locks=%s\n' % ','.join(record['locks'])).encode())
 
@@ -1163,12 +1189,15 @@ def check(run, deadline, paths):
                 # A budget spent waiting for a shared lock says nothing about the commit.
                 outcome = 'environment' if context['starved'] else 'timeout'
                 receipt['steps'].append({'name': step.name, 'command': step.command, 'exit': None,
-                                         'seconds': 0.0, 'locks': [], 'outcome': outcome})
+                                         'seconds': 0.0, 'wait_seconds': 0.0, 'locks': [],
+                                         'outcome': outcome})
                 run.say('timed out before ' + step.name)
                 break
             record = run_step(step, context)
             receipt['steps'].append(record)
-            run.say('%-11s %6.1fs %s' % (record['outcome'], record['seconds'], record['name']))
+            waited = record['wait_seconds']
+            run.say('%-11s %6.1fs %s%s' % (record['outcome'], record['seconds'], record['name'],
+                                          ' (waited %.1fs for locks)' % waited if waited else ''))
 
         interrupt_point()
         # A step that moved HEAD, or a pull request that moved, makes the result stale.
