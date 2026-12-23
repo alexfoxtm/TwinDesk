@@ -12,6 +12,8 @@ The local check gate runs on the owner's Mac, on one exact commit: `tools/build/
 
 Local command for a shared test, matching the header in the file: `node shared/test/<file>.js`. Where the header says `node --test`, run it that way: `node --test shared/test/ui-media.js`, `node --test shared/test/ui-hub.js`, `node --test mac/test/rtt-send.js`, `node --test mac/test/peer-held-owner.test.js`, `node --test mac/test/pcs-rtt.js`, `node --test mac/test/control-visible.js`, and `node --test mac/test/clip-skip-apps.test.js`. Mac fork-link tests use the node test runner: `node --test mac/test/fork-links.js`. The rollback artifact fixtures run on macOS with `bash tools/build/rollback-check.test.sh`. Read the exit code from the log.
 
+An Android Robolectric Compose test that recomposes wraps its activity and composition in `withOwnRecomposer` (`TestSupport.kt`) and draws its own frames, because `AndroidUiDispatcher.Main` is shared by a Robolectric sandbox and can stay stuck for every later test class.
+
 Run the Direct Photo Move fixtures with `node shared/test/photo-move.js`, `node --test shared/test/ui-media.js`,
 and `node --test mac/test/photo-move.test.js mac/test/photo-save-as.test.js`. From `android/`, run
 `./gradlew :app:testFullDebugUnitTest --tests '*MediaMoveTest' --tests '*MediaTrashTest' --offline`.

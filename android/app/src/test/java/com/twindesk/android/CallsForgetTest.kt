@@ -4,10 +4,8 @@
 // regression guarded here is a Forget row that forgets on its first tap again.
 package com.twindesk.android
 
-import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
-import java.time.Duration
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.ComposeView
@@ -21,13 +19,17 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], manifest = Config.NONE, qualifiers = "w800dp-h1000dp-mdpi")
 class CallsForgetTest {
+    // Draws one frame on this test's own recomposer; set by withNodes.
+    private lateinit var frame: (Long) -> Unit
+
+    private fun pump() = repeat(5) { frame(40) }
+
     @Test
     fun forgetAsksBeforeItForgets() {
         var forgotten = 0
@@ -51,16 +53,16 @@ class CallsForgetTest {
     private fun click(nodes: List<SemanticsNode>, text: String) {
         val node = nodes.first { texts(it).contains(text) && it.config.contains(SemanticsActions.OnClick) }
         node.config[SemanticsActions.OnClick].action?.invoke()
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+        pump()
     }
 
     // The dialog is its own window: its Compose content is read from the dialog's decor view.
     private fun dialogNodes(): List<SemanticsNode> {
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+        pump()
         val dialog = checkNotNull(ShadowDialog.getLatestDialog()) { "no dialog is shown" }
         val decor = checkNotNull(dialog.window).decorView
         repeat(2) {
-            shadowOf(Looper.getMainLooper()).idle()
+            frame(16)
             decor.forceLayout()
             decor.measure(
                 View.MeasureSpec.makeMeasureSpec(800, View.MeasureSpec.EXACTLY),
@@ -89,27 +91,30 @@ class CallsForgetTest {
     }
 
     private fun withNodes(content: @Composable () -> Unit, check: (List<SemanticsNode>) -> Unit) {
-        Robolectric.buildActivity(ComponentActivity::class.java).setup().use { controller ->
-            val activity = controller.get()
-            val compose = ComposeView(activity).apply { setContent { content() } }
-            activity.setContentView(compose)
-            controller.visible()
-            compose.createComposition()
-            shadowOf(Looper.getMainLooper()).idle()
-            compose.measure(
-                View.MeasureSpec.makeMeasureSpec(800, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY),
-            )
-            compose.layout(0, 0, 800, 1000)
-            shadowOf(Looper.getMainLooper()).idle()
+        withOwnRecomposer { draw ->
+            frame = draw
+            Robolectric.buildActivity(ComponentActivity::class.java).setup().use { controller ->
+                val activity = controller.get()
+                val compose = ComposeView(activity).apply { setContent { content() } }
+                activity.setContentView(compose)
+                controller.visible()
+                compose.createComposition()
+                frame(16)
+                compose.measure(
+                    View.MeasureSpec.makeMeasureSpec(800, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY),
+                )
+                compose.layout(0, 0, 800, 1000)
+                pump()
 
-            val root = (compose.getChildAt(0) as ViewRootForTest).semanticsOwner.rootSemanticsNode
-            try {
-                check(nodes(root))
-            } finally {
-                // Dismiss anything the test opened before the next test's composition.
-                compose.disposeComposition()
-                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+                val root = (compose.getChildAt(0) as ViewRootForTest).semanticsOwner.rootSemanticsNode
+                try {
+                    check(nodes(root))
+                } finally {
+                    // Dismiss anything the test opened before the next test's composition.
+                    compose.disposeComposition()
+                    frame(100)
+                }
             }
         }
     }
