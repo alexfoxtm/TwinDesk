@@ -1,28 +1,111 @@
 #!/bin/bash
 # Versioned, non-installing entrypoint for local development candidates.
+# mac-only is internal: the Mac app alone, pinned local signing, no Android APK, no install.
+# --worktree builds another registered worktree of this repository instead of this checkout.
 set -euo pipefail
-ROOT="$(cd "$(dirname "$0")/../.." && pwd -P)"
-cd "$ROOT"
+SCRIPT_ROOT="$(cd "$(dirname "$0")/../.." && pwd -P)"
+ROOT=$SCRIPT_ROOT
 die() { printf 'local-build: %s\n' "$*" >&2; exit 1; }
-[[ $# = 2 || $# = 3 ]] || die 'usage: local-build.sh (mac|android|tv|ios) FULL_COMMIT [--check]'
-platform=$1
-expected=$2
-mode=${3:-}
-case "$mode" in ''|--check) ;; *) die 'unknown argument';; esac
+usage='usage: local-build.sh (mac|mac-only|android|tv|ios) FULL_COMMIT [--check] [--worktree PATH]'
+mode=
+worktree=
+args=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --check) [ -z "$mode" ] || die "$usage"; mode=--check ;;
+    --worktree)
+      [ -z "$worktree" ] && [ -n "${2:-}" ] || die '--worktree takes one path'
+      worktree=$2
+      shift ;;
+    -*) die 'unknown argument' ;;
+    *) args+=("$1") ;;
+  esac
+  shift
+done
+[[ ${#args[@]} = 2 || ( ${#args[@]} = 3 && -z "${args[2]}" ) ]] || die "$usage"
+platform=${args[0]}
+expected=${args[1]}
+
+# mac-only and --worktree are strict: no inherited GIT_DIR can redirect a check, a check never
+# rewrites the target's index, and no config can hide an untracked file. The older targets keep
+# their behaviour when --worktree is absent.
+strict=
+if [ "$platform" = mac-only ] || [ -n "$worktree" ]; then
+  strict=1
+  unset $(git rev-parse --local-env-vars)
+  export GIT_OPTIONAL_LOCKS=0
+fi
+
+common_dir() { (cd "$1" && cd "$(git rev-parse --git-common-dir)" && pwd -P); }
+check_worktree() {
+  local canon registered ours theirs
+  case "$worktree" in
+    *$'\n'*) die '--worktree path holds a newline' ;;
+    /*) ;;
+    *) die '--worktree needs an absolute path' ;;
+  esac
+  [ -d "$worktree" ] || die "--worktree is not a directory: $worktree"
+  canon=$(cd "$worktree" && pwd -P) || die "--worktree cannot be resolved: $worktree"
+  [ ! -L "$worktree" ] && [ "$canon" = "$worktree" ] ||
+    die "--worktree must be its own canonical path, with no symlink: $worktree"
+  registered=$(git -C "$SCRIPT_ROOT" worktree list --porcelain) || die 'cannot list worktrees'
+  grep -Fxq -- "worktree $canon" <<< "$registered" ||
+    die "--worktree is not a registered worktree of this repository: $canon"
+  ours=$(common_dir "$SCRIPT_ROOT") || die 'cannot read this repository'
+  theirs=$(common_dir "$canon") || die "cannot read the repository of $canon"
+  [ "$ours" = "$theirs" ] || die "--worktree belongs to another repository: $canon"
+  ROOT=$canon
+}
+[ -z "$worktree" ] || check_worktree
+cd "$ROOT"
+
 [[ "$expected" =~ ^[0-9a-f]{40}$ ]] || die 'pass the exact full commit SHA'
+exact_checkout() {
+  local head dirty
+  head=$(git rev-parse HEAD) && [ "$head" = "$expected" ] || return 1
+  dirty=$(git status --porcelain ${strict:+--untracked-files=normal}) && [ -z "$dirty" ]
+}
 [ "$(git rev-parse HEAD)" = "$expected" ] || die 'wrong checkout commit'
-[ -z "$(git status --porcelain)" ] || die 'commit all build inputs first'
+exact_checkout || die 'commit all build inputs first'
+
+# mac-only runs the target's own mac/build-app.sh, and an older one neither knows
+# TWINDESK_SKIP_ANDROID_APK nor limits what it picks up. So everything it could read that changes
+# the signature, the release mode or the bundled payload is refused here, not just overridden.
+mac_only_guard() {
+  local name dir found
+  for name in MAC_ADHOC TWINDESK_RELEASE_BUILD TWINDESK_FULL_APK TWINDESK_IOS_DEVELOPER_IPA \
+    MAC_IDENTITY MAC_LOCAL_IDENTITY MAC_LOCAL_TEAM_ID MAC_LOCAL_SIGNING_CONFIG MAC_TEAM_ID \
+    APPLE_TEAM_ID MAC_APP_PROFILE MAC_CAMERA_PROFILE MAC_SKIP_SIGN CSC_NAME CSC_LINK \
+    CSC_KEY_PASSWORD; do
+    [ -z "${!name:-}" ] || die "mac-only refuses $name; unset it"
+  done
+  for dir in mac mac/dist mac/vendor android android/dist; do
+    [ ! -L "$dir" ] || die "mac-only refuses a symlinked $dir"
+  done
+  for dir in android/dist mac/vendor; do
+    [ -e "$dir" ] || continue
+    found=$(find -L "$dir" -iname '*.apk') || die "cannot scan $dir for APKs"
+    [ -z "$found" ] || die "mac-only refuses an APK the build could bundle: $found"
+  done
+  for found in mac/dist/*.app mac/dist/.*.app; do
+    [ ! -e "$found" ] && [ ! -L "$found" ] || die "move the previous build first: $ROOT/$found"
+  done
+  git check-ignore -q 'mac/dist/TwinDesk Fork.app/x' || die 'mac/dist/ is not ignored by git'
+}
+
 case "$platform" in
   android) required=(java go);;
   tv) required=(java);;
   ios) required=(go xcodebuild xcodegen zip unzip);;
   mac) required=(go xcodebuild node cargo java);;
+  mac-only) required=(go xcodebuild node cargo);;
   *) die 'unknown platform' ;;
 esac
 for tool in "${required[@]}"; do command -v "$tool" >/dev/null || die "missing $tool"; done
+[ "$platform" != mac-only ] || mac_only_guard
 BUILD=$(sh mac/scripts/fork-build.sh .)
 printf 'commit=%s fork_build=%s platform=%s\n' "$expected" "$BUILD" "$platform"
-if [ "$platform" = mac ]; then
+if [ "$platform" = mac ] || [ "$platform" = mac-only ]; then
   [ "$(node -p process.versions.node)" = "$(cat .node-version)" ] || die "activate Node $(cat .node-version)"
   [ -f mac/node_modules/electron/package.json ] || die 'run npm ci in mac/ first'
   [ -x mac/node_modules/.bin/electron-packager ] || die "run npm ci in mac/ first"
@@ -71,7 +154,7 @@ SHARED_WAIT=${TWINDESK_SHARED_LOCK_WAIT_SECONDS:-600}
 [[ "$SHARED_WAIT" =~ ^[0-9]{1,5}$ ]] || die 'invalid shared lock wait limit'
 XCODE_LOCK="${TWINDESK_XCODE_LOCK:-$HOME/orca/tmp/appshare-xcode.lock}"
 GRADLE_LOCK="${TWINDESK_GRADLE_LOCK:-$HOME/orca/tmp/appshare-gradle.lock}"
-case "$platform" in ios|mac) shared_lock 8 xcode "$XCODE_LOCK";; esac
+case "$platform" in ios|mac|mac-only) shared_lock 8 xcode "$XCODE_LOCK";; esac
 case "$platform" in android|tv|mac) shared_lock 9 gradle "$GRADLE_LOCK";; esac
 
 # Existing release adapters use this same directory. Never clear a stale-looking lock blindly.
@@ -239,8 +322,9 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
-[ "$(git rev-parse HEAD)" = "$expected" ] &&
-  [ -z "$(git status --porcelain)" ] || die 'checkout changed while waiting for the compile slot'
+[ -z "$worktree" ] || { check_worktree; cd "$ROOT"; }
+exact_checkout || die 'checkout changed while waiting for the compile slot'
+[ "$platform" != mac-only ] || mac_only_guard
 
 # Two concurrent candidates must not share a network cache: they would cross-contaminate and
 # could delete each other's on exit. Without an explicit cache, each run gets its own under the
@@ -274,5 +358,16 @@ case "$platform" in
   ios) (unset BUILD_NUMBER VERSION; bash ios/build.sh) 8>&- 9>&-;;
   mac)
     bash mac/fork-install.sh --no-install 8>&- 9>&-
+    ;;
+  mac-only)
+    (cd "$ROOT/mac" && env -u TWINDESK_FULL_APK -u TWINDESK_RELEASE_BUILD -u MAC_ADHOC -u MAC_IDENTITY \
+      TWINDESK_SKIP_ANDROID_APK=1 sh ./build-app.sh) 8>&- 9>&-
+    [ -z "$worktree" ] || check_worktree
+    exact_checkout || die 'checkout changed during the build; do not use this output'
+    app="$ROOT/mac/dist/TwinDesk Fork.app"
+    [ -d "$app" ] && [ ! -L "$app" ] && [ ! -L mac/dist ] || die "the build left no app directory: $app"
+    leaked=$(find "$app" \( -iname '*.apk' -o -ilname '*.apk' \)) || die "cannot scan $app for APKs"
+    [ -z "$leaked" ] || die "do not use this output, it holds an APK: $leaked"
+    printf 'local-build: built %s\n' "$app"
     ;;
 esac

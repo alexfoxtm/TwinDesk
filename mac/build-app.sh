@@ -5,6 +5,10 @@
 # no asar, because mac-helper and scripts/*.sh are run straight from there.
 set -e
 unset ELECTRON_RUN_AS_NODE
+# TWINDESK_SKIP_ANDROID_APK=1 (internal builds) bundles no APK. A release always carries one.
+if [ "${TWINDESK_SKIP_ANDROID_APK:-0}" = 1 ] && [ "${TWINDESK_RELEASE_BUILD:-0}" = 1 ]; then
+  echo "error: TWINDESK_SKIP_ANDROID_APK=1 cannot be used for a release build" >&2; exit 1
+fi
 cd "$(dirname "$0")"
 ROOT=..
 # `npm run dist` enters here directly, so the Node pin is checked on this path too, not only
@@ -69,6 +73,7 @@ if [ "${TWINDESK_RELEASE_BUILD:-0}" = 1 ] && [ -z "${TWINDESK_FULL_APK:-}" ]; th
   echo "Set TWINDESK_FULL_APK to the verified Android input for this release" >&2; exit 1
 fi
 if [ -z "$APK" ] && [ -f "$APK_DEST" ]; then APK=$APK_DEST; fi
+if [ "${TWINDESK_SKIP_ANDROID_APK:-0}" = 1 ]; then APK=""; fi
 if [ -n "$APK" ]; then
   BADGING=$(sh scripts/apk-badging.sh "$APK")
   APK_ID=$(printf '%s\n' "$BADGING" | sed -n "s/^package: name='\([^']*\)'.*/\1/p" | head -1)
