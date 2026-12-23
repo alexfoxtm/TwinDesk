@@ -106,6 +106,7 @@ test('the Mac phone stack starts with all its close listeners within the route c
       nativeTheme: electron.nativeTheme, ipcMain: electron.ipcMain, globalShortcut: {},
       setInterval: () => ({ unref: noop }), setupIpc: noop,
       pushState: noop, showWindow: noop, createWindow: noop, showUpdateWindow: noop, showFileShelf: noop,
+      openSettingsWindow: noop,
       refreshPermissions: noop, readDefaultIf: noop, interfaces: () => [], applyLocalApi: noop, changeLanguage: noop, applyLook: noop,
       t: (key) => key, win: null, layoutSync: null, pcNowRef: null, chats: null, phoneHub: null,
       localApi: null, fileShelf: null, linkQueue: [], state: {}, hud: null,

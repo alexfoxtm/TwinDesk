@@ -195,6 +195,9 @@ SHARED_OUTPUT = ('Library/Developer', 'Library/Caches', '.gradle', '.cargo', '.m
 SKIPPED = re.compile(r'\bskip(ped|ping|ed|ing)?\b', re.I)
 # A count of none, and Gradle's own line for a task it had no work for: neither skipped a check.
 NO_SKIP = re.compile(r'(?im)\bskipped[ :=]+0\b|\b0 skipped\b|^> Task \S+ SKIPPED$')
+# A TAP header or passing line with no directive is only a test's name, which may say "skipped".
+# A test TAP did skip says so in an unescaped `# SKIP` on its result line, which this does not match.
+TAP_NAME = re.compile(r'\s*(?:# Subtest:.*|ok \d+ - (?:[^#\\]|\\.)*)')
 MISSING_WS = re.compile(r'(?i)(\bno |cannot find module |\bskip )\W?ws\b|mac/node_modules')
 ISOLATED_LIMIT = 60
 
@@ -895,7 +898,8 @@ def log_tail(path, offset):
 
 
 def skip_lines(output):
-    return [l for l in NO_SKIP.sub('', output).splitlines() if SKIPPED.search(l)]
+    return [l for l in NO_SKIP.sub('', output).splitlines()
+            if SKIPPED.search(l) and not TAP_NAME.fullmatch(l)]
 
 
 def run_step(step, context):
