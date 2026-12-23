@@ -75,13 +75,15 @@ test('one Settings window, reopened on the pane asked for, in the app’s langua
 class Win extends EventEmitter {
   constructor(opts) {
     super();
-    Object.assign(this, { opts, visible: false, destroyed: false, focused: 0 });
+    Object.assign(this, { opts, visible: false, minimized: false, destroyed: false, focused: 0 });
     this.webContents = Object.assign(new EventEmitter(), { send() {}, setWindowOpenHandler() {} });
   }
   loadFile() { return Promise.resolve(); } // the test says when it is ready to show
   isDestroyed() { return this.destroyed; }
-  isVisible() { return this.visible && !this.destroyed; }
-  show() { this.visible = true; this.emit('show'); }
+  isVisible() { return this.visible && !this.minimized && !this.destroyed; } // Electron: false when minimized
+  isMinimized() { return this.minimized && !this.destroyed; }
+  minimize() { this.minimized = true; this.emit('minimize'); this.emit('hide'); }
+  show() { this.visible = true; this.minimized = false; this.emit('show'); }
   hide() { this.visible = false; this.emit('hide'); }
   focus() { this.focused++; }
   close() { this.destroy(); }
@@ -290,3 +292,43 @@ for (const variant of ['Direct', 'Multi-device']) {
     assert.equal(m.dock.visible, false);
   });
 }
+
+test('a minimized window keeps the Dock icon, and is neither restored nor focused', async () => {
+  for (const variant of ['Direct', 'Multi-device']) {
+    for (const which of ['main', 'Settings']) {
+      const m = lifecycle(variant);
+      const main = m.openMain();
+      const early = which === 'Settings' ? m.openSettings() : null;
+      await settled();
+      const small = early || main, focused = small.focused;
+      small.minimize();
+      if (early) main.hide(); else m.openSettings().close();
+      await settled();
+      assert.equal(m.dock.visible, true, `${variant}: ${which} is minimized`);
+      assert.deepEqual([small.isMinimized(), small.focused], [true, focused], `${variant}: ${which} is left alone`);
+    }
+  }
+});
+
+test('a minimized main window is never focused or revived, and the Dock icon still goes when none is open', async () => {
+  for (const variant of ['Direct', 'Multi-device']) {
+    const m = lifecycle(variant);
+    const main = m.openMain();
+    main.minimize(); // before dock.show() resolves
+    await settled();
+    assert.equal(main.focused, 0, `${variant}: dock.show() leaves it alone`);
+    const settings = m.openSettings();
+    await settled();
+    let focused = settings.focused;
+    m.app.emit('activate');
+    assert.deepEqual([settings.focused, main.isMinimized(), main.focused], [focused + 1, true, 0], `${variant}: activate`);
+    settings.minimize(); [m.dock.visible, focused] = [false, settings.focused];
+    settings.emit('show'); // its dock.show() resolves with nothing focusable
+    await settled();
+    assert.deepEqual([settings.focused, main.focused], [focused, 0], `${variant}: nothing to focus`);
+    main.destroy(); settings.close();
+    assert.equal(m.dock.visible, false, `${variant}: no window open or minimized`);
+    m.app.emit('before-quit'); m.app.emit('activate');
+    assert.equal(m.dock.visible, false);
+  }
+});

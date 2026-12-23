@@ -670,16 +670,18 @@ function noteControlVisible(visible) {
   if (edge || was !== !!(win && !win.isDestroyed() && controlWatch.watching(win))) onWatchEdge();
 }
 
-// In the Dock and ⌘-Tab while the main window or Settings (#238) is on screen.
+// In the Dock and ⌘-Tab while the main window or Settings (#238) is open and not hidden. A minimized
+// one counts, though isVisible() is false for it, and is never focused here.
 function dockIcon() {
   // 'settings' when that window's show asked. Read from arguments: quit-no-revive cuts this
   // file at the text "function dockIcon()".
   const [preferred] = arguments;
   if (!app.dock) return;
-  const mainShown = () => !!(win && !win.isDestroyed() && win.isVisible());
-  const settingsShown = () => !!(settingsWin && settingsWin.isVisible());
-  const visible = mainShown() || settingsShown();
-  if (visible && !app.dock.isVisible()) {
+  const mainSmall = () => !!(win && !win.isDestroyed() && typeof win.isMinimized === 'function' && win.isMinimized());
+  const mainShown = () => !!(win && !win.isDestroyed() && win.isVisible()) && !mainSmall();
+  const settingsShown = () => !!(settingsWin && settingsWin.isVisible() && !settingsWin.isMinimized());
+  const inDock = mainShown() || settingsShown() || mainSmall() || !!settingsWin?.isMinimized();
+  if (inDock && !app.dock.isVisible()) {
     if (quitting) return;
     // Showing the Dock icon can take focus away: give it back to the window that asked.
     app.dock.show().then(() => {
@@ -688,7 +690,7 @@ function dockIcon() {
       else if (mainShown()) win.focus();
       else if (settingsShown()) settingsWin.focus();
     }).catch(() => {});
-  } else if (!visible && app.dock.isVisible()) {
+  } else if (!inDock && app.dock.isVisible()) {
     app.dock.hide();
   }
 }
@@ -2319,9 +2321,9 @@ function goTab(tab) {
 app.on('second-instance', showWindow);
 app.on('activate', () => {
   if (quitting) return;
-  // With only Settings on screen, a Dock click stays there: it does not bring back the main window.
-  if (typeof settingsWin !== 'undefined' && settingsWin && settingsWin.isVisible()
-    && !(win && !win.isDestroyed() && win.isVisible())) {
+  // With only Settings on screen, a Dock click stays there: a hidden or minimized main window stays so.
+  if (typeof settingsWin !== 'undefined' && settingsWin && settingsWin.isVisible() && !settingsWin.isMinimized()
+    && !(win && !win.isDestroyed() && win.isVisible() && !(typeof win.isMinimized === 'function' && win.isMinimized()))) {
     settingsWin.focus();
     app.focus({ steal: true });
   } else showWindow();

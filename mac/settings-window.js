@@ -74,6 +74,7 @@ function createSettingsWindow(opts) {
     // when it comes back. Closing it destroys it (win.on('closed')).
     isOpen: () => !!(win && !win.isDestroyed()),
     isVisible: () => !!(win && !win.isDestroyed() && win.isVisible()),
+    isMinimized: () => !!(win && !win.isDestroyed() && typeof win.isMinimized === 'function' && win.isMinimized()),
     focus: () => { if (win && !win.isDestroyed()) win.focus(); },
     send(channel, payload) {
       if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
