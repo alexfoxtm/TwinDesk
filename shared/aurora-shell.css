@@ -154,11 +154,45 @@
 }
 .au-dev.selected small { color: rgba(255, 255, 255, 0.8); }
 .au-dev.selected .au-dot { background: #fff; }
-/* The sidebar's device tile uses the same rounded highlight as a section row (#236 1.10). */
-.au-shell #sidebar .phone-tile { border-radius: 7px; }
-.au-shell #sidebar .phone-tile.active { background: var(--accent); color: #fff; }
+/* The sidebar's device tiles: a Devices section of compact rows with the same highlight as a section
+   row (#236 1.10). No :focus-visible rule here: the windows' own rings stay. */
+.au-devices-heading { margin: 4px 9px 4px; }
+.au-shell #sidebar :is(#phones, #pcs, #webdevs) { gap: 2px; margin: 0 0 4px; }
+.au-shell #sidebar :is(#phones, #pcs, #webdevs):not(:empty) ~ :is(#pcs, #webdevs):not(:empty) { margin-top: 0; }
+.au-shell #sidebar .phone-tile {
+  min-height: 28px;
+  padding: 3px 9px;
+  gap: 8px;
+  border-radius: 7px;
+  background: transparent;
+  box-shadow: none;
+  text-align: start;
+}
+.au-shell #sidebar .phone-tile:hover { background: var(--nav-hover); }
+/* An active or selected tile can be disabled too, and keeps its fill. */
+.au-shell #sidebar .phone-tile[aria-disabled="true"]:not(.active, .selected):hover { background: transparent; }
+.au-shell #sidebar .phone-tile.selected:not(.active) { background: var(--nav-hover); box-shadow: none; }
+.au-shell #sidebar .phone-tile.active { background: var(--accent); color: #fff; box-shadow: none; }
 .au-shell #sidebar .phone-tile.active .phone-sub { color: rgba(255, 255, 255, 0.8); }
-.au-shell #sidebar .phone-tile.selected:not(.active) { box-shadow: inset 0 0 0 1px var(--au-edge); }
+.au-shell #sidebar .phone-tile.active .dot.good { background: #fff; }
+.au-shell #sidebar :is(.phone-wall, .pc-wall, .phone-wall.ios-frame, .phone-wall.computer-wall, .web-wall) {
+  width: 20px;
+  height: 20px;
+  place-content: center;
+  border-radius: 5px;
+  border-width: 1px;
+}
+.au-shell #sidebar .phone-wall svg { width: 14px; height: 14px; }
+.au-shell #sidebar :is(.pc-wall, .computer-wall) .os-ico { margin: 0; transform: scale(0.6); }
+.au-shell #sidebar :is(.pc-wall, .computer-wall) .os-ico.phone { transform: scale(0.85); }
+.au-shell #sidebar .phone-tile.active .phone-wall.ios-frame,
+.au-shell #sidebar .phone-tile.active .os-ico,
+.au-shell #sidebar .phone-tile.active .os-ico::after { border-color: #fff; }
+.au-shell #sidebar .phone-tile.active .os-ico.mac::after,
+.au-shell #sidebar .phone-tile.active .os-ico.phone::after { background: #fff; }
+.au-shell #sidebar .phone-name { font-size: 13px; line-height: 1.15; }
+.au-shell #sidebar .phone-sub { font-size: 11px; line-height: 1.15; }
+.au-shell #sidebar .tile-forget { top: 50%; transform: translateY(-50%); }
 .au-dev .au-dot {
   width: 6px;
   height: 6px;
@@ -282,11 +316,12 @@ button.au-dev:focus-visible, .au-command:focus-visible, .au-grip:focus-visible, 
    pills (phase, beta, device) stay on the page. */
 .au-shell #content:has(> .au-topbar:not([hidden])) .page-head h1 > span:first-child:not(.pill) { display: none; }
 .au-shell #content:has(> .au-topbar:not([hidden])) .page-head { padding-top: 10px; }
+.au-shell #content:has(> .au-topbar:not([hidden])) .fa-hero h2.au-dup-title { display: none; }
 
 /* Increase Contrast: stronger lines, labels and selection edges (HIG › Accessibility). */
 @media (prefers-contrast: more) {
   .au-shell { --au-edge: color-mix(in srgb, var(--text) 38%, transparent); }
-  .au-shell #nav .nav-item.active { box-shadow: inset 0 0 0 1.5px var(--text); }
+  .au-shell #nav .nav-item.active, .au-shell #sidebar .phone-tile.active { box-shadow: inset 0 0 0 1.5px var(--text); }
   .au-group-label { color: var(--text); }
   .au-topbar .peer, .au-command, .au-dev.au-add { border-color: color-mix(in srgb, var(--text) 45%, transparent); }
 }
@@ -299,7 +334,10 @@ button.au-dev:focus-visible, .au-command:focus-visible, .au-grip:focus-visible, 
 }
 
 @media (forced-colors: active) {
-  .au-shell #nav .nav-item.active, .au-dev.selected { background: Highlight; color: HighlightText; forced-color-adjust: none; }
+  .au-shell #nav .nav-item.active, .au-dev.selected,
+  .au-shell #sidebar .phone-tile.active { background: Highlight; color: HighlightText; forced-color-adjust: none; }
+  .au-shell #sidebar .phone-tile.active .phone-sub { color: HighlightText; }
+  .au-shell #sidebar .phone-tile.active .dot.good { background: HighlightText; }
   .au-grip::after { background: ButtonText !important; }
 }
 
