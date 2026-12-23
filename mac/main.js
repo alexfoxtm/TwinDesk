@@ -670,11 +670,24 @@ function noteControlVisible(visible) {
   if (edge || was !== !!(win && !win.isDestroyed() && controlWatch.watching(win))) onWatchEdge();
 }
 
+// In the Dock and ⌘-Tab while the main window or Settings (#238) is on screen.
 function dockIcon() {
+  // 'settings' when that window's show asked. Read from arguments: quit-no-revive cuts this
+  // file at the text "function dockIcon()".
+  const [preferred] = arguments;
   if (!app.dock) return;
-  const visible = !!(win && !win.isDestroyed() && win.isVisible());
+  const mainShown = () => !!(win && !win.isDestroyed() && win.isVisible());
+  const settingsShown = () => !!(settingsWin && settingsWin.isVisible());
+  const visible = mainShown() || settingsShown();
   if (visible && !app.dock.isVisible()) {
-    app.dock.show().then(() => win && !win.isDestroyed() && win.focus()); // showing the Dock icon can take focus away
+    if (quitting) return;
+    // Showing the Dock icon can take focus away: give it back to the window that asked.
+    app.dock.show().then(() => {
+      if (quitting) return;
+      if (preferred === 'settings' && settingsShown()) settingsWin.focus();
+      else if (mainShown()) win.focus();
+      else if (settingsShown()) settingsWin.focus();
+    }).catch(() => {});
   } else if (!visible && app.dock.isVisible()) {
     app.dock.hide();
   }
@@ -767,6 +780,7 @@ function showFileShelf() {
 // run. The pane is remembered (settings.ui.settingsPane); the menu can ask for one.
 let settingsWin = null;
 function openSettingsWindow(pane) {
+  if (quitting) return;
   if (!settingsWin) {
     settingsWin = require('./settings-window.js').createSettingsWindow({
       preload: path.join(__dirname, 'preload-control.js'),
@@ -774,10 +788,12 @@ function openSettingsWindow(pane) {
       getLanguage: () => i18n.locale, // the window reads it from ?language=, as the main window does
       t,
       background: () => controlChrome().backgroundColor,
+      onVisibility: (who) => dockIcon(who),
       onReady: () => pushState(), // the settings pages need the whole state, not a window snapshot
     });
   }
   settingsWin.open(pane);
+  app.focus({ steal: true }); // opened from the menu bar, the app is not in front
   pushState();
 }
 
@@ -2301,7 +2317,15 @@ function goTab(tab) {
 }
 
 app.on('second-instance', showWindow);
-app.on('activate', showWindow);
+app.on('activate', () => {
+  if (quitting) return;
+  // With only Settings on screen, a Dock click stays there: it does not bring back the main window.
+  if (typeof settingsWin !== 'undefined' && settingsWin && settingsWin.isVisible()
+    && !(win && !win.isDestroyed() && win.isVisible())) {
+    settingsWin.focus();
+    app.focus({ steal: true });
+  } else showWindow();
+});
 // Command-comma opens Settings (#238) from any window, before a menu exists or when the focused
 // window's menu has no Settings item (the Multi-device app builds none yet).
 app.on('web-contents-created', (_e, contents) => {

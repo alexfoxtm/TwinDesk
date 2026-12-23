@@ -2,6 +2,7 @@
 // One keyboard focus ring on the Mac main window's controls (#292): sidebar rows, phone tiles,
 // switches, buttons and selects keep a real outline, never a 12-22 % accent tint, and a
 // :focus-visible rule that clears the outline must put something else visible in its place.
+// The Settings window (#238) holds to the same ring on its toolbar tabs and accent swatches.
 // Run with: node shared/test/mac-focus-ring.js
 'use strict';
 
@@ -10,13 +11,18 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const root = path.join(__dirname, '..', '..');
-const FILES = ['mac/control.css', 'mac/mesh/control.css', 'shared/aurora-shell.css'];
-// The controls the main window leans on. Each must keep at least one real outline rule.
+const FILES = ['mac/control.css', 'mac/mesh/control.css', 'shared/aurora-shell.css', 'mac/settings.css'];
+// The controls the Mac windows lean on. Each must keep at least one real outline rule.
 const REQUIRED = new Map([
   ['mac/control.css', ['.nav-item', '.phone-tile', '.switch', '.btn', 'select']],
   ['mac/mesh/control.css', ['.nav-item', '.phone-tile', '.switch', '.btn', 'select', '.tile-forget']],
   ['shared/aurora-shell.css', ['button.au-dev', '.au-command']],
+  ['mac/settings.css', ['.settings-tab']],
 ]);
+// shared/ui-look.css is read for .swatch only, not added to FILES: its other soft rings, .sec-link
+// and .tab-btn, are not rendered by mac/settings.html, so the Settings window does not need them.
+const SETTINGS_RINGS = [['mac/settings.css', '.settings-tab'], ['shared/ui-look.css', '.swatch']];
+const FORCED = /@media\s*\(forced-colors:\s*active\)\s*\{(?:[^{}]*\{[^{}]*\})*\s*\}/g;
 // The active row is filled with the accent itself, so the ordinary accent ring is invisible on it.
 // Its own :focus-visible rule must draw a color other than the fill, still inside the row (#292).
 const ACTIVE = new Map([
@@ -121,6 +127,30 @@ for (const rel of FILES) {
       problems.push(`${rel}: ${base}.active's :focus-visible ring does not contrast with the accent fill, or is drawn outside the row`);
     }
   }
+}
+
+for (const [rel, base] of SETTINGS_RINGS) {
+  const css = fs.readFileSync(path.join(root, rel), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const forced = (css.match(FORCED) || []).map((block) => block.slice(block.indexOf('{') + 1)).join('\n');
+  const ring = (text) => rules(text).filter((rule) => rule.parts.includes(`${base}:focus-visible`));
+  if (!ring(css.replace(FORCED, '')).some((rule) => /^2px solid var\(--accent(, AccentColor)?\)$/.test(lastOutline(rule)))) {
+    problems.push(`${rel}: ${base}:focus-visible has no 2px solid accent outline`);
+  }
+  if (!ring(forced).some((rule) => lastOutline(rule) === '2px solid Highlight')) {
+    problems.push(`${rel}: ${base}:focus-visible has no Highlight outline under forced-colors: active`);
+  }
+}
+// The selected swatch's own ring is a box-shadow out to 4px in its color, which is also the accent.
+// A focus rule must not replace that shadow, and the focus outline has to start beyond it.
+const look = rules(fs.readFileSync(path.join(root, 'shared/ui-look.css'), 'utf8'));
+for (const rule of look.filter((r) => r.parts.some((p) => p.startsWith('.swatch') && p.includes(':focus-visible')))) {
+  if (rule.decls.some(([p]) => p === 'box-shadow')) {
+    problems.push(`shared/ui-look.css: "${rule.selector}" sets box-shadow, which replaces the selected swatch's ring`);
+  }
+}
+const selected = look.filter((rule) => rule.parts.includes('.swatch.on:focus-visible'));
+if (!selected.some((rule) => outlineOffset(rule) > 4)) {
+  problems.push('shared/ui-look.css: the focused selected swatch has no outline outside its selection ring');
 }
 
 assert.equal(problems.length, 0, 'the Mac focus ring is missing or a soft tint again:\n' + problems.join('\n'));

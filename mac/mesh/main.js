@@ -569,6 +569,7 @@ function applyLook() {
 }
 
 function createWindow() {
+  if (quitting) return;
   // Where the window was the last time, on the display it belongs to now; a display that is
   // gone moves it to the nearest one, and nothing saved keeps the default size, centred (#236).
   const saved = windowBounds.restore(settings.ui.window, screen.getAllDisplays().map((d) => d.workArea));
@@ -619,17 +620,31 @@ function createWindow() {
   });
 }
 
+// In the Dock and ⌘-Tab while the main window or Settings (#238) is on screen.
 function dockIcon() {
+  // 'settings' when that window's show asked. Read from arguments: quit-no-revive cuts this
+  // file at the text "function dockIcon()".
+  const [preferred] = arguments;
   if (!app.dock) return;
-  const visible = !!(win && !win.isDestroyed() && win.isVisible());
+  const mainShown = () => !!(win && !win.isDestroyed() && win.isVisible());
+  const settingsShown = () => !!(settingsWin && settingsWin.isVisible());
+  const visible = mainShown() || settingsShown();
   if (visible && !app.dock.isVisible()) {
-    app.dock.show().then(() => win && !win.isDestroyed() && win.focus()); // showing the Dock icon can take focus away
+    if (quitting) return;
+    // Showing the Dock icon can take focus away: give it back to the window that asked.
+    app.dock.show().then(() => {
+      if (quitting) return;
+      if (preferred === 'settings' && settingsShown()) settingsWin.focus();
+      else if (mainShown()) win.focus();
+      else if (settingsShown()) settingsWin.focus();
+    }).catch(() => {});
   } else if (!visible && app.dock.isVisible()) {
     app.dock.hide();
   }
 }
 
 function showWindow() {
+  if (quitting) return;
   if (!win || win.isDestroyed()) createWindow();
   else {
     win.show();
@@ -702,6 +717,7 @@ function applyAppMenu(model) {
 // (settings.ui.settingsPane); the menu can ask for one.
 let settingsWin = null;
 function openSettingsWindow(pane) {
+  if (quitting) return;
   if (!settingsWin) {
     settingsWin = require('../settings-window.js').createSettingsWindow({
       preload: path.join(__dirname, 'preload-control.js'),
@@ -709,10 +725,12 @@ function openSettingsWindow(pane) {
       getLanguage: () => i18n.locale, // the window reads it from ?language=, as the main window does
       t,
       background: () => (nativeTheme.shouldUseDarkColors ? '#1e1e1f' : '#f2f2f5'),
+      onVisibility: (who) => dockIcon(who),
       onReady: () => pushState(), // the settings pages need the whole state
     });
   }
   settingsWin.open(pane);
+  app.focus({ steal: true }); // opened from the menu bar, the app is not in front
   pushState();
 }
 
@@ -2144,7 +2162,15 @@ function setupWeb() {
   for (const [name, fn] of Object.entries(web.actions)) ipcMain.on(name, (_e, arg) => fn(arg));
 }
 
-app.on('activate', showWindow);
+app.on('activate', () => {
+  if (quitting) return;
+  // With only Settings on screen, a Dock click stays there: it does not bring back the main window.
+  if (typeof settingsWin !== 'undefined' && settingsWin && settingsWin.isVisible()
+    && !(win && !win.isDestroyed() && win.isVisible())) {
+    settingsWin.focus();
+    app.focus({ steal: true });
+  } else showWindow();
+});
 // Command-comma opens Settings (#238) from any window, before a menu exists or when the focused
 // window's menu has no Settings item.
 app.on('web-contents-created', (_e, contents) => {

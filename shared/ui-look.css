@@ -30,7 +30,10 @@ html.big-text #deck { zoom: calc(1 / 1.15); }
 /* System: the system's colour, marked with a ring of its own */
 .swatch.sys { background: conic-gradient(var(--sw) 0 50%, color-mix(in srgb, var(--sw) 45%, #fff) 50% 100%); }
 .swatch.on { box-shadow: 0 0 0 2px var(--card), 0 0 0 4px var(--sw); }
-.swatch:focus-visible { box-shadow: 0 0 0 2px var(--card), 0 0 0 4px var(--accent-soft); }
+.swatch:focus-visible { outline: 2px solid var(--accent, AccentColor); outline-offset: 2px; }
+/* The selected swatch's ring above reaches 4px in the accent itself: its focus ring starts beyond it. */
+.swatch.on:focus-visible { outline-offset: 5px; }
+@media (forced-colors: active) { .swatch:focus-visible { outline: 2px solid Highlight; } }
 
 /* UI.renderPcs: paired computers nearby in the sidebar, as the phones above them */
 #pcs { display: flex; flex-direction: column; gap: 6px; margin: -6px 0 12px; }
