@@ -119,6 +119,14 @@ function setupIpc(ctx) {
     Object.assign(connect, next);
     pushState();
   });
+  // A host we dial: if it is also connected to us (it dials us), that socket goes first, then we dial.
+  const dial = (l, id) => {
+    const inbound = ctx.server.server.clients.get(id);
+    if (inbound) {
+      ctx.server.server.release(inbound);
+      setTimeout(() => l.connect(true), 800);
+    } else l.connect(true);
+  };
   async function connectTo(dev, address) {
     const { discovery, pairing } = ctx;
     const link = ctx.link; // the guest links (links.js): one per host
@@ -137,6 +145,11 @@ function setupIpc(ctx) {
     }
     if (plan.action === 'invite') {
       discovery.invite(plan.address);
+      // A two-way pair: we hold it as a host too, and Disconnect stopped both links. The invite only wakes
+      // a link paused on our sleep, so we dial as well. A computer that only dials us has no link here: it
+      // needs no dial, and its own Disconnect is not ours to undo (main.js, the 'invite' handler).
+      const own = link.get(plan.id);
+      if (own) dial(own, plan.id);
       if (plan.inviting) { // the popup says Pair has to be pressed on the phone, for a minute at most
         const inv = { id: plan.id, name: plan.name };
         connect.inviting = inv;
@@ -152,12 +165,7 @@ function setupIpc(ctx) {
           if (plan.port) l.pairing.port = plan.port;
           if (l.store) l.store.save(l.pairing);
         }
-        // A host we dial: if it is also connected to us (it dials us), that socket goes first, then we dial.
-        const inbound = ctx.server.server.clients.get(plan.id);
-        if (inbound) {
-          ctx.server.server.release(inbound);
-          setTimeout(() => l.connect(true), 800);
-        } else l.connect(true);
+        dial(l, plan.id);
         return report(plan.message, false, plan.pending, plan.messageKey, plan.messageVars);
       }
     }

@@ -111,7 +111,17 @@ class Link extends EventEmitter {
 
   forget(hostId) {
     clearTimeout(this.timers.reconnect); // it may be waiting to dial this host
-    if (this.host && this.host.id === hostId) this._closeSocket();
+    if (this.host && this.host.id === hostId) {
+      this._closeSocket();
+      // What this host said (asleep, in use, let us go) and a Take over meant for it go with it, or the
+      // others are never tried. Our own Disconnect was not about this host: it holds until Connect.
+      this.asleep = false;
+      this.busyBy = '';
+      this.lastError = '';
+      this.takeover = false;
+      if (this.stopped && this.stopped.why !== 'local') this.stopped = null;
+      if (!this.stopped && this.status.state === 'stopped') this._setStatus('reconnecting', '');
+    }
     this.hosts = this.hosts.filter((h) => h.id !== hostId);
     this._save();
     if (!this.hosts.length) this._setStatus('idle', '');
@@ -313,6 +323,7 @@ class Link extends EventEmitter {
     const twin = this._inboundTwin();
     if (twin) this.endInbound(twin);
     else if (!this.canConnect()) {
+      this.takeover = false; // poke() dials by itself: it must not end someone else's session there
       this._raw({ t: T.BYE });
       this._closeSocket();
       return this._setStatus('standby', '');

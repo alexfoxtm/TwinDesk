@@ -177,3 +177,82 @@ test('A welcome that arrives after another session started here is given back', 
   assert.equal(welcomes.length, 1);
   assert.equal(link.status.state, 'connected');
 });
+
+// ---- what the forgotten host said goes with it ----
+
+const OTHER = { ...HOST, id: 'host-2', name: 'Other Mac' };
+
+// Two saved hosts; `said` is what the first one answered before its socket closed.
+function answered(t, said) {
+  const link = direct(t, [HOST, OTHER]);
+  const dialled = [];
+  link._connect = (mode, host) => dialled.push(host.id);
+  link.host = link.hosts[0];
+  link.takeover = true; // Connect was pressed for this host
+  link._onError({ t: P.T.ERROR, ...said });
+  link._onClose();
+  return { link, dialled };
+}
+
+for (const said of [
+  { code: P.E.ASLEEP, message: 'Asleep' },
+  { code: P.E.RELEASED, message: 'The Mac disconnected' },
+  { code: P.E.REPLACED, message: 'Another device took over' },
+  { code: P.E.BUSY, message: 'In use by Phone' },
+]) {
+  test(`Forgetting a host that said ${said.code} tries the others`, async (t) => {
+    const { link, dialled } = answered(t, said);
+    link.forget(HOST.id);
+    assert.equal(link.asleep, false);
+    assert.equal(link.stopped, null);
+    assert.equal(link.view().status.busy, '', 'the other host is not the busy one');
+    assert.equal(link.lastError, '');
+    assert.equal(link.takeover, false, 'Take over was meant for the forgotten host');
+    assert.notEqual(link.status.state, 'stopped', 'its status goes too');
+    link._scheduleReconnect(0);
+    await new Promise((r) => setTimeout(r, 30));
+    assert.deepEqual(dialled, ['host-2']);
+  });
+}
+
+test('Forgetting another host leaves the sleeping one alone', async (t) => {
+  const { link, dialled } = answered(t, { code: P.E.ASLEEP, message: 'Asleep' });
+  link.forget(OTHER.id);
+  assert.equal(link.asleep, true);
+  assert.equal(link.status.message, 'Computer asleep');
+  link._scheduleReconnect(0);
+  await new Promise((r) => setTimeout(r, 30));
+  assert.deepEqual(dialled, [], 'it still wakes us itself');
+});
+
+test('Forgetting the current host after a Disconnect dials nobody', async (t) => {
+  const { link, dialled } = answered(t, { code: P.E.ASLEEP, message: 'Asleep' });
+  link.disconnect();
+  link.forget(HOST.id);
+  link._scheduleReconnect(0);
+  await new Promise((r) => setTimeout(r, 30));
+  assert.deepEqual(dialled, []);
+  assert.deepEqual(link.stopped, { why: 'local', message: '' });
+  assert.equal(link.status.state, 'stopped');
+});
+
+test('Standing by drops Take over: the automatic dial after it evicts nobody', (t) => {
+  let free = true;
+  const link = direct(t, [HOST], { canConnect: () => free });
+  const dial = () => {
+    const sent = [];
+    const ws = { readyState: 1, send: (raw) => sent.push(JSON.parse(raw)), close() { this.readyState = 3; }, terminate() { this.readyState = 3; } };
+    Object.assign(link, { ws, mode: 'session', host: link.hosts[0] });
+    link._hello();
+    return sent;
+  };
+  link.connect(true);
+  assert.equal(dial()[0].takeover, true, 'the pressed Connect takes over');
+  free = false; // a phone's hello was accepted while we waited
+  link._onMessage(JSON.stringify({ t: P.T.WELCOME, v: P.PROTOCOL_VERSION, macId: HOST.id, macName: HOST.name }));
+  assert.equal(link.status.state, 'standby');
+  free = true;
+  link.poke();
+  assert.ok(link.timers.reconnect);
+  assert.ok(!('takeover' in dial()[0]), 'the next hello asks for a free host only');
+});

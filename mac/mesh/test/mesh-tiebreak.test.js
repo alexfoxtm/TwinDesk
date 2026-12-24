@@ -4,6 +4,8 @@
 'use strict';
 
 const assert = require('assert');
+const { EventEmitter } = require('events');
+const Module = require('module');
 const P = require('../../../shared/protocol.js');
 const overlappingDials = require('../../../shared/test/lib/mesh-overlapping-dials.js');
 const { runTests } = require('./lib/run.js');
@@ -96,6 +98,87 @@ test('Disconnect on the side that was dialled holds until Connect', async () => 
     }
     host.links.get(guest.id).connect(true);
     await waitFor(() => linked(lo, hi), 'Connect to bring it back');
+  } finally {
+    close(lo, hi);
+  }
+});
+
+// The control window's actions (ipc.js) on node `on`, which discovery sees `peer` from. An invite
+// reaches the peer as in main.js: it wakes a link paused on our sleep, nothing else.
+function actionsOf(on, peer, invites) {
+  const ipcMain = new EventEmitter();
+  ipcMain.handle = () => {};
+  const load = Module._load;
+  Module._load = function (id, ...args) { return id === 'electron' ? { ipcMain } : load.call(this, id, ...args); };
+  try {
+    return require('../ipc.js').setupIpc({
+      state: { connect: {}, addresses: [] }, settings: {}, pushState() {},
+      server: Object.assign(new EventEmitter(), { server: on.server }),
+      hub: on.hub, link: on.links, pairing: on.pairing,
+      discovery: {
+        get: () => ({ id: peer.id, name: peer.name, os: P.OS.MAC, address: '127.0.0.1', port: peer.port }),
+        invite: (address) => { invites.push(address); peer.links.wake(on.id); },
+      },
+    });
+  } finally {
+    Module._load = load;
+  }
+}
+
+const disconnect = (on, peer) => new Peer(on.hub.route(() => peer.id), on.server).disconnect();
+
+test('Connect in the paired list brings a two-way pair back after Disconnect', async () => {
+  for (const presses of ['the side that was dialled', 'the other side']) {
+    const { lo, hi } = await mutual({ inboundWaitMs: 500 });
+    try {
+      await waitFor(() => linked(lo, hi) && socketCount(lo, hi) === 1, 'one link');
+      const [host, guest] = hi.links.get(LO).authed ? [lo, hi] : [hi, lo];
+      disconnect(host, guest);
+      await waitFor(() => !linked(lo, hi) && host.server.clients.size === 0, 'the link to go down');
+      const [on, peer] = presses === 'the other side' ? [guest, host] : [host, guest];
+      const invites = [];
+      actionsOf(on, peer, invites).pairWith(peer.id);
+      assert.deepStrictEqual(invites, ['127.0.0.1'], 'the invite still goes out');
+      await waitFor(() => linked(lo, hi), `Connect on ${presses} to bring it back`, 5000);
+      await new Promise((r) => setTimeout(r, 1000));
+      assert.ok(linked(lo, hi) && socketCount(lo, hi) === 1, 'with one socket');
+    } finally {
+      close(lo, hi);
+    }
+  }
+});
+
+test('Connect to a one-way guest only invites it: its own Disconnect holds', async () => {
+  const host = await node('lo', { deviceId: LO });
+  const guest = await node('hi', { deviceId: HI });
+  try {
+    await pair(guest, host);
+    await waitFor(() => linked(host, guest), 'the link');
+    disconnect(guest, host);
+    await waitFor(() => !linked(host, guest) && host.server.clients.size === 0, 'the link to go down');
+    const invites = [];
+    actionsOf(host, guest, invites).pairWith(guest.id);
+    assert.deepStrictEqual(invites, ['127.0.0.1']);
+    await new Promise((r) => setTimeout(r, 2000));
+    assert.ok(!linked(host, guest) && socketCount(host, guest) === 0, 'nobody dials');
+    assert.strictEqual(host.links.get(guest.id), null, 'and no host entry appears');
+    assert.strictEqual(guest.links.get(host.id).status.state, 'stopped');
+  } finally {
+    close(host, guest);
+  }
+});
+
+test('Connect to a two-way pair that forgot this Mac is refused', async () => {
+  const { lo, hi } = await mutual({ inboundWaitMs: 500 });
+  try {
+    await waitFor(() => linked(lo, hi) && socketCount(lo, hi) === 1, 'one link');
+    const [host, guest] = hi.links.get(LO).authed ? [lo, hi] : [hi, lo];
+    disconnect(host, guest);
+    await waitFor(() => !linked(lo, hi) && host.server.clients.size === 0, 'the link to go down');
+    guest.pairing.forget(host.id); // our token there no longer matches
+    actionsOf(host, guest, []).pairWith(guest.id);
+    await waitFor(() => !host.links.get(guest.id), 'the refused host entry to go');
+    assert.ok(!linked(lo, hi) && socketCount(lo, hi) === 0, 'no session without the token');
   } finally {
     close(lo, hi);
   }
