@@ -26,7 +26,7 @@ gh pr list --state open
 gh release list --limit 5
 ```
 
-As of 2026-12-18 the open milestone is **3.3.4 (204)** (milestone 28), and `v3.3.4-203` and `v3.3.4-212` are published; 212 is the latest build. The shared suite on `8eab91c3` passes on Node 22.24.0 with `NODE_PATH` set to a checkout's `mac/node_modules` (`pass=489`, `fail=0` over `shared/test/*.js` except `movebench.js`); `shared/test/a11y-transport-labels.js` (#288) passes. Milestone 28's issues stay open for device proof, and the redesign trackers #225 and #226 stay open. Do not staff work in another repository.
+As of 2026-12-18 the open milestone is **3.3.4 (204)** (milestone 28), and `v3.3.4-203` and `v3.3.4-212` are published; 212 is the latest build. The shared suite on `8eab91c3` passes on Node 22.24.0 with `NODE_PATH` set to a checkout's `mac/node_modules` (`pass=489`, `fail=0` over `shared/test/*.js` except `movebench.js`); `shared/test/a11y-transport-labels.js` (#288) passes. Milestone 28's open issues wait for device proof or a fix (18 were closed without that proof on 2026-12-24, with Aleksandr's OK), and the redesign trackers #225 and #226 stay open. Do not staff work in another repository.
 
 | Label | Meaning |
 | --- | --- |
