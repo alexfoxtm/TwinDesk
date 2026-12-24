@@ -2,9 +2,19 @@ package com.twindesk.android
 
 import android.app.Application
 import android.content.Context
+import android.os.Looper
+import android.os.SystemClock
+import androidx.compose.runtime.BroadcastFrameClock
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.InternalComposeUiApi
+import androidx.compose.ui.platform.WindowRecomposerFactory
+import androidx.compose.ui.platform.WindowRecomposerPolicy
+import androidx.compose.ui.platform.createLifecycleAwareWindowRecomposer
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsPropertyKey
+import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlinx.coroutines.Dispatchers
 import okhttp3.Request
 import okhttp3.WebSocket
 import okio.ByteString
@@ -13,6 +23,26 @@ import org.robolectric.Shadows.shadowOf
 
 // A semantics property only when the node has it: SemanticsConfiguration.get throws otherwise.
 internal fun <T> SemanticsNode.prop(key: SemanticsPropertyKey<T>): T? = if (config.contains(key)) config[key] else null
+
+// AndroidUiDispatcher.Main is shared by the whole sandbox and stays stuck once Robolectric
+// clears the looper under a pending dispatch. A test that recomposes owns its own instead. The
+// activity is built and destroyed inside the block, so the recomposer is cancelled here too.
+@OptIn(InternalComposeUiApi::class)
+internal fun withOwnRecomposer(block: (frame: (Long) -> Unit) -> Unit) {
+    val frames = BroadcastFrameClock()
+    val main = shadowOf(Looper.getMainLooper())
+    val factory = WindowRecomposerFactory {
+        it.createLifecycleAwareWindowRecomposer(Dispatchers.Main.immediate + frames)
+    }
+    WindowRecomposerPolicy.withFactory(factory) {
+        block { ms ->
+            Snapshot.sendApplyNotifications()
+            main.idleFor(Duration.ofMillis(ms))
+            frames.sendFrame(SystemClock.uptimeMillis() * 1_000_000L)
+            main.idle()
+        }
+    }
+}
 
 // Construct Core without starting its network listeners, background services or receivers.
 internal fun core(context: Context = RuntimeEnvironment.getApplication()): Core {

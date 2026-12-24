@@ -11,7 +11,9 @@ const WIDTH = 760;
 const HEIGHT = 600;
 
 // One window per app run: opening it again shows the same one, on the pane asked for.
-// opts: { preload, getSettings?, getLanguage?(), t?, background?() }
+// opts: { preload, getSettings?, getLanguage?(), t?, background?(), onVisibility?(who) }
+// onVisibility is called with 'settings' when the window is shown and with nothing when it is
+// hidden or closed: the app decides the Dock icon there.
 function createSettingsWindow(opts) {
   let win = null;
   let pane = '';
@@ -57,7 +59,9 @@ function createSettingsWindow(opts) {
       }
       if (opts.onReady) opts.onReady(); // a fresh state for the new window
     });
-    win.on('closed', () => { win = null; });
+    win.on('show', () => opts.onVisibility?.('settings'));
+    win.on('hide', () => opts.onVisibility?.());
+    win.on('closed', () => { win = null; opts.onVisibility?.(); });
     win.loadFile(path.join(__dirname, 'settings.html'), { query: { pane: current(), language: language() } })
       .catch(() => { if (win && !win.isDestroyed()) win.close(); });
     return win;
@@ -69,6 +73,9 @@ function createSettingsWindow(opts) {
     // Open while the window exists: a minimized or covered one keeps its state, so it is ready
     // when it comes back. Closing it destroys it (win.on('closed')).
     isOpen: () => !!(win && !win.isDestroyed()),
+    isVisible: () => !!(win && !win.isDestroyed() && win.isVisible()),
+    isMinimized: () => !!(win && !win.isDestroyed() && typeof win.isMinimized === 'function' && win.isMinimized()),
+    focus: () => { if (win && !win.isDestroyed()) win.focus(); },
     send(channel, payload) {
       if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
     },

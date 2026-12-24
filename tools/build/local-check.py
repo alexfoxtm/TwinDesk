@@ -14,7 +14,8 @@ pull request is stale (exit 3), a tree left dirty is a failure (exit 1).
 Exit codes: 0 success, 1 failure, 2 environment, 3 refused or stale.
 
 A step that reports a skip is never a pass, whatever it exits with: it is `skip`, or
-`environment` when the reason is a missing ws or mac/node_modules.
+`environment` when the reason is a missing ws or mac/node_modules. A skipped Gradle test task in a
+locked run that exited 0 is a `failure`: it names the task and fails the run.
 
 SIGINT, SIGTERM and SIGHUP only set a flag, so they cannot cut cleanup, a status post or the
 receipt short. The run stops at its next safe point and exits 2.
@@ -193,8 +194,15 @@ SHIMS = ('swiftc', 'swift', 'xcrun', 'xcodebuild', 'xcodegen', 'gradle', 'go', '
          'java', 'javac', 'kotlinc', 'clang', 'cc', 'gcc', 'make')
 SHARED_OUTPUT = ('Library/Developer', 'Library/Caches', '.gradle', '.cargo', '.m2', 'go')
 SKIPPED = re.compile(r'\bskip(ped|ping|ed|ing)?\b', re.I)
-# A count of none, and Gradle's own line for a task it had no work for: neither skipped a check.
-NO_SKIP = re.compile(r'(?im)\bskipped[ :=]+0\b|\b0 skipped\b|^> Task \S+ SKIPPED$')
+# A Gradle task that runs tests: `test`, `test…Test` (testFullDebugUnitTest), the device checks, and
+# any `…AndroidTest` that is not a step building or installing one, so a managed device's task counts.
+GRADLE_TEST = (r'(?:test(?:[A-Z0-9]\w*Test)?|connectedCheck|deviceCheck|allDevicesCheck|'
+               r'(?!(?:assemble|bundle|package|compile|javaPreCompile|generate|install|uninstall|lint)'
+               r'[A-Z])\w+AndroidTest)')
+# A count of none, and Gradle's own line for a skipped task that runs no tests: neither skipped a check.
+NO_SKIP = re.compile(r'(?m)(?i:\bskipped[ :=]+0\b|\b0 skipped\b)|'
+                     r'^> Task (?!(?:\S*:)?%s )\S+ SKIPPED$' % GRADLE_TEST)
+GRADLE_TEST_SKIPPED = re.compile(r'^> Task ((?:\S*:)?%s) SKIPPED$' % GRADLE_TEST)
 # A TAP header or passing line with no directive is only a test's name, which may say "skipped".
 # A test TAP did skip says so in an unescaped `# SKIP` on its result line, which this does not match.
 TAP_NAME = re.compile(r'\s*(?:# Subtest:.*|ok \d+ - (?:[^#\\]|\\.)*)')
@@ -454,7 +462,8 @@ def network_steps(root):
         go('go-vet', ['vet', './...']),
         go('go-test', ['test', '-count=1', './...']),
         go('go-test-race', ['test', '-count=1', '-race', './...']),
-        go('go-test-tags', ['test', '-tags', 'ts_omit_logtail ts_omit_portmapper', '-count=1', './...'],
+        go('go-test-tags', ['test', '-race', '-tags', 'ts_omit_logtail ts_omit_portmapper', '-count=1',
+                            './...'],
            env={'TWINDESK_NETWORK_TEST_ROOT': '{scratch}/net'}),
     ]
     for rel in ('mac/test/embedded-tailnet.test.js', 'shared/test/ui-qrpair.js',
@@ -1002,6 +1011,12 @@ def run_step(step, context):
             skipped = skip_lines(log_tail(context['log_path'], offset))
             if not skipped:
                 return finish('pass', code=0)
+            # Before the ws case: a required test that did not run is a failure either way.
+            tasks = list(dict.fromkeys(
+                m.group(1) for m in map(GRADLE_TEST_SKIPPED.match, skipped) if m))
+            if tasks:
+                context['excerpts'].append([step.name] + [sanitize(l) for l in skipped[:39]])
+                return finish('failure', 'skipped required Gradle test task: ' + ', '.join(tasks), 0)
             if any(MISSING_WS.search(l) for l in skipped):
                 return finish('environment', 'skipped without ws from mac/node_modules', 0)
             return finish('skip', 'it reported a skip', 0)
@@ -1087,7 +1102,11 @@ def description(mode, areas, records, result, log_path):
     if result != 'success' and bad:
         first = bad[0]
         word = {'timeout': 'timed out', 'environment': 'environment'}.get(first['outcome'], 'failed')
-        text = '%s %s: %s; %s' % (first['name'], word, mode, text)
+        note = first.get('note', '')
+        if note.startswith('skipped required Gradle test task: '):
+            text = '%s %s; %s' % (first['name'], note, text)
+        else:
+            text = '%s %s: %s; %s' % (first['name'], word, mode, text)
     elif result != 'success':
         text = 'failed: tree dirty after run; ' + text
     tail = ' (%s)' % os.path.basename(log_path)

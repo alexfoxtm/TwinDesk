@@ -224,3 +224,200 @@ test -e ios/Vendor/CTwinDeskNetwork.xcframework || { echo 'the second run remove
 test "$(readlink ios/Vendor/CTwinDeskNetwork.xcframework)" = "$first_target"
 jobs -pr | grep -qx "$sentinel" || { echo 'an unrelated process was stopped' >&2; exit 1; }
 echo 'ios cache ownership fixtures passed'
+
+# mac-only and --worktree. A separate fixture repository with a linked worktree; every lock and
+# the slot are private, and the stand-in build-app.sh only writes a stub bundle.
+W=$(cd "$WORK" && pwd -P) # TMPDIR is itself behind a symlink on macOS
+unset MAC_ADHOC MAC_IDENTITY MAC_LOCAL_IDENTITY MAC_LOCAL_TEAM_ID MAC_LOCAL_SIGNING_CONFIG \
+  MAC_TEAM_ID APPLE_TEAM_ID MAC_APP_PROFILE MAC_CAMERA_PROFILE MAC_SKIP_SIGN CSC_NAME CSC_LINK \
+  CSC_KEY_PASSWORD TWINDESK_RELEASE_BUILD TWINDESK_FULL_APK TWINDESK_IOS_DEVELOPER_IPA \
+  TWINDESK_SKIP_ANDROID_APK
+export TWINDESK_XCODE_LOCK="$W/mo-xcode.lock" TWINDESK_GRADLE_LOCK="$W/mo-gradle.lock"
+export TWINDESK_COMPILE_SLOT="$W/mo-slot" MO_LOG="$W/mo-log"
+commit() { git -C "$1" -c user.name=fixture -c user.email=fixture@example.invalid commit -qm "$2"; }
+mkdir -p "$W/mo/tools/build" "$W/mo/mac/scripts" "$W/mo/ios" "$W/bin"
+cd "$W/mo"
+cp "$ROOT/tools/build/local-build.sh" tools/build/
+cp "$ROOT/mac/scripts/fork-build.sh" mac/scripts/
+printf '%s\n' 'CURRENT_PROJECT_VERSION = 168' > ios/ForkBuild.xcconfig
+echo 1.2.3 > .node-version
+printf '%s\n' 'mac/dist/' 'mac/node_modules/' 'android/dist/' '*.apk' > .gitignore
+printf '#!/bin/bash\nexit 0\n' > "$W/bin/go"
+cp "$W/bin/go" "$W/bin/xcodebuild"; cp "$W/bin/go" "$W/bin/cargo"
+printf '#!/bin/bash\necho 1.2.3\n' > "$W/bin/node"
+printf '#!/bin/bash\necho "java must not be needed" >&2; exit 1\n' > "$W/bin/java"
+chmod +x "$W/bin/"*
+export PATH="$W/bin:$PATH"
+cat > mac/build-app.sh <<'SH'
+set -e
+printf 'built skip=%s pwd=%s\n' "${TWINDESK_SKIP_ANDROID_APK:-}" "$(pwd -P)" >> "$MO_LOG"
+# Neither lock fd reaches the build.
+if (true >&8) 2>/dev/null; then echo 'lock fd 8 leaked' >&2; exit 13; fi
+python3 -c 'import fcntl,sys
+try: fcntl.flock(open(sys.argv[1], "a"), fcntl.LOCK_EX | fcntl.LOCK_NB)
+except BlockingIOError: sys.exit(0)
+sys.exit(1)' "$TWINDESK_XCODE_LOCK"
+test -d "$TWINDESK_COMPILE_SLOT"
+res='dist/TwinDesk Fork.app/Contents/Resources'
+mkdir -p "$res"
+case "${MO_FAULT:-}" in
+  leak) mkdir -p "$res/app/mac/vendor"; : > "$res/app/mac/vendor/Leaked.APK" ;;
+  linkleak) ln -s /nowhere/x.apk "$res/payload" ;;
+  dirty) : > ../untracked ;;
+  head) git -c user.name=fixture -c user.email=fixture@example.invalid commit -qm moved --allow-empty ;;
+  noapp) rm -rf 'dist/TwinDesk Fork.app' ;;
+esac
+SH
+printf '#!/bin/bash\necho "fork-install $*" >> "$MO_LOG"\n' > mac/fork-install.sh
+git init -q; git add -A; commit . fixture
+git worktree add -q -b lane "$W/wt"
+for d in "$W/mo" "$W/wt"; do
+  mkdir -p "$d/mac/node_modules/electron" "$d/mac/node_modules/.bin"
+  : > "$d/mac/node_modules/electron/package.json"
+  printf '#!/bin/sh\n' > "$d/mac/node_modules/.bin/electron-packager"
+  chmod +x "$d/mac/node_modules/.bin/electron-packager"
+done
+head=$(git rev-parse HEAD)
+lb="$W/mo/tools/build/local-build.sh"
+app="$W/wt/mac/dist/TwinDesk Fork.app"
+
+# Happy path: --check takes nothing; the build runs beside a held Gradle lock.
+out=$("$lb" mac-only "$head" --worktree "$W/wt" --check)
+test "$out" = "commit=$head fork_build=168 platform=mac-only"
+"$lb" --worktree "$W/wt" --check mac-only "$head" >/dev/null
+test ! -e "$TWINDESK_XCODE_LOCK" && test ! -e "$TWINDESK_GRADLE_LOCK" && test ! -e "$TWINDESK_COMPILE_SLOT"
+test ! -e "$MO_LOG"
+hold_lock "$TWINDESK_GRADLE_LOCK"
+"$lb" mac-only "$head" --worktree "$W/wt"
+release_lock
+grep -qx "built skip=1 pwd=$W/wt/mac" "$MO_LOG"
+test -d "$app" && test -z "$(find "$app" -iname '*.apk')"
+test ! -e "$TWINDESK_COMPILE_SLOT"
+rm -rf "$W/wt/mac/dist"
+"$lb" mac-only "$head" >/dev/null # without --worktree it builds this checkout
+grep -qx "built skip=1 pwd=$W/mo/mac" "$MO_LOG"
+rm -rf "$W/mo/mac/dist"
+printf '#!/bin/bash\nexit 0\n' > "$W/bin/java"
+: > "$MO_LOG"
+"$lb" mac "$head" >/dev/null
+grep -qx 'fork-install --no-install' "$MO_LOG"
+
+# Refusals before anything is built: the message names the reason, and the slot stays free.
+refuse() { # expected text, command...
+  local want=$1 out; shift
+  : > "$MO_LOG"
+  if out=$("$@" 2>&1); then echo "accepted: $*" >&2; exit 1; fi
+  grep -qF -- "$want" <<< "$out" || { echo "wrong refusal of $*: $out" >&2; exit 1; }
+  test ! -s "$MO_LOG" && test ! -e "$TWINDESK_COMPILE_SLOT"
+}
+hold_lock "$TWINDESK_XCODE_LOCK"
+refuse 'shared xcode lock busy' "$lb" mac-only "$head" --worktree "$W/wt"
+release_lock
+ln -s "$W/wt" "$W/wt-link"
+ln -s "$W" "$W/parent-link"
+mkdir "$W/plain" "$W/wt/sub"
+git clone -q "$W/mo" "$W/clone"
+for path in "$W/wt-link" "$W/wt-link/" "$W/parent-link/wt"; do
+  refuse 'no symlink' "$lb" mac-only "$head" --worktree "$path" --check
+done
+for path in "$W/plain" "$W/clone" "$W/wt/sub"; do
+  refuse 'not a registered worktree' "$lb" mac-only "$head" --worktree "$path" --check
+done
+rmdir "$W/wt/sub"
+refuse 'not a directory' "$lb" mac-only "$head" --worktree "$W/absent" --check
+refuse 'absolute path' "$lb" mac-only "$head" --worktree ../wt --check
+refuse 'takes one path' "$lb" mac-only "$head" --worktree
+refuse 'takes one path' "$lb" mac-only "$head" --worktree ''
+# A registered path whose .git now names another repository.
+cp "$W/wt/.git" "$W/wt.git"
+echo "gitdir: $W/clone/.git" > "$W/wt/.git"
+refuse 'another repository' "$lb" mac-only "$head" --worktree "$W/wt" --check
+cp "$W/wt.git" "$W/wt/.git"
+refuse 'MAC_ADHOC' env MAC_ADHOC=1 "$lb" mac-only "$head" --worktree "$W/wt"
+for name in TWINDESK_RELEASE_BUILD TWINDESK_FULL_APK TWINDESK_IOS_DEVELOPER_IPA MAC_IDENTITY \
+  MAC_LOCAL_IDENTITY MAC_LOCAL_TEAM_ID MAC_LOCAL_SIGNING_CONFIG MAC_TEAM_ID APPLE_TEAM_ID \
+  MAC_APP_PROFILE MAC_CAMERA_PROFILE MAC_SKIP_SIGN CSC_NAME CSC_LINK CSC_KEY_PASSWORD; do
+  refuse "refuses $name" env "$name=1" "$lb" mac-only "$head" --worktree "$W/wt"
+done
+for apk in android/dist/TwinDesk-1-full.apk android/dist/other.APK mac/vendor/twindesk-android-full.apk; do
+  mkdir -p "$W/wt/$(dirname "$apk")"; : > "$W/wt/$apk"
+  refuse 'an APK the build could bundle' "$lb" mac-only "$head" --worktree "$W/wt"
+  rm "$W/wt/$apk"
+done
+mkdir "$W/apks"; : > "$W/apks/a-full.apk"
+rmdir "$W/wt/android/dist"; ln -s "$W/apks" "$W/wt/android/dist"
+printf 'android/dist\n' >> "$W/mo/.git/info/exclude"
+refuse 'symlinked android/dist' "$lb" mac-only "$head" --worktree "$W/wt"
+rm "$W/wt/android/dist"
+for stale in 'TwinDesk Fork.app' 'Old.app'; do
+  mkdir -p "$W/wt/mac/dist/$stale"
+  refuse 'move the previous build first' "$lb" mac-only "$head" --worktree "$W/wt"
+  rm -rf "$W/wt/mac/dist"
+done
+: > "$W/wt/untracked"
+git -C "$W/mo" config status.showUntrackedFiles no
+refuse 'commit all build inputs first' "$lb" mac-only "$head" --worktree "$W/wt"
+git -C "$W/mo" config --unset status.showUntrackedFiles
+rm "$W/wt/untracked"
+
+# The checkout or its inputs change while the build waits for the slot.
+waiting_change() { # expected text, command that changes the worktree
+  local want=$1; shift
+  : > "$MO_LOG"
+  mkdir "$TWINDESK_COMPILE_SLOT"
+  TWINDESK_COMPILE_WAIT_SECONDS=20 "$lb" mac-only "$head" --worktree "$W/wt" > "$W/wait.out" 2>&1 &
+  pid_b=$!
+  for _ in $(seq 1 100); do grep -q platform=mac-only "$W/wait.out" && break; sleep 0.1; done
+  grep -q platform=mac-only "$W/wait.out"
+  "$@"
+  rmdir "$TWINDESK_COMPILE_SLOT"
+  if wait "$pid_b"; then echo "built after: $*" >&2; exit 1; fi
+  pid_b=""
+  grep -qF -- "$want" "$W/wait.out"
+  test ! -s "$MO_LOG" && test ! -e "$TWINDESK_COMPILE_SLOT"
+}
+waiting_change 'changed while waiting' touch "$W/wt/untracked"
+rm "$W/wt/untracked"
+waiting_change 'changed while waiting' git -C "$W/wt" -c user.name=fixture \
+  -c user.email=fixture@example.invalid commit -qm moved --allow-empty
+git -C "$W/wt" reset -q --hard "$head"
+waiting_change 'an APK the build could bundle' touch "$W/wt/android-late.apk" "$W/wt/mac/vendor/late.apk"
+rm "$W/wt/android-late.apk" "$W/wt/mac/vendor/late.apk"
+
+# A build that leaves a bad result fails after the fact.
+for fault in 'leak:Leaked.APK' 'linkleak:Resources/payload' 'dirty:changed during the build' \
+  'head:changed during the build' 'noapp:left no app directory'; do
+  if out=$(MO_FAULT=${fault%%:*} "$lb" mac-only "$head" --worktree "$W/wt" 2>&1); then
+    echo "accepted a build with fault $fault" >&2; exit 1
+  fi
+  grep -qF -- "${fault#*:}" <<< "$out" || { echo "wrong failure for $fault: $out" >&2; exit 1; }
+  test ! -e "$TWINDESK_COMPILE_SLOT"
+  rm -rf "$W/wt/mac/dist" "$W/wt/untracked"
+  git -C "$W/wt" reset -q --hard "$head"
+done
+
+# The real build-app.sh, in a directory where every step it reaches is a stub: with the skip it
+# reads no APK, without it the default pick is unchanged, and a release refuses the skip.
+B="$W/app"
+mkdir -p "$B/mac/scripts" "$B/mac/gmessages" "$B/mac/vendor" "$B/mac/node_modules/electron" \
+  "$B/android/dist" "$B/mac-helper/.build/release" "$B/network" "$B/ios-signer" "$B/ios-control"
+cp "$ROOT/mac/build-app.sh" "$B/mac/"
+: > "$B/android/dist/x-full.apk"; : > "$B/mac/vendor/twindesk-android-full.apk"
+echo '{"version":"1"}' > "$B/mac/package.json"
+for s in mac/scripts/check-node-version.sh mac/scripts/fork-build.sh mac-helper/build.sh \
+  mac/gmessages/build.sh network/build.sh ios-signer/build.sh ios-control/build.sh; do
+  printf '#!/bin/sh\nexit 0\n' > "$B/$s"; chmod +x "$B/$s"
+done
+printf 'echo 168\n' > "$B/mac/scripts/fork-build.sh"
+printf '#!/bin/sh\nmkdir -p "$3"; : > "$3/twindesk-network"\n' > "$B/network/build.sh"
+printf 'echo "$1" > ../picked; exit 41\n' > "$B/mac/scripts/apk-badging.sh"
+printf 'exit 42\n' > "$B/mac/scripts/fetch-adb.sh"
+rc=0; TWINDESK_SKIP_ANDROID_APK=1 sh "$B/mac/build-app.sh" arm64 >/dev/null 2>&1 || rc=$?
+test "$rc" = 42 && test ! -e "$B/picked" || { echo "the skip still read an APK (rc=$rc)" >&2; exit 1; }
+rc=0; sh "$B/mac/build-app.sh" arm64 >/dev/null 2>&1 || rc=$?
+test "$rc" = 41
+grep -q 'android/dist/x-full.apk' "$B/picked"
+if out=$(TWINDESK_SKIP_ANDROID_APK=1 TWINDESK_RELEASE_BUILD=1 sh "$B/mac/build-app.sh" 2>&1); then exit 1; fi
+grep -q 'cannot be used for a release build' <<< "$out"
+jobs -pr | grep -qx "$sentinel" || { echo 'an unrelated process was stopped' >&2; exit 1; }
+echo 'mac-only and worktree fixtures passed'

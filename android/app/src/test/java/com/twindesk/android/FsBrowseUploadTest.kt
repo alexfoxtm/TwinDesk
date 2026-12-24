@@ -1,0 +1,117 @@
+// TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
+package com.twindesk.android
+
+import android.os.Environment
+import okhttp3.WebSocket
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import java.io.File
+import java.util.Base64
+import java.util.UUID
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.TimeUnit
+
+// An upload into a phone folder (Files on the computer, FsBrowse.expect) never truncates, replaces
+// or deletes a file already there, at any depth: each file gets a name nothing else has.
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], manifest = Config.NONE, shadows = [ShadowEnvironmentManager::class])
+class FsBrowseUploadTest {
+    private val host = Host("mac-a", "Mac A", "mac", "192.0.2.1", 4321, "fp-a", "token-a", 0)
+    private val old = "the original bytes".toByteArray()
+    private val new = "bytes from the computer, longer than the original".toByteArray()
+
+    // One connected phone with a folder of its own on the storage.
+    private class Rig(val core: Core, val socket: RecordingSocket, val top: File) {
+        // What a batch goes into.
+        val dir = File(top, "in").apply { assertTrue(mkdirs()) }
+
+        fun drain() {
+            (core.files.read("io") as ExecutorService).submit {}.get(20, TimeUnit.SECONDS)
+        }
+
+        // The computer's Upload into `dir`, through FsBrowse as fs.expect does it.
+        fun upload(batch: String) = FsBrowse(core).expect(batch, "${top.name}/${dir.name}")
+
+        fun send(t: String, vararg fields: Pair<String, Any?>) {
+            core.files.onMessage(t, msg(t, *fields))
+            drain()
+        }
+
+        fun offer(id: String, rel: String, size: Int) =
+            send(Proto.T.FILE_OFFER, "id" to id, "name" to rel.substringAfterLast('/'), "rel" to rel,
+                "size" to size, "drop" to "send", "batch" to "b", "count" to 1, "bytes" to size)
+
+        fun chunk(id: String, data: ByteArray, seq: Int = 0) =
+            send(Proto.T.FILE_CHUNK, "id" to id, "seq" to seq, "data" to Base64.getEncoder().encodeToString(data))
+
+        fun end(id: String, data: ByteArray) = send(Proto.T.FILE_END, "id" to id, "sha256" to Proto.sha256(data).hex())
+
+        fun frames(t: String) = socket.frames.map(::JSONObject).filter { it.optString("t") == t }
+
+        // Every entry under the folder: a file's bytes, or "dir".
+        fun snapshot(): Map<String, String> = dir.walkTopDown().drop(1).associate {
+            it.relativeTo(dir).path to if (it.isDirectory) "dir" else String(it.readBytes())
+        }
+
+        fun put(path: String, bytes: ByteArray) = File(dir, path).apply { parentFile!!.mkdirs(); writeBytes(bytes) }
+    }
+
+    private fun withRig(block: Rig.() -> Unit) {
+        val core = core(RuntimeEnvironment.getApplication())
+        val top = File(Environment.getExternalStorageDirectory(), "up-${UUID.randomUUID()}")
+        try {
+            val socket = RecordingSocket()
+            connect(core, socket, host)
+            Rig(core, socket, top).block()
+        } finally {
+            dispose(core)
+            top.deleteRecursively()
+        }
+    }
+
+    private fun connect(core: Core, socket: RecordingSocket, host: Host) {
+        Link::class.java.getDeclaredField("host").apply { isAccessible = true }.set(core.link, host)
+        Link::class.java.getDeclaredMethod("setWs", WebSocket::class.java).apply { isAccessible = true }.invoke(core.link, socket)
+        Link::class.java.getDeclaredField("state").apply { isAccessible = true }.set(core.link, "connected")
+    }
+
+    private fun dispose(core: Core) {
+        core.files.onClosed()
+        (core.files.read("io") as ExecutorService).submit {}.get(20, TimeUnit.SECONDS)
+        core.bg.shutdownNow()
+        core.timers.shutdownNow()
+        (Link::class.java.getDeclaredField("exec").apply { isAccessible = true }.get(core.link) as ExecutorService).shutdownNow()
+    }
+
+    @Test fun aNestedCollisionArrivesUnderTheNextNumber() = withRig {
+        val original = put("Docs/report.txt", old)
+        upload("b")
+        offer("1", "Docs/report.txt", new.size)
+        chunk("1", new)
+        end("1", new)
+        assertArrayEquals(old, original.readBytes())
+        assertArrayEquals(new, File(dir, "Docs/report 2.txt").readBytes())
+        assertTrue(frames(Proto.T.FILES_DONE).single().getBoolean("ok"))
+        assertTrue(frames(Proto.T.FS_DONE).single().getBoolean("ok"))
+    }
+
+    @Test fun cancellingANestedCollisionLeavesTheOriginalAndNothingElse() = withRig {
+        val original = put("Docs/report.txt", old)
+        val before = snapshot()
+        upload("b")
+        offer("1", "Docs/report.txt", new.size)
+        // A refused offer changes nothing either: the transfer must be under way before the cancel.
+        assertEquals("1", frames(Proto.T.FILE_ACCEPT).single().getString("id"))
+        val half = new.copyOf(new.size / 2)
+        chunk("1", half)
+        assertArrayEquals(half, File(dir, "Docs/report 2.txt").readBytes())
+        assertArrayEquals(old, original.readBytes())
+        send(Proto.T.FILE_CANCEL, "id" to "1")
+        assertEquals(before, snapshot())
+    }
+}

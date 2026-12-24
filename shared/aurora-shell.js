@@ -74,6 +74,14 @@
     sideScroll.append(...devices, nav);
   }
 
+  // The device tiles' section heading (#236 1.10), shown only while a tile is listed. No id: the
+  // page's own Devices section owns #au-devices-title.
+  const sideHeading = el('span', {
+    class: 'au-group-label au-devices-heading', text: t('Devices'), attrs: { role: 'heading', 'aria-level': '2' },
+  });
+  sideHeading.hidden = true;
+  sideScroll.insertBefore(sideHeading, devices[0] || null);
+
   const setText = (node, value) => { if (node.textContent !== value) node.textContent = value; };
   const visible = (node) => node.isConnected && !node.closest('[hidden], [inert]');
   const actionable = (tile) => visible(tile) && !tile.disabled && tile.getAttribute('aria-disabled') !== 'true';
@@ -197,6 +205,10 @@
     renderLocal(UI.state);
     labelGroups();
     labelNav();
+    // Not "visible": the whole sidebar can be hidden, and showing it again renders nothing here.
+    // Written only on a change, or the sidebar observer would call this forever.
+    const listed = devices.some((box) => !box.hidden && box.querySelector('button.phone-tile'));
+    if (sideHeading.hidden === listed) sideHeading.hidden = !listed;
     const page = pages.querySelector(':scope > .page:not([hidden])');
     topbar.hidden = pages.hidden || !page;
     if (!page || pages.hidden) return;
@@ -206,6 +218,9 @@
     const label = nav.querySelector('.nav-item.active .label');
     setText(title, label?.textContent || t(def?.title || 'TwinDesk'));
     title.title = title.textContent;
+    // An introduction whose heading is the toolbar's title (ReZume) shows the name once (#236 1.2).
+    const hero = page.querySelector('.fa-hero > h2');
+    if (hero) hero.classList.toggle('au-dup-title', hero.textContent.trim() === title.textContent.trim());
     if (peer) peer.title = $('peer-text').textContent;
 
     const base = def && UI.baseOf(def);

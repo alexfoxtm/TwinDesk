@@ -4,9 +4,7 @@
 // one that needs a host to be present.
 package com.twindesk.android
 
-import android.os.Looper
 import android.view.View
-import java.time.Duration
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.material3.SnackbarHost
@@ -28,7 +26,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowToast
 
@@ -93,28 +90,30 @@ class SnackbarTest {
     }
 
     private fun withContent(content: @Composable () -> Unit, check: (now: () -> List<SemanticsNode>) -> Unit) {
-        Robolectric.buildActivity(ComponentActivity::class.java).setup().use { controller ->
-            val activity = controller.get()
-            val compose = ComposeView(activity).apply { setContent { content() } }
-            activity.setContentView(compose)
-            controller.visible()
-            compose.createComposition()
-            shadowOf(Looper.getMainLooper()).idle()
-            layout(compose)
-            // A snackbar arrives through a coroutine and an animation, so every read idles the
-            // looper and lays the view out again before it collects the semantics.
-            val now = {
-                repeat(5) {
-                    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300))
-                    layout(compose)
+        withOwnRecomposer { frame ->
+            Robolectric.buildActivity(ComponentActivity::class.java).setup().use { controller ->
+                val activity = controller.get()
+                val compose = ComposeView(activity).apply { setContent { content() } }
+                activity.setContentView(compose)
+                controller.visible()
+                compose.createComposition()
+                frame(0)
+                layout(compose)
+                // A snackbar arrives through a coroutine and an animation, so every read draws
+                // frames and lays the view out again before it collects the semantics.
+                val now = {
+                    repeat(5) {
+                        frame(300)
+                        layout(compose)
+                    }
+                    nodes((compose.getChildAt(0) as ViewRootForTest).semanticsOwner.rootSemanticsNode)
                 }
-                nodes((compose.getChildAt(0) as ViewRootForTest).semanticsOwner.rootSemanticsNode)
-            }
-            try {
-                check(now)
-            } finally {
-                // Let anything the test opened settle before the next test's composition.
-                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+                try {
+                    check(now)
+                } finally {
+                    // Let anything the test opened settle before the next test's composition.
+                    frame(100)
+                }
             }
         }
     }

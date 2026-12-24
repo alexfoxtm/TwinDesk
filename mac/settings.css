@@ -38,7 +38,8 @@ body.settings { flex-direction: column; }
 }
 .settings-tab:hover { background: var(--accent-soft); }
 .settings-tab.active { background: var(--card); box-shadow: 0 0.5px 2px rgba(0, 0, 0, 0.2); font-weight: 600; }
-.settings-tab:focus-visible { box-shadow: 0 0 0 3px var(--accent-soft); }
+.settings-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+@media (forced-colors: active) { .settings-tab:focus-visible { outline: 2px solid Highlight; } }
 
 /* One scrolling area, as in System Settings: the toolbar stays, the pane scrolls. */
 body.settings #content { background: var(--content); }
