@@ -126,12 +126,13 @@ class Terminal extends EventEmitter {
 
   // Only the live primary socket may change authorized_keys. After a reconnect the replaced
   // context still carries the paired device id, and a resumed session's fallback socket shares
-  // it, so neither may install a key or forget a host. With no current session, a context that
-  // was not released still may.
+  // it, so neither may install a key or forget a host. A forgotten session stays current until its
+  // socket closes, so a released one may not either. With no current session, a context that was
+  // not released still may.
   _live(ctx, ws) {
     const c = this.server.current;
     if (!c) return !!ctx && !ctx.released;
-    return !!ctx && ctx.ws === c.ws && (ws == null || ws === c.ws);
+    return !!ctx && !ctx.released && ctx.ws === c.ws && (ws == null || ws === c.ws);
   }
 
   async _onKey(m, ctx) {

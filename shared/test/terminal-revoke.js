@@ -4,6 +4,8 @@
 // A file edited or synced on Windows has \r before each \n (and an editor may leave trailing
 // spaces); sshd still honours the key there, so a marker match that needs the exact end of
 // line leaves a revoked device with a shell.
+// A forgotten device's socket is open for up to a second more: a key it sends then is not written
+// (the real Direct Server, Pairing, Peer and Terminal; the client does not answer the close).
 // Run: node shared/test/terminal-revoke.js
 'use strict';
 
@@ -32,7 +34,56 @@ const terminal = Object.assign(Object.create(Terminal.prototype), {
   server: { current: null, send: () => {} },
 });
 
-try {
+async function lateKey() {
+  process.env.TWINDESK_NO_FX2 = '1';
+  const P = require('../protocol.js');
+  const store = require('../../mac/store.js');
+  const { Server } = require('../../mac/server.js');
+  const { Pairing } = require('../../mac/pairing.js');
+  const { Peer } = require('../../mac/peer.js');
+  const { loadTestCert, hello, waitFor } = require('../../mac/mesh/test/lib/mesh.js');
+  const id = 'c'.repeat(32);
+  const token = 'ab'.repeat(32);
+  store.init(path.join(home, 'profile'));
+  store.write('paired.json', [{ id, name: 'PC', os: P.OS.WIN, tokenHash: P.sha256Hex(token) }]);
+  const tls = loadTestCert();
+  const server = new Server(tls, { hold: true });
+  server.https.listen(0, '127.0.0.1');
+  await new Promise((resolve) => server.https.once('listening', resolve));
+  const pairing = new Pairing(server, { macId: 'd'.repeat(32), macName: 'Mac', fp: tls.fp });
+  const link = Object.assign(new EventEmitter(), { poke() {}, ctx: null });
+  const term = new Terminal(new Peer(server, link), () => ({ terminal: { allowPc: true } }));
+  const has = () => fs.readFileSync(keys, 'utf8').includes(`:${id}`);
+  const { client } = await hello(server.https.address().port, { id, name: 'PC', token });
+  try {
+    client.send({ t: P.T.SSH_KEY, pub: KEY });
+    await waitFor(has, 'the key of a paired device');
+    const ctx = server.current;
+    client.ws.pause(); // it never reads the close frame, so it never answers it
+    term.forget(id);
+    pairing.forget(id);
+    assert.ok(!has(), 'Forget removes the key');
+    const rx = ctx.lastRx;
+    await new Promise((r) => setTimeout(r, 20));
+    client.send({ t: P.T.SSH_KEY, pub: KEY });
+    await waitFor(() => ctx.lastRx > rx, 'the late key to arrive');
+    await waitFor(() => !server.current, 'the forgotten socket to end', 2000);
+    assert.ok(!has(), 'a key sent after Forget is not written');
+    assert.equal(term.keys.has(id), false, 'nor kept for later');
+  } finally {
+    client.close();
+    server.close();
+  }
+
+  // Terminal refuses it by itself too, whatever delivered the message.
+  const ws = {};
+  terminal.server = { current: { ws, released: true } };
+  assert.equal(terminal._live(terminal.server.current, ws), false, 'a released session is not live');
+  terminal.server.current.released = false;
+  assert.equal(terminal._live(terminal.server.current, ws), true);
+}
+
+(async () => {
   fs.writeFileSync(keys, [
     unmanaged + '\n',
     line('crlf', '\r\n'),
@@ -63,7 +114,12 @@ try {
   fs.appendFileSync(keys, line('forgotten', '\r\n'));
   terminal.forget('forgotten');
   assert.ok(!fs.readFileSync(keys, 'utf8').includes(':forgotten'), 'a forgotten device is gone');
+  await lateKey();
   console.log('terminal-revoke: ok');
-} finally {
+})().catch((e) => {
+  console.error(e);
+  process.exitCode = 1;
+}).finally(() => {
   fs.rmSync(home, { recursive: true, force: true });
-}
+  process.exit(); // Terminal's 15 s refresh timer has no stop
+});

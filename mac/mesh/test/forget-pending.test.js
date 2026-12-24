@@ -3,6 +3,8 @@
 // Run with: node mac/mesh/test/forget-pending.test.js
 'use strict';
 
+process.env.TWINDESK_NO_FX2 = '1'; // the files engine is not the subject, and its idle stop keeps the process 30 s
+
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const { test } = require('node:test');
@@ -154,5 +156,44 @@ for (const [why, end, os] of [
     assert.equal(of(late, P.T.ERROR)[0].code, P.E.BAD_MESSAGE);
     h.server._onSocketClose(moved.ws, 1006, '');
     assert.equal(h.server.clients.has(ID), false, 'nothing is left of it');
+  });
+}
+
+// ---- messages after Forget, over a real socket ----
+
+// A device that ignores the close frame keeps its socket open, and can still send.
+for (const [why, end] of [
+  ['forgotten', (n, id) => n.hub.forgetPeer(id)],
+  ['disconnected', (n, id) => n.server.release(n.server.clients.get(id))],
+]) {
+  test(`a ${why} device's messages reach nobody, and its socket ends within a second or so`, async () => {
+    const { node, close, hello, waitFor } = require('./lib/mesh.js');
+    const storage = memoryStorage();
+    storage.write('paired.json', [{ id: ID, name: 'PC', os: P.OS.WIN, tokenHash: P.sha256Hex(TOKEN) }]);
+    const n = await node('mac', { storage });
+    const { client, reply } = await hello(n.port, { id: ID, name: 'PC', token: TOKEN });
+    try {
+      assert.equal(reply.t, P.T.WELCOME);
+      const got = [];
+      n.server.on('message', (m) => got.push(m.n));
+      client.send({ t: 'test.note', n: 'before' });
+      await waitFor(() => got.length === 1, 'a message while paired');
+      const ctx = n.server.clients.get(ID);
+
+      client.ws.pause(); // it never reads the close frame, so it never answers it
+      end(n, ID);
+      const at = Date.now();
+      const rx = ctx.lastRx;
+      await new Promise((r) => setTimeout(r, 20));
+      client.send({ t: 'test.note', n: 'after' });
+      client.send({ t: P.T.PING, ts: 1 });
+      await waitFor(() => ctx.lastRx > rx, 'the late frames to arrive');
+      await waitFor(() => !n.server.clients.has(ID) && !n.server.sockets.has(ctx), 'the socket to end', 1500);
+      assert.ok(Date.now() - at < 2000);
+      assert.deepEqual(got, ['before'], 'nothing sent after it is delivered');
+    } finally {
+      client.close();
+      close(n);
+    }
   });
 }

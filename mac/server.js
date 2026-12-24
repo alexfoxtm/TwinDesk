@@ -184,6 +184,9 @@ class Server extends EventEmitter {
       if (route === 'reclaim' || route === 'preauth') return this.emit('preauth', ctx, msg);
       return this.fail(ctx, P.E.BAD_MESSAGE, `"${msg.t}" is not allowed before welcome`);
     }
+    // Forgotten, let go or refused: its socket stays open until the close is answered, and nothing it
+    // still sends counts. Only a bye after a refusal does: that is a phone's own Disconnect, to remember.
+    if (ctx.released || (ctx.expectedClose && msg.t !== P.T.BYE)) return;
     if (!embeddedMediaAllowed(ctx, msg, ws, true) || Quiet.seen(ws, msg)) return;
 
     if (msg.t === P.T.PING) return this.send(ctx, { t: P.T.PONG, ts: msg.ts });
@@ -423,6 +426,27 @@ class Server extends EventEmitter {
       setTimeout(() => c.ws.terminate(), 1000); // an older app never answers the close
     }
     this.endPhoneGrace();
+  }
+
+  // Two Macs paired both ways dialled each other at once, and our own dial is the one kept (link.js):
+  // the session they opened ends here, before ours starts. No error to them: one would make them stop
+  // dialling (released, replaced) or show us as busy.
+  endDuplicate(ctx) {
+    if (!ctx || this.current !== ctx) return;
+    const { ws, alt } = ctx;
+    ctx.released = true;
+    ctx.resumeKey = null;
+    ctx.alt = null; // else _onSocketClose carries on through it
+    this.laptopPower?.dropCtx(ctx);
+    this.retireEmbeddedMedia?.(ctx);
+    CloseInfo.mark(ws, 'duplicate');
+    this._onSocketClose(ws);
+    for (const s of [ws, alt]) {
+      if (!s) continue;
+      s.detached = true;
+      s.close();
+      setTimeout(() => s.terminate(), 1000).unref();
+    }
   }
 
   // Suspend closes the session and any welcome still waiting on fast files.

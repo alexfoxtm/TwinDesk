@@ -237,6 +237,9 @@ class Server extends EventEmitter {
       if (msg.t === P.T.HELLO || msg.t.startsWith('pair.')) return this.emit('preauth', ctx, msg);
       return this.fail(ctx, P.E.BAD_MESSAGE, `"${msg.t}" is not allowed before welcome`);
     }
+    // Forgotten, let go or refused: its socket stays open until the close is answered, and nothing it
+    // still sends counts. Only a bye after a refusal does: that is a phone's own Disconnect, to remember.
+    if (ctx.released || (ctx.expectedClose && msg.t !== P.T.BYE)) return;
     if (!embeddedMediaAllowed(ctx, msg, ws, true)) return;
     if (ws?.netemTrace && ws === ctx.ws && this.clients.get(ctx.deviceId) === ctx) ws.netemTrace.control('rx', msg, data);
     if (ws && Quiet.seen(ws, msg)) return; // `idle {on}`: the other end's side of a quiet link
@@ -495,6 +498,7 @@ class Server extends EventEmitter {
       ctx.resumeKey = null;
       this.laptopPower?.dropCtx(ctx);
       this.fail(ctx, code, message);
+      setTimeout(() => ctx.ws.terminate(), 1000).unref(); // an older app never answers the close
     }
   }
 

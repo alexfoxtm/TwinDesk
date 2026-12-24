@@ -975,6 +975,8 @@ app.whenReady().then(() => {
   discovery.start();
   link = new Link(id, {
     canConnect: () => !server.current && !(pairing && pairing.pending) && !server.phoneHolds(),
+    inbound: () => server.current,
+    endInbound: (ctx) => server.endDuplicate(ctx),
     resolve: (hostId) => { const d = discovery.get(hostId); return d && !d.ble ? d : null; }, // a Mac host: on the network only
   });
   link.on('change', pushState);

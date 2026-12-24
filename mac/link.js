@@ -26,11 +26,14 @@ const PAIR_ERRORS = {
 };
 
 class Link extends EventEmitter {
-  // id: {macId, macName}; canConnect() -> false while this Mac hosts a session
-  constructor(id, { canConnect = () => true, resolve = () => null } = {}) {
+  // id: {macId, macName}; canConnect() -> false while this Mac hosts a session;
+  // inbound() -> the session it hosts (server.js ctx) or null, endInbound(ctx) ends that one
+  constructor(id, { canConnect = () => true, resolve = () => null, inbound = () => null, endInbound = () => {} } = {}) {
     super();
     this.id = id;
     this.canConnect = canConnect;
+    this.inbound = inbound;
+    this.endInbound = endInbound;
     this.resolve = resolve; // hostId -> {address, port} seen by discovery
     this.hosts = store.read('hosts.json', []); // [{id, name, os, address, port, fp, token, lastSeen}]
     this.pairState = null; // {phase, address, port, name, code, error}
@@ -293,10 +296,23 @@ class Link extends EventEmitter {
     this._hello();
   }
 
+  // The session this same host opened here while we dialled it (two Macs paired both ways), when ours
+  // is the one to keep; else null. Both sides must not give theirs up, or both dial again in step for
+  // ever: the smaller device id's dial stays, as in Multi-device (mesh/links.js). A socket already
+  // closing is no session to wait for, whoever's id is smaller (its Take over let that one go).
+  // A session with any other device is never ended here.
+  _inboundTwin() {
+    const c = this.inbound();
+    if (!c || c.deviceId !== this.host.id) return null;
+    return this.id.macId < this.host.id || c.ws.readyState !== WebSocket.OPEN ? c : null;
+  }
+
   _onWelcome(msg) {
     if (this.mode !== 'session' || this.authed) return;
     // Another session started on this Mac while we waited: one at a time. poke() dials again after it.
-    if (!this.canConnect()) {
+    const twin = this._inboundTwin();
+    if (twin) this.endInbound(twin);
+    else if (!this.canConnect()) {
       this._raw({ t: T.BYE });
       this._closeSocket();
       return this._setStatus('standby', '');
