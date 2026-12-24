@@ -7,6 +7,7 @@ const assert = require('assert');
 const P = require('../../../shared/protocol.js');
 const overlappingDials = require('../../../shared/test/lib/mesh-overlapping-dials.js');
 const { runTests } = require('./lib/run.js');
+const { Peer } = require('../peer.js');
 const { node, close, waitFor, pair, linked, socketCount } = require('./lib/mesh.js');
 
 const LO = 'aaaaaaaa-0000-4000-8000-000000000001'; // smaller id
@@ -77,6 +78,24 @@ test('an inbound welcome retires the overlapping dial in either direction', asyn
   const { lo, hi } = await mutual();
   try {
     await overlappingDials(lo, hi, { linked, socketCount, waitFor });
+  } finally {
+    close(lo, hi);
+  }
+});
+
+test('Disconnect on the side that was dialled holds until Connect', async () => {
+  const { lo, hi } = await mutual({ inboundWaitMs: 500 });
+  try {
+    await waitFor(() => linked(lo, hi) && socketCount(lo, hi) === 1, 'one link');
+    const [host, guest] = hi.links.get(LO).authed ? [lo, hi] : [hi, lo];
+    new Peer(host.hub.route(() => guest.id), host.server).disconnect();
+    await waitFor(() => !linked(lo, hi), 'the link to go down');
+    for (let i = 0; i < 30; i++) { // past the 300 ms poke and the inbound wait
+      await new Promise((r) => setTimeout(r, 100));
+      assert.ok(!linked(lo, hi) && socketCount(lo, hi) === 0, 'it does not come back by itself');
+    }
+    host.links.get(guest.id).connect(true);
+    await waitFor(() => linked(lo, hi), 'Connect to bring it back');
   } finally {
     close(lo, hi);
   }

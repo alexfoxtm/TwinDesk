@@ -126,4 +126,23 @@ test('Direct mode pairing', async (t) => {
     assert.strictEqual(guest.host.id, hostId, 'the guest is connected to this host');
     assert.strictEqual(guest.host.token, stored.token, 'the connected host is the stored one');
   });
+
+  await t.test('paired again after Disconnect: a dropped connection comes back by itself', async () => {
+    guest.disconnect();
+    guest.asleep = true; // the host had said it was asleep, too
+    assert.strictEqual(guest.status.state, 'stopped');
+    await waitFor(() => !server.current, 'the host to see the Disconnect');
+
+    guest.startPairing({ address: '127.0.0.1', port, name: 'Host Mac' });
+    await waitFor(() => guest.pairState && guest.pairState.phase === 'code' && pairing.pending && pairing.pending.code, 'the second code');
+    pairing.respond(true);
+    guest.confirmCode();
+    await waitFor(() => guest.authed && server.current, 'the second pairing to connect');
+    assert.strictEqual(guest.stopped, null, 'the old Disconnect is over');
+    assert.strictEqual(guest.asleep, false);
+
+    const first = server.current;
+    first.ws.terminate(); // the network drops, nobody pressed Disconnect
+    await waitFor(() => guest.authed && server.current && server.current !== first, 'the guest to reconnect');
+  });
 });

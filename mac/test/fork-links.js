@@ -188,6 +188,9 @@ function exercise(mesh) {
     assert.deepEqual(seen, [], `${label} does not dispatch while waiting`);
     assert.equal(open(up + 'pc-app/queued'), false, `${label} does not queue macshare`);
     assert.equal(queued(), 1, `${label} macshare does not join the queue`);
+    // A malformed link is ignored, before startup and after: replayed first, it must not stop the rest.
+    assert.equal(open(fork + 'pc-app/%'), true, `${label} claims a malformed link`);
+    vm.runInContext('linkQueue.reverse()', ctx);
     ctx.svc = svc;
     app.isPackaged = true;
     vm.runInContext(drain, ctx);
@@ -197,6 +200,14 @@ function exercise(mesh) {
     assert.deepEqual(seen, [['pc', 'queued']], `${label} handles the queued link once`);
     vm.runInContext(drain, ctx);
     assert.deepEqual(seen, [['pc', 'queued']], `${label} does not handle the queued link again`);
+
+    clear();
+    ctx.settings.papps.on = false;
+    assert.doesNotThrow(() => open(fork + 'pc-app/%'), `${label} ignores a malformed link`);
+    assert.deepEqual(seen, [], `${label} opens nothing for it and leaves PC apps alone`);
+    ctx.settings.papps.on = true;
+    assert.equal(open(fork + 'pc-app/My%20App'), true);
+    assert.deepEqual(seen, [['pc', 'My App']], `${label} still decodes a real id`);
   } finally {
     fs.rmSync(base, { recursive: true, force: true });
   }

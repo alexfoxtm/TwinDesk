@@ -19,16 +19,19 @@
 const { EventEmitter } = require('events');
 const { Link } = require('./link');
 const P = require('../../shared/protocol.js');
+const Tailnet = require('../../shared/tailnet.js');
 
 const FILE = 'hosts.json';
 
 const valid = (p) => !!p && typeof p.macId === 'string' && !!p.macId && typeof p.token === 'string'
   && typeof p.fp === 'string' && !!p.fp && typeof p.address === 'string' && !!p.address && Number.isInteger(p.port);
 
-// An entry as stored: {macId, macName, os, address, port, fp, token, lastSeen}.
+// An entry as stored: {macId, macName, os, address, port, fp, token, lastSeen, tail?}.
+// tail: its Tailscale addresses (shared/tailnet.js), for the first dial away from its network.
 function fromStored(e) {
   if (!e || typeof e !== 'object') return null;
   const macId = e.macId || e.id;
+  const tail = Tailnet.clean(e.tail);
   return {
     macId,
     macName: e.macName || e.name || '',
@@ -39,6 +42,7 @@ function fromStored(e) {
     fp: e.fp,
     token: e.token,
     lastSeen: e.lastSeen || 0,
+    ...(tail.length ? { tail } : {}),
   };
 }
 
@@ -124,11 +128,12 @@ class LinkManager extends EventEmitter {
 
   // A host the mesh introduced (shared/intro.js grant {macId, macName, os, address, port, fp, token}):
   // stored like a finished pairing, a Link created (and started when we are). False when it is not
-  // valid, already a link, or the list is full.
+  // valid, already a link, forgotten here (hub.js isForgotten), or the list is full.
   addGrant(g) {
     if (this.closed || !g) return false;
     const entry = fromStored({ ...g, fp: P.normFingerprint(g.fp), lastSeen: Date.now() });
     if (!valid(entry) || entry.macId === this.device.id) return false;
+    if (this.isForgotten && this.isForgotten(entry.macId)) return false;
     entry.diagnosticOs = null;
     const have = this.links.get(entry.macId);
     if (have) {
@@ -279,6 +284,7 @@ class LinkManager extends EventEmitter {
   _save(link, p) {
     const entry = {
       macId: p.macId, macName: p.macName, os: p.os, diagnosticOs: p.diagnosticOs, address: p.address, port: p.port, fp: p.fp, token: p.token, lastSeen: Date.now(),
+      ...(p.tail && p.tail.length ? { tail: p.tail } : {}),
     };
     this.entries = this.entries.filter((e) => e.macId !== p.macId);
     this.entries.push(entry);

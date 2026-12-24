@@ -135,7 +135,8 @@ class Server extends EventEmitter {
   // The new socket becomes the session's, the old one stays as the fallback.
   _resume(tmp, msg) {
     const c = this.current;
-    if (!c || tmp.embeddedPeer || c.embeddedPeer || !c.resumeKey || msg.resume !== c.resumeKey || msg.id !== c.deviceId) {
+    // A session that was forgotten, let go or refused stays current until its socket closes: no way back into it.
+    if (!c || c.released || c.expectedClose || tmp.embeddedPeer || c.embeddedPeer || !c.resumeKey || msg.resume !== c.resumeKey || msg.id !== c.deviceId) {
       return this.fail(tmp, P.E.BAD_MESSAGE, 'Nothing to resume');
     }
     this.sockets.delete(tmp);
@@ -310,7 +311,7 @@ class Server extends EventEmitter {
   }
 
   // Mark ctx authenticated; a newer client replaces the older one.
-  // gate: reclaim only. Run at the commit, after the fast-files wait, before anyone is evicted.
+  // gate: a reclaim, or a computer that isn't taking over. Run at the commit, after the fast-files wait, before anyone is evicted.
   // Not ok: this socket is refused and the session already held stays.
   authenticate(ctx, who, welcome, gate) {
     if (this.asleep) return this.fail(ctx, P.E.ASLEEP, 'Asleep');
@@ -416,6 +417,7 @@ class Server extends EventEmitter {
     if (c && c.deviceId && P.isPhoneOs(c.os)) this.noteReleased(c.deviceId);
     if (c) {
       c.released = true;
+      c.resumeKey = null;
       this.laptopPower?.dropCtx(c);
       this.fail(c, P.E.RELEASED, 'The Mac disconnected');
       setTimeout(() => c.ws.terminate(), 1000); // an older app never answers the close
@@ -458,6 +460,7 @@ class Server extends EventEmitter {
       // its pending id matches instead, so a deferred welcome cannot commit after the Forget.
       if (ctx.deviceId !== deviceId && !(!ctx.authed && ctx.pendingId === deviceId)) continue;
       ctx.released = true; // _onSocketClose starts a grace only for an unreleased phone
+      ctx.resumeKey = null;
       this.laptopPower?.dropCtx(ctx);
       this.fail(ctx, code, message);
       setTimeout(() => ctx.ws.terminate(), 1000).unref(); // an older app never answers the close

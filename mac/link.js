@@ -107,9 +107,12 @@ class Link extends EventEmitter {
   }
 
   forget(hostId) {
+    clearTimeout(this.timers.reconnect); // it may be waiting to dial this host
     if (this.host && this.host.id === hostId) this._closeSocket();
     this.hosts = this.hosts.filter((h) => h.id !== hostId);
     this._save();
+    if (!this.hosts.length) this._setStatus('idle', '');
+    else if (!this.ws) this._scheduleReconnect(); // the others are still wanted
     this._changed();
   }
 
@@ -279,6 +282,11 @@ class Link extends EventEmitter {
     this.hosts = [host, ...this.hosts.filter((h) => h.id !== host.id)];
     this._save();
     this.pairState = null;
+    // A new pairing is a Connect: an earlier Disconnect, sleep or busy host doesn't hold this one back.
+    this.stopped = null;
+    this.asleep = false;
+    this.busyBy = '';
+    this.attempt = 0;
     this.mode = 'session';
     this.host = host;
     this._setStatus('connecting', '');
@@ -287,6 +295,12 @@ class Link extends EventEmitter {
 
   _onWelcome(msg) {
     if (this.mode !== 'session' || this.authed) return;
+    // Another session started on this Mac while we waited: one at a time. poke() dials again after it.
+    if (!this.canConnect()) {
+      this._raw({ t: T.BYE });
+      this._closeSocket();
+      return this._setStatus('standby', '');
+    }
     clearTimeout(this.timers.hello);
     this.authed = true;
     this.attempt = 0;

@@ -79,3 +79,45 @@ for (const mode of ['Direct', 'Mesh']) {
     assert.deepEqual(forgotten, [], 'an empty or missing id forgets nothing');
   });
 }
+
+// Terminal keeps an SSH key in authorized_keys for a computer in either role (mac/terminal.js).
+test('Direct Forget of a Mac we connect to takes its SSH key away too', () => {
+  const { setupIpc } = bridge('Direct');
+  for (const action of ['forget', 'forgetHost']) {
+    const calls = [];
+    const actions = setupIpc({
+      state: { connect: {} },
+      settings: {},
+      pushState() {},
+      server: new EventEmitter(),
+      link: { hosts: [{ id: 'mac-1' }, { id: 'mac-2' }], forget: (id) => calls.push(['link', id]) },
+      pairing: { forget: (id) => calls.push(['pairing', id]) },
+      terminal: { forget: (id) => calls.push(['terminal', id]) },
+    });
+    actions[action]('mac-1');
+    assert.deepEqual(calls.filter(([what]) => what === 'terminal'), [['terminal', 'mac-1']], action);
+    assert.deepEqual(calls.filter(([what]) => what === 'link'), [['link', 'mac-1']], action);
+  }
+});
+
+// Two Macs paired both ways: this one dials the other, which also holds a token for this one.
+test('Direct Forget of a two-way pair takes both halves and the SSH key', () => {
+  const { setupIpc } = bridge('Direct');
+  const calls = [];
+  const paired = new Set(['mac-1', 'pc-1']);
+  const actions = setupIpc({
+    state: { connect: {} },
+    settings: {},
+    pushState() {},
+    server: new EventEmitter(),
+    link: { hosts: [{ id: 'mac-1' }], forget: (id) => calls.push(['link', id]) },
+    pairing: { forget: (id) => { calls.push(['pairing', id]); paired.delete(id); } },
+    terminal: { forget: (id) => calls.push(['terminal', id]) },
+  });
+  actions.forget('mac-1');
+  assert.deepEqual([...calls].sort(), [['link', 'mac-1'], ['pairing', 'mac-1'], ['terminal', 'mac-1']]);
+  assert.deepEqual([...paired], ['pc-1'], 'the other device stays paired');
+  calls.length = 0;
+  actions.forget('pc-1');
+  assert.deepEqual([...calls].sort(), [['pairing', 'pc-1'], ['terminal', 'pc-1']], 'not a Mac we dial: no link to forget');
+});

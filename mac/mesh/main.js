@@ -194,7 +194,8 @@ function handleLink(url) {
   if (/^alexfoxtm-twindesk:\/\/send(?=[/?#]|$)/.test(String(url))) return handleSendLink(String(url));
   const m = /^alexfoxtm-twindesk:\/\/pc-app\/(.+)$/.exec(String(url));
   if (!m) return;
-  const id = decodeURIComponent(m[1]).slice(0, 1024);
+  let id;
+  try { id = decodeURIComponent(m[1]).slice(0, 1024); } catch { return; } // a malformed link: nothing to open
   if (id.startsWith('phone:')) return openPhoneApp(id.slice(6));
   if (!settings.papps.on) actions.setPcApps({ on: true });
   svc.pcApps.openFromLink(id);

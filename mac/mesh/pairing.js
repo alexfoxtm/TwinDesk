@@ -94,7 +94,9 @@ class Pairing extends EventEmitter {
     this._setReturn(id, false);
     const prev = this.paired.find((x) => x.id === id);
     const oldHashes = prev ? [prev.tokenHash].concat(prev.oldHashes || []).filter((h) => typeof h === 'string').slice(0, 2) : [];
-    const entry = { id, name: String(name || 'Device').slice(0, 64), os: Object.values(P.OS).includes(os) ? os : P.OS.WIN, tokenHash: P.sha256Hex(token), pairedAt: now, lastSeen: now, ...(oldHashes.length ? { oldHashes } : {}) };
+    // The Tailscale node it is bound to stays: the introducer sees the new token and must not bind another.
+    // Its diagnosticOs does not, for the same reason: debugging needs a pairing by hand (docs/debug.md).
+    const entry = { id, name: String(name || 'Device').slice(0, 64), os: Object.values(P.OS).includes(os) ? os : P.OS.WIN, tokenHash: P.sha256Hex(token), pairedAt: now, lastSeen: now, ...(oldHashes.length ? { oldHashes } : {}), ...(prev && prev.tailNode != null ? { tailNode: prev.tailNode } : {}) };
     this.paired = this.paired.filter((x) => x.id !== id);
     this.paired.push(entry);
     this._save();

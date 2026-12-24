@@ -110,10 +110,12 @@ class AutoJoin {
     const reply = (extra) => this.mesh.get(from) && this.mesh.get(from).send({ t: I.REPLY, req: m.req, for: m.for, ...extra });
     if (!this.on()) return void reply({ ok: false, error: 'off' });
     if (m.for === from || m.for === this.mesh.selfId || m.for === this.identity.macId) return;
+    if (this.hub.isForgotten?.(m.for)) return void reply({ ok: false, error: 'refused' }); // forgotten here: only a person pairs it again, by code
+    const guest = this.mesh.get(m.for);
+    if (guest) return void reply({ ok: false, error: 'refused' }); // connected now: a new token would only age out the one it uses
     const t = this.now();
     if (this.lastGrant.has(m.for) && t - this.lastGrant.get(m.for) < GRANT_GAP_MS) return void reply({ ok: false, error: 'rate' });
-    const guest = this.mesh.get(m.for);
-    const g = this.pairing.grantFor({ id: m.for, name: m.name || (guest && guest.name), os: m.os || (guest && guest.os) });
+    const g = this.pairing.grantFor({ id: m.for, name: m.name, os: m.os });
     if (!g) return void reply({ ok: false, error: 'refused' });
     this.lastGrant.set(m.for, t);
     const addrs = this.addrs();
@@ -131,7 +133,8 @@ class AutoJoin {
     guest.send({ t: I.GRANT, req: m.req, macId: m.macId, macName: m.macName, os: m.os, fp: m.fp, port: m.port, addrs: m.addrs, token: m.token });
   }
 
-  // Guest: store the credential like a finished pairing; the link dials the host.
+  // Guest: store the credential like a finished pairing; the link dials the host. One this Mac forgot is
+  // refused (links.addGrant).
   _onGrant(m, from) {
     if (!this._peer(from) || m.t !== I.GRANT || !I.validGrant(m) || !this.on()) return;
     if (m.macId === this.mesh.selfId || m.macId === this.identity.macId || m.ok === false) return;

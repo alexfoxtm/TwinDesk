@@ -416,3 +416,67 @@ test('without showModal the question keeps the manual two-stop trap and Escape',
   assert.deepEqual(seen, ['no']);
   assert.equal(doc.listeners.keydown.length, 0, 'the dialog lets its keys go');
 });
+
+// ---- the paired list's Forget (mac/mesh/ipc.js), with real nodes on loopback ----
+
+test('Forget of a computer this Mac dials takes its SSH key and keeps it out', () => {
+  const { EventEmitter } = require('node:events');
+  const Module = require('node:module');
+  const ipcMain = new EventEmitter();
+  ipcMain.handle = () => {};
+  const load = Module._load;
+  Module._load = function (id, ...args) { return id === 'electron' ? { ipcMain } : load.call(this, id, ...args); };
+  try {
+    const calls = [];
+    const actions = require('../ipc.js').setupIpc({
+      state: { connect: {} }, settings: {}, pushState() {}, server: new EventEmitter(),
+      hub: { bus: { onPeer() {} }, keepOut: (id) => calls.push(['keepOut', id]) },
+      link: { hosts: [{ id: 'mac-1' }], forget: (id) => calls.push(['link', id]) },
+      terminal: { forget: (id) => calls.push(['terminal', id]) },
+    });
+    actions.forgetHost('mac-1');
+    assert.deepEqual(calls, [['link', 'mac-1'], ['keepOut', 'mac-1'], ['terminal', 'mac-1']]);
+  } finally {
+    Module._load = load;
+  }
+});
+
+test('Forget in the paired list ends both halves of a two-way pairing', async () => {
+  const { EventEmitter } = require('node:events');
+  const Module = require('node:module');
+  const P = require('../../../shared/protocol.js');
+  const { node, close, waitFor, pair, linked, hello } = require('./lib/mesh.js');
+  const ipcMain = new EventEmitter();
+  ipcMain.handle = () => {};
+  const load = Module._load;
+  Module._load = function (id, ...args) { return id === 'electron' ? { ipcMain } : load.call(this, id, ...args); };
+  const A = await node('A');
+  const B = await node('B');
+  const C = await node('C');
+  try {
+    await pair(A, B);
+    await pair(B, A);
+    await pair(C, A);
+    await waitFor(() => linked(A, B) && linked(A, C), 'the pairs to link');
+    const oldToken = B.links.get(A.id).pairing.token;
+    const calls = [];
+    const actions = require('../ipc.js').setupIpc({
+      state: { connect: {} }, settings: {}, pushState() {}, server: new EventEmitter(),
+      hub: A.hub, link: A.links, pairing: A.pairing,
+      kvm: { forgetDevice: (id) => calls.push(['kvm', id]) },
+      terminal: { forget: (id) => calls.push(['terminal', id]) },
+    });
+    actions.forget(B.id);
+    assert.equal(A.links.get(B.id), null, 'the Mac we dial is gone');
+    assert.deepEqual(A.pairing.list().map((x) => x.id), [C.id], 'and so is its own pairing; the other device stays');
+    assert.deepEqual(calls, [['kvm', B.id], ['terminal', B.id]]);
+    const { client, reply } = await hello(A.port, { id: B.id, name: 'B', os: P.OS.MAC, token: oldToken });
+    client.close();
+    assert.equal(reply.t, P.T.ERROR);
+    assert.equal(reply.code, P.E.BAD_TOKEN, 'its old token no longer matches');
+    assert.ok(linked(A, C), 'the other device stays connected');
+  } finally {
+    Module._load = load;
+    close(A, B, C);
+  }
+});

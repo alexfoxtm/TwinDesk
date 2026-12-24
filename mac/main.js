@@ -164,7 +164,6 @@ let settings, id, server, pairing, discovery, link, peer, svc, actions, pairSync
 let proximityLock = null;
 let web = null; // TwinDesk Web: this Mac as a page for iPhones and browsers (setupWeb)
 let folders = null; // File Sharing › Shared folders and the Share folder sheet (shared/folders-host.js)
-let drop = null; // Drop: one conversation with every device (shared/drop-host.js)
 let padShare = null; // controller sharing with the other computer (shared/pad-share.js)
 let unlocker = null; // Biometric unlock from this Mac (shared/unlock-client.js)
 let localsend = null; // files with LocalSend-compatible apps (mac/localsend.js), off until turned on in Files
@@ -225,7 +224,8 @@ function handleLink(url) {
   if (folder !== null) return folder && shareFolder(folder);
   const m = /^alexfoxtm-twindesk:\/\/pc-app\/(.+)$/.exec(String(url));
   if (!m) return;
-  const id = decodeURIComponent(m[1]).slice(0, 1024);
+  let id;
+  try { id = decodeURIComponent(m[1]).slice(0, 1024); } catch { return; } // a malformed link: nothing to open
   if (id.startsWith('phone:')) {
     const pkg = id.slice(6);
     // A kept profile stub has no live catalog or pairing authority.
@@ -262,7 +262,7 @@ function pushState() {
   setImmediate(() => {
     pushQueued = false;
     svc?.drop?.announceRelayReady();
-    state.drop = dropRoom?.state() || null;
+    state.drop = dropRoom?.state() || null; // Drop (shared/drop-host.js): the page asks for the room when rev changes
     if (sharedFolderSettings) Object.assign(state, sharedFolderSettings.snapshot());
     if (svc?.googleMessages?.sync()) state.googleMessages = null;
     // No window on screen: destroyed, hidden, minimized or covered. The snapshots
@@ -366,7 +366,6 @@ function pushState() {
     if (svc) state.drive = svc.drive ? svc.drive.view() : { on: false, folder: settings.drive.folder || path.join(require('os').homedir(), 'TwinDesk Drive'), custom: !!settings.drive.folder };
     state.folders = folders ? folders.view() : null; // File Sharing › Shared folders, and the Share folder sheet
     state.pads = padShare ? padShare.view() : null; // Camera & Controller › Controller (shared/pad-share.js)
-    state.drop = drop ? drop.state() : null; // Drop (shared/drop-host.js): the page asks for the room when rev changes
     state.unlocker = unlocker ? unlocker.state() : null; // Unlock other computers (shared/unlock-client.js), on Overview
     if (svc) state.notifs = { ...settings.notifs, ...svc.notifs.view };
     state.silence = svc && svc.silence ? { ...svc.silence.view, mac: svc.silence.mac.view } : null; // Notifications › Silence together

@@ -6,7 +6,8 @@
 const assert = require('assert');
 const P = require('../../../shared/protocol.js');
 const { runTests } = require('./lib/run.js');
-const { node, close, waitFor, pair, linked, socketCount, pairPhone, rawConnect } = require('./lib/mesh.js');
+const { node, close, waitFor, pair, linked, socketCount, pairPhone, rawConnect, memoryStorage } = require('./lib/mesh.js');
+const { LinkManager } = require('../links.js');
 const { Wired } = require('../wired.js');
 
 const tests = [];
@@ -80,6 +81,25 @@ test('two computers that hold each other keep one socket between them (tie-break
   } finally {
     close(small, large);
   }
+});
+
+test('a host\'s Tailscale addresses are kept for the next start', () => {
+  const storage = memoryStorage();
+  const device = { id: 'me', name: 'Me' };
+  const first = new LinkManager({ device, storage });
+  first.addGrant({ macId: 'host-1', macName: 'Host', os: 'mac', address: '10.0.0.2', port: 8443, fp: 'ab'.repeat(32), token: 'cd'.repeat(16) });
+  assert.ok(!('tail' in storage.read('hosts.json', [])[0]), 'none known: none stored');
+  const link = first.get('host-1');
+  link.pairing.tail = ['100.64.0.5']; // as link.js does at the welcome
+  link.store.save(link.pairing);
+  first.close();
+  const again = new LinkManager({ device, storage });
+  assert.deepStrictEqual(again.get('host-1').pairing.tail, ['100.64.0.5']);
+  again.close();
+  storage.write('hosts.json', storage.read('hosts.json', []).map((e) => ({ ...e, tail: ['8.8.8.8', 5] })));
+  const odd = new LinkManager({ device, storage });
+  assert.ok(!odd.get('host-1').pairing.tail, 'only Tailscale addresses are taken from the file');
+  odd.close();
 });
 
 test('scoped media offer follows only the configured paired WSS session', async () => {

@@ -12,8 +12,8 @@ const { node, close, waitFor, pair, linked, socketCount, pairPhone, helloPhone, 
 const { AutoJoin } = require('../autojoin.js');
 
 // A node with the auto-join wired as main.js does (autoJoin: the setting; introduce: false = host/guest only).
-async function member(name, { autoJoin = true, introduce = true } = {}) {
-  const n = await node(name);
+async function member(name, { autoJoin = true, introduce = true, ...opts } = {}) {
+  const n = await node(name, opts);
   n.settings = { autoJoin };
   n.hub.start();
   n.aj = new AutoJoin({
@@ -164,6 +164,115 @@ test('forged and repeated introductions are ignored', async () => {
   } finally {
     if (ph) ph.close();
     close(W, M);
+  }
+});
+
+test('a host makes no new token for a device that is connected to it', async () => {
+  const M = await member('M', { introduce: false });
+  const phones = [];
+  try {
+    for (const name of ['One', 'Two']) {
+      const p = await pairPhone(M, { name });
+      phones.push(p);
+      assert.strictEqual((await helloPhone(p.client, { id: p.id, name, token: p.token })).t, P.T.WELCOME);
+    }
+    const [one, two] = phones;
+    const hash = () => M.pairing.paired.find((x) => x.id === two.id).tokenHash;
+    const before = hash();
+    one.client.send({ t: I.ASK, req: 'c1', for: two.id, name: 'Two', os: P.OS.ANDROID });
+    const r = await one.client.until((m) => m.t === I.REPLY && m.req === 'c1');
+    assert.strictEqual(r.ok, false, 'refused while it is connected');
+    assert.strictEqual(r.token, undefined);
+    assert.strictEqual(hash(), before, 'its pairing is untouched');
+
+    two.client.close();
+    await waitFor(() => !M.mesh.get(two.id), 'Two to leave');
+    one.client.send({ t: I.ASK, req: 'c2', for: two.id, name: 'Two', os: P.OS.ANDROID });
+    assert.strictEqual((await one.client.until((m) => m.t === I.REPLY && m.req === 'c2')).ok, true, 'introduced once it is away, with no 10 s wait');
+    assert.notStrictEqual(hash(), before);
+  } finally {
+    for (const p of phones) p.client.close();
+    close(M);
+  }
+});
+
+// Forget on A holds against the introducer whichever of the two it asks to host (the smaller id does),
+// over a restart, until a person pairs the two again by code, from either side.
+for (const [role, idA, idB] of [['host', '1'.repeat(32), '2'.repeat(32)], ['guest', '2'.repeat(32), '1'.repeat(32)]]) {
+  test(`a forgotten device is not introduced again (this Mac as the ${role}) until it is paired by code`, async () => {
+    const W = await member('W');
+    let A = await member('A', { introduce: false, deviceId: idA });
+    const B = await member('B', { introduce: false, deviceId: idB });
+    const { storage } = A;
+    const replies = [];
+    W.hub.bus.on(I.REPLY, (m) => replies.push(m));
+    const introduce = async () => { // the retry time is over
+      const had = replies.length;
+      W.aj.state.clear();
+      A.aj.lastGrant.clear();
+      B.aj.lastGrant.clear();
+      W.aj.run();
+      await waitFor(() => replies.length > had, 'the reply of the host W asked');
+      await new Promise((r) => setTimeout(r, 300));
+      return replies.at(-1);
+    };
+    const paired = () => A.pairing.list().some((x) => x.id === B.id) || !!A.links.get(B.id) || A.links.hosts.some((h) => h.id === B.id);
+    const out = async (when) => {
+      const m = await introduce();
+      if (role === 'host') assert.deepStrictEqual([m.ok, m.error, m.token], [false, 'refused', undefined], when);
+      else assert.strictEqual(m.ok, true, 'B hosts: it has not forgotten A');
+      assert.strictEqual(paired(), false, `${when}: A has no pairing with B`);
+      assert.ok(!linked(A, B), when);
+      assert.ok(linked(A, W) && linked(B, W), 'the others stay');
+    };
+    try {
+      await pair(A, W);
+      await pair(B, W);
+      await waitFor(() => linked(A, B), 'A and B introduced');
+      A.hub.forgetPeer(B.id);
+      await waitFor(() => !linked(A, B), 'A and B apart');
+      await waitFor(() => knows(W, A.id) && W.mesh.get(A.id) && W.mesh.get(B.id), 'W still has both');
+      await out('after Forget');
+
+      close(A);
+      A = await member('A', { introduce: false, deviceId: idA, storage });
+      await waitFor(() => linked(A, W), 'A back after a restart');
+      await out('after a restart');
+      const saved = [...storage.files].filter(([name]) => name.startsWith('forgotten'));
+      assert.deepStrictEqual(saved.map(([, text]) => JSON.parse(text)), [[B.id]], 'its id alone is kept');
+
+      if (role === 'host') await pair(B, A);
+      else await pair(A, B);
+      await waitFor(() => linked(A, B), 'paired again by code');
+      assert.strictEqual(A.hub.isForgotten(B.id), false);
+      assert.deepStrictEqual(saved.map(([name]) => storage.read(name)), [[]], 'and no longer kept out');
+    } finally {
+      close(W, A, B);
+    }
+  });
+}
+
+test('Forget in one direction keeps a device out only when no pairing with it is left', async () => {
+  const M = await node('M');
+  try {
+    const g = { macId: '3'.repeat(32), macName: 'N', os: 'win', address: '10.0.0.1', port: 8443, fp: 'AB:'.repeat(31) + 'AB', token: 'ab'.repeat(16) };
+    M.links.addGrant(g);
+    M.pairing.grantFor({ id: g.macId, name: 'N', os: 'win' });
+    M.hub.forgetGuest(g.macId);
+    assert.strictEqual(M.hub.isForgotten(g.macId), false, 'this Mac still dials it');
+    M.links.forget(g.macId);
+    M.hub.keepOut(g.macId); // Forget of a host (ipc.js forgetHost)
+    assert.strictEqual(M.hub.isForgotten(g.macId), true);
+    assert.strictEqual(M.links.addGrant(g), false);
+    assert.strictEqual(M.links.get(g.macId), null);
+    assert.strictEqual(M.links.addGrant({ ...g, macId: '4'.repeat(32) }), true, 'another device is introduced as before');
+    // Paired by code in the one-to-one app meanwhile: its entry joins the list at the next start (store.js).
+    M.storage.write('hosts.json', [...M.storage.read('hosts.json', []), { ...g, lastSeen: 1 }]);
+    const again = await node('M', { storage: M.storage });
+    close(again);
+    assert.strictEqual(again.hub.isForgotten(g.macId), false);
+  } finally {
+    close(M);
   }
 });
 

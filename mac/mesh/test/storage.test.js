@@ -49,6 +49,19 @@ test('the one-to-one guests join paired-mesh.json; paired.json is never written'
   assert.deepStrictEqual(store.read('paired.json', []).map((e) => e.id), ['PHONE'], 'PC stays forgotten');
 });
 
+test('a device paired again one to one replaces its old entry here, once', () => {
+  for (const [name, make, key] of [['hosts.json', host, 'token'], ['paired.json', guest, 'tokenHash']]) {
+    reset({ [name]: [make('PC', 'k1'), make('OTHER', 'o1')] });
+    store.read(name, []);
+    fs.writeFileSync(path.join(dir, name), JSON.stringify([make('PC', 'k2'), make('OTHER', 'o1')]));
+    const list = store.read(name, []);
+    assert.deepStrictEqual(list.filter((e) => e.id === 'PC').map((e) => e[key]), ['k2'], `${name}: the new pairing, once`);
+    assert.deepStrictEqual(list.filter((e) => e.id === 'OTHER').map((e) => e[key]), ['o1'], `${name}: the others stay`);
+    store.write(name, list.map((e) => (e.id === 'PC' ? { ...e, [key]: 'mesh' } : e))); // paired again here
+    assert.strictEqual(store.read(name, []).find((e) => e.id === 'PC')[key], 'mesh', `${name}: a pairing seen before does not come back`);
+  }
+});
+
 test('settings: layout and mesh go to multi.json; settings.json keeps the rest', () => {
   reset({ 'settings.json': { kvm: { pcSide: 'left', speed: 2 } }, 'multi.json': { on: true } });
   const s = store.loadSettings();

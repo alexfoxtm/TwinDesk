@@ -38,4 +38,25 @@ assert.deepStrictEqual(server.failed, [P.E.BAD_TOKEN], 'three grants old');
 pairing.forget(GUEST);
 hello(t4);
 assert.strictEqual(server.failed.length, 2, 'forgotten: none of them');
+
+// The Tailscale node of a phone paired through TwinDesk Network stays bound: without it the phone's
+// kept token was refused there, and the new token could have bound any node.
+const PHONE = 'ef'.repeat(16);
+const NODE = 'node-1';
+const phoneToken = '42'.repeat(32);
+pairing.paired.push({ id: PHONE, name: 'Phone', os: P.OS.ANDROID, diagnosticOs: P.OS.ANDROID, tokenHash: P.sha256Hex(phoneToken), tailNode: NODE });
+const { token: newToken } = pairing.grantFor({ id: PHONE, name: 'Phone', os: P.OS.ANDROID });
+const entry = pairing.paired.find((x) => x.id === PHONE);
+assert.strictEqual(entry.tailNode, NODE);
+assert.strictEqual(entry.diagnosticOs, undefined, 'the introducer saw this token: it carries no diagnostic role (docs/debug.md)');
+const embedded = (embeddedPeer, token) => {
+  const before = server.authed.length;
+  server.emit('preauth', { embeddedPeer }, { t: P.T.HELLO, v: P.PROTOCOL_VERSION, id: PHONE, name: 'Phone', os: P.OS.ANDROID, token });
+  return server.authed.length > before;
+};
+assert.strictEqual(embedded(NODE, phoneToken), true, 'its own node, the token it still has');
+assert.strictEqual(embedded('node-2', newToken), false, 'another node with the new token');
+assert.strictEqual(entry.tailNode, NODE);
+pairing.grantFor({ id: GUEST, name: 'Guest', os: P.OS.LINUX });
+assert.strictEqual('tailNode' in pairing.paired.find((x) => x.id === GUEST), false, 'none for a device that has none');
 console.log('regrant: all passed');

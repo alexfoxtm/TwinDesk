@@ -48,7 +48,7 @@ function merged(name, fallback) {
   for (const e of store.read(name, [])) {
     const k = e && KEY[name](e);
     if (typeof k !== 'string' || !k || seen.includes(k)) continue;
-    if (!list.some((x) => x && ID(x) === ID(e))) list = [...list, e];
+    list = [...list.filter((x) => !x || ID(x) !== ID(e)), e]; // a new pairing: the old token here no longer works
     took.push(k);
   }
   if (took.length) {

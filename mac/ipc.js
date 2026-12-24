@@ -16,6 +16,7 @@ const LINKS = {
   upstream: 'https://github.com/InukaAsith/TwinDesk/releases',
 };
 const store = require('./store');
+const { isIPv4 } = require('./discovery');
 const { historyOpenItem } = require('./clipboard-history.js');
 const { createLocationRequest } = require('./location-permission');
 const { planConnect, settleConnect, sessionIsUp } = require('./connect-plan');
@@ -163,7 +164,7 @@ function setupIpc(ctx) {
     },
     async connectAddress(text) {
       const address = String(text || '').trim();
-      if (!/^(\d{1,3})(\.\d{1,3}){3}$/.test(address)) return report('Type an address like 192.168.1.20.', true);
+      if (!isIPv4(address)) return report('Type an address like 192.168.1.20.', true);
       if (ctx.state.addresses.includes(address)) return report('That’s this Mac.', true);
       Object.assign(connect, { busy: true, message: `Looking at ${address}…`, error: false, messageKey: 'Looking at {address}…', messageVars: { address } });
       pushState();
@@ -284,6 +285,7 @@ function setupIpc(ctx) {
       ctx.link.cancelPair();
     },
     forgetHost(hostId) {
+      ctx.terminal.forget(String(hostId));
       ctx.link.forget(String(hostId));
     },
     refreshDiscovery() {
@@ -914,11 +916,11 @@ function setupIpc(ctx) {
     forget(deviceId) {
       if (ctx.batteryAlerts && deviceId != null && deviceId !== '') ctx.batteryAlerts.forget(String(deviceId));
       if (ctx.disconnectAlerts && deviceId != null && deviceId !== '') ctx.disconnectAlerts.forget(String(deviceId));
-      // The device can be a saved host or a paired client.
+      // The device can be a saved host, a paired client or both: both go.
       ctx.proximityLock?.forget(String(deviceId));
-      if (ctx.link.hosts.some((h) => h.id === String(deviceId))) return ctx.link.forget(String(deviceId));
+      ctx.terminal.forget(String(deviceId)); // its SSH key: installed for a computer in either role
+      if (ctx.link.hosts.some((h) => h.id === String(deviceId))) ctx.link.forget(String(deviceId));
       ctx.pairing.forget(String(deviceId));
-      ctx.terminal.forget(String(deviceId));
     },
     openSettings(kind) {
       if (SETTINGS_URLS[kind]) shell.openExternal(SETTINGS_URLS[kind]);

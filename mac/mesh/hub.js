@@ -50,6 +50,8 @@ function busVerbose(s, msg) {
   applog.v('bus', `${s.displayName ? s.displayName() : s.id}: ${msg.t} (${size} bytes)`);
 }
 
+const FORGOTTEN = 'forgotten-mesh.json'; // the ids of the devices forgotten here, nothing else of them
+
 class Hub extends EventEmitter {
   // device {id, name}; links: LinkManager (links.js); mesh: Mesh (shared/mesh.js), whose selfId is
   // device.id; server, pairing: optional here (attachHost() gives them later).
@@ -67,6 +69,11 @@ class Hub extends EventEmitter {
     this._busHandlers = new Map(); // type -> [fn(msg, fromId, source)]
     this._peerHandlers = new Map(); // 'welcome' | 'closed' -> [fn(peerId, info)]
     this.forgotten = new Set(); // forgetPeer(): not listed as "via" until it connects again
+    // … and never introduced again (autojoin.js, links.addGrant) until a person pairs it by code. Kept over
+    // a restart, and not ended by its connecting: only a new pairing with it does (_pairedAgain).
+    const saved = links.storage ? links.storage.read(FORGOTTEN, []) : [];
+    this.keptOut = new Set(Array.isArray(saved) ? saved.filter((id) => typeof id === 'string' && id) : []);
+    links.isForgotten = (id) => this.isForgotten(id);
     this.routes = [];
     this.heard = new Heard(); // each device's last audio/screen policy or state, bound to its live socket (peerstate.js)
     this._audioSticky = {};
@@ -75,7 +82,7 @@ class Hub extends EventEmitter {
     this._addFacadeApi(this.facade);
     this._host = { on: false, error: '' };
 
-    links.on('add', () => this._change());
+    links.on('add', () => { this._pairedAgain(); this._change(); });
     links.on('remove', () => this._change());
     links.on('change', () => this._change());
     links.on('rtt', (link, rtt) => this._rtt(link && link.pairing ? link.pairing.macId : null, rtt)); // a guest link's pong
@@ -83,6 +90,7 @@ class Hub extends EventEmitter {
     this.sessions.on('session', (s) => this._attach(s));
     for (const s of this.sessions.list()) this._attach(s);
     if (server) this.attachHost(server, pairing);
+    this._pairedAgain(); // paired by code in the one-to-one app meanwhile (store.js)
   }
 
   // The device the net hook serves (netlink.js: Bluetooth to Wi-Fi): the one main binds it to (netId),
@@ -168,7 +176,7 @@ class Hub extends EventEmitter {
     });
     server.on('rtt', (ctx) => this._rtt(ctx.deviceId, ctx.rttMs));
     if (this.pairing) {
-      this.pairing.on('change', () => this._change());
+      this.pairing.on('change', () => { this._pairedAgain(); this._change(); });
       this.pairing.on('request', () => this._change());
     }
     this.links.hostPairing = pairing; // mutual pairs: a device that holds us as its host
@@ -217,6 +225,39 @@ class Hub extends EventEmitter {
     this._forgetPending(id);
     if (this.links.get(id)) this.links.forget(id);
     if (this.pairing && this.pairing.list().some((x) => x.id === id)) this.pairing.forget(id);
+    this.keepOut(id); // last: while it is still paired here, _pairedAgain would let it in again
+  }
+
+  // The person forgot device `id`: other devices cannot introduce it here again. Not while a pairing with
+  // it is left in the other direction: it is not out then.
+  keepOut(id) {
+    if (!id || this._isPaired(id) || this.keptOut.has(id)) return;
+    this.keptOut.add(id);
+    this._saveKeptOut();
+  }
+
+  isForgotten(id) {
+    return this.keptOut.has(id);
+  }
+
+  _isPaired(id) {
+    return !!this.links.get(id) || !!(this.pairing && this.pairing.list().some((x) => x.id === id));
+  }
+
+  // An introduction of a kept-out device is refused, so one that is paired here was paired by a person.
+  _pairedAgain() {
+    const back = [...this.keptOut].filter((id) => this._isPaired(id));
+    if (!back.length) return;
+    for (const id of back) this.keptOut.delete(id);
+    this._saveKeptOut();
+  }
+
+  _saveKeptOut() {
+    try {
+      if (this.links.storage) this.links.storage.write(FORGOTTEN, [...this.keptOut]);
+    } catch (e) {
+      console.error('[hub] forgotten devices not saved:', e.message); // holds until a restart; the Forget goes on
+    }
   }
 
   forgetGuest(id) {
@@ -224,6 +265,7 @@ class Hub extends EventEmitter {
     this._peerEvent('forgotten', id);
     this._forgetPending(id);
     if (this.pairing) this.pairing.forget(id);
+    this.keepOut(id);
   }
 
   // The user clicked this device while it was still connecting. For 20 s, that id becomes

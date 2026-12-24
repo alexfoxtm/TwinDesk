@@ -252,7 +252,102 @@ function netemWithoutTestTurn() {
   } finally { server.close(); }
 }
 
+// A computer's hello can wait for the files engine too. What refused it at its hello refuses it at the
+// commit: a phone that connected meanwhile is not evicted.
+async function computerWaits(dir, tls) {
+  const h = host(dir, tls);
+  const { server, pairing } = h;
+  const SECOND = 'desktop-2';
+  pairing.paired.push({ id: SECOND, name: SECOND, os: P.OS.WIN, tokenHash: P.sha256Hex(TOKEN) });
+  const free = () => { server.current = null; server.endPhoneGrace(); };
+  const waiting = async (extra, meanwhile) => {
+    let release;
+    const wait = new Promise((resolve) => { release = resolve; });
+    server.fxOn = true;
+    server.fx2Wait = () => wait;
+    const sock = hello(server, false, DESKTOP, { fx: 1, fx2: 1, ...extra });
+    assert.strictEqual(sock.sent.length, 0, 'the welcome waits');
+    const other = meanwhile();
+    release();
+    await wait;
+    await new Promise(setImmediate);
+    return { sock, other };
+  };
+  const refused = (sock, why) => {
+    assert.strictEqual(error(sock)?.code, P.E.BUSY, why);
+    assert.strictEqual(sock.ctx.authed, false, why);
+    assert.ok(!sock.sent.some((m) => m.t === P.T.WELCOME), why);
+  };
+  try {
+    const raced = await waiting({}, () => hello(server));
+    refused(raced.sock, 'a phone connected meanwhile');
+    assert.strictEqual(server.current, raced.other.ctx, 'the phone keeps the session');
+    assert.strictEqual(error(raced.other), undefined, 'the phone is not told it was replaced');
+    free();
+    refused((await waiting({}, () => closed(server, hello(server)))).sock, 'a phone that dropped may come back');
+    free();
+    refused((await waiting({}, () => h.busy(true))).sock, 'this Mac became a guest meanwhile');
+    h.busy(false);
+    const second = await waiting({}, () => hello(server, false, SECOND));
+    refused(second.sock, 'another computer connected meanwhile');
+    assert.strictEqual(server.current, second.other.ctx);
+    free();
+    const alone = await waiting({}, () => {});
+    assert.strictEqual(alone.sock.ctx.authed, true, 'nobody came: it connects');
+    const again = await waiting({}, () => {});
+    assert.strictEqual(server.current, again.sock.ctx, 'its own older session does not refuse it');
+    free();
+    const took = await waiting({ takeover: true }, () => hello(server));
+    assert.strictEqual(server.current, took.sock.ctx, 'an explicit Take over still takes the session');
+    free();
+    const phone = await deferredPhone(server, () => hello(server, false, SECOND));
+    assert.strictEqual(server.current, phone.ctx, 'a phone still takes it from a computer');
+  } finally { server.close(); }
+}
+
+async function deferredPhone(server, meanwhile) {
+  let release;
+  const wait = new Promise((resolve) => { release = resolve; });
+  server.fx2Wait = () => wait;
+  const sock = hello(server, false, ANDROID, { fx: 1, fx2: 1 });
+  meanwhile();
+  release();
+  await wait;
+  await new Promise(setImmediate);
+  return sock;
+}
+
+// Forget and Disconnect end the session at once: its resume key is no way back while the old socket
+// is still closing (up to 30 s on a dead path).
+function resumeAfterForget(dir, tls) {
+  for (const [why, end] of [['Forget', (h) => h.pairing.forget(ANDROID)], ['Disconnect', (h) => h.server.release()]]) {
+    const h = host(path.join(dir, why), tls);
+    const { server } = h;
+    try {
+      const old = hello(server);
+      const resume = old.sent[0].resume;
+      const comeBack = (key) => {
+        const sock = socket(server);
+        send(server, sock, { t: 'hello', v: P.PROTOCOL_VERSION, id: ANDROID, resume: key });
+        return sock;
+      };
+      const moved = comeBack(resume);
+      assert.strictEqual(moved.sent[0].resumed, true, 'a live session still moves');
+      assert.strictEqual(server.current.ws, moved.ws);
+
+      end(h);
+      assert.strictEqual(server.current, old.ctx, 'its close event has not come yet');
+      const late = comeBack(resume);
+      assert.strictEqual(error(late)?.code, P.E.BAD_MESSAGE, why);
+      assert.ok(!late.sent.some((m) => m.t === P.T.WELCOME), why);
+      assert.notStrictEqual(old.ctx.ws, late.ws, why);
+      server._onSocketClose(moved.ws);
+      assert.strictEqual(server.current, null, why);
+    } finally { server.close(); }
+  }
+}
+
 (async () => {
-  try { netemWithoutTestTurn(); await mainPath(path.join(root, 'main'), tls); await failurePath(path.join(root, 'fail'), tls); console.log('reclaim: ok'); }
+  try { netemWithoutTestTurn(); await computerWaits(path.join(root, 'computer'), tls); resumeAfterForget(path.join(root, 'resume'), tls); await mainPath(path.join(root, 'main'), tls); await failurePath(path.join(root, 'fail'), tls); console.log('reclaim: ok'); }
   finally { fs.rmSync(root, { recursive: true, force: true }); }
 })().catch((e) => { console.error(e); process.exitCode = 1; });

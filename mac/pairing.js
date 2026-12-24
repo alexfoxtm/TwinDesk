@@ -252,7 +252,18 @@ class Pairing extends EventEmitter {
       return this.server.fail(ctx, P.E.BUSY, `In use by ${this._phoneName()}`);
     } else if (this.busy()) return this.server.fail(ctx, P.E.BUSY, 'Connected to another device');
     else if (held) return this.server.fail(ctx, P.E.BUSY, `In use by ${held.name || 'another device'}`);
-    this._accept(ctx, msg, e);
+    // A phone and an explicit Take over need no second look: they take the session from whoever has it.
+    this._accept(ctx, msg, e, phone || takeover ? undefined : () => this._computerNow(e));
+  }
+
+  // The same refusals again at the commit: welcome may have waited for the fast files, and a phone
+  // (or another computer) that connected meanwhile keeps the session.
+  _computerNow(e) {
+    const cur = this.server.current;
+    if (this.server.phoneHolds()) return { ok: false, code: P.E.BUSY, message: `In use by ${this._phoneName()}` };
+    if (this.busy()) return { ok: false, code: P.E.BUSY, message: 'Connected to another device' };
+    if (cur && cur.authed && cur.deviceId !== e.id) return { ok: false, code: P.E.BUSY, message: `In use by ${cur.name || 'another device'}` };
+    return { ok: true };
   }
 
   // What is true right now. Called before the fast-files wait and again at the commit.

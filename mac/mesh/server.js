@@ -188,7 +188,8 @@ class Server extends EventEmitter {
   // hello {resume}: the session's guest reached us another way (the network, once both are on one,
   // or Bluetooth). The new socket becomes the session's, the old one stays as the fallback.
   _resume(tmp, msg) {
-    const c = [...this.clients.values()].find((x) => x.resumeKey && x.resumeKey === msg.resume && x.deviceId === msg.id);
+    // A session that was forgotten, let go or refused stays in clients until its socket closes: no way back into it.
+    const c = [...this.clients.values()].find((x) => x.resumeKey && x.resumeKey === msg.resume && x.deviceId === msg.id && !x.released && !x.expectedClose);
     if (!c || tmp.embeddedPeer || c.embeddedPeer) {
       return this.fail(tmp, P.E.BAD_MESSAGE, 'Nothing to resume');
     }
@@ -433,6 +434,7 @@ class Server extends EventEmitter {
   release(ctx = this.current) {
     if (ctx) {
       ctx.released = true;
+      ctx.resumeKey = null;
       this.laptopPower?.dropCtx(ctx);
       if (ctx.os === P.OS.ANDROID && this.clients.get(ctx.deviceId) === ctx) this.emit('noreclaim', ctx.deviceId);
       this.fail(ctx, P.E.RELEASED, 'The Mac disconnected');
@@ -446,6 +448,7 @@ class Server extends EventEmitter {
     for (const c of this.clients.values()) {
       if (!P.isPhoneOs(c.os) || (ctx && c.deviceId !== ctx.deviceId)) continue;
       c.released = true;
+      c.resumeKey = null;
       this.laptopPower?.dropCtx(c);
       if (c.os === P.OS.ANDROID) this.emit('noreclaim', c.deviceId);
       this.fail(c, P.E.RELEASED, 'The Mac disconnected the phone');
@@ -489,6 +492,7 @@ class Server extends EventEmitter {
       // cannot rename it.
       if (ctx.deviceId !== deviceId && !(!ctx.authed && ctx.pendingId === deviceId)) continue;
       ctx.released = true; // go() refuses to commit a released hello
+      ctx.resumeKey = null;
       this.laptopPower?.dropCtx(ctx);
       this.fail(ctx, code, message);
     }

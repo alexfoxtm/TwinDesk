@@ -127,3 +127,32 @@ test('Forget of an authenticated device still ends it', async () => {
   assert.equal(last.code, P.E.BAD_TOKEN);
   assert.equal(sock.ctx.released, true);
 });
+
+// The old socket stays in `clients` until its close event, up to 30 s on a dead path. close() here
+// never brings that event, like a peer that is gone.
+for (const [why, end, os] of [
+  ['forgotten', (h) => h.pairing.forget(ID), P.OS.WIN],
+  ['disconnected', (h, ctx) => h.server.release(ctx), P.OS.WIN],
+  ['disconnected phone', (h) => h.server.releasePhone(), P.OS.ANDROID],
+]) {
+  test(`a ${why} device cannot resume while its old socket is closing`, () => {
+    const h = host();
+    h.pairing.paired.find((x) => x.id === ID).os = os;
+    h.server.fx2Wait = null;
+    const old = socket(h.server);
+    const say = (sock, msg) => h.server._onMessage(sock.ctx, Buffer.from(JSON.stringify(msg)), false, sock.ws);
+    say(old, { t: P.T.HELLO, v: P.PROTOCOL_VERSION, id: ID, name: ID, os, token: TOKEN });
+    const { resume } = of(old, P.T.WELCOME)[0];
+    const back = () => { const s = socket(h.server); say(s, { t: P.T.HELLO, v: P.PROTOCOL_VERSION, id: ID, resume }); return s; };
+
+    const moved = back();
+    assert.equal(of(moved, P.T.WELCOME)[0].resumed, true, 'a live session still moves');
+
+    end(h, old.ctx);
+    const late = back();
+    assert.equal(of(late, P.T.WELCOME).length, 0, 'no way back in');
+    assert.equal(of(late, P.T.ERROR)[0].code, P.E.BAD_MESSAGE);
+    h.server._onSocketClose(moved.ws, 1006, '');
+    assert.equal(h.server.clients.has(ID), false, 'nothing is left of it');
+  });
+}

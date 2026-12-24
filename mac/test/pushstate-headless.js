@@ -27,7 +27,7 @@ function bag() {
   });
 }
 
-function run({ win }) {
+function run({ win, dropRoom = null }) {
   const calls = [];
   let windowBuilds = 0;
   const slot = { win };
@@ -74,6 +74,8 @@ function run({ win }) {
     discovery: { status: { on: true }, list() { calls.push('found'); return [{ id: 'pc', name: 'PC', os: 'mac' }]; } },
     link: { view() { return { status: {}, hosts: [] }; } },
     svc,
+    dropRoom,
+    drop: null, // no such room any more: the page's state comes from dropRoom alone
     lanType() { return 'wifi'; },
     P: { isPhoneOs: (os) => os === 'android' || os === 'ios' },
     displayMode() { return 'mirror'; },
@@ -151,4 +153,14 @@ test('a window opened after a headless push gets a full state', () => {
   assert.ok(Array.isArray(live.state.addresses) && live.state.addresses.includes('10.0.0.2'));
   assert.equal(live.state.notifs.stale, undefined, 'the stale headless snapshot is not what the window is sent');
   assert.ok(live.state.chats && live.state.history && live.state.photoBackup);
+});
+
+test('the Drop page gets the room that is running, with and without a window', () => {
+  const room = { on: true, rev: 7 };
+  const dropRoom = { state: () => room };
+  const open = run({ win: { isDestroyed: () => false }, dropRoom });
+  assert.equal(open.sent.length, 1);
+  assert.equal(open.sent[0][1].drop, room, 'the window is sent the room, not null');
+  assert.equal(run({ win: null, dropRoom }).state.drop, room);
+  assert.equal(run({ win: { isDestroyed: () => false } }).state.drop, null, 'no room yet: off');
 });

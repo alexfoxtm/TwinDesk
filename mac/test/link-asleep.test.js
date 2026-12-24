@@ -97,3 +97,83 @@ test('A user Disconnect is not resumed by the wake invite', (t) => {
   assert.equal(link.timers.reconnect, undefined, 'a deliberate Disconnect still wins');
   assert.equal(link.status.state, 'stopped');
 });
+
+// ---- Forget, and a session that starts here while we dial ----
+
+function direct(t, hosts, opts) {
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'twindesk-link-asleep-'));
+  store.init(profile);
+  store.write('hosts.json', hosts);
+  const link = new DirectLink({ macId: 'guest-1', macName: 'Guest Mac' }, opts);
+  t.after(() => {
+    link.stop();
+    fs.rmSync(profile, { recursive: true, force: true });
+  });
+  return link;
+}
+
+test('Forgetting the only host ends its retries', async (t) => {
+  const link = direct(t, [HOST]);
+  const dialled = [];
+  link._connect = (mode, host) => dialled.push(host.id);
+  link._setStatus('connecting', '');
+  link._scheduleReconnect(20);
+  link.forget(HOST.id);
+  assert.equal(link.status.state, 'idle');
+  await new Promise((r) => setTimeout(r, 80)); // the old timer dialled `undefined` and threw here
+  assert.deepEqual(dialled, []);
+  assert.deepEqual(link.hosts, []);
+  assert.equal(link.status.state, 'idle');
+});
+
+test('Forgetting the connected host tries the others, and a refused token keeps its message', async (t) => {
+  const other = { ...HOST, id: 'host-2', name: 'Other Mac' };
+  const link = direct(t, [HOST, other]);
+  const dialled = [];
+  link._connect = (mode, host) => dialled.push(host.id);
+  link.host = link.hosts[0];
+  link._onError({ t: P.T.ERROR, code: P.E.BAD_TOKEN });
+  assert.equal(link.status.message, 'Host Mac forgot this Mac. Pair again.');
+  assert.deepEqual(link.hosts.map((h) => h.id), ['host-2']);
+  assert.ok(link.timers.reconnect, 'the other host is tried');
+  link._scheduleReconnect(0);
+  await new Promise((r) => setTimeout(r, 30));
+  assert.deepEqual(dialled, ['host-2']);
+
+  link.stopped = { why: 'local', message: '' };
+  link.hosts.push(HOST);
+  link.forget(HOST.id);
+  assert.equal(link.status.state, 'stopped', 'Forget does not undo a Disconnect');
+});
+
+test('A welcome that arrives after another session started here is given back', (t) => {
+  let free = true;
+  const link = direct(t, [HOST], { canConnect: () => free });
+  const welcomes = [];
+  link.on('welcome', (ctx) => welcomes.push(ctx));
+  const dial = () => {
+    const sent = [];
+    const ws = { readyState: 1, send: (raw) => sent.push(JSON.parse(raw)), close() { this.readyState = 3; }, terminate() { this.readyState = 3; } };
+    Object.assign(link, { ws, mode: 'session', host: link.hosts[0] });
+    return { ws, sent };
+  };
+  const welcome = JSON.stringify({ t: P.T.WELCOME, v: P.PROTOCOL_VERSION, macId: HOST.id, macName: HOST.name });
+
+  const late = dial();
+  free = false; // a phone's hello was accepted while we waited
+  link._onMessage(welcome);
+  assert.equal(welcomes.length, 0, 'no second session');
+  assert.equal(link.ctx, null);
+  assert.equal(link.authed, false);
+  assert.equal(link.status.state, 'standby');
+  assert.deepEqual(late.sent, [{ t: P.T.BYE }], 'the host is told, so it does not wait for us');
+  assert.equal(late.ws.readyState, 3);
+
+  free = true;
+  link.poke(); // that session ended (mac/peer.js)
+  assert.ok(link.timers.reconnect, 'and the host is dialled again');
+  dial();
+  link._onMessage(welcome);
+  assert.equal(welcomes.length, 1);
+  assert.equal(link.status.state, 'connected');
+});

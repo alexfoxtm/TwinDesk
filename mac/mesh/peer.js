@@ -61,8 +61,9 @@ class Peer {
   disconnect() {
     const s = this.route.session;
     if (!s) return;
-    if (s.hostUp && this.server) return this.server.release(s.ctx);
+    // A two-way pair: our own link to it stops first, else it dials as soon as the inbound one ends.
     if (s.link) s.link.disconnect();
+    if (s.hostUp && this.server) this.server.release(s.ctx);
   }
 
   get hold() {
