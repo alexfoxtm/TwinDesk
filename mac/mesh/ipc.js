@@ -122,18 +122,14 @@ function setupIpc(ctx) {
     pushState();
   });
   // A host we dial, where discovery sees it now: if it is also connected to us (it dials us), that socket
-  // goes first, then we dial.
+  // goes first, then we dial. Any beacon can name an address: the link saves it once the host answered there.
   const dial = (l, { id, address, port }) => {
-    if (address && l.pairing && l.pairing.address !== address) {
-      l.pairing.address = address;
-      if (port) l.pairing.port = port;
-      if (l.store) l.store.save(l.pairing);
-    }
+    const at = { address, port };
     const inbound = ctx.server.server.clients.get(id);
     if (inbound) {
       ctx.server.server.release(inbound);
-      setTimeout(() => l.connect(true), 800);
-    } else l.connect(true);
+      setTimeout(() => l.connect(true, at), 800);
+    } else l.connect(true, at);
   };
   // The dial of a two-way pair that follows an invite, if the invite brought nothing. A Mac in Direct mode
   // answers one by dialling us, up to 800 ms later (mac/main.js): dialling at once would meet that dial, and
@@ -144,7 +140,9 @@ function setupIpc(ctx) {
     clearTimeout(followUps.get(id));
     followUps.delete(id);
   };
-  const dialAfterInvite = (l, target) => {
+  // Its hello is taken, but the welcome still waits for our files engine (server.js authenticate, up to 1.5 s).
+  const arriving = (id) => [...(ctx.server.server.sockets || [])].some((c) => !c.authed && !c.released && c.pendingId === id);
+  const dialAfterInvite = (l, target, waits = 2) => { // waits: how often a hello being answered puts the dial off
     const { id } = target;
     const { stopped } = l;
     dropFollowUp(id);
@@ -153,6 +151,7 @@ function setupIpc(ctx) {
       // Forgotten (and maybe paired anew), quitting, or stopped since: Disconnect sets a new `stopped`, the
       // one from before this Connect is what we undo.
       if (up(id) || ctx.link.get(id) !== l || l.destroyed || l.stopped !== stopped) return;
+      if (waits > 0 && arriving(id)) return dialAfterInvite(l, target, waits - 1);
       dial(l, target);
     }, INVITE_WAIT_MS);
     if (timer.unref) timer.unref();

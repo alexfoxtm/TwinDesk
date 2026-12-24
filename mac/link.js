@@ -18,6 +18,9 @@ const T = P.T;
 // A device id is 32 lowercase hex characters, or a lowercase UUID (8-4-4-4-12 hex): a newline,
 // a path, uppercase or a prefix is not one, and a pairing that sends one is refused.
 const DEVICE_ID = /^(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
+// How long a pressed Connect counts: its Take over and the address it gave. By the wall clock, which goes
+// on while this Mac sleeps. Room for a handshake that times out (5 s) and a retry.
+const PRESS_MS = 15 * 1000;
 const PAIR_ERRORS = {
   [P.E.PAIR_REFUSED]: 'Pairing was refused.',
   [P.E.PAIR_TIMEOUT]: 'Pairing timed out.',
@@ -55,8 +58,12 @@ class Link extends EventEmitter {
     // The host reported it is asleep: no retries until it invites us after waking (or Connect).
     this.asleep = false;
     this.saidBy = null; // the id of the host that said the latest of stopped, asleep, busyBy
-    this.takeover = false; // the next hello takes the session from whoever has it (Take over)
-    this.preferId = null; // connect(takeover, {id}) dials this host, not whichever discovery sees first
+    // Take over ends another device's session on the host: only a hello to the host Connect was pressed for
+    // carries it, and only shortly after the press (_hello).
+    this.takeover = false;
+    this.pressedAt = 0; // when Connect was pressed
+    this.pressedId = null; // the host it was for: the one named, else the first one dialled for it
+    this.given = null; // {address, port} Connect named for that host, not yet believed (as dialSeen)
     this.busyBy = ''; // the host is in use by someone else: tried again now and then
     this.timers = {};
     this.pairLimit = new PairLimit((why) => this._pairFailed(why)); // shared/pairlimit.js
@@ -150,20 +157,21 @@ class Link extends EventEmitter {
   // prefer: a host id, or {id, address, port} from Connect by address, so that host is the one dialled.
   connect(takeover = false, prefer = null) {
     if (!this.hosts.length || this.pairState) return;
-    const preferId = prefer && typeof prefer === 'object' ? prefer.id : prefer || null;
-    if (prefer && typeof prefer === 'object' && prefer.address) {
-      const h = this.hosts.find((x) => x.id === preferId);
-      if (h && (h.address !== prefer.address || (prefer.port && h.port !== prefer.port))) {
-        Object.assign(h, { address: prefer.address, port: prefer.port || h.port });
-        this._save();
-      }
-    }
+    const named = prefer && typeof prefer === 'object' ? prefer : { id: prefer };
     this.stopped = null;
     this.asleep = false;
     this.takeover = !!takeover;
-    this.preferId = preferId;
+    this.pressedAt = Date.now();
+    this.pressedId = named.id || (this.ws && this.host ? this.host.id : null); // a dial under way is the first one
+    this.given = named.id && named.address ? { address: named.address, port: named.port } : null;
     this.attempt = 0;
     this._scheduleReconnect(0);
+  }
+
+  // The last Connect was pressed a moment ago. A clock set back since then ends it too.
+  _pressed() {
+    const age = Date.now() - this.pressedAt;
+    return age >= 0 && age < PRESS_MS;
   }
 
   // ---- connection ----
@@ -213,7 +221,10 @@ class Link extends EventEmitter {
       this._closeSocket();
       if (seen || address !== this.host.address) {
         // Not where the host was: whatever told us it was there (a beacon) was wrong. Not that one again.
-        if (seen) this.badAt.add(seen.address + ':' + seen.port);
+        if (seen) {
+          this.badAt.add(seen.address + ':' + seen.port);
+          this.given = null; // Connect's address or a beacon's: the known one is next
+        }
         this.lastError = 'Another device answered at ' + address;
         return this._scheduleReconnect();
       }
@@ -223,6 +234,7 @@ class Link extends EventEmitter {
   }
 
   _hello() {
+    if (!this._pressed() || (this.pressedId && this.pressedId !== this.host.id)) this.takeover = false;
     this._raw({ t: T.HELLO, v: P.PROTOCOL_VERSION, id: this.id.macId, name: this.id.macName, os: P.OS.MAC, token: this.host.token, fx: 1, ...(this.fx2Hello && this.fx2Hello() ? { fx2: 1 } : {}), ...(this.fxPlainHello ? this.fxPlainHello() : {}), ...this._ilHello(), ...(this.takeover ? { takeover: true } : {}) });
     this.timers.hello = setTimeout(() => {
       this.lastError = 'No answer';
@@ -302,6 +314,8 @@ class Link extends EventEmitter {
     this.stopped = null;
     this.asleep = false;
     this.busyBy = '';
+    this.takeover = false; // a Connect pressed before was not for this pairing, nor is the address it gave
+    this.given = null;
     this.attempt = 0;
     this.mode = 'session';
     this.host = host;
@@ -370,6 +384,7 @@ class Link extends EventEmitter {
     if (!this.unquiet) this.unquiet = Quiet.onChange(() => { if (this.authed && this._beat) this._beat(); }); // a hold reaches the other end at once
     this.timers.ping = setInterval(beat, P.PING_MS);
     this.takeover = false;
+    this.given = null;
     this.busyBy = '';
     this.badAt.clear();
     const seen = this.dialSeen;
@@ -399,6 +414,7 @@ class Link extends EventEmitter {
     else if (code === P.E.ASLEEP) {
       // The protocol says don't come back on your own: the host invites us when it wakes.
       this.asleep = true;
+      this.takeover = false; // the dial after it wakes is an automatic one
       this.lastError = 'Computer asleep';
     } else this.lastError = `Closed (${code})`;
   }
@@ -451,7 +467,8 @@ class Link extends EventEmitter {
     this._scheduleReconnect(0);
   }
 
-  // Reconnect to the most recently used stored host that discovery sees (else the last address).
+  // Reconnect to the host Connect was just pressed for, else to the most recently used stored host that
+  // discovery sees (else the last address).
   _scheduleReconnect(delay) {
     clearTimeout(this.timers.reconnect);
     if (this.stopped) return this._setStatus('stopped', this.stopped.message);
@@ -466,8 +483,8 @@ class Link extends EventEmitter {
     this.attempt++;
     if (this.status.state === 'connected') this._setStatus('reconnecting', this.lastError || '');
     this.timers.reconnect = setTimeout(() => {
-      const preferred = this.preferId && this.hosts.find((h) => h.id === this.preferId);
-      this.preferId = null;
+      const pressed = this._pressed();
+      const preferred = pressed && this.hosts.find((h) => h.id === this.pressedId);
       if (this.pairState || this.ws) return;
       if (!this.canConnect()) {
         // As in _onWelcome: the dial after this is an automatic one. Not while the session we let go for this
@@ -478,7 +495,9 @@ class Link extends EventEmitter {
         return this._setStatus('standby', '');
       }
       const seen = preferred || this.hosts.find((h) => this._seen(h)) || this.hosts[0];
-      const at = this._seen(seen);
+      if (pressed && !this.pressedId) this.pressedId = seen.id;
+      const given = preferred && this.given; // tried even where something else answered before: the person asked
+      const at = given ? { address: given.address, port: given.port || seen.port } : this._seen(seen);
       const moved = at && (at.address !== seen.address || at.port !== seen.port) ? at : null;
       this._setStatus('connecting', this.lastError || '');
       // Not seen here: every other attempt through Tailscale, when both are on it (#161).

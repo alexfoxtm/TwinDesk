@@ -144,8 +144,8 @@ test('a Take over that meets a dial from the other side still ends with one sess
   }
   await Promise.all(runs.map(async ([lt, ht, offset]) => {
     const { lo, hi, end } = await desk(t, { lag: 20 });
-    lo.link.takeover = lt;
-    hi.link.takeover = ht;
+    lo.link.connect(lt); // pressed; the dials themselves are timed below
+    hi.link.connect(ht);
     lo.link._scheduleReconnect(Math.max(0, -offset));
     hi.link._scheduleReconnect(Math.max(0, offset));
     await settled(lo, hi, `takeover ${lt}/${ht}, ${offset} ms`);

@@ -5,10 +5,13 @@
 
 const assert = require('assert');
 const { EventEmitter, once } = require('events');
+const { execFileSync } = require('child_process');
 const fs = require('fs');
+const https = require('https');
 const Module = require('module');
 const os = require('os');
 const path = require('path');
+const { WebSocketServer } = require('ws');
 const P = require('../../../shared/protocol.js');
 const overlappingDials = require('../../../shared/test/lib/mesh-overlapping-dials.js');
 const { runTests } = require('./lib/run.js');
@@ -113,7 +116,7 @@ test('Disconnect on the side that was dialled holds until Connect', async () => 
 
 // The control window's actions (ipc.js) on node `on`, which discovery sees `peer` from. An invite
 // reaches a Multi-device peer as in main.js: it wakes a link paused on our sleep, nothing else.
-function actionsOf(on, peer, invites, answer = () => peer.links.wake(on.id)) {
+function actionsOf(on, peer, invites, answer = () => peer.links.wake(on.id), at = {}) {
   const ipcMain = new EventEmitter();
   ipcMain.handle = () => {};
   ipcMain.setMaxListeners(0); // ipc.js keeps the first one: every call of this adds its listeners there
@@ -125,7 +128,7 @@ function actionsOf(on, peer, invites, answer = () => peer.links.wake(on.id)) {
       server: Object.assign(new EventEmitter(), { server: on.server }),
       hub: on.hub, link: on.links, pairing: on.pairing,
       discovery: {
-        get: () => ({ id: peer.id, name: peer.name, os: P.OS.MAC, address: '127.0.0.1', port: peer.port }),
+        get: () => ({ id: peer.id, name: peer.name, os: P.OS.MAC, address: '127.0.0.1', port: peer.port, ...at }),
         invite: (address) => { invites.push(address); answer(); },
       },
     });
@@ -223,6 +226,34 @@ test('Connect dials the address discovery just gave, not the stored one', async 
   }
 });
 
+// Anyone on the network can send a beacon with the host's id, and its old address may be another device's now.
+test('A discovered address where something else answers is not believed', async () => {
+  const { host, guest } = await disconnected();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'twindesk-tiebreak-other-'));
+  const [key, crt] = [path.join(dir, 'k.pem'), path.join(dir, 'c.pem')];
+  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', key, '-out', crt, '-days', '2', '-subj', '/CN=Other'], { stdio: 'ignore' });
+  const other = https.createServer({ key: fs.readFileSync(key), cert: fs.readFileSync(crt) }).listen(0, '127.0.0.1');
+  const wss = new WebSocketServer({ server: other });
+  try {
+    await once(other, 'listening');
+    const own = host.links.get(guest.id);
+    const states = [];
+    own.onState(() => states.push(own.status.state));
+    const at = { address: 'localhost', port: other.address().port };
+    actionsOf(host, guest, [], undefined, at).pairWith(guest.id);
+    await waitFor(() => own.badAt.size || states.includes('identity_changed'), 'the wrong certificate', 6000);
+    assert.ok(!states.includes('identity_changed'), 'the pairing is not blamed');
+    const [stored] = host.storage.read('hosts.json', []);
+    assert.deepStrictEqual([stored.address, stored.port], ['127.0.0.1', guest.port], 'the known address stays saved');
+    await waitFor(() => linked(host, guest), 'the known address to be dialled', 6000);
+  } finally {
+    close(host, guest);
+    for (const c of wss.clients) c.terminate();
+    other.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('The dial after an invite is dropped when something else happened meanwhile', async () => {
   const after = {
     'Disconnect again': ({ host, guest }) => host.links.get(guest.id).disconnect(),
@@ -251,6 +282,22 @@ test('The dial after an invite is dropped when something else happened meanwhile
       close(host, guest);
     }
   }));
+});
+
+test('A hello that is never answered does not hold our dial off for ever', async () => {
+  const { host, guest } = await disconnected();
+  const stuck = { authed: false, pendingId: guest.id, address: '127.0.0.9', ws: { readyState: 1, OPEN: 1, close() {}, terminate() {}, send() {} } };
+  try {
+    host.server.sockets.add(stuck);
+    const own = host.links.get(guest.id);
+    actionsOf(host, guest, []).pairWith(guest.id);
+    await new Promise((r) => setTimeout(r, 2500));
+    assert.ok(own.stopped, 'no dial while that hello waits');
+    await waitFor(() => !own.stopped, 'our own dial', 4000);
+  } finally {
+    host.server.sockets.delete(stuck);
+    close(host, guest);
+  }
 });
 
 test('Connect pressed twice dials once', async () => {
@@ -349,16 +396,20 @@ test('Connect to a Mac in Direct mode, which dials on the invite, makes one sess
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'twindesk-tiebreak-direct-'));
   directStore.init(profile);
   try {
-    for (const [mid, did] of [[LO, HI], [HI, LO]]) for (const how of [0, 3, 40, 'phone']) {
+    for (const [mid, did] of [[LO, HI], [HI, LO]]) for (const how of [0, 3, 40, 'phone', 'slow welcome']) {
       const m = await node('mesh', { deviceId: mid });
       const d = await directMac(did, m);
       let phone = null;
       try {
         // The phone on that Mac goes first, and the Mac dials 800 ms later.
-        if (how === 'phone') phone = (await hello(d.port, { id: PHONE, name: 'Phone', os: P.OS.ANDROID, token: 'phone-token' })).client;
+        if (how === 'phone' || how === 'slow welcome') phone = (await hello(d.port, { id: PHONE, name: 'Phone', os: P.OS.ANDROID, token: 'phone-token' })).client;
+        if (how === 'slow welcome') { // our files engine is still starting when its hello comes (server.js)
+          d.link.fx2Hello = () => true;
+          m.server.fx2Wait = (ms) => new Promise((r) => setTimeout(r, ms));
+        }
         m.events.length = 0;
-        actionsOf(m, d, [], () => setTimeout(d.invited, how === 'phone' ? 0 : how)).pairWith(did);
-        await new Promise((r) => setTimeout(r, 2600));
+        actionsOf(m, d, [], () => setTimeout(d.invited, typeof how === 'number' ? how : 0)).pairWith(did);
+        await new Promise((r) => setTimeout(r, how === 'slow welcome' ? 4000 : 2600));
         const at = `${mid === LO ? 'smaller' : 'larger'} id, ${how}`;
         assert.deepStrictEqual(d.events, ['client'], `one session there, none dropped (${at})`);
         assert.deepStrictEqual(m.events.filter(([, id]) => id === did), [], `none dropped here (${at})`);

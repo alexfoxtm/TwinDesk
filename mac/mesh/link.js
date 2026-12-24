@@ -26,6 +26,10 @@ const KEEPALIVE_TICK_MS = 250; // how often the keep-alive decides whether to pi
 // a path, uppercase or a prefix is not one, and a pairing that sends one is refused.
 const DEVICE_ID = /^(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
 
+// How long a pressed Connect counts: its Take over and the address it gave. By the wall clock, which goes
+// on while this Mac sleeps. Room for the inbound wait (P.INBOUND_WAIT_MS, 5 s), a handshake that times out (5 s) and a retry.
+const PRESS_MS = 15 * 1000;
+
 const PAIR_ERRORS = {
   [P.E.PAIR_REFUSED]: 'Pairing was refused.',
   [P.E.PAIR_TIMEOUT]: 'Pairing timed out.',
@@ -64,7 +68,9 @@ class Link extends EventEmitter {
     this.stopped = null;
     // The host reported it is asleep: no retries until it invites us after waking (or Connect).
     this.asleep = false;
-    this.takeover = false; // the next hello takes the session from whoever has it (Take over, an invite)
+    this.takeover = false; // a hello shortly after Connect takes the session from whoever has it (Take over)
+    this.pressedAt = 0; // when Connect was pressed
+    this.given = null; // {address, port} it was given, not yet believed (as discovery's, badAt)
     this.busyBy = ''; // the host is in use by someone else: tried again now and then
     this.attempt = 0;
     this.timers = {};
@@ -144,11 +150,14 @@ class Link extends EventEmitter {
   }
 
   // Connect again, or Take over (takeover: the host's session with another device ends).
-  connect(takeover = false) {
+  // at: {address, port} where the host was just found; saved once a session is up there.
+  connect(takeover = false, at = null) {
     if (!this.pairing || this.pairState) return;
     this.stopped = null;
     this.asleep = false;
     this.takeover = !!takeover;
+    this.pressedAt = Date.now();
+    this.given = at && at.address ? at : null;
     this.attempt = 0;
     this._connect('session');
   }
@@ -195,6 +204,12 @@ class Link extends EventEmitter {
     this.timers.reconnect = setTimeout(() => !this.ws && !this.pairState && this._connect('session'), 300);
   }
 
+  // The last Connect was pressed a moment ago. A clock set back since then ends it too.
+  _pressed() {
+    const age = Date.now() - this.pressedAt;
+    return age >= 0 && age < PRESS_MS;
+  }
+
   // ---- connection ----
 
   _connect(mode) {
@@ -206,7 +221,11 @@ class Link extends EventEmitter {
     this.nw = this.nm = null;
     let target = mode === 'pair' ? this.pairState : this.pairing;
     if (mode === 'session' && this.dialAt) target = { ...target, address: this.dialAt, port: this.dialPort || target.port }; // this attempt only (Tailnet.pick, discovery)
-    const fromSeen = mode === 'session' && !!this.fromSeen;
+    let fromSeen = mode === 'session' && !!this.fromSeen;
+    if (mode === 'session' && this.given && this._pressed()) { // Connect's own address goes first
+      target = { ...this.pairing, address: this.given.address, port: this.given.port || this.pairing.port };
+      fromSeen = true;
+    }
     this.dialAt = '';
     this.dialPort = 0;
     this.fromSeen = false;
@@ -245,6 +264,7 @@ class Link extends EventEmitter {
       if (ws.address !== this.pairing.address || ws.port !== this.pairing.port) {
         // Not where the host was: whatever told us it was there (a beacon) was wrong. Not that one again.
         this.badAt.add(ws.address + ':' + ws.port);
+        this.given = null;
         this.lastError = 'Another device answered at ' + ws.address;
         return this._scheduleReconnect();
       }
@@ -261,6 +281,7 @@ class Link extends EventEmitter {
 
   _hello() {
     const p = this.pairing;
+    if (!this._pressed()) this.takeover = false;
     this.diagnosticPair = null;
     this._diagnosticHello = guestPair(p);
     this._raw({ t: T.HELLO, v: P.PROTOCOL_VERSION, id: this.device.id, name: this.device.name, os: P.OS.MAC, token: p.token, mesh: 1, fx: 1, ...(this.fx2Hello && this.fx2Hello() ? { fx2: 1 } : {}), ...this._ilHello(), ...(this.takeover ? { takeover: true } : {}) });
@@ -356,6 +377,7 @@ class Link extends EventEmitter {
     this.timers.ping = setInterval(() => this._keepalive(), KEEPALIVE_TICK_MS);
     if (!this.unquiet) this.unquiet = Quiet.onChange(() => { if (this.authed) this._keepalive(); }); // a hold reaches the other end at once
     this.takeover = false;
+    this.given = null;
     this.busyBy = '';
     this.badAt.clear();
     if (this.ws.fromSeen && (this.ws.address !== this.pairing.address || this.ws.port !== this.pairing.port)) {
@@ -392,6 +414,7 @@ class Link extends EventEmitter {
     else if (code === P.E.ASLEEP) {
       // The protocol says don't come back on your own: the host invites us when it wakes.
       this.asleep = true;
+      this.takeover = false; // the dial after it wakes is an automatic one
       this.lastError = 'Computer asleep';
     } else this.lastError = `Closed (${code})`;
     // The host closes the socket after an error; _onClose reconnects.

@@ -1,0 +1,294 @@
+// TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
+// Take over ends another device's session on the host, so it belongs to one Connect press: it goes to
+// the host that press was for, shortly after it, and to nobody else. Real Direct servers on loopback
+// with a phone on them; the wall clock is moved instead of waited for.
+// Also here: an address Connect was given is saved only once the host has proven to be there.
+// Run with: node --test mac/test/link-takeover.test.js
+'use strict';
+
+const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
+const { once } = require('node:events');
+const fs = require('node:fs');
+const https = require('node:https');
+const os = require('node:os');
+const path = require('node:path');
+const { test } = require('node:test');
+const { WebSocketServer } = require('ws');
+const P = require('../../shared/protocol.js');
+const store = require('../store.js');
+const { Server } = require('../server.js');
+const { Pairing } = require('../pairing.js');
+const { Link } = require('../link.js');
+const { Link: MeshLink } = require('../mesh/link.js');
+const { loadTestCert, hello, waitFor } = require('../mesh/test/lib/mesh.js');
+
+const ME = 'cccccccc-0000-4000-8000-000000000009';
+const A = 'aaaaaaaa-0000-4000-8000-00000000000a';
+const B = 'bbbbbbbb-0000-4000-8000-00000000000b';
+const PHONE = 'dddddddd-0000-4000-8000-000000000003';
+const LATER = 60 * 1000; // well past the time a press counts for
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'twindesk-link-takeover-'));
+store.init(profile);
+test.after(() => fs.rmSync(profile, { recursive: true, force: true }));
+
+// A Mac in Direct mode that knows this Mac and a phone; the phone holds its session.
+async function busyHost(t, id, port = 0) {
+  store.write('paired.json', [
+    { id: ME, name: 'me', os: P.OS.MAC, tokenHash: P.sha256Hex('tok') },
+    { id: PHONE, name: 'Phone', os: P.OS.ANDROID, tokenHash: P.sha256Hex('ph') },
+  ]);
+  const tls = loadTestCert();
+  const server = new Server(tls, { hold: true });
+  server.https.listen(port, '127.0.0.1');
+  await once(server.https, 'listening');
+  t.after(() => server.close());
+  new Pairing(server, { macId: id, macName: id[0], fp: tls.fp }, {});
+  const at = server.https.address().port;
+  const { client } = await hello(at, { id: PHONE, name: 'Phone', os: P.OS.ANDROID, token: 'ph' });
+  t.after(() => client.close());
+  assert.equal(server.current.deviceId, PHONE);
+  return { id, server, port: at, user: () => server.current && server.current.deviceId };
+}
+
+async function freePort() {
+  const s = https.createServer().listen(0, '127.0.0.1');
+  await once(s, 'listening');
+  const { port } = s.address();
+  await new Promise((r) => s.close(r));
+  return port;
+}
+
+const entry = (id, port) => ({
+  id, macId: id, name: id[0], macName: id[0], os: P.OS.MAC, address: '127.0.0.1', port, fp: loadTestCert().fp, token: 'tok', lastSeen: 1,
+});
+
+// Every hello the link sends: which host it went to, and whether it asked to take over.
+function watched(t, link, hostOf) {
+  const hellos = [];
+  const raw = link._raw;
+  link._raw = function (m) { if (m.t === P.T.HELLO) hellos.push([hostOf(), !!m.takeover]); return raw.call(this, m); };
+  t.after(() => (link.destroy ? link.destroy() : link.stop()));
+  return hellos;
+}
+
+function direct(t, hosts, opts) {
+  store.write('hosts.json', hosts);
+  const link = new Link({ macId: ME, macName: 'me' }, opts);
+  return { link, hellos: watched(t, link, () => link.host.id) };
+}
+
+function mesh(t, host, opts = {}) {
+  const saved = [];
+  const link = new MeshLink({ device: { id: ME, name: 'me' }, store: { load: () => ({ ...host }), save: (p) => saved.push({ ...p }), clear() {} }, ...opts });
+  return { link, saved, hellos: watched(t, link, () => link.pairing.macId) };
+}
+
+// The wall clock, moved ahead as a sleep of this Mac moves it.
+function clock(t) {
+  const real = Date.now;
+  let ahead = 0;
+  t.mock.method(Date, 'now', () => real() + ahead);
+  return { pass: (ms) => { ahead += ms; } };
+}
+
+const failed = (link) => waitFor(() => !link.ws && link.lastError, 'the dial to fail', 4000);
+const answered = (link, hellos, n = 1) => waitFor(() => hellos.length >= n && (link.authed || !link.ws), 'the host to answer', 4000);
+const retry = (link) => link._scheduleReconnect(0); // the automatic one, without its backoff
+
+test('Direct: Connect to a host that is off never takes over another saved one', async (t) => {
+  const time = clock(t);
+  const b = await busyHost(t, B);
+  const dead = await freePort();
+  const { link, hellos } = direct(t, [entry(B, b.port), entry(A, dead)]);
+  link.connect(true, { id: A, address: '127.0.0.1', port: dead });
+  await failed(link);
+  for (let i = 0; i < 3; i++) {
+    link.lastError = '';
+    retry(link);
+    await waitFor(() => hellos.length || (!link.ws && link.lastError), 'the retry to end', 4000);
+    assert.deepEqual(hellos, [], 'nobody else is asked');
+    assert.equal(link.host.id, A, 'the pressed host is the one tried meanwhile');
+  }
+  time.pass(LATER);
+  retry(link); // the press is long over: any host, as a guest that asks
+  await answered(link, hellos);
+  assert.deepEqual(hellos, [[B, false]]);
+  assert.equal(b.user(), PHONE, 'the phone keeps its session');
+});
+
+test('Direct: Connect with no host named stays with the first one dialled for it', async (t) => {
+  const b = await busyHost(t, B);
+  let seen = null;
+  const { link, hellos } = direct(t, [entry(A, await freePort()), entry(B, b.port)], { resolve: (id) => (id === B ? seen : null) });
+  link.connect(true);
+  await failed(link);
+  seen = { address: '127.0.0.1', port: b.port }; // B comes into sight, and would be picked first
+  link.lastError = '';
+  retry(link);
+  await waitFor(() => hellos.length || (!link.ws && link.lastError), 'the retry to end', 4000);
+  assert.deepEqual(hellos, []);
+  assert.equal(link.host.id, A);
+  assert.equal(b.user(), PHONE);
+});
+
+test('Direct: a host back a moment after Connect is taken over', async (t) => {
+  const time = clock(t);
+  const port = await freePort();
+  const { link, hellos } = direct(t, [entry(A, port)]);
+  link.connect(true);
+  await failed(link);
+  time.pass(8000); // a handshake that timed out and a retry
+  const a = await busyHost(t, A, port);
+  retry(link);
+  await answered(link, hellos);
+  assert.deepEqual(hellos, [[A, true]]);
+  await waitFor(() => a.user() === ME, 'the session to be ours');
+});
+
+for (const [name, make] of [
+  ['Direct', (t, port) => direct(t, [entry(A, port)])],
+  ['Multi-device', (t, port) => mesh(t, entry(A, port))],
+]) {
+  test(`${name}: a host back long after Connect is only asked`, async (t) => {
+    const time = clock(t);
+    const port = await freePort();
+    const { link, hellos } = make(t, port);
+    link.connect(true);
+    await failed(link);
+    time.pass(LATER); // this Mac slept, or the host was away
+    const a = await busyHost(t, A, port);
+    retry(link);
+    await answered(link, hellos);
+    assert.deepEqual(hellos, [[A, false]]);
+    assert.equal(a.user(), PHONE);
+  });
+
+  test(`${name}: a clock set back does not make the press count again`, async (t) => {
+    const time = clock(t);
+    const port = await freePort();
+    const { link, hellos } = make(t, port);
+    link.connect(true);
+    await failed(link);
+    time.pass(-LATER);
+    await busyHost(t, A, port);
+    retry(link);
+    await answered(link, hellos);
+    assert.deepEqual(hellos, [[A, false]]);
+  });
+
+  test(`${name}: a host that was asleep is only asked when it wakes`, async (t) => {
+    const a = await busyHost(t, A);
+    const { link, hellos } = make(t, a.port);
+    link.connect(true);
+    link._onError({ t: P.T.ERROR, code: P.E.ASLEEP });
+    clearTimeout(link.timers.reconnect);
+    link._closeSocket();
+    link.wake();
+    await answered(link, hellos);
+    assert.deepEqual(hellos, [[A, false]]);
+    assert.equal(a.user(), PHONE);
+  });
+}
+
+test('Multi-device: a host back a moment after Connect is taken over', async (t) => {
+  const time = clock(t);
+  const port = await freePort();
+  const { link, hellos } = mesh(t, entry(A, port));
+  link.connect(true);
+  await failed(link);
+  time.pass(8000); // a handshake that timed out and a retry
+  const a = await busyHost(t, A, port);
+  retry(link);
+  await answered(link, hellos);
+  assert.deepEqual(hellos, [[A, true]]);
+  await waitFor(() => a.user() === ME, 'the session to be ours');
+});
+
+test('Direct: after a slow phone is let go, the chosen host is dialled, not the first one', async (t) => {
+  const a = await busyHost(t, A);
+  const b = await busyHost(t, B);
+  const state = { held: { deviceId: PHONE, released: true } };
+  const { link, hellos } = direct(t, [entry(A, a.port), entry(B, b.port)], { canConnect: () => !state.held, inbound: () => state.held });
+  link.connect(true, { id: B, address: '127.0.0.1', port: b.port });
+  await waitFor(() => link.status.state === 'standby', 'standby');
+  state.held = null;
+  link.poke(); // that phone's socket closed (mac/peer.js)
+  await answered(link, hellos);
+  assert.deepEqual(hellos, [[B, true]]);
+  assert.equal(a.user(), PHONE);
+});
+
+test('Direct: a dial to another host already under way does not carry the Take over', async (t) => {
+  const a = await busyHost(t, A);
+  const { link, hellos } = direct(t, [entry(A, a.port), entry(B, await freePort())]);
+  link._connect('session', link.hosts[0]);
+  link.connect(true, B); // pressed before that socket opened
+  await answered(link, hellos);
+  assert.deepEqual(hellos, [[A, false]]);
+  assert.equal(a.user(), PHONE);
+});
+
+test('Direct: a new pairing says hello without a Take over left from before', (t) => {
+  const { link, hellos } = direct(t, [entry(A, 9)]);
+  link.connect(true, A);
+  clearTimeout(link.timers.reconnect);
+  for (const id of [B, A]) { // a third Mac, and the pressed one paired anew
+    link.takeover = true;
+    Object.assign(link, { mode: 'pair', seenFp: 'f'.repeat(64), pairState: { phase: 'waiting', address: '127.0.0.1', port: 9, name: 'x' } });
+    link._onPairOk({ t: P.T.PAIR_OK, macId: id, macName: 'x', token: 'new' });
+    clearTimeout(link.timers.hello);
+  }
+  assert.deepEqual(hellos, [[B, false], [A, false]]);
+});
+
+// Something with another certificate, as a device that got the host's old address or a forged beacon.
+async function stranger(t) {
+  const dir = fs.mkdtempSync(path.join(profile, 'c-'));
+  const key = path.join(dir, 'k.pem');
+  const crt = path.join(dir, 'c.pem');
+  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', key, '-out', crt, '-days', '2', '-subj', '/CN=Other'], { stdio: 'ignore' });
+  const srv = https.createServer({ key: fs.readFileSync(key), cert: fs.readFileSync(crt) }).listen(0, '127.0.0.1');
+  const wss = new WebSocketServer({ server: srv });
+  await once(srv, 'listening');
+  t.after(() => { for (const c of wss.clients) c.terminate(); srv.close(); });
+  return srv.address().port;
+}
+
+test('Direct: a given address where something else answers is not saved, and the known one is tried', async (t) => {
+  const a = await busyHost(t, A);
+  const wrong = await stranger(t);
+  const { link, hellos } = direct(t, [entry(A, a.port)]);
+  const states = [];
+  link.on('change', () => states.push(link.status.state));
+  link.connect(true, { id: A, address: 'localhost', port: wrong });
+  await waitFor(() => link.badAt.size, 'the wrong certificate');
+  assert.deepEqual(store.read('hosts.json', []).map((h) => [h.address, h.port]), [['127.0.0.1', a.port]]);
+  await answered(link, hellos);
+  assert.deepEqual(hellos, [[A, true]]);
+  assert.ok(!states.includes('identity_changed'));
+});
+
+test('Direct: a given address is saved once the host has answered there', async (t) => {
+  const a = await busyHost(t, A);
+  const { link } = direct(t, [{ ...entry(A, 9), address: '127.0.0.2' }]);
+  link.badAt.add('127.0.0.1:' + a.port); // something else had answered there earlier
+  link.connect(true, { id: A, address: '127.0.0.1', port: a.port });
+  await waitFor(() => link.authed, 'the session', 4000);
+  assert.deepEqual(store.read('hosts.json', []).map((h) => [h.address, h.port]), [['127.0.0.1', a.port]]);
+});
+
+test('Multi-device: a given address outlives the wait for an inbound link, and is saved at the welcome', async (t) => {
+  const a = await busyHost(t, A);
+  let blocked = true;
+  const { link, saved } = mesh(t, { ...entry(A, 9), address: '127.0.0.2' }, { blocked: () => blocked });
+  link.connect(true, { address: '127.0.0.1', port: a.port });
+  assert.equal(link.ws, null);
+  assert.deepEqual(saved, []);
+  blocked = false;
+  retry(link);
+  await waitFor(() => link.authed, 'the session', 4000);
+  assert.deepEqual([saved.at(-1).address, saved.at(-1).port], ['127.0.0.1', a.port]);
+});
