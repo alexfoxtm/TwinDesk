@@ -29,12 +29,14 @@ class PeerIncomingFileTest {
     private class Downloads : ContentProvider() {
         val rows = LinkedHashMap<Uri, ContentValues>()
         val names = ArrayList<String>() // of every row asked for, also those deleted since
+        val folders = ArrayList<String>() // the same rows' folders
         private var next = 1L
         override fun onCreate() = true
         override fun insert(uri: Uri, values: ContentValues?): Uri {
             val row = ContentUris.withAppendedId(uri, next++)
             rows[row] = ContentValues(values ?: ContentValues())
             names.add(values?.getAsString(MediaStore.Downloads.DISPLAY_NAME).orEmpty())
+            folders.add(values?.getAsString(MediaStore.Downloads.RELATIVE_PATH).orEmpty())
             return row
         }
         // A full disk or a revoked write grant: the row exists but no stream does.
@@ -63,6 +65,16 @@ class PeerIncomingFileTest {
     @Test fun halfAnEmojiFromTheSenderIsDropped() {
         assertEquals("ab.txt", offered("a\uD83Db.txt").names.single())
         assertEquals("file", offered("..\uD83D").names.single())
+    }
+
+    // "..", spaces and a letter pass the check for ".." and are then cut and trimmed to it.
+    @Test fun aCutNameIsNeverAParentFolder() {
+        val gap = " ".repeat(220)
+        for (dots in listOf("..", ".")) {
+            assertEquals("Download/TwinDesk/file/", offered("$dots${gap}x/note.txt").folders.single())
+            assertEquals("file", offered("$dots${gap}x").names.single())
+        }
+        assertEquals("Download/TwinDesk/Trip/", offered("Trip/note.txt").folders.single())
     }
 
     @Test fun aNameThatFitsIsUnchanged() {

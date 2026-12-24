@@ -268,7 +268,8 @@ object Notify {
         .setContentTitle(when {
             screen && sound -> tr("This phone’s screen and sound are on {name}", "name" to name)
             screen -> tr("This phone’s screen is shown on {name}", "name" to name)
-            else -> tr("This phone’s sound plays on {name}", "name" to name)
+            sound -> tr("This phone’s sound plays on {name}", "name" to name)
+            else -> tr("Connected to {name}", "name" to name) // the sound ended by itself or didn't start
         })
         .setContentIntent(openApp(ctx))
         .setOngoing(true)

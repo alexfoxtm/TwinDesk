@@ -177,6 +177,12 @@ class DropTest {
             // Half an emoji from the sender goes before the name is checked, so it cannot hide a "..".
             assertEquals("report.pdf", cut("report\ud83d.pdf"))
             assertEquals("file", cut("\ud83d.."))
+            // Nor can a cut leave one: these pass the check, and only the cut and its trim make them ".." and ".".
+            val gap = " ".repeat(220)
+            for (dots in listOf("..", ".")) assertEquals("file", cut("$dots${gap}x"))
+            assertEquals("...", cut("...${gap}x")) // an ordinary name, as it is when it fits
+            assertEquals("...", cut("..."))
+            assertEquals("file", cutName("${gap}x")) // nothing left
         } finally { dir.deleteRecursively() }
     }
 

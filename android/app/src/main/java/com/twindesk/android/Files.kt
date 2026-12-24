@@ -1905,11 +1905,14 @@ internal fun wholeChars(s: String): String {
 
 // A received name as it can be stored. One that fits stays as it is; a longer one is cut as
 // LocalSend's are (Ls.cleanSegment), which keeps its extension and leaves room for a " 2".
+// The callers check for "." and ".." before the cut, and "..", spaces and a letter are cut to "..", so what
+// the cut leaves is checked here too. One that fits isn't: it is as the caller checked it.
 internal fun cutName(name: String): String {
     if (name.length <= 200 && name.toByteArray().size <= FILE_NAME_BYTES) return name
     val dot = name.lastIndexOf('.')
     val ext = if (dot > 0 && name.length - dot <= 16) name.substring(dot) else ""
-    return (cutBytes(name.removeSuffix(ext), Ls.MAX_NAME_BYTES - ext.toByteArray().size) + ext).trimEnd()
+    val cut = (cutBytes(name.removeSuffix(ext), Ls.MAX_NAME_BYTES - ext.toByteArray().size) + ext).trimEnd()
+    return if (cut.isEmpty() || cut == "." || cut == "..") "file" else cut
 }
 
 // InputStream.readNBytes(buf, off, len) is API 33: fill the buffer as far as the stream allows.
