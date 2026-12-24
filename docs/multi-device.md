@@ -30,7 +30,8 @@ It is off by default, and while it is off TwinDesk runs exactly the code it runs
    | settings only the mesh has | – | `multi.json` (`layout`, `mesh`) |
 
    A pairing of the one-to-one app joins the mesh's list once (`multi.json` › `imported`): one forgotten
-   in the mesh stays forgotten, one paired again in the one-to-one app joins again. Settings both have
+   in the mesh stays forgotten, one paired again in the one-to-one app joins again, and its new token replaces the old one.
+   The ids of the devices forgotten in the mesh are in `forgotten-mesh.json` (rule 8). Settings both have
    (speed, clipboard, …) stay in `settings.json`, the same choices in both; `kvm.pcSide` is kept.
    Switching off gives back exactly what was there.
 5. **Older devices and devices with it off** are plain one-to-one peers to a multi-device one: no
@@ -42,7 +43,8 @@ It is off by default, and while it is off TwinDesk runs exactly the code it runs
 
 8. **Join every device automatically** is on by default, so every computer the mouse goes through ends up
    connected to the others (a chain needs the computer whose mouse is used to be connected to each device
-   of it). With it on, a paired device can add another device to this one without a pairing code; off,
+   of it). With it on, a paired device can add another device to this one without a pairing code, except
+   one forgotten here: that one stays out until it is paired again by code; off,
    each pair of devices is paired by hand, and the layout shows in red a device the pointer stops before
    (in the mesh, not connected here) and greys the ones past it. Switched off, multi.json keeps
    `mesh: { autoJoin: false, chosen: true }`; a `false` without `chosen` was written by a build before

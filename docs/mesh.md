@@ -240,7 +240,9 @@ only known through another device are listed (`Mesh.known()`, state `via` in `hu
 Security: the introducer is a trusted device. Anyone you paired with can make this PC accept a new
 device (H side) or add a host (G side), so pair only devices you trust. The introducer only forwards a
 reply for a request it made, from the host it asked, once; a host never grants for the asker or itself,
-nor for a device that is connected now, and at most once per device in 10 s. The token goes through the
+nor for a device that is connected now, and at most once per device in 10 s. A device a person forgot on
+this Mac stays out: this Mac refuses the ask as the host (`refused`) and drops the grant as the guest,
+over restarts too (`forgotten-mesh.json`, ids only), until a person pairs the two again by code. The token goes through the
 authenticated TLS links only. Setting `mesh.autoJoin` (default on, Multi-device › "Join every device
 automatically"): when off, the PC neither introduces nor accepts. Old apps ignore the `mesh.intro.*`
 messages.

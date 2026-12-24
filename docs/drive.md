@@ -205,7 +205,9 @@ sync** on the phone and **File Sharing › Folder sync** on the Mac, in a Direct
   A same-path copy is replaced when its content changes. A rename copies the new path and keeps the
   old copy. Empty folders, virtual or unreadable entries, Drive's usual temporary and system names
   (`shared/drive.js` `IGNORE`), unsafe names, and case or Unicode-normalization collisions are
-  skipped. A file that changes while it is read is deferred to the next pass.
+  skipped. A file that changes while it is read is deferred to the next pass. A file the Mac refuses
+  for its own name or size, or whose bytes fail the size or digest check there, is skipped and
+  counted, and the next is offered; any other refusal ends the pass.
 - **Retry rules.** One file is offered at a time with its relative path, size and SHA-256. The Mac
   stages it beside the destination under its own name, checks the byte count and the digest of the
   staged bytes on every upload route, and publishes with the Save As no-clobber or guarded

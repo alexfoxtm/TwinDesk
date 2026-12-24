@@ -41,6 +41,8 @@ other phones' beacons, so nothing changes for them.
 - **Pairing and hello** are the computers' own protocol: numeric comparison with a 6-digit code on
   both phones, a token, and the certificate pinned. The guest uses a second `Link` instance with its
   own paired list (`peerHosts`). The host's key is ShareKey (Android Keystore).
+  A connection gets one `pair.start`, as on the Mac: a second one ends the pairing, closes the
+  connection and counts as a failed try for that address.
 - After the first session, the guest gives the host a token and certificate of its own (`peer.rev`).
   Either phone can then connect to the other later without pairing again. A port outside
   1...65535 is not kept: the host saves 47806 instead, as iOS does, so no link is built to it.
