@@ -1,6 +1,6 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // An incoming file whose Downloads row was inserted but whose stream cannot be opened is
-// cancelled without leaving a hidden pending row behind.
+// cancelled without leaving a hidden pending row behind. The row's name has only whole characters.
 package com.twindesk.android
 
 import android.content.ContentProvider
@@ -14,6 +14,7 @@ import android.provider.MediaStore
 import java.util.concurrent.ExecutorService
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -27,11 +28,13 @@ class PeerIncomingFileTest {
     // MediaStore's Downloads collection, kept small: an insert adds a pending row, delete removes it.
     private class Downloads : ContentProvider() {
         val rows = LinkedHashMap<Uri, ContentValues>()
+        val names = ArrayList<String>() // of every row asked for, also those deleted since
         private var next = 1L
         override fun onCreate() = true
         override fun insert(uri: Uri, values: ContentValues?): Uri {
             val row = ContentUris.withAppendedId(uri, next++)
             rows[row] = ContentValues(values ?: ContentValues())
+            names.add(values?.getAsString(MediaStore.Downloads.DISPLAY_NAME).orEmpty())
             return row
         }
         // A full disk or a revoked write grant: the row exists but no stream does.
@@ -46,7 +49,28 @@ class PeerIncomingFileTest {
         override fun getType(uri: Uri): String? = null
     }
 
-    @Test fun aFailedOpenLeavesNoPendingRow() {
+    @Test fun aFailedOpenLeavesNoPendingRow() =
+        assertEquals("the pending Downloads row was left behind", 0, offered("note.txt").rows.size)
+
+    @Test fun aLongNameIsNotCutInsideAnEmoji() {
+        val name = offered("a".repeat(199) + "\uD83D\uDE00" + "b".repeat(60) + ".pdf").names.single()
+        assertEquals("half an emoji was left in the name", name, String(name.toByteArray()))
+        assertTrue("the extension was cut off: $name", name.endsWith(".pdf"))
+        assertTrue("Android stores at most 255 bytes", name.toByteArray().size <= 255)
+    }
+
+    // Half an emoji left by the sender's own cut is dropped before the name is checked.
+    @Test fun halfAnEmojiFromTheSenderIsDropped() {
+        assertEquals("ab.txt", offered("a\uD83Db.txt").names.single())
+        assertEquals("file", offered("..\uD83D").names.single())
+    }
+
+    @Test fun aNameThatFitsIsUnchanged() {
+        for (name in listOf("note.txt", "Отчёт за май.pdf", "\uD83D\uDE00 party.jpg", "a".repeat(196) + ".txt"))
+            assertEquals(name, offered(name).names.single())
+    }
+
+    private fun offered(name: String): Downloads {
         val app = RuntimeEnvironment.getApplication()
         val downloads = Downloads()
         downloads.attachInfo(app, ProviderInfo().apply { authority = MediaStore.AUTHORITY })
@@ -56,8 +80,8 @@ class PeerIncomingFileTest {
             val offer = JSONObject()
                 .put("t", "f.offer")
                 .put("id", "incoming-1")
-                .put("name", "note.txt")
-                .put("rel", "note.txt")
+                .put("name", name)
+                .put("rel", name)
                 .put("size", 12)
                 .put("batch", "batch-1")
                 .put("count", 1)
@@ -65,8 +89,7 @@ class PeerIncomingFileTest {
             val inOffer = Peer::class.java.getDeclaredMethod("inOffer", JSONObject::class.java).apply { isAccessible = true }
 
             inOffer.invoke(core.peer, offer)
-
-            assertEquals("the pending Downloads row was left behind", 0, downloads.rows.size)
+            return downloads
         } finally {
             (core.link.read("exec") as ExecutorService).shutdownNow()
             core.bg.shutdownNow()

@@ -1886,10 +1886,11 @@ private fun cutBytes(s: String, max: Int): String {
 }
 
 // A name without the halves of surrogate pairs a cut by length left in it, here (str) or at the sender:
-// they are stored as "?", so the name would not read back. Every received or posted name comes through
-// here first, before it is checked, so that what is left is what the checks see ("..", leading dots):
-// Files.sanitizeSegment (a file offer) and Drop.safeName (an item received, posted, or read from
-// room.json). cutName's own cut is by whole characters.
+// they are stored as "?", so the name would not read back. Three routes start with it, before the name
+// is checked, so that what is left is what the checks see ("..", leading dots): Files.sanitizeSegment (a
+// computer's file offer, a file sent), Drop.safeName (an item received, posted, or read from room.json)
+// and Peer.clean (another phone's file offer). LocalSend's cleanSegment and PhotoBackup's safeName have
+// rules of their own and don't use it. cutName's own cut is by whole characters.
 internal fun wholeChars(s: String): String {
     if (s.none(Char::isSurrogate)) return s
     val out = StringBuilder(s.length)

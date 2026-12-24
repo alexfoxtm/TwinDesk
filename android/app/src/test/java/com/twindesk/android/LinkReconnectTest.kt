@@ -554,8 +554,14 @@ class LinkReconnectTest {
         assertEquals("idle", link.state)
     }
 
-    // The dial has its TCP connection and waits for TLS, as it does when a real deadline passes.
-    private fun stalled() { lan.soTimeout = 5_000; lan.accept() }
+    // The dial has its TCP connection and waits for TLS, as it does when a real deadline passes. The
+    // first byte of its TLS hello says so: accept() alone returns while OkHttp is still between its TCP
+    // and TLS steps, where a cancel finds nothing to close and the handshake then waits for ever.
+    private fun stalled() {
+        lan.soTimeout = 5_000
+        val hello = lan.accept().apply { soTimeout = 5_000 }.getInputStream().read()
+        assertTrue("the dial closed before TLS", hello >= 0)
+    }
 
     private fun withTimedLink(block: (Link, TimedExec) -> Unit) {
         val store = Store(context)

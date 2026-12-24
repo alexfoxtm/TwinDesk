@@ -217,7 +217,7 @@ class SoundService : Service() {
             try { beginSound(p); core.sound.ok() } catch (e: Exception) {
                 Log.w("TwinDesk", "sound: ${e.message}"); endSound(); core.sound.failed(e.message ?: "couldn’t capture")
             }
-        } else if (!core.sound.wanted && (capturing || record != null)) endSound() // record: the loop stopped by itself on a read error, and the volume is still down
+        } else if (!core.sound.wanted && (capturing || record != null)) endSound() // record: a capture that is off and not let go of yet, with the volume still down
         val sc = screen ?: ScreenStreamer(this, p, core).also { screen = it }
         if (core.mirror.wanted && !sc.running) sc.start()
         else if (!core.mirror.wanted && sc.running) sc.stop()
@@ -275,7 +275,11 @@ class SoundService : Service() {
             var n = 0
             while (n < pcm.size && capturing) {
                 val k = r.read(pcm, n, pcm.size - n)
-                if (k <= 0) { if (k < 0) capturing = false; break }
+                if (k < 0) { // the capture died, or endSound let go of it
+                    if (capturing) android.os.Handler(android.os.Looper.getMainLooper()).post { died(r) }
+                    return
+                }
+                if (k == 0) break
                 n += k
             }
             if (n < pcm.size) continue
@@ -306,8 +310,19 @@ class SoundService : Service() {
         }
     }
 
+    // The capture ended by itself while it was on: let go of it (the volume comes back) and say so, as
+    // for one that didn't start. Not started again here: an error that stays would go round for ever.
+    // A capture that endSound has already ended, or replaced by a newer one, has nothing left to do.
+    private fun died(r: AudioRecord) {
+        if (record !== r) return
+        Log.w("TwinDesk", "sound: the capture ended by itself")
+        endSound()
+        runCatching { Notify.nm(this).notify(Notify.ID_SOUND, Notify.soundOn(this, core.host?.name ?: tr("your computer"), screenOn, capturing)) }
+        if (core.sound.wanted) core.sound.failed("couldn’t capture") else core.sound.tell()
+    }
+
     private fun endSound() {
-        Quiet.back(core) // also when the loop ended it by itself on a read error; nothing to do if nothing was saved
+        Quiet.back(core) // nothing to do if nothing was saved
         capturing = false
         runCatching { thread?.join(500) }
         thread = null

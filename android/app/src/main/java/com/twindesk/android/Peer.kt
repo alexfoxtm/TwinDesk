@@ -964,9 +964,9 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
     }
 
     private fun clean(s: String): String {
-        var n = s.replace(Regex("[\\u0000-\\u001f/:\\\\]"), "_").trim()
+        var n = wholeChars(s).replace(Regex("[\\u0000-\\u001f/:\\\\]"), "_").trim()
         if (n.isEmpty() || n == "." || n == "..") n = "file"
-        return n.take(200)
+        return cutName(n)
     }
 
     // ---- requests: the other phone's Messages, Photos, Files, screen ----
