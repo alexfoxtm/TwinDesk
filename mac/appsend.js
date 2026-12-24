@@ -25,6 +25,11 @@ const POLL_MS = 250;
 const MAX_W = 3840, MAX_H = 2160;
 const MAX_POPUPS = 6;
 const REFRONT_MS = 500; // a key this long after its window was last raised raises it again
+// The layer of an open menu (kCGPopUpMenuWindowLevel), a menu bar's and a context menu's alike. The helper lists
+// the app's other windows above the normal ones as pop-ups too, and those can stay open for good: floating
+// panels and picture in picture (3), a menu bar app's own item or strip (24, 25). None of them closes when the
+// window is raised.
+const MENU_LAYER = 101;
 const IN_TYPES = [T.IN_MOVE, T.IN_DOWN, T.IN_UP, T.IN_WHEEL, T.IN_KEY_DOWN, T.IN_KEY_UP];
 
 class AppSend extends EventEmitter {
@@ -34,6 +39,7 @@ class AppSend extends EventEmitter {
     Object.assign(this, { server, helper, displays, getSettings, allows });
     this.accepts = false; // the viewer's papp.policy
     this.launched = new Map(); // app id -> {id, pids: Set, since, had, lastSeen}
+    this.launchedFor = null; // the device they were opened for
     this.moved = new Map(); // wid -> {pid, x, y, w, h}: windows moved to the other computer (movewin.js), and where they were (points)
     this.windows = []; // the list last sent
     this.bounds = new Map(); // wid -> {x, y, width, height} points
@@ -53,6 +59,11 @@ class AppSend extends EventEmitter {
     server.on('client', () => {
       this.accepts = false;
       this.sentKey = '';
+      // Another device took the session: the apps opened for the last one stay open here, they are not this
+      // one's to see, raise, close or type in. Moved windows are not dropped: they have their own way back.
+      if (!this.launched.size || this._servedId() === this.launchedFor) return;
+      for (const id of [...this.launched.keys()]) this._forget(id);
+      this._dropWindows();
     });
     server.on('closed', () => {
       if (server.current) return;
@@ -133,9 +144,19 @@ class AppSend extends EventEmitter {
     this._moveKey();
     if (!this.allowed) {
       for (const [id, a] of this.launched) if (!a.rz) this._forget(id);
-      if (this.launched.size) this._poll();
-      else this._sync([]);
+      this._dropWindows(); // the rest (ReZume's, moved ones) stay as they are: no empty list, their streams go on
+      if (this.launched.size || this.moved.size) this._poll();
     }
+  }
+
+  // Apps no longer followed: their windows go off the list at once.
+  _dropWindows() {
+    this._sync(this.windows.filter((w) => this.launched.has(w.id) || this.moved.has(w.popup ? w.owner : w.wid)));
+  }
+
+  // The device it sends to, not its session object: Multi-device makes a new view of that on every read.
+  _servedId() {
+    return this.server.current ? this.server.current.deviceId : null;
   }
 
   // The helper grabs a window with the move key and a click (Grab.swift); "" = off.
@@ -164,8 +185,10 @@ class AppSend extends EventEmitter {
       this._poll();
       return true;
     }
+    const servedTo = this._servedId();
     const r = await this.helper.request('appLaunch', { appId: id }).catch(() => null); // it's running: its pid
-    if (!r || !r.pid) return false;
+    if (!r || !r.pid || this._servedId() !== servedTo) return false; // another device took over meanwhile: not for it
+    this.launchedFor = servedTo;
     this.launched.set(id, { id, rz: true, skip: new Set(), pids: new Set([r.pid]), since: Date.now(), had: false, lastSeen: 0 });
     this._poll();
     return true;
@@ -197,8 +220,12 @@ class AppSend extends EventEmitter {
   }
 
   async _list() {
-    if (!this.allowed) return this.server.sendToClient({ t: T.PAPPS_RESULT, apps: [] });
+    const off = () => this.server.sendToClient({ t: T.PAPPS_RESULT, apps: [] });
+    if (!this.allowed) return off();
+    const servedTo = this._servedId();
     const r = await this.helper.request('appsList').catch(() => ({ apps: [] }));
+    if (this._servedId() !== servedTo) return; // another device took over meanwhile: it did not ask
+    if (!this.allowed) return off();
     this.server.sendToClient({ t: T.PAPPS_RESULT, apps: (r.apps || []).map((a) => ({ id: a.id, name: a.name, icon: a.icon || '' })) });
   }
 
@@ -211,22 +238,21 @@ class AppSend extends EventEmitter {
       this.helper.request('appFocus', { wid: open.wid }).catch(() => {});
       return reply(true);
     }
-    // The device that asks, not its session object: Multi-device makes a new view of that on every read.
-    const servedId = () => (this.server.current ? this.server.current.deviceId : null);
-    const servedTo = servedId();
+    const servedTo = this._servedId();
     try {
       const r = await this.helper.request('appLaunch', { appId: id });
       // Opening apps went off, or another device took over, while it opened: it stays open here, its windows
       // are not listed. The other device did not ask for it and gets no answer.
-      if (servedId() !== servedTo) return;
+      if (this._servedId() !== servedTo) return;
       if (!this.allowed) return off();
       const a = this.launched.get(id) || { id, pids: new Set(), since: Date.now(), had: false, lastSeen: 0 };
       if (r && r.pid) a.pids.add(r.pid);
       this.launched.set(id, a);
+      this.launchedFor = servedTo;
       reply(true);
       this._poll();
     } catch (e) {
-      if (servedId() === servedTo) reply(false, e.message);
+      if (this._servedId() === servedTo) reply(false, e.message);
     }
   }
 
@@ -296,7 +322,8 @@ class AppSend extends EventEmitter {
     this.launched.delete(id);
   }
 
-  // One entry of papp.windows: sizes in physical px, `scale` = the display's backing scale.
+  // One entry of papp.windows: sizes in physical px, `scale` = the display's backing scale. A pop-up's `layer`
+  // is for _input here only (_sync leaves it out of what is sent).
   _entry(w, id) {
     const b = { x: w.x, y: w.y, width: w.w, height: w.h };
     this.bounds.set(w.wid, b);
@@ -305,14 +332,16 @@ class AppSend extends EventEmitter {
     return {
       wid: w.wid, id, title: w.title || '', w: Math.round(w.w * k), h: Math.round(w.h * k), scale: k,
       maxW: Math.round(d.workArea.width * k), maxH: Math.round(d.workArea.height * k),
+      ...(w.popup && w.layer ? { layer: w.layer } : {}),
     };
   }
 
   async _sync(list) {
     this._holdDisplay();
-    const key = JSON.stringify(list);
+    const told = list.map(({ layer, ...w }) => w);
+    const key = JSON.stringify(told);
     const changed = key !== this.sentKey;
-    if (changed && this.server.current) this.server.sendToClient({ t: T.PAPP_WINDOWS, windows: list });
+    if (changed && this.server.current) this.server.sendToClient({ t: T.PAPP_WINDOWS, windows: told });
     this.sentKey = key;
     this.windows = list;
     for (const wid of this.failed) if (!list.some((w) => w.wid === wid)) this.failed.delete(wid);
@@ -369,7 +398,8 @@ class AppSend extends EventEmitter {
   // person here can put another app over it at any time and the input would go there: every click raises
   // it, and a key when it was last raised a while ago. Neither while its menu is open: raising the window
   // would close the menu (and the click on the menu's own button would open it again), and it does not
-  // need it, an app with an open menu is in front already.
+  // need it, an app with an open menu is in front already. Only a menu counts (MENU_LAYER): with any other pop-up
+  // open the app need not be in front. A pop-up without a layer (a helper that does not tell it) is taken for a menu.
   _input(m) {
     if (m.wid == null || !this.streams.has(m.wid)) return;
     const bounds = this.bounds.get(m.wid);
@@ -384,7 +414,7 @@ class AppSend extends EventEmitter {
         if (typeof m.code !== 'string' || m.code.length > 32) return;
         ev = { t: m.t, code: this.server.keySwap(this.getSettings()) ? P.mapKeyFromOtherPlatform(m.code) : m.code };
     }
-    const menuOpen = () => this.windows.some((w) => w.popup && w.owner === m.wid);
+    const menuOpen = () => this.windows.some((w) => w.popup && w.owner === m.wid && (w.layer == null || w.layer === MENU_LAYER));
     const stale = () => this.front !== m.wid || Date.now() - this.frontAt > REFRONT_MS;
     if ((m.t === T.IN_DOWN || (m.t === T.IN_KEY_DOWN && stale())) && !this._popup(m.wid) && !menuOpen()) {
       this.front = m.wid;

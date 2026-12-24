@@ -32,6 +32,8 @@ class Apps extends EventEmitter {
     super();
     Object.assign(this, { server, helper, displays, stream, getSettings, allows });
     this.launched = new Map(); // bundle id -> { pid, name, rz?, skip?, home? }
+    this.launchedFor = null; // the device they were opened for
+    this.opening = 0; // apps being opened right now
     this.lastKey = '';
     this.windows = []; // the list last sent
     this.windowsFor = null; // the device it was sent to
@@ -51,8 +53,12 @@ class Apps extends EventEmitter {
     // Only a window listed to it (_mine): the helper raises or closes any window of this Mac.
     on(P.T.APP_FOCUS, (m) => this._mine(Number(m.wid)) && this.helper.request('appFocus', { wid: Number(m.wid) }).catch(() => {}));
     on(P.T.APP_CLOSE, (m) => this._mine(Number(m.wid)) && !this._unfollow(Number(m.wid)) && this.helper.request('appClose', { wid: Number(m.wid) }).catch(() => {}));
-    server.on('client', () => { // another device: the windows listed to the last one are not its
+    server.on('client', () => { // another device: the windows listed to the last one are not its, nor are its apps
       if (this._servedId() !== this.windowsFor) this.windows = [];
+      if (!this.launched.size || this._servedId() === this.launchedFor) return;
+      this.unadopt(); // ReZume's windows back where they were here
+      this.launched.clear(); // the others stay open here; _idle ends the polling and the screen share they turned on
+      this.sentOn = null;
     });
     server.on('closed', () => {
       if (!server.current) {
@@ -98,13 +104,33 @@ class Apps extends EventEmitter {
   }
 
   async _list() {
-    if (!this.enabled) return this.server.sendToClient({ t: P.T.APPS_RESULT, apps: [], why: 'off' });
+    const reply = (apps, why) => this.server.sendToClient({ t: P.T.APPS_RESULT, apps, ...(why ? { why } : {}) });
+    if (!this.enabled) return reply([], 'off');
+    const servedTo = this._servedId();
+    let apps = [], why;
     try {
-      const r = await this.helper.request('appsList', {}, 20000);
-      this.server.sendToClient({ t: P.T.APPS_RESULT, apps: r.apps });
+      apps = (await this.helper.request('appsList', {}, 20000)).apps;
     } catch (e) {
-      this.server.sendToClient({ t: P.T.APPS_RESULT, apps: [], why: e.message });
+      why = e.message;
     }
+    if (this._servedId() !== servedTo) return; // another device took over meanwhile: it did not ask
+    if (!this.enabled) return reply([], 'off');
+    reply(apps, why);
+  }
+
+  // Opens it (or finds it running). Until that is done the idle time does not run (_idle).
+  async _open(id) {
+    this.opening++;
+    try {
+      return await this.helper.request('appLaunch', { appId: id }, 20000);
+    } finally {
+      this.opening--;
+    }
+  }
+
+  // Nothing came of opening an app: the screen share it turned on still ends (_idle).
+  _endShare() {
+    if (this.autoShare && !this.timer) this.timer = setInterval(() => this._poll(), POLL_MS);
   }
 
   async _launch(id) {
@@ -118,16 +144,18 @@ class Apps extends EventEmitter {
     this.emptySince = 0;
     const servedTo = this._servedId();
     try {
-      const { pid } = await this.helper.request('appLaunch', { appId: id }, 20000);
+      const { pid } = await this._open(id);
       // Opening apps went off, or another device took over, while it opened: it stays open here, its
       // windows are not listed. The other device did not ask for it and gets no answer.
       const same = this._servedId() === servedTo;
       if (!same || !this.enabled) {
-        if (this.autoShare && !this.timer) this.timer = setInterval(() => this._poll(), POLL_MS); // the screen share it turned on still ends (_idle)
+        this._endShare();
         if (same) reply(false, 'off');
         return;
       }
+      this.emptySince = 0; // the switch may have gone off and on again while it opened
       this.launched.set(id, { pid });
+      this.launchedFor = servedTo;
       reply(true);
       this.lastKey = '';
       this._startPolling();
@@ -135,7 +163,8 @@ class Apps extends EventEmitter {
       for (const ms of [300, 1000, 2500]) setTimeout(() => this._moveOnto(pid), ms);
       this.emit('change');
     } catch (e) {
-      reply(false, e.message);
+      this._endShare();
+      if (this._servedId() === servedTo) reply(false, e.message);
     }
   }
 
@@ -156,10 +185,16 @@ class Apps extends EventEmitter {
       this.setSharing(true, 'apps');
     }
     this.emptySince = 0;
+    const servedTo = this._servedId();
     try {
-      const { pid } = await this.helper.request('appLaunch', { appId: id }, 20000);
+      const { pid } = await this._open(id);
+      if (this._servedId() !== servedTo) { // another device took over meanwhile: not for it
+        this._endShare();
+        return false;
+      }
       const a = { pid, rz: true, skip: new Set(), home: new Map() };
       this.launched.set(id, a);
+      this.launchedFor = servedTo;
       this.lastKey = '';
       this._startPolling();
       // Its windows onto the shared display (new ones appear a moment later too), each remembered
@@ -168,6 +203,7 @@ class Apps extends EventEmitter {
       this.emit('change');
       return true;
     } catch (e) {
+      this._endShare();
       console.log('[apps] ReZume window not sent: ' + e.message);
       return false;
     }
@@ -342,7 +378,7 @@ class Apps extends EventEmitter {
 
   // The apps are done (all quit, or no windows for a while): undo the screen share we turned on.
   _idle(empty) {
-    if (!empty) {
+    if (!empty || this.opening) { // an app that opens slowly keeps the share it needs
       this.emptySince = 0;
       return;
     }

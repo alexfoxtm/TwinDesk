@@ -4,8 +4,10 @@
 // change accepts, list, launch, focus, close, return, resize or inject input. The live session's
 // own messages still do, including one with no ws, and with no live session a context that is not
 // released still applies. An app still launching when the Apps switch goes off, or when another device
-// takes the session, is not listed and can't be closed or focused. Offline: electron is stubbed and a stub server and helper record what
-// the app does.
+// takes the session, is not listed and can't be closed or focused, nor are the apps the first device had
+// open once another one took the session. A list still being made then is not sent either. A window moved
+// over (Move windows) stays as it is when a switch changes. Offline: electron is stubbed and a stub server
+// and helper record what the app does.
 // Run with: node mac/test/appsend-replaced-socket.js
 'use strict';
 
@@ -30,6 +32,7 @@ Module._load = function (request) {
 };
 electron.ipcMain.setMaxListeners(0); // one stub for every AppSend the test makes
 const { AppSend } = require('../appsend.js');
+require('../movewin.js'); // loaded when first used: here, while electron is stubbed
 const P = require('../../shared/protocol.js');
 Module._load = originalLoad;
 
@@ -237,6 +240,91 @@ const takeOver = (f) => { f.server.current = f.other; f.server.emit('client', f.
     f.failed();
     await wait(0);
     assert.deepStrictEqual(f.replies(), [{ t: T.PAPP_LAUNCHED, id: APP, ok: false, why: 'no such app' }]);
+    f.end();
+  }
+  // Another device takes the session once the app is open: it is the first one's. Its own launch is its own.
+  for (const how of ['launched', 'sent by ReZume']) {
+    const f = launching();
+    f.app._toWin = () => {};
+    f.app.accepts = true;
+    if (how === 'launched') f.opened();
+    else {
+      const adopted = f.app.adopt('com.example.rezumed');
+      f.opened();
+      assert.strictEqual(await adopted, true);
+    }
+    await wait(30);
+    assert.strictEqual(f.app.streams.size, 1, how);
+    f.server.emit('client', f.cur); // the same device again keeps it
+    assert.strictEqual(f.app.launched.size, 1, `${how}: the same device`);
+    f.server.sent.length = 0;
+    takeOver(f);
+    assert.deepStrictEqual(f.act(), [], `${how}: the other device may not raise or close it`);
+    f.server.emit(`t:${T.IN_KEY_DOWN}`, { t: T.IN_KEY_DOWN, wid: 7, code: 'KeyA' }, f.other, f.other.ws);
+    assert(!f.helper.calls.some((c) => c[1] === 'input'), `${how}: nor type in it`);
+    f.server.emit(`t:${T.PAPP_POLICY}`, { accept: true }, f.other, f.other.ws);
+    await wait(300);
+    assert.deepStrictEqual(f.listed(), [], `${how}: nor is it listed`);
+    assert.deepStrictEqual(f.act(), [], how);
+    f.server.emit(`t:${T.PAPP_LAUNCH}`, { id: APP }, f.other, f.other.ws);
+    f.opened();
+    await wait(30);
+    assert.strictEqual(f.listed().length, 1, `${how}: the other device's own launch`);
+    assert.deepStrictEqual(f.act(), ['appFocus', 'appClose'], how);
+    f.end();
+  }
+  { // … while ReZume's app is still being looked up.
+    const f = launching();
+    f.failed();
+    const adopted = f.app.adopt('com.example.rezumed');
+    takeOver(f);
+    f.opened();
+    assert.strictEqual(await adopted, false);
+    await wait(30);
+    assert.deepStrictEqual(f.listed(), []);
+    f.end();
+  }
+  { // A moved window with the Apps switch off: a switch changes anywhere, it is neither withdrawn nor stopped.
+    const f = launching();
+    f.app.getSettings = () => ({ ...SETTINGS, apps: { offer: false, moveWindows: true } });
+    f.app._toWin = () => {};
+    f.app.accepts = true;
+    f.app.moved.set(7, { pid: 5, x: 0, y: 0, w: 50, h: 50 });
+    f.allowed = false;
+    f.app._poll();
+    await wait(30);
+    assert.deepStrictEqual([f.listed().length, f.app.streams.size], [1, 1]);
+    f.server.sent.length = 0;
+    f.app.applySettings();
+    await wait(300);
+    assert.deepStrictEqual(f.server.sent, [], 'no empty list, no stop, no new stream');
+    // Beside an app opened from there: that one goes at once, the moved window stays.
+    f.app.launched.set(APP, { id: APP, pids: new Set([6]), since: Date.now(), had: true, lastSeen: Date.now() });
+    f.app.windows = [...f.app.windows, { wid: 8, id: APP }];
+    f.app.applySettings();
+    assert.deepStrictEqual(f.app.windows.map((w) => w.wid), [7], 'the opened app is withdrawn at once');
+    assert.strictEqual(f.app.streams.size, 1);
+    // Moving windows off: back here, and off the list.
+    f.app.getSettings = () => SETTINGS;
+    f.app.applySettings();
+    assert.deepStrictEqual(f.app.windows, []);
+    assert.strictEqual(f.app.streams.size, 0);
+    f.end();
+  }
+  // The list, still being made when the switch goes off or another device takes the session.
+  for (const [how, change, expected] of [
+    ['still on', () => {}, [{ t: T.PAPPS_RESULT, apps: [{ id: 'a', name: 'A', icon: '' }] }]],
+    ['switched off', (f) => { f.allowed = false; }, [{ t: T.PAPPS_RESULT, apps: [] }]],
+    ['taken over', takeOver, []],
+  ]) {
+    const f = launching();
+    let made;
+    f.helper.request = () => new Promise((r) => { made = r; });
+    f.server.emit(`t:${T.PAPPS_LIST}`, {}, f.cur, f.cur.ws);
+    change(f);
+    made({ apps: [{ id: 'a', name: 'A' }] });
+    await wait(0);
+    assert.deepStrictEqual(f.server.sent, expected, `list, ${how}`);
     f.end();
   }
   console.log('appsend replaced socket: ok');

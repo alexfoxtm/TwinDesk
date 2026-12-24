@@ -4,7 +4,8 @@
 // took over, still delivers messages for a moment (mac/apps.js _live). The live socket's own
 // requests still apply. Focus and close act only on a window this Mac last listed to that device:
 // any other id does nothing, nor does a listed one once opening apps is off, another device took
-// the session, or it ended. An app still launching at that moment is not listed either. A ReZume app
+// the session, or it ended. An app still launching at that moment is not listed either, nor is a list of
+// apps still being made sent. The apps one device had open are never listed to the next. A ReZume app
 // stays followed with opening apps off.
 // Run: node mac/test/apps-replaced-socket.js
 'use strict';
@@ -166,7 +167,10 @@ const REQUESTS = [
     let opened;
     f.helper.request = (name, args) => {
       f.calls.push([name, args]);
-      if (name === 'appLaunch') return new Promise((r) => { opened = () => { r({ pid: process.pid }); return tick(); }; });
+      if (name === 'appLaunch') return new Promise((r, no) => {
+        opened = () => { r({ pid: process.pid }); return tick(); };
+        f.failed = () => { no(new Error('no such app')); return tick(); };
+      });
       return Promise.resolve({ windows: [{ wid: 7, pid: process.pid, title: '', x: 0, y: 0, w: 50, h: 50 }] });
     };
     f.deliver(P.T.APP_LAUNCH, { id: 'com.example.Editor' });
@@ -220,6 +224,121 @@ const REQUESTS = [
     await f.apps._poll();
     assert.deepStrictEqual(shared, [true, false]);
     assert.strictEqual(f.apps.timer, null);
+  }
+  const sharing = () => {
+    const shared = [];
+    const f = launching((x) => {
+      x.settings.sharing.on = false;
+      x.apps.setSharing = (on) => { shared.push(on); x.settings.sharing.on = on; };
+    });
+    return { f, shared };
+  };
+  const later = async (ms, fn) => {
+    const real = Date.now;
+    Date.now = () => real() + ms;
+    try { await fn(); } finally { Date.now = real; }
+  };
+  { // Off and on again during a slow launch: the app that opens then has its picture.
+    const { f, shared } = sharing();
+    f.settings.apps.offer = false;
+    f.apps.applySettings();
+    f.settings.apps.offer = true;
+    f.apps.applySettings();
+    await later(9000, async () => {
+      await f.opened();
+      f.helper.request = async () => ({ windows: [] }); // its window is not there yet
+      await f.apps._poll();
+    });
+    assert.deepStrictEqual(shared, [true], 'the idle time does not run while it opens');
+    f.apps._stopPolling();
+  }
+  // A launch that fails: only the device that asked hears it, and the sharing it turned on ends.
+  for (const taken of [false, true]) {
+    const { f, shared } = sharing();
+    if (taken) {
+      f.server.current = { authed: true, released: false, deviceId: 'pc-2', ws: {}, alt: null };
+      f.server.emit('client', f.server.current);
+    }
+    await f.failed();
+    assert.deepStrictEqual(f.sent, taken ? [] : [{ t: P.T.APP_LAUNCHED, id: 'com.example.Editor', ok: false, why: 'no such app' }]);
+    assert(f.apps.timer, 'the sharing is looked after until it ends');
+    await f.apps._poll();
+    assert.deepStrictEqual(shared, [true], 'not at once');
+    await later(9000, () => f.apps._poll());
+    assert.deepStrictEqual(shared, [true, false]);
+    assert.strictEqual(f.apps.timer, null);
+  }
+  { // Tried again after that, and slow to open: the sharing stays on for it.
+    const { f, shared } = sharing();
+    await f.failed();
+    await f.apps._poll();
+    f.deliver(P.T.APP_LAUNCH, { id: 'com.example.Editor' });
+    await f.apps._poll();
+    await later(9000, async () => { await f.apps._poll(); await f.opened(); });
+    assert.deepStrictEqual(shared, [true]);
+    f.apps._stopPolling();
+  }
+  // The apps one device had open are not the next one's, whether it took the session over or came later,
+  // also once that one opens an app itself.
+  for (const ended of [false, true]) {
+    const f = launching();
+    await f.opened();
+    await f.apps._poll();
+    assert.strictEqual(listed(f).length, 1);
+    f.apps.launched.set('rz', { pid: 99, rz: true, skip: new Set(), home: new Map([[9, { x: 5, y: 6 }]]) });
+    f.server.emit('client', f.ctx);
+    assert(f.apps.launched.has('com.example.Editor'), 'the same device again keeps them');
+    f.sent.length = f.calls.length = 0;
+    if (ended) {
+      f.server.current = null;
+      f.server.emit('closed', f.ctx);
+    }
+    const ws = { readyState: 1, OPEN: 1 };
+    const next = f.server.current = { authed: true, released: false, deviceId: 'pc-2', ws, alt: null };
+    f.server.emit('client', next);
+    assert.deepStrictEqual(f.calls, [['appPlace', { wid: 9, x: 5, y: 6 }]], 'ReZume\'s window goes back where it was');
+    f.calls.length = 0;
+    await f.apps._poll();
+    assert.deepStrictEqual(listed(f), []);
+    f.helper.request = (name, args) => {
+      f.calls.push([name, args]);
+      return Promise.resolve(name === 'appLaunch' ? { pid: process.ppid } : { windows: [process.pid, process.ppid].map((pid, i) => ({ wid: 7 + i, pid, title: '', x: 0, y: 0, w: 50, h: 50 })) });
+    };
+    f.deliver(P.T.APP_LAUNCH, { id: 'com.example.Other' }, next, ws);
+    await tick();
+    await f.apps._poll();
+    assert.deepStrictEqual(listed(f).at(-1).windows.map((w) => w.id), ['com.example.Other']);
+    for (const t of acts) f.deliver(t, { wid: 7 }, next, ws);
+    assert(!f.asked('appFocus') && !f.asked('appClose'), 'nor may it raise or close them');
+    f.apps._stopPolling();
+  }
+  { // ReZume's app still being looked up when another device takes the session.
+    const f = launching();
+    await f.failed();
+    const adopted = f.apps.adopt('com.example.rezumed');
+    f.server.current = { authed: true, released: false, deviceId: 'pc-2', ws: {}, alt: null };
+    f.server.emit('client', f.server.current);
+    await f.opened();
+    assert.strictEqual(await adopted, false);
+    assert.strictEqual(f.apps.launched.size, 0);
+    f.apps._stopPolling();
+  }
+  // The list, still being made when opening apps goes off or another device takes the session.
+  for (const fails of [false, true]) {
+    for (const [how, change, expected] of [
+      ['still on', () => {}, [fails ? { t: P.T.APPS_RESULT, apps: [], why: 'busy' } : { t: P.T.APPS_RESULT, apps: ['a'] }]],
+      ['switched off', (f) => { f.settings.apps.offer = false; }, [{ t: P.T.APPS_RESULT, apps: [], why: 'off' }]],
+      ['taken over', (f) => { f.server.current = { ...f.ctx, deviceId: 'pc-2' }; f.server.emit('client', f.server.current); }, []],
+    ]) {
+      const f = harness();
+      let done;
+      f.helper.request = () => new Promise((r, no) => { done = () => (fails ? no(new Error('busy')) : r({ apps: ['a'] })); });
+      f.deliver(P.T.APPS_LIST);
+      change(f);
+      done();
+      await tick();
+      assert.deepStrictEqual(f.sent, expected, `list, ${how}`);
+    }
   }
   // The session ended: nothing stays listed for the next one.
   {

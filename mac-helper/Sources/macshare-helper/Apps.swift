@@ -122,7 +122,8 @@ enum Apps {
 
   /// Normal on-screen windows of these processes, front to back, global CG coordinates.
   /// popups: also the app's menus and pop-ups (layers above normal windows), marked
-  /// `popup`, front to back as the window server lists them.
+  /// `popup` with their `layer` (an open menu is on 101, a floating panel on 3), front to back
+  /// as the window server lists them.
   static func windows(pids: Set<Int>, popups: Bool = false) -> [[String: Any]] {
     let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
     return list.compactMap { w in
@@ -133,7 +134,10 @@ enum Apps {
             (b["Width"] ?? 0) > (layer == 0 ? 40 : 8), (b["Height"] ?? 0) > (layer == 0 ? 40 : 8) else { return nil }
       var out: [String: Any] = ["wid": w[kCGWindowNumber as String] as? Int ?? 0, "pid": pid, "title": w[kCGWindowName as String] as? String ?? "",
                                 "x": b["X"] ?? 0, "y": b["Y"] ?? 0, "w": b["Width"] ?? 0, "h": b["Height"] ?? 0]
-      if layer > 0 { out["popup"] = true }
+      if layer > 0 {
+        out["popup"] = true
+        out["layer"] = layer
+      }
       return out
     }
   }
