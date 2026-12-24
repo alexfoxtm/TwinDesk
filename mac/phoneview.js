@@ -39,6 +39,10 @@ const { runnerTemplate } = require('./iosctl-xctest');
 const T = P.T;
 const PHONEVIEW_BAR = 32; // #stage inset in phoneview.css
 const BOTTOM_NAV = 36; // #bottom-nav height in phoneview.css
+const AUDIO_RETRY_MS = 5000;
+// A hidden audio window whose session ended or could not start. Only once it is 5 s old, so a phone
+// that always refuses isn't asked all the time.
+const audioEnded = (v) => !!v.session?.closed && Math.abs(Date.now() - v.openedAt) >= AUDIO_RETRY_MS;
 const NOTIFIED_MS = 60000; // how long a clicked notification waits for the unlock and wireless debugging
 // One sentence for every click whose Android user cannot be proven or bound, never a claim about
 // work profiles it cannot see. A work or clone origin keeps its own sentence (shared/notif-origin.js).
@@ -212,7 +216,9 @@ class PhoneViews extends EventEmitter {
   // The phone's sound on its own (no screen window): an audio-only session in a hidden window.
   sound(on) {
     const open = [...this.views.values()].find((v) => v.kind === 'sound');
-    if (on && !open && this.bridge.serial) {
+    if (on && open) {
+      if (audioEnded(open)) this.close(open.id); // the next poll opens it again
+    } else if (on && this.bridge.serial) {
       this._open({ kind: 'sound', title: this._i18n().t('Phone sound'), titleKey: 'Phone sound', width: 200, height: 100, hidden: true, opts: { video: false, audio: true, control: false, audioSource: 'output' } });
     } else if (!on && open) this.close(open.id);
   }
@@ -223,7 +229,10 @@ class PhoneViews extends EventEmitter {
   mic(on, out = '') {
     const open = [...this.views.values()].find((v) => v.kind === 'mic' && !v.net);
     if (open && on && open.sink !== out) this.close(open.id); // another output picked: start again
-    else if (open && on) return;
+    else if (open && on) {
+      if (audioEnded(open)) this.close(open.id); // the next poll opens it again
+      return;
+    }
     if (on && this.bridge.serial) {
       this._open({ kind: 'mic', title: this._i18n().t('Phone microphone'), titleKey: 'Phone microphone', width: 200, height: 100, hidden: true, sink: out, opts: { video: false, audio: true, control: false, audioSource: 'mic' } });
     } else if (!on && open) this.close(open.id);
@@ -516,6 +525,10 @@ class PhoneViews extends EventEmitter {
       if (v.flips !== token || v.win.isDestroyed()) return;
       try {
         await this._start(v, this._cameraOpts(facing));
+        if (v.flips === token && v.session && !v.session.closed) { // it runs: an earlier try's error is over
+          v.error = '';
+          this.emit('change');
+        }
         return;
       } catch (e) {
         v.error = e.message;
@@ -905,7 +918,7 @@ class PhoneViews extends EventEmitter {
   }
 
   get screenWithSound() {
-    return [...this.views.values()].some((v) => v.kind === 'screen' && v.session && v.session.opts.audio);
+    return [...this.views.values()].some((v) => v.kind === 'screen' && v.session && !v.session.closed && v.session.opts.audio);
   }
 
   _i18n() {
@@ -940,7 +953,7 @@ class PhoneViews extends EventEmitter {
     });
     const v = { id, kind, app, title, win, sink, native, net, usb, relay, ios, ipadOwner, hasNavigation, bottomNav,
       appUser, appDeviceId, appPairId, appSerial, appIdent, profileLaunch,
-      session: null, keys: new KeyState(), size: null, ready: false, queue: [], screenOff: false, eaten: new Set() };
+      openedAt: Date.now(), session: null, keys: new KeyState(), size: null, ready: false, queue: [], screenOff: false, eaten: new Set() };
     this._send(v, 'phoneview:opts', this._opts(v));
     this.views.set(id, v);
     if (kind === 'app') setImmediate(() => this._stubs());
@@ -1010,7 +1023,7 @@ class PhoneViews extends EventEmitter {
       }
       if (v.ios && (v.ending || this.views.get(v.id) !== v || v.win.isDestroyed())) return;
       if (this.appPanel.remove(v)) this._sendOpts();
-      if (v.kind === 'app') v.session?.stop();
+      if (v.kind === 'app' || v.kind === 'sound' || v.kind === 'mic') v.session?.stop();
       if (v.ios) v.failed = true;
       console.log(`[phone] ${kind} window: ${e.message}`);
       this._send(v, 'phoneview:status', { error: e.message, errorKey: e.messageKey, errorVars: e.messageVars,

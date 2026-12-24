@@ -2,7 +2,9 @@
 // The four Direct Apps requests (list, launch, focus, close) do nothing when the socket that
 // carried them is not the live session's: a socket it replaced, or a session another device
 // took over, still delivers messages for a moment (mac/apps.js _live). The live socket's own
-// requests still apply.
+// requests still apply. Focus and close act only on a window this Mac last listed to that device:
+// any other id does nothing, nor does a listed one once opening apps is off, another device took
+// the session, or it ended. A ReZume app stays followed with opening apps off.
 // Run: node mac/test/apps-replaced-socket.js
 'use strict';
 
@@ -34,13 +36,12 @@ function harness() {
   };
   const displays = { target: () => null, hold: async () => {} };
   const stream = new EventEmitter();
-  const apps = new Apps({
-    server, helper, displays, stream,
-    getSettings: () => ({ apps: { offer: true, onVirtual: false }, sharing: { on: true }, virtual: {} }),
-  });
+  const settings = { apps: { offer: true, onVirtual: false }, sharing: { on: true }, virtual: {} };
+  const apps = new Apps({ server, helper, displays, stream, getSettings: () => settings });
+  apps.windows = [{ wid: 7, id: 'x' }]; // listed to this device
   const deliver = (t, m = {}, c = ctx, s = ctx.ws) => server.emit(`t:${t}`, { t, ...m }, c, s);
   const asked = (name) => calls.some(([n]) => n === name);
-  return { ws, alt, old, ctx, server, apps, calls, sent, deliver, asked };
+  return { ws, alt, old, ctx, server, apps, settings, helper, calls, sent, deliver, asked };
 }
 
 // Each request: the helper call it makes, and a message that reaches it.
@@ -88,6 +89,76 @@ const REQUESTS = [
     f.deliver(P.T.APPS_LIST, {}, f.ctx, f.alt);
     await tick();
     assert(f.asked('appsList'), 'the live session\'s fallback socket still lists');
+  }
+  // Focus and close: only a window listed to this device.
+  const acts = [P.T.APP_FOCUS, P.T.APP_CLOSE];
+  const none = (f, wid, why) => {
+    for (const t of acts) f.deliver(t, { wid });
+    assert.deepStrictEqual(f.calls.filter(([n]) => n === 'appFocus' || n === 'appClose'), [], why);
+  };
+  none(harness(), 8, 'a window that was not listed');
+  none(harness(), undefined, 'no window id');
+  // Opening apps turned off, nothing of ReZume's open: the list is withdrawn, its windows with it.
+  {
+    const f = harness();
+    f.apps.launched.set('x', { pid: 41 });
+    f.settings.apps.offer = false;
+    f.apps.applySettings();
+    assert.deepStrictEqual(f.sent.at(-1), { t: P.T.APP_WINDOWS, windows: [] });
+    none(f, 7, 'opening apps is off');
+  }
+  // … a ReZume app's window stays listed (closing its copy leaves the window open here), the others go.
+  {
+    const f = harness();
+    f.apps.launched.set('x', { pid: 41 });
+    f.apps.launched.set('rz', { pid: 42, rz: true, skip: new Set(), home: new Map([[9, { x: 0, y: 0 }]]) });
+    f.apps.windows.push({ wid: 9, id: 'rz' });
+    f.settings.apps.offer = false;
+    f.apps.applySettings();
+    none(f, 7, 'opening apps is off, ReZume still on');
+    f.deliver(P.T.APP_FOCUS, { wid: 9 });
+    f.deliver(P.T.APP_CLOSE, { wid: 9 });
+    assert.deepStrictEqual(f.calls, [['appFocus', { wid: 9 }], ['appPlace', { wid: 9, x: 0, y: 0 }]]);
+    // ReZume stops too: its window is not the other computer's any more.
+    f.calls.length = 0;
+    f.apps.unadopt();
+    none(f, 9, 'ReZume stopped');
+  }
+  // A lookup still running when opening apps is turned off does not list its windows again.
+  {
+    const f = harness();
+    const screen = { id: 1, pixelWidth: 100, pixelHeight: 100, bounds: { x: 0, y: 0, width: 100, height: 100 } };
+    f.apps._captureTarget = () => screen;
+    f.apps.launched.set('x', { pid: process.pid });
+    let found;
+    f.helper.request = (name) => { f.calls.push([name]); return new Promise((r) => { found = r; }); };
+    const poll = f.apps._poll();
+    f.settings.apps.offer = false;
+    f.apps.applySettings();
+    found({ windows: [{ wid: 7, pid: process.pid, title: '', x: 0, y: 0, w: 50, h: 50 }] });
+    await poll;
+    none(f, 7, 'a late lookup after opening apps went off');
+  }
+  // Another device takes the session over: what was listed to the first is not its. The same device keeps it.
+  {
+    const f = harness();
+    f.apps.windowsFor = 'pc-1';
+    f.server.emit('client', f.ctx);
+    f.deliver(P.T.APP_FOCUS, { wid: 7 });
+    assert(f.asked('appFocus'), 'the same device again keeps its windows');
+    f.calls.length = 0;
+    const ws = { readyState: 1, OPEN: 1 };
+    f.server.current = { authed: true, released: false, deviceId: 'pc-2', ws, alt: null };
+    f.server.emit('client', f.server.current);
+    for (const t of acts) f.deliver(t, { wid: 7 }, f.server.current, ws);
+    assert.deepStrictEqual(f.calls, [], 'another device does not get them');
+  }
+  // The session ended: nothing stays listed for the next one.
+  {
+    const f = harness();
+    f.server.current = null;
+    f.server.emit('closed', f.ctx);
+    assert.deepStrictEqual(f.apps.windows, []);
   }
   console.log('mac apps-replaced-socket: ok');
 })().catch((e) => { console.error(e); process.exit(1); });

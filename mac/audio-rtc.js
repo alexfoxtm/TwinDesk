@@ -70,8 +70,8 @@ async function onRecvOffer({ session, sdp, ice }) {
     await pc.setLocalDescription({ type: 'answer', sdp: withOpus(answer.sdp) });
     if (recv !== me) return;
     api.send({ t: P.T.AUDIO_ANSWER, dir: 'w2m', session, sdp: pc.localDescription.sdp });
+    me.remoteSet = true; // first: a candidate that comes while the queue is added would stay in it
     for (const c of me.pendingIce.splice(0)) await pc.addIceCandidate(c);
-    me.remoteSet = true;
   } catch (e) {
     api.state({ dir: 'w2m', session, status: `error: ${e.message}` });
   }

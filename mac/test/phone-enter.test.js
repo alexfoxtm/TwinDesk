@@ -165,3 +165,37 @@ test('Instagram without Accessibility taps Tab then Enter and does not also inje
   assert.deepStrictEqual(b.taps, [TAB, ENTER]);
   assert.deepStrictEqual(b.pressed, []);
 });
+
+// The pointer leaves the phone with keys held: they go up as the keys that went down there.
+function leaveHolding(phone) {
+  const reports = [];
+  const b = bridge({ server: { keySwap: () => true, sendToClient() {}, inject() {} }, input: { stop() {} } });
+  Object.assign(b, {
+    getSettings: () => ({ phone, keys: {} }),
+    _key: PhoneBridge.prototype._key, _display: () => null, _pointer() {}, _crossEnd() {}, _toKvm() {}, emit() {},
+  });
+  if (phone.uhid) Object.assign(b.ctl, { uhidCreate() {}, uhidInput: (_id, r) => reports.push(r.toString('hex')) });
+  return { b, reports };
+}
+
+test('a swapped modifier held as the pointer leaves the phone is released as itself', () => {
+  const { b } = leaveHolding({});
+  hit(b, down('MetaLeft')); // Cmd here is Ctrl there
+  assert.deepStrictEqual([...b.keys.held], ['ControlLeft']);
+  PhoneBridge.prototype._kvmEnd.call(b, false);
+  assert.deepStrictEqual(b.pressed.map(({ action, keycode }) => [action, keycode]), [[DOWN, 113], [UP, 113]]);
+  assert.strictEqual(b.pressed[1].meta, 0);
+  assert.strictEqual(b.keys.held.size, 0);
+  assert.strictEqual(b.kvm, null);
+});
+
+test('a hardware keyboard reports every key up as the pointer leaves the phone', () => {
+  const { b, reports } = leaveHolding({ uhid: true });
+  hit(b, down('MetaLeft'));
+  hit(b, down('KeyC'));
+  assert.strictEqual(reports.at(-1), '0100060000000000');
+  PhoneBridge.prototype._kvmEnd.call(b, false);
+  assert.strictEqual(reports.at(-1), '0000000000000000');
+  assert.strictEqual(b.keys.held.size, 0);
+  assert.deepStrictEqual(b.pressed, []);
+});

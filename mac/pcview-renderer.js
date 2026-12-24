@@ -110,7 +110,9 @@ function pokeBar(y) {
 }
 bar.addEventListener('mouseleave', () => pokeBar(0));
 // Clicks on the toolbar stay here (never sent to the other computer).
-for (const ev of ['mousedown', 'mouseup', 'wheel']) bar.addEventListener(ev, (e) => e.stopPropagation());
+for (const ev of ['mousedown', 'wheel']) bar.addEventListener(ev, (e) => e.stopPropagation());
+// But a button pressed on the picture and let go here goes up there.
+bar.addEventListener('mouseup', (e) => { if (!heldButtons.size) e.stopPropagation(); });
 
 function setOverlay(key, vars) {
   I.text(overlay, key, vars);

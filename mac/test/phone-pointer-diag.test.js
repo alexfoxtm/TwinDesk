@@ -210,6 +210,21 @@ test('direct and Mesh retired pointer timers cannot send into the next crossing'
   }
 });
 
+test('direct and Mesh crossings start where the pointer left the edge', () => {
+  for (const Bridge of [PhoneBridge, MeshPhoneBridge]) {
+    for (const [side, axis, end] of [['left', 'y', 2399], ['top', 'x', 1079]]) {
+      for (const [offset, at] of [[0, 0], [1, end], [-1, 0], [2, end], [undefined, end / 2], [null, end / 2], ['no', end / 2]]) {
+        const { bridge } = harness({ Bridge });
+        withClock(() => {
+          bridge._take({ route: 'phone', side, offset, mouse: true });
+          assert.equal(bridge.kvm[axis], at, `${side} offset ${offset}`);
+          bridge._kvmEnd(false);
+        });
+      }
+    }
+  }
+});
+
 test('session input and a mouse-off crossing name themselves, and a missing socket is a dash', () => {
   const { bridge, sent } = harness({ session: true, socket: false });
   withClock(({ at, lines }) => {

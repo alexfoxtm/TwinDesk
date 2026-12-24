@@ -695,7 +695,7 @@ class PhoneBridge extends EventEmitter {
       // lets the code reach Copy code. allow_listener again so Android reads the new trust (older
       // phones say no to the first line, which is fine).
       `appops set ${APP_ID} RECEIVE_SENSITIVE_NOTIFICATIONS allow`,
-      `cmd notification allow_listener ${APP_ID}/${APP_ID}.NotifListener`,
+      `cmd notification allow_listener ${APP_ID}/${APP_CLASS}.NotifListener`,
     ];
     if (this.getSettings().phone && this.getSettings().phone.wallpaper !== false) cmds.push(`appops set ${APP_ID} MANAGE_EXTERNAL_STORAGE allow`);
     for (const c of cmds) {
@@ -776,28 +776,35 @@ class PhoneBridge extends EventEmitter {
   // Install the full build over the phone's TwinDesk: settings and pairing stay (same app, same
   // signature). The app restarts, so we grant notification access, open it and invite it back.
   async installFull() {
-    const epoch = this._epoch;
     const apk = fullApk();
     const c = this.server.current;
     if (!this.serial || !isPhone(c)) return this._install('failed', 'Set up wireless debugging first.', { key: 'Set up wireless debugging first.' });
     if (!apk) return this._install('failed', 'This build of TwinDesk doesn’t carry the Android app.', { key: 'This build of TwinDesk doesn’t carry the Android app.' });
     const id = c.deviceId;
     const serial = this.serial;
+    const adb = this.adb;
+    // The install stops the app that holds the session, so its socket closes and _stopAll moves the
+    // epoch and clears the serial: neither says anything here. Only another phone (or computer) in
+    // its place does; the commands name the serial that was installed on.
+    const same = () => {
+      const cur = this.server.current;
+      return this.adb === adb && (!cur || (isPhone(cur) && cur.deviceId === id));
+    };
     this._install('installing', `Installing on ${c.name}…`);
-    const r = await this.adb.run(['-s', serial, 'install', '-r', apk], { timeout: 180000 });
-    if (!this._live(epoch) || this.serial !== serial) return;
+    const r = await adb.run(['-s', serial, 'install', '-r', apk], { timeout: 180000 });
+    if (!same()) return;
     const text = `${r.out}${r.err}`.trim();
     if (!/Success/.test(text)) {
       const why = /INSTALL_FAILED_USER_RESTRICTED/.test(text) ? 'The phone refused: allow “Install via USB” in Developer options (Xiaomi), then try again.'
         : (text.split('\n').pop() || 'no answer');
       return this._install('failed', `Couldn’t install (${why})`, { key: 'Couldn’t install ({error})', vars: { error: /INSTALL_FAILED_USER_RESTRICTED/.test(text) ? { key: why } : text.split('\n').pop() || { key: 'no answer' } } });
     }
-    await this.adb.shell(serial, `cmd notification allow_listener ${APP_ID}/${APP_CLASS}.NotifListener`, { timeout: 8000 });
-    if (!this._live(epoch) || this.serial !== serial) return;
-    await this.adb.shell(serial, `am start -n ${APP_ID}/${APP_CLASS}.MainActivity`, { timeout: 8000 });
-    if (!this._live(epoch) || this.serial !== serial) return;
+    await adb.shell(serial, `cmd notification allow_listener ${APP_ID}/${APP_CLASS}.NotifListener`, { timeout: 8000 });
+    if (!same()) return;
+    await adb.shell(serial, `am start -n ${APP_ID}/${APP_CLASS}.MainActivity`, { timeout: 8000 });
+    if (!same()) return;
     this._install('done', 'Installed. The phone’s notifications can show here now.', { key: 'Installed. The phone’s notifications can show here now.' });
-    setTimeout(() => { if (this._live(epoch)) this.phone.connect(id); }, 3000); // the app restarted: ask it to come back
+    setTimeout(() => { if (same()) this.phone.connect(id); }, 3000); // the app restarted: ask it to come back
   }
 
   _install(state, message, presentation) {
@@ -967,7 +974,8 @@ class PhoneBridge extends EventEmitter {
       }
       return;
     }
-    const off = Math.max(0, Math.min(1, Number(m.offset) || 0.5));
+    const o = Number(m.offset);
+    const off = m.offset != null && Number.isFinite(o) ? Math.max(0, Math.min(1, o)) : 0.5; // 0 is the edge's very start
     const side = m.side || 'left';
     const x = side === 'left' ? 0 : side === 'right' ? d.w - 1 : off * (d.w - 1);
     const y = side === 'top' ? 0 : side === 'bottom' ? d.h - 1 : off * (d.h - 1);
@@ -1124,7 +1132,16 @@ class PhoneBridge extends EventEmitter {
     this.input.stop();
     const d = this._display();
     if (d && this.ctl) bridgeMouseEnd(this.ctl, k, d);
-    for (const code of [...this.keys.held]) this._key({ t: T.K_KEY_UP, code });
+    // held has the phone's keys, already swapped: through _key they would be swapped again, and the
+    // key that is down there (Ctrl for a Mac's Cmd) would stay down.
+    const ctl = this.ctl;
+    const uhid = (this.getSettings().phone || {}).uhid === true;
+    for (const code of [...this.keys.held]) {
+      const e = this.keys.event(code, false);
+      if (ctl && !uhidKey(ctl, uhid, code, false) && e) ctl.key(ACTION.UP, e.keycode, e.meta);
+    }
+    if (ctl && ctl.uhidKbd) ctl.uhidKbd.release(); // letters aren't in held
+    if (this.keyType) this.keyType.clear();
     this.kvm = null;
     clearTimeout(this.pointerTimer);
     this.pointerTimer = null;

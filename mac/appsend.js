@@ -24,6 +24,7 @@ const T = P.T;
 const POLL_MS = 250;
 const MAX_W = 3840, MAX_H = 2160;
 const MAX_POPUPS = 6;
+const REFRONT_MS = 500; // a key this long after its window was last raised raises it again
 const IN_TYPES = [T.IN_MOVE, T.IN_DOWN, T.IN_UP, T.IN_WHEEL, T.IN_KEY_DOWN, T.IN_KEY_UP];
 
 class AppSend extends EventEmitter {
@@ -39,6 +40,8 @@ class AppSend extends EventEmitter {
     this.streams = new Map(); // wid -> session
     this.failed = new Set();
     this.live = new Set();
+    this.front = null; // the window last raised for input, and when
+    this.frontAt = 0;
     this.counter = 0;
     this.sentKey = '';
     this.win = null;
@@ -53,6 +56,7 @@ class AppSend extends EventEmitter {
     server.on('closed', () => {
       if (server.current) return;
       this.accepts = false;
+      this.front = null;
       for (const id of [...this.launched.keys()]) this._forget(id);
       this.bringBack();
       this._sync([]);
@@ -331,6 +335,7 @@ class AppSend extends EventEmitter {
 
   _stop(session) {
     if (!this.live.delete(session)) return;
+    this.front = null;
     this._toWin({ t: 'stop', session });
     if (this.server.current) this.server.sendToClient({ t: T.RTC2_STOP, session, win: 'send' });
     this._idle();
@@ -351,7 +356,10 @@ class AppSend extends EventEmitter {
   }
 
   // The viewer's input in one of our windows: at that window (normalized 0–1 over its frame).
-  // Clicks and keys bring it to the front first; a pop-up is never raised (that closes a menu).
+  // Clicks and keys bring it to the front first; a pop-up is never raised (that closes a menu). The
+  // person here can put another app over it at any time and the input would go there: every click raises
+  // it, and a key when it was last raised a while ago. Not a key while its menu is open: raising the
+  // window would close the menu, and an app with an open menu is in front already.
   _input(m) {
     if (m.wid == null || !this.streams.has(m.wid)) return;
     const bounds = this.bounds.get(m.wid);
@@ -366,8 +374,10 @@ class AppSend extends EventEmitter {
         if (typeof m.code !== 'string' || m.code.length > 32) return;
         ev = { t: m.t, code: this.server.keySwap(this.getSettings()) ? P.mapKeyFromOtherPlatform(m.code) : m.code };
     }
-    if ((m.t === T.IN_DOWN || m.t === T.IN_KEY_DOWN) && !this._popup(m.wid) && this.front !== m.wid) {
+    const stale = () => this.front !== m.wid || (Date.now() - this.frontAt > REFRONT_MS && !this.windows.some((w) => w.popup && w.owner === m.wid));
+    if (!this._popup(m.wid) && (m.t === T.IN_DOWN || (m.t === T.IN_KEY_DOWN && stale()))) {
       this.front = m.wid;
+      this.frontAt = Date.now();
       this.helper.request('appFocus', { wid: m.wid }).catch(() => {});
     }
     this.helper.send('input', { ev, bounds });

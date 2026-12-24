@@ -43,6 +43,7 @@ class AudioHub {
     this.consumers = new Map(); // name -> webContents
     this.loopbacks = new Set(); // names capturing with Chromium's loopback: "mute" applies to them too
     this.capturing = false;
+    this.syncing = null; // the _settle that runs now: one at a time
     this.error = null;
     this.rest = null; // bytes of a split frame from the last pipe read
     this.mutedByUs = false;
@@ -50,6 +51,15 @@ class AudioHub {
     helper.on('exit', () => {
       this.capturing = false;
       this.applyMute(); // nothing is captured now: give the sound back (the next capture mutes again)
+    });
+    // macOS ended the capture by itself (stopped in its menu, a display change). Not started again
+    // here: the person may have stopped it. The next acquire does.
+    helper.on('event', (name, m) => {
+      if (name !== 'audioStopped' || !this.capturing) return;
+      this.capturing = false;
+      this.error = (m && m.error) || 'stopped';
+      console.error(`[audio] capture stopped: ${this.error}`);
+      this.applyMute();
     });
     helper.on('ready', () => {
       if (this.consumers.size) this._sync();
@@ -75,7 +85,19 @@ class AudioHub {
     this.applyMute();
   }
 
+  // One start at a time: the helper would make a stream for each request and could stop only the
+  // last. Whoever comes meanwhile waits, then looks again at what is wanted.
   async _sync() {
+    while (this.syncing) await this.syncing;
+    this.syncing = this._settle();
+    try {
+      await this.syncing;
+    } finally {
+      this.syncing = null;
+    }
+  }
+
+  async _settle() {
     const want = this.consumers.size > 0;
     if (want && !this.capturing) {
       try {

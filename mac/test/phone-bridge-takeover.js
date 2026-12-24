@@ -503,3 +503,81 @@ test('Mesh queued phone input keeps the owner it was scheduled for', async () =>
     h.stop();
   }
 });
+
+// The install replaces the app that holds the session: its socket closes, and the app may be back
+// before adb answers.
+async function installWhile(t, during) {
+  const h = harness();
+  t.after(h.stop);
+  const vendor = path.join(__dirname, '..', 'vendor', 'twindesk-android-full.apk');
+  const exists = fs.existsSync;
+  t.mock.method(fs, 'existsSync', (f) => f === vendor || exists(f));
+  const a = phone('phone-a', '10.0.0.2');
+  h.server.current = a;
+  h.server.emit('client', a);
+  h.bridge.serial = 'serial-a';
+  const shells = [];
+  const connects = [];
+  h.bridge.adb.shell = async (serial, cmd) => { shells.push([serial, cmd]); return { out: '', err: '' }; };
+  h.bridge.adb.run = async (args) => {
+    assert.deepEqual(args.slice(0, 3), ['-s', 'serial-a', 'install']);
+    during(h, a);
+    return { out: 'Performing Streamed Install\nSuccess\n', err: '' };
+  };
+  h.phoneHub.connect = (id) => connects.push(id);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  await h.bridge.installFull();
+  const state = h.bridge.install && h.bridge.install.state;
+  t.mock.timers.tick(3000);
+  return { shells, connects, state };
+}
+
+test('the full build is finished on the phone whose app the install restarted', async (t) => {
+  for (const back of [false, true]) {
+    await t.test(back ? 'the app is back already' : 'the app is still gone', async (t2) => {
+      const { shells, connects, state } = await installWhile(t2, (h, a) => {
+        h.server.current = null;
+        h.server.emit('closed', a);
+        assert.equal(h.bridge.serial, null);
+        if (!back) return;
+        h.server.current = phone('phone-a', '10.0.0.2');
+        h.server.emit('client', h.server.current);
+      });
+      const own = shells.filter(([, cmd]) => /allow_listener|am start/.test(cmd));
+      assert.deepEqual(own.map(([serial]) => serial), ['serial-a', 'serial-a']);
+      assert.match(own[0][1], /allow_listener \S+\/com\.twindesk\.android\.NotifListener$/);
+      assert.match(own[1][1], /am start -n \S+\/com\.twindesk\.android\.MainActivity$/);
+      assert.equal(state, 'done');
+      assert.deepEqual(connects, ['phone-a']);
+    });
+  }
+});
+
+test('another phone that takes over during the install gets none of its result', async (t) => {
+  const { shells, connects, state } = await installWhile(t, (h, a) => {
+    h.server.current = phone('phone-b', '10.1.1.8');
+    h.server.emit('client', h.server.current);
+    h.server.emit('closed', a);
+  });
+  assert.deepEqual(shells.filter(([, cmd]) => /allow_listener|am start/.test(cmd)), []);
+  assert.equal(state, null);
+  assert.deepEqual(connects, []);
+});
+
+test('setup grants notification access to the listener class the app has, in Direct and Mesh', async (t) => {
+  for (const Bridge of [PhoneBridge, MeshBridge]) {
+    const h = harness('adb', Bridge);
+    t.after(h.stop);
+    h.server.current = { ...phone('phone-a', '10.0.0.2'), authed: true };
+    h.server.emit('client', h.server.current);
+    clearTimeout(h.bridge.kickTimer);
+    h.bridge.serial = 'serial-a';
+    h.phoneHub.refreshApps = () => {};
+    const cmds = [];
+    h.bridge.adb.shell = async (_serial, cmd) => { cmds.push(cmd); return { out: '', err: '' }; };
+    await h.bridge._setup('serial-a');
+    const listeners = cmds.filter((c) => c.includes('allow_listener'));
+    assert.ok(listeners.length > 0);
+    for (const c of listeners) assert.match(c, /\/com\.twindesk\.android\.NotifListener$/);
+  }
+});

@@ -33,7 +33,8 @@ class Apps extends EventEmitter {
     Object.assign(this, { server, helper, displays, stream, getSettings, allows });
     this.launched = new Map(); // bundle id -> { pid, name, rz?, skip?, home? }
     this.lastKey = '';
-    this.windows = [];
+    this.windows = []; // the list last sent
+    this.windowsFor = null; // the device it was sent to
     this.sentOn = null; // the display this.windows are cropped from, while the PC has them open
     this.timer = null;
     // A capture that restarts for another display tells it here before the new picture is offered (stream 'change').
@@ -47,11 +48,16 @@ class Apps extends EventEmitter {
     const on = (t, fn) => server.on(`t:${t}`, (m, ctx, ws) => this._live(ctx, ws) && fn(m));
     on(P.T.APPS_LIST, () => this._list());
     on(P.T.APP_LAUNCH, (m) => this._launch(String(m.id || '')));
-    on(P.T.APP_FOCUS, (m) => this.helper.request('appFocus', { wid: Number(m.wid) }).catch(() => {}));
-    on(P.T.APP_CLOSE, (m) => !this._unfollow(Number(m.wid)) && this.helper.request('appClose', { wid: Number(m.wid) }).catch(() => {}));
+    // Only a window listed to it (_mine): the helper raises or closes any window of this Mac.
+    on(P.T.APP_FOCUS, (m) => this._mine(Number(m.wid)) && this.helper.request('appFocus', { wid: Number(m.wid) }).catch(() => {}));
+    on(P.T.APP_CLOSE, (m) => this._mine(Number(m.wid)) && !this._unfollow(Number(m.wid)) && this.helper.request('appClose', { wid: Number(m.wid) }).catch(() => {}));
+    server.on('client', () => { // another device: the windows listed to the last one are not its
+      if (this._servedId() !== this.windowsFor) this.windows = [];
+    });
     server.on('closed', () => {
       if (!server.current) {
         this.unadopt(); // ReZume's windows back where they were here
+        this.windows = [];
         this.sentOn = null;
         this._stopPolling();
         this._holdVirtual(false);
@@ -79,6 +85,16 @@ class Apps extends EventEmitter {
       if ('conn' in ctx && !ctx.conn) return false;
     }
     return !ws || (ws.detached !== true && (ws === c.ws || ws === c.alt || ws === ctx.ws || ws === ctx.alt));
+  }
+
+  // A window this Mac last listed to that computer (ReZume's too, which the Apps switch doesn't stop).
+  _mine(wid) {
+    return this.windows.some((w) => w.wid === wid);
+  }
+
+  // Apps no longer followed: their windows are not that computer's any more.
+  _dropWindows() {
+    this.windows = this.windows.filter((w) => this.launched.has(w.id));
   }
 
   async _list() {
@@ -156,6 +172,7 @@ class Apps extends EventEmitter {
       for (const wid of [...a.home.keys()]) if (!a.skip.has(wid)) this._sendBack(a, wid);
       this.launched.delete(id);
     }
+    this._dropWindows();
     this.lastKey = '';
   }
 
@@ -352,6 +369,7 @@ class Apps extends EventEmitter {
     const b = t.bounds;
     const skipped = (w) => { const a = this.launched.get(idOf.get(w.pid)); return !!(a && a.skip && a.skip.has(w.wid)); };
     const wins = r.windows
+      .filter((w) => idOf.has(w.pid)) // an app dropped while the lookup ran (opening apps turned off)
       .filter((w) => !skipped(w))
       .filter((w) => w.x < b.x + b.width && w.x + w.w > b.x && w.y < b.y + b.height && w.y + w.h > b.y) // on the shared display
       .map((w) => ({
@@ -368,6 +386,7 @@ class Apps extends EventEmitter {
     if (key === this.lastKey) return;
     this.lastKey = key;
     this.windows = wins;
+    this.windowsFor = this._servedId();
     this.sentOn = wins.length ? t : null;
     // pw/ph: pixel size of the stream picture, so the PC opens each app window at 1:1 (no scaling).
     const view = this._streamView();
@@ -390,6 +409,7 @@ class Apps extends EventEmitter {
     if (!this.getSettings().apps.onVirtual) this._holdVirtual(false); // turned off while apps were open: the display goes
     if (!this.enabled) {
       for (const [id, a] of this.launched) if (!a.rz) this.launched.delete(id);
+      this._dropWindows();
       this.lastKey = '';
       if (!this.launched.size) {
         this._stopPolling();

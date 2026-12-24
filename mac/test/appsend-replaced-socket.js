@@ -136,7 +136,8 @@ const INPUT_BOUNDS = { x: 1, y: 2, width: 30, height: 40 };
 const streamed = (s) => {
   s.app.streams.set(31, 1);
   s.app.bounds.set(31, INPUT_BOUNDS);
-  s.app.front = 31; // no raise before the injection
+  s.app.front = 31; // raised just now: only a click raises it again before the injection
+  s.app.frontAt = Date.now();
 };
 const inputCases = [
   [T.IN_MOVE, { x: 3, y: 4 }, { t: T.IN_MOVE, x: 3, y: 4 }],
@@ -148,7 +149,8 @@ const inputCases = [
 ];
 for (const [type, extra, ev] of inputCases) {
   const msg = { t: type, wid: 31, ...extra };
-  assertLive(`input ${type}`, type, msg, streamed, [['send', 'input', { ev, bounds: INPUT_BOUNDS }]]);
+  const raise = type === T.IN_DOWN ? [['request', 'appFocus', { wid: 31 }]] : [];
+  assertLive(`input ${type}`, type, msg, streamed, [...raise, ['send', 'input', { ev, bounds: INPUT_BOUNDS }]]);
   assertBlocked(`input ${type}`, type, msg, streamed, []);
 }
 

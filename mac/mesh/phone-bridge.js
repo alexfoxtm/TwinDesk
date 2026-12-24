@@ -916,7 +916,8 @@ class PhoneBridge extends EventEmitter {
       }
       return;
     }
-    const off = Math.max(0, Math.min(1, Number(m.offset) || 0.5));
+    const o = Number(m.offset);
+    const off = m.offset != null && Number.isFinite(o) ? Math.max(0, Math.min(1, o)) : 0.5; // 0 is the edge's very start
     const side = m.side || 'left';
     const x = side === 'left' ? 0 : side === 'right' ? d.w - 1 : off * (d.w - 1);
     const y = side === 'top' ? 0 : side === 'bottom' ? d.h - 1 : off * (d.h - 1);
@@ -1093,7 +1094,15 @@ class PhoneBridge extends EventEmitter {
     this.input.stop();
     const d = this._display();
     if (d && this.ctl) bridgeMouseEnd(this.ctl, k, d);
-    for (const code of [...this.keys.held]) this._key({ t: T.K_KEY_UP, code });
+    // held has the phone's keys, already swapped: through _key they would be swapped again, and the
+    // key that is down there (Ctrl for a Mac's Cmd) would stay down.
+    const ctl = this.ctl;
+    const uhid = (this.getSettings().phone || {}).uhid === true;
+    for (const code of [...this.keys.held]) {
+      const e = this.keys.event(code, false);
+      if (ctl && !uhidKey(ctl, uhid, code, false) && e) ctl.key(ACTION.UP, e.keycode, e.meta);
+    }
+    if (ctl && ctl.uhidKbd) ctl.uhidKbd.release(); // letters aren't in held
     this.kvm = null;
     clearTimeout(this.pointerTimer);
     this.pointerTimer = null;

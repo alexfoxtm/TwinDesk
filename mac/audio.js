@@ -14,6 +14,7 @@ const P = require('../shared/protocol.js');
 const { Routes } = require('../shared/sound-route.js');
 
 const DROP_MS = 30000;
+const RETRY_MS = 2000;
 
 class Audio extends EventEmitter {
   // capName: this one's consumer in the capture hub (audiohub.js); Multi-device has one Audio per device,
@@ -29,15 +30,22 @@ class Audio extends EventEmitter {
     });
     this.saidSync = null; // Keep speakers in sync, as last said to it while sending
     this.win = null;
+    this.winReady = null; // the window's page load
+    this.begun = { m2w: null, w2m: null }; // the session each direction's start was sent to the window for
+    this.held = []; // the other computer's messages for a start not sent yet
     this.peerAccepts = false; // the PC plays our sound
     this.sendSession = 0;
     this.sending = null; // { session, status }
+    this.sendPath = ''; // the path to the other computer that session was started on
+    this.retryTimer = null; // a failed send waits here for its next start
+    this._retryN = 0; // failed starts so far (_retrySend)
     this.receiving = null; // { session, status }
 
     server.on('client', () => {
       this.peerAccepts = false;
       this.routes.reset();
       this.saidSync = null;
+      this._endRetry();
       this._policy();
       this.evaluate();
       this._syncAudioSticky();
@@ -45,12 +53,21 @@ class Audio extends EventEmitter {
     });
     server.on('closed', () => {
       if (server.current) return;
+      this._endRetry();
       this._stopSend(false);
       this._stopRecv();
       this.routes.reset();
       this.saidSync = null;
       this._idle();
       this._syncAudioSticky();
+    });
+    // The session moved (Bluetooth to Wi-Fi, another address): a send offered on the old path has no
+    // candidates for the new one. Also said when only a spare socket went: the path is the same then.
+    server.on('transport', () => {
+      if ((!this.sending && !this.retryTimer) || this._path() === this.sendPath) return;
+      this._endRetry();
+      this._stopSend(true);
+      this.evaluate();
     });
     const on = (t, fn) => server.on(`t:${t}`, (m, ctx) => this._fromLive(ctx) && fn(m));
     on(P.T.AUDIO_ROUTE, (m) => this.routes.onRoute(m)); // the sender's pick of our speakers, its sync
@@ -61,7 +78,7 @@ class Audio extends EventEmitter {
     });
     on(P.T.AUDIO_OFFER, (m) => m.dir === 'w2m' && this._onOffer(m));
     on(P.T.AUDIO_STOP, (m) => m.dir === 'w2m' && this._stopRecv());
-    for (const t of [P.T.AUDIO_ANSWER, P.T.AUDIO_ICE]) on(t, (m) => this._toWin('remote', m));
+    for (const t of [P.T.AUDIO_ANSWER, P.T.AUDIO_ICE]) on(t, (m) => this._remote(m));
     stream.on('change', () => this.evaluate()); // the screen may have started/stopped carrying sound
 
     ipcMain.on('audio:out', (e, m) => {
@@ -76,6 +93,11 @@ class Audio extends EventEmitter {
       if (!ours || s.session !== ours.session) return;
       const started = s.dir === 'w2m' && s.status === 'connected' && ours.status !== 'live';
       ours.status = s.status === 'connected' ? 'live' : s.status;
+      if (s.dir === 'm2w') {
+        if (ours.status === 'live') this._retryN = 0;
+        // The other computer starts its own sound again; ours is started here.
+        else if (s.status === 'failed' || String(s.status).startsWith('error')) return this._retrySend();
+      }
       if (started) this.routes.tell(true); // its sound plays here: our speakers to it
       this._syncAudioSticky();
       this.emit('change');
@@ -116,31 +138,95 @@ class Audio extends EventEmitter {
 
   async _ensureWin() {
     clearTimeout(this.dropTimer);
-    if (this.win && !this.win.isDestroyed()) return;
-    this.win = new BrowserWindow({
+    // The other direction may be loading it: a page still loading has no listeners, so wait for it too.
+    if (this.win && !this.win.isDestroyed()) return this.winReady;
+    const w = this.win = new BrowserWindow({
       show: false,
       webPreferences: { preload: path.join(__dirname, 'preload-audio.js'), contextIsolation: true, nodeIntegration: false, backgroundThrottling: false },
     });
-    this.win.webContents.on('console-message', (e) => e.level === 'error' && console.log(`[audio-window] ${e.message}`));
-    await this.win.loadFile(path.join(__dirname, 'audio.html'));
-    this._toWin('volume', this.cfg.volume);
-    this.routes.push();
+    w.webContents.on('console-message', (e) => e.level === 'error' && console.log(`[audio-window] ${e.message}`));
+    this.winReady = w.loadFile(path.join(__dirname, 'audio.html')).then(() => {
+      if (this.win !== w) return;
+      this._toWin('volume', this.cfg.volume);
+      this.routes.push();
+    }, (error) => {
+      if (this.win === w) this._dropWin();
+      throw error;
+    });
+    return this.winReady;
+  }
+
+  _dropWin() {
+    const w = this.win;
+    this.win = null;
+    this.winReady = null;
+    if (!w.isDestroyed()) w.destroy();
   }
 
   _toWin(channel, msg) {
     if (this.win && !this.win.isDestroyed()) this.win.webContents.send(channel, msg);
   }
 
+  // The other computer's answers and candidates. The window drops those of a session it has not
+  // started, so they wait for that direction's start.
+  _remote(m) {
+    const dir = m.dir === 'm2w' ? 'm2w' : 'w2m'; // as the window reads it
+    const ours = dir === 'm2w' ? this.sending : this.receiving;
+    if (ours && ours.session === m.session && this.begun[dir] !== m.session) this.held.push({ dir, m });
+    else this._toWin('remote', m);
+  }
+
+  _begin(dir, channel, msg) {
+    this._toWin(channel, msg);
+    const held = this.held.filter((h) => h.dir === dir && h.m.session === msg.session);
+    this._unbegin(dir, msg.session);
+    for (const h of held) this._toWin('remote', h.m);
+  }
+
+  // `dir` starts over or stopped: what waited for its last start is of no use.
+  _unbegin(dir, session = null) {
+    this.begun[dir] = session;
+    this.held = this.held.filter((h) => h.dir !== dir);
+  }
+
   _policy() {
     this.server.sendToClient({ t: P.T.AUDIO_POLICY, accept: this._on('receive') });
+  }
+
+  _path() {
+    const c = this.server.current;
+    return c ? `${c.transport || ''} ${c.address || ''}` : '';
+  }
+
+  // The send failed: stop it and start another in 2s, 4s, 8s, 16s, then 30s, as the screen does
+  // (stream.js _scheduleRetry). The timer does not keep the process up.
+  _retrySend() {
+    this._stopSend(true);
+    clearTimeout(this.retryTimer);
+    const n = this._retryN;
+    this._retryN = Math.min(n + 1, 4);
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null;
+      this.evaluate();
+    }, Math.min(30000, RETRY_MS * 2 ** n));
+    if (this.retryTimer.unref) this.retryTimer.unref();
+  }
+
+  // Send off, another session or another path: nothing left to wait for.
+  _endRetry() {
+    clearTimeout(this.retryTimer);
+    this.retryTimer = null;
+    this._retryN = 0;
   }
 
   // m2w: start or stop sending to match the switches.
   async evaluate() {
     const screenCarries = this.stream.audio.on;
     const want = !!(this._on('send') && this.peerAccepts && this.server.current && !screenCarries);
-    if (want && !this.sending) {
+    if (!want) this._endRetry();
+    if (want && !this.sending && !this.retryTimer) {
       const session = ++this.sendSession;
+      this.sendPath = this._path();
       this.sending = { session, status: 'starting' };
       this.emit('change');
       await this._ensureWin();
@@ -149,11 +235,8 @@ class Audio extends EventEmitter {
       // The switch may have gone off while the capture started: that wins. _stopSend already
       // released the capture, and a newer start under the same name keeps its own.
       if (!this.sending || this.sending.session !== session) return;
-      if (!ok) {
-        this.sending = { session, status: `error: ${this.hub.error}` };
-        return this.emit('change');
-      }
-      this._toWin('send-start', { session, ice: this.server.current?.embeddedIce || this.server.current?.ice || null });
+      if (!ok) return this._retrySend(); // view.error says why (audiohub.js)
+      this._begin('m2w', 'send-start', { session, ice: this.server.current?.embeddedIce || this.server.current?.ice || null });
     } else if (!want && this.sending) {
       this._stopSend(true);
     }
@@ -168,6 +251,7 @@ class Audio extends EventEmitter {
   _stopSend(tell) {
     if (!this.sending) return;
     this.sending = null;
+    this._unbegin('m2w');
     this.hub.release(this.capName);
     this._toWin('send-stop', {});
     if (tell && this.server.current) this.server.sendToClient({ t: P.T.AUDIO_STOP, dir: 'm2w' });
@@ -183,9 +267,7 @@ class Audio extends EventEmitter {
     if (!this.win) return;
     this.dropTimer = setTimeout(() => {
       if (this.sending || this.receiving || !this.win || (this.server.current && (this._on('send') || this._on('receive')))) return;
-      const w = this.win;
-      this.win = null;
-      if (!w.isDestroyed()) w.destroy();
+      this._dropWin();
     }, DROP_MS);
   }
 
@@ -194,10 +276,11 @@ class Audio extends EventEmitter {
     if (!this._on('receive')) return;
     const session = m.session;
     this.receiving = { session, status: 'connecting' };
+    this._unbegin('w2m');
     await this._ensureWin();
     // Off, disconnected, or a newer offer while the window loaded: that wins, nothing starts here.
     if (!this.receiving || this.receiving.session !== session) return;
-    this._toWin('recv', { session, sdp: m.sdp, ice: this.server.current?.embeddedIce || this.server.current?.ice || null });
+    this._begin('w2m', 'recv', { session, sdp: m.sdp, ice: this.server.current?.embeddedIce || this.server.current?.ice || null });
     this._syncAudioSticky();
     this.emit('change');
   }
@@ -205,6 +288,7 @@ class Audio extends EventEmitter {
   _stopRecv() {
     if (!this.receiving) return;
     this.receiving = null;
+    this._unbegin('w2m');
     this._toWin('recv-stop', {});
     this._syncAudioSticky();
     this.emit('change');
