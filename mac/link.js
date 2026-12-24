@@ -19,7 +19,8 @@ const T = P.T;
 // a path, uppercase or a prefix is not one, and a pairing that sends one is refused.
 const DEVICE_ID = /^(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
 // How long a pressed Connect counts: its Take over and the address it gave. By the wall clock, which goes
-// on while this Mac sleeps. Room for a handshake that times out (5 s) and a retry.
+// on while this Mac sleeps. Room for a handshake that times out and a retry: 5 s when nothing answers, up to
+// 10 s when something takes the connection and then says nothing.
 const PRESS_MS = 15 * 1000;
 const PAIR_ERRORS = {
   [P.E.PAIR_REFUSED]: 'Pairing was refused.',
@@ -64,6 +65,9 @@ class Link extends EventEmitter {
     this.pressedAt = 0; // when Connect was pressed
     this.pressedId = null; // the host it was for: the one named, else the first one dialled for it
     this.given = null; // {address, port} Connect named for that host, not yet believed (as dialSeen)
+    this.silent = new Set(); // 'address:port' dialled since that press where nothing answered
+    this.dialled = ''; // the 'address:port' of the latest dial, and whether anything answered
+    this.opened = false;
     this.busyBy = ''; // the host is in use by someone else: tried again now and then
     this.timers = {};
     this.pairLimit = new PairLimit((why) => this._pairFailed(why)); // shared/pairlimit.js
@@ -160,10 +164,12 @@ class Link extends EventEmitter {
     const named = prefer && typeof prefer === 'object' ? prefer : { id: prefer };
     this.stopped = null;
     this.asleep = false;
+    this.busyBy = ''; // what it said before this press: its slow retry would outlast the press
     this.takeover = !!takeover;
     this.pressedAt = Date.now();
     this.pressedId = named.id || (this.ws && this.host ? this.host.id : null); // a dial under way is the first one
     this.given = named.id && named.address ? { address: named.address, port: named.port } : null;
+    this.silent.clear();
     this.attempt = 0;
     this._scheduleReconnect(0);
   }
@@ -191,6 +197,8 @@ class Link extends EventEmitter {
     this.dialSeen = mode === 'session' ? seen : null;
     const target = mode === 'pair' ? this.pairState
       : seen ? { ...host, address: seen.address, port: seen.port } : { ...host, address: at || host.address };
+    this.dialled = target.address + ':' + target.port;
+    this.opened = false;
     const ws = new WebSocket(`wss://${target.address.includes(':') ? `[${target.address}]` : target.address}:${target.port}`, {
       rejectUnauthorized: false, // self-signed; the fingerprint is pinned instead
       maxPayload: P.MAX_PAYLOAD,
@@ -206,6 +214,7 @@ class Link extends EventEmitter {
   }
 
   _onOpen(seenFp, address) {
+    this.opened = true;
     this.seenFp = seenFp;
     this.address = address;
     this.lastRx = Date.now();
@@ -234,8 +243,9 @@ class Link extends EventEmitter {
   }
 
   _hello() {
-    if (!this._pressed() || (this.pressedId && this.pressedId !== this.host.id)) this.takeover = false;
-    this._raw({ t: T.HELLO, v: P.PROTOCOL_VERSION, id: this.id.macId, name: this.id.macName, os: P.OS.MAC, token: this.host.token, fx: 1, ...(this.fx2Hello && this.fx2Hello() ? { fx2: 1 } : {}), ...(this.fxPlainHello ? this.fxPlainHello() : {}), ...this._ilHello(), ...(this.takeover ? { takeover: true } : {}) });
+    if (!this._pressed()) this.takeover = false;
+    const take = this.takeover && (!this.pressedId || this.pressedId === this.host.id); // another host is only asked
+    this._raw({ t: T.HELLO, v: P.PROTOCOL_VERSION, id: this.id.macId, name: this.id.macName, os: P.OS.MAC, token: this.host.token, fx: 1, ...(this.fx2Hello && this.fx2Hello() ? { fx2: 1 } : {}), ...(this.fxPlainHello ? this.fxPlainHello() : {}), ...this._ilHello(), ...(take ? { takeover: true } : {}) });
     this.timers.hello = setTimeout(() => {
       this.lastError = 'No answer';
       if (this.ws) this.ws.terminate();
@@ -442,6 +452,11 @@ class Link extends EventEmitter {
       }
       return;
     }
+    if (!this.opened) {
+      this.silent.add(this.dialled);
+      const g = this.given;
+      if (g && this.host && this.host.id === this.pressedId && this.dialled === g.address + ':' + (g.port || this.host.port)) this.given = null; // the known one is next
+    }
     if (this.stopped) return this._setStatus('stopped', this.stopped.message);
     if (this.status.state !== 'identity_changed') this._scheduleReconnect();
   }
@@ -468,8 +483,18 @@ class Link extends EventEmitter {
     this._scheduleReconnect(0);
   }
 
+  // How to reach a host this attempt: moved, where discovery sees it (or Connect said) when that is not its
+  // stored address; at, that address, the stored one, or its Tailscale one every other attempt (#161).
+  _way(host, given) {
+    // A given one is tried even where something else answered before: the person asked.
+    const seen = given ? { address: given.address, port: given.port || host.port } : this._seen(host);
+    const moved = seen && (seen.address !== host.address || seen.port !== host.port) ? seen : null;
+    return { moved, at: Tailnet.pick({ address: host.address, seen, tail: host.tail, attempt: this.attempt }) };
+  }
+
   // Reconnect to the host Connect was just pressed for, else to the most recently used stored host that
-  // discovery sees (else the last address).
+  // discovery sees (else the last address). A pressed host that is out of sight and gave no answer there
+  // does not hold back one in sight, which is only asked (_hello).
   _scheduleReconnect(delay) {
     clearTimeout(this.timers.reconnect);
     if (this.stopped) return this._setStatus('stopped', this.stopped.message);
@@ -485,6 +510,10 @@ class Link extends EventEmitter {
     if (this.status.state === 'connected') this._setStatus('reconnecting', this.lastError || '');
     this.timers.reconnect = setTimeout(() => {
       const pressed = this._pressed();
+      if (!pressed) { // over for good, whatever the clock does next
+        this.takeover = false;
+        this.given = null;
+      }
       const preferred = pressed && this.hosts.find((h) => h.id === this.pressedId);
       if (this.pairState || this.ws) return;
       if (!this.canConnect()) {
@@ -495,14 +524,17 @@ class Link extends EventEmitter {
         if (!held || !held.released) this.takeover = false;
         return this._setStatus('standby', '');
       }
-      const seen = preferred || this.hosts.find((h) => this._seen(h)) || this.hosts[0];
-      if (pressed && !this.pressedId) this.pressedId = seen.id;
-      const given = preferred && this.given; // tried even where something else answered before: the person asked
-      const at = given ? { address: given.address, port: given.port || seen.port } : this._seen(seen);
-      const moved = at && (at.address !== seen.address || at.port !== seen.port) ? at : null;
+      const inSight = this.hosts.find((h) => this._seen(h));
+      let host = preferred || inSight || this.hosts[0];
+      if (pressed && !this.pressedId) this.pressedId = host.id;
+      let way = this._way(host, preferred && this.given);
+      const to = way.moved || { address: way.at, port: host.port };
+      if (preferred && inSight && !this._seen(host) && this.silent.has(to.address + ':' + to.port)) {
+        host = inSight;
+        way = this._way(host, null);
+      }
       this._setStatus('connecting', this.lastError || '');
-      // Not seen here: every other attempt through Tailscale, when both are on it (#161).
-      this._connect('session', seen, Tailnet.pick({ address: seen.address, seen: at, tail: seen.tail, attempt: this.attempt }), moved);
+      this._connect('session', host, way.at, way.moved);
     }, d);
   }
 

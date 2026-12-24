@@ -122,7 +122,7 @@ test('Direct: Connect to a host that is off never takes over another saved one',
   assert.equal(b.user(), PHONE, 'the phone keeps its session');
 });
 
-test('Direct: Connect with no host named stays with the first one dialled for it', async (t) => {
+test('Direct: when the first host dialled gives no answer, one in sight is asked, never taken over', async (t) => {
   const b = await busyHost(t, B);
   let seen = null;
   const { link, hellos } = direct(t, [entry(A, await freePort()), entry(B, b.port)], { resolve: (id) => (id === B ? seen : null) });
@@ -132,8 +132,35 @@ test('Direct: Connect with no host named stays with the first one dialled for it
   link.lastError = '';
   retry(link);
   await waitFor(() => hellos.length || (!link.ws && link.lastError), 'the retry to end', 4000);
-  assert.deepEqual(hellos, []);
-  assert.equal(link.host.id, A);
+  assert.deepEqual(hellos, [[B, false]]);
+  assert.equal(link.pressedId, A, 'the press stays with the first one');
+  assert.equal(b.user(), PHONE);
+});
+
+test('Direct: a free host in sight is reached when the pressed one is off, and the pressed one is dialled first', async (t) => {
+  const b = await busyHost(t, B);
+  b.server.release();
+  await waitFor(() => !b.user(), 'the phone to be gone');
+  const { link, hellos } = direct(t, [entry(B, b.port), entry(A, await freePort())], { resolve: (id) => (id === B ? { address: '127.0.0.1', port: b.port } : null) });
+  const dials = [];
+  const connect = link._connect;
+  link._connect = function (mode, host, ...rest) { dials.push(host.id); return connect.call(this, mode, host, ...rest); };
+  link.connect(true, A);
+  await waitFor(() => link.authed, 'the session', 4000);
+  assert.deepEqual(dials, [A, B]);
+  assert.deepEqual(hellos, [[B, false]]);
+});
+
+test('Direct: the pressed host is still taken over after another one was only asked', async (t) => {
+  const a = await busyHost(t, A);
+  const b = await busyHost(t, B);
+  const { link, hellos } = direct(t, [entry(A, a.port), entry(B, b.port)]);
+  link._connect('session', link.hosts[1]);
+  link.connect(true, A); // B's dial was under way
+  await answered(link, hellos);
+  retry(link);
+  await answered(link, hellos, 2);
+  assert.deepEqual(hellos, [[B, false], [A, true]]);
   assert.equal(b.user(), PHONE);
 });
 
@@ -180,6 +207,47 @@ for (const [name, make] of [
     retry(link);
     await answered(link, hellos);
     assert.deepEqual(hellos, [[A, false]]);
+  });
+
+  test(`${name}: a press that is over stays over when the clock is set back into it`, async (t) => {
+    const time = clock(t);
+    const port = await freePort();
+    const { link, hellos } = make(t, port);
+    link.connect(true, name === 'Direct' ? { id: A, address: '127.0.0.1', port } : { address: '127.0.0.1', port });
+    await failed(link);
+    time.pass(LATER);
+    link.lastError = '';
+    retry(link);
+    await failed(link);
+    time.pass(1000 - LATER);
+    const a = await busyHost(t, A, port);
+    retry(link);
+    await answered(link, hellos);
+    assert.deepEqual(hellos, [[A, false]]);
+    assert.equal(a.user(), PHONE);
+  });
+
+  test(`${name}: Take over on a busy host retries at the normal pace, inside its time`, async (t) => {
+    const { link } = make(t, await freePort());
+    link.busyBy = 'In use by Phone';
+    link.connect(true);
+    await failed(link);
+    clearTimeout(link.timers.reconnect);
+    const delays = [];
+    const real = global.setTimeout;
+    t.mock.method(global, 'setTimeout', (fn, ms, ...rest) => { delays.push(ms); return real(fn, ms, ...rest); });
+    link._scheduleReconnect();
+    assert.ok(delays[0] < 10000, `${delays[0]} ms`);
+  });
+
+  test(`${name}: a given address where nothing answers gives way to the known one`, async (t) => {
+    const a = await busyHost(t, A);
+    const { link, hellos } = make(t, a.port);
+    const at = { address: '127.0.0.1', port: await freePort() };
+    link.connect(true, name === 'Direct' ? { id: A, ...at } : at);
+    await answered(link, hellos);
+    assert.deepEqual(hellos, [[A, true]]);
+    await waitFor(() => a.user() === ME, 'the session to be ours');
   });
 
   test(`${name}: a host that was asleep is only asked when it wakes`, async (t) => {
@@ -374,7 +442,7 @@ test('ipc.js: another host\'s other error leaves the busy one shown and named', 
   assert.equal(shownHost(link).id, B);
 });
 
-test('ipc.js: Connect names no host when none said anything, after our own Disconnect, or once it is forgotten', (t) => {
+test('ipc.js: Connect takes nobody over when it is not clear whom: none said anything, or after our own Disconnect', (t) => {
   const { link } = direct(t, [entry(A, 9), entry(B, 9)]);
   const { actions, shownHost } = ipc(link);
   const calls = [];
@@ -384,11 +452,17 @@ test('ipc.js: Connect names no host when none said anything, after our own Disco
   link._onError({ t: P.T.ERROR, code: P.E.BUSY });
   link.disconnect(); // the page shows Disconnected now, not what B said earlier
   actions.connectAgain();
-  assert.deepEqual(calls.map(([takeover, id]) => [takeover, id || null]), [[true, null], [true, null]]);
+  assert.deepEqual(calls.map(([takeover, id]) => [takeover, id || null]), [[false, null], [false, null]]);
+  actions.connectAgain(B); // the menu bar item names one
+  assert.deepEqual(calls.at(-1), [true, B]);
+  actions.connectAgain('gone');
+  assert.deepEqual(calls.at(-1), [false, null]);
   link.stopped = null;
   assert.equal(shownHost(link).id, B);
   link.hosts = [link.hosts[0]];
   assert.equal(shownHost(link), null);
+  actions.connectAgain(); // the only one left
+  assert.deepEqual(calls.at(-1), [true, A]);
 });
 
 test('main.js: the menu bar names the host its Take Over goes to', (t) => {
@@ -397,12 +471,14 @@ test('main.js: the menu bar names the host its Take Over goes to', (t) => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
   const code = src.slice(src.indexOf('function updateTray() {'), src.indexOf('app.whenReady().then'));
   let label = '';
+  let item = null;
+  const named = [];
   const context = {
     link, shownHost, state: { client: null, found: [] }, settings: store.loadSettings(), id: { macName: 'me' }, updates: null,
     svc: { phoneViews: { list: () => [] }, kvm: {}, pcView: {} }, tray: { setToolTip() {}, setContextMenu() {} }, trayKey: '',
-    Menu: { buildFromTemplate: (x) => x }, P, CL: require('../../shared/cursorlock.js'), trayMenu: { template: (m) => { label = m.again && m.again.label; return []; } },
+    Menu: { buildFromTemplate: (x) => x }, P, CL: require('../../shared/cursorlock.js'), trayMenu: { template: (m) => { item = m.again; label = item && item.label; return []; } },
     t: (text, vars = {}) => text.replace(/\{(\w+)\}/g, (_, k) => vars[k]), rezumeItems: () => [], displayMode: () => 'mirror',
-    actions: {}, app: {}, modulesAtStart: [], applyAppMenu() {}, showWindow() {}, showUpdateWindow() {}, shareAs() {},
+    actions: { connectAgain: (id) => named.push(id) }, app: {}, modulesAtStart: [], applyAppMenu() {}, showWindow() {}, showUpdateWindow() {}, shareAs() {},
   };
   const update = vm.runInNewContext(code + '\nupdateTray;', context);
   link.host = link.hosts[1];
@@ -412,4 +488,12 @@ test('main.js: the menu bar names the host its Take Over goes to', (t) => {
   link.saidBy = A; // the other one says so next: the label follows
   update();
   assert.equal(label, 'Take Over a');
+  item.click();
+  link.saidBy = B;
+  link.busyBy = '';
+  link.disconnect(); // about no host in particular: the item goes to the one it names
+  update();
+  assert.equal(label, 'Connect to a');
+  item.click();
+  assert.deepEqual(named, [A, A]);
 });

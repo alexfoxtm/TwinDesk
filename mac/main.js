@@ -300,7 +300,7 @@ function pushState() {
       state.discovery = { ...discovery.status };
       state.found = discovery.list();
     }
-    if (link) state.guest = link.view();
+    if (link) state.guest = { ...link.view(), shown: (shownHost(link) || {}).id || null };
     const c = peer && peer.current;
     state.client = c ? { id: c.deviceId, name: c.name, os: c.os, role: c.role, address: c.address, rttMs: c.rttMs, transport: c.transport || 'ip', embedded: !!c.embeddedPeer && peer.outbound?.(c) === c.ws } : null;
     state.doctorRoute = directSession(peer)?.route;
@@ -852,8 +852,8 @@ function updateTray() {
   const OS = { mac: 'Mac', linux: 'Linux', android: t('Phone'), ios: 'iPhone' };
   const g = (svc && link && link.view()) || { status: {}, hosts: [] };
   const again = !c && g.hosts.length && (g.status.state === 'stopped' || !!g.status.busy);
-  const againTo = again && (shownHost(link) || g.hosts[0]); // the one connectAgain() names, when a host said something
-  const key = JSON.stringify([c && c.name, c && c.transport, phone, again && [againTo.id, againTo.name], where, k.linked, k.ble, svc && svc.kvm.locked, settings.keys.lockKeys, k.driveOther, k.beDriven, settings.sharing.on, displayMode(),
+  const againTo = again && (shownHost(link) || g.hosts[0]); // the item names it, and connectAgain() goes to it
+  const key = JSON.stringify([c && c.name, c && c.transport, phone, again && [againTo.id, againTo.name, !!g.status.busy], where, k.linked, k.ble, svc && svc.kvm.locked, settings.keys.lockKeys, k.driveOther, k.beDriven, settings.sharing.on, displayMode(),
     !!(svc && svc.pcView.isOpen), phoneView, settings.clipboard.enabled, settings.audio.send, settings.app.hud, k.keyboard, settings.files.dragEdge, settings.files.shortcuts, settings.files.copyKeys, rezumeItems().map((i) => i.label),
     found.map((d) => [d.id, d.name, d.os]), updates && updates.status.available && updates.status.latest]);
   if (key === trayKey) return;
@@ -887,7 +887,7 @@ function updateTray() {
     found: found.map((d) => ({ label: `${d.name} (${OS[d.os] || 'PC'})`, click: () => actions.pairWith(d.id) })),
     byAddress: () => { actions.setTab('overview'); showWindow(); },
     lookAgain: () => actions.refreshDiscovery(),
-    again: again ? { label: t(g.status.busy ? 'Take Over {name}' : 'Connect to {name}', { name: againTo.name }), click: () => actions.connectAgain() } : null,
+    again: again ? { label: t(g.status.busy ? 'Take Over {name}' : 'Connect to {name}', { name: againTo.name }), click: () => actions.connectAgain(againTo.id) } : null,
     disconnect: c ? { label: phone ? t('Disconnect Phone') : t('Disconnect {name}', { name }), click: () => actions.disconnect() } : null,
     update: updates && updates.status.available ? { label: t('TwinDesk {version} available…', { version: updates.status.latest }), click: showUpdateWindow } : null,
     rezume: rezumeItems(),

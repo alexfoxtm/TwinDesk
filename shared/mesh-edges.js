@@ -92,6 +92,7 @@ class MeshEdges {
   _cell(m, from) {
     if (!m || typeof m !== 'object' || !REMOTE.includes(m.key) || (m.dir !== 'out' && m.dir !== 'in') || typeof m.on !== 'boolean') return;
     if (typeof m.peer !== 'string' || !m.peer || m.peer.length > 64 || m.peer === this.selfId) return;
+    if (m.peer in {} || m.peer.startsWith('*')) return; // a key of the consent table's own, not a device
     if (!this.bus.connectedIds().includes(from)) return;
     if (this.consent.selectedId && m.peer === this.consent.selectedId()) return; // that pair is the top cards
     if (!(this._open()[m.key] || {})[m.dir]) return; // our switch for that way is off: closed to others

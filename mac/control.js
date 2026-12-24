@@ -360,14 +360,17 @@ const UI = {
   },
 
 
-  // Who the other computer is: the session's peer, else the most recent
+  // Who the other computer is: the session's peer, else the one that
+  // said it is busy, asleep or taken, else the most recent
   // pairing. Mac ↔ PC keeps "Mac" / "PC"; two Macs are "Mac1" (this one) / "Mac2".
   peer(s) {
     const c = s && s.client;
     let os = c && c.os, name = c && c.name;
     if (!os && s) {
       const all = [...(s.paired || []), ...((s.guest && s.guest.hosts) || [])].sort((a, b) => (b.lastSeen || 0) - (a.lastSeen || 0));
-      if (all[0]) ({ os, name } = all[0]);
+      const g = s.guest;
+      const shown = g && g.shown && g.hosts.find((h) => h.id === g.shown); // the one Take over goes to
+      if (shown || all[0]) ({ os, name } = shown || all[0]);
     }
     os = os || 'win';
     const same = os === 'mac';

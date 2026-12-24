@@ -27,7 +27,8 @@ const KEEPALIVE_TICK_MS = 250; // how often the keep-alive decides whether to pi
 const DEVICE_ID = /^(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
 
 // How long a pressed Connect counts: its Take over and the address it gave. By the wall clock, which goes
-// on while this Mac sleeps. Room for the inbound wait (P.INBOUND_WAIT_MS, 5 s), a handshake that times out (5 s) and a retry.
+// on while this Mac sleeps. Room for the inbound wait (P.INBOUND_WAIT_MS, 5 s), a handshake that
+// times out (5 s when nothing answers, up to 10 s when something takes the connection and says nothing) and a retry.
 const PRESS_MS = 15 * 1000;
 
 const PAIR_ERRORS = {
@@ -155,6 +156,7 @@ class Link extends EventEmitter {
     if (!this.pairing || this.pairState) return;
     this.stopped = null;
     this.asleep = false;
+    this.busyBy = ''; // what it said before this press: its slow retry would outlast the press
     this.takeover = !!takeover;
     this.pressedAt = Date.now();
     this.given = at && at.address ? at : null;
@@ -216,13 +218,17 @@ class Link extends EventEmitter {
     if (this.destroyed) return;
     this._closeSocket();
     clearTimeout(this.timers.reconnect);
+    if (!this._pressed()) { // over for good, whatever the clock does next
+      this.takeover = false;
+      this.given = null;
+    }
     if (mode === 'session' && this.blocked()) return this._scheduleReconnect(); // mesh: wait our turn
     this.mode = mode;
     this.nw = this.nm = null;
     let target = mode === 'pair' ? this.pairState : this.pairing;
     if (mode === 'session' && this.dialAt) target = { ...target, address: this.dialAt, port: this.dialPort || target.port }; // this attempt only (Tailnet.pick, discovery)
     let fromSeen = mode === 'session' && !!this.fromSeen;
-    if (mode === 'session' && this.given && this._pressed()) { // Connect's own address goes first
+    if (mode === 'session' && this.given) { // Connect's own address goes first
       target = { ...this.pairing, address: this.given.address, port: this.given.port || this.pairing.port };
       fromSeen = true;
     }
@@ -245,6 +251,7 @@ class Link extends EventEmitter {
   }
 
   _onOpen(seenFp) {
+    this.ws.opened = true;
     this.seenFp = seenFp;
     this.lastRx = Date.now();
     this.lastError = '';
@@ -431,6 +438,9 @@ class Link extends EventEmitter {
 
   _onClose() {
     const wasAuthed = this.authed;
+    const { ws, given } = this;
+    // Nothing answers where Connect said: the known address is next.
+    if (given && this.pairing && ws && !ws.opened && ws.address === given.address && ws.port === (given.port || this.pairing.port)) this.given = null;
     this._clearSocketTimers();
     this.ws = null;
     this.authed = false;

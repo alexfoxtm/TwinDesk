@@ -192,9 +192,12 @@ function setupIpc(ctx) {
       if (ctx.server.current && P.isPhoneOs(ctx.server.current.os)) return ctx.phone.disconnect();
       ctx.server.disconnect();
     },
-    connectAgain() {
-      const host = shownHost(ctx.link);
-      ctx.link.connect(true, host && host.id); // that one, not whichever is seen first
+    // hostId: the one the menu bar item names. Take over only when it is clear whose session ends: that one,
+    // the one the page shows, or the only one saved. Else whichever is seen first, which is only asked.
+    connectAgain(hostId) {
+      const { hosts } = ctx.link;
+      const host = hosts.find((h) => h.id === hostId) || shownHost(ctx.link) || (hosts.length === 1 ? hosts[0] : null);
+      ctx.link.connect(!!host, host && host.id);
     },
     setPhone(partial) {
       setGroup('phone', partial);
