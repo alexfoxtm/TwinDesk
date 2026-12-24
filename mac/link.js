@@ -232,8 +232,14 @@ class Link extends EventEmitter {
         // Not where the host was: whatever told us it was there (a beacon) was wrong. Not that one again.
         if (seen) {
           this.badAt.add(seen.address + ':' + seen.port);
-          this.given = null; // Connect's address or a beacon's: the known one is next
+          this._dropGiven(); // Connect's address: the known one is next
         }
+        this.lastError = 'Another device answered at ' + address;
+        return this._scheduleReconnect();
+      }
+      // The pressed host is out of sight and something else has its address: that does not hold back one in sight.
+      if (this.host.id === this.pressedId && !this._seen(this.host) && this.hosts.some((h) => this._seen(h))) {
+        this.silent.add(this.dialled);
         this.lastError = 'Another device answered at ' + address;
         return this._scheduleReconnect();
       }
@@ -454,8 +460,7 @@ class Link extends EventEmitter {
     }
     if (!this.opened) {
       this.silent.add(this.dialled);
-      const g = this.given;
-      if (g && this.host && this.host.id === this.pressedId && this.dialled === g.address + ':' + (g.port || this.host.port)) this.given = null; // the known one is next
+      this._dropGiven();
     }
     if (this.stopped) return this._setStatus('stopped', this.stopped.message);
     if (this.status.state !== 'identity_changed') this._scheduleReconnect();
@@ -467,6 +472,13 @@ class Link extends EventEmitter {
     const ctx = this.ctx;
     this.ctx = null;
     this.emit('closed', ctx);
+  }
+
+  // The latest dial did not find the host where Connect said: the known address is next. A dial that was
+  // under way before Connect, to somewhere else, says nothing about that address.
+  _dropGiven() {
+    const g = this.given;
+    if (g && this.host && this.host.id === this.pressedId && this.dialled === g.address + ':' + (g.port || this.host.port)) this.given = null;
   }
 
   // Where discovery sees a host, unless something else answered there since the last session.

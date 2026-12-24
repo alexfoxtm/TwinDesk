@@ -342,6 +342,30 @@ test('Direct: a given address where something else answers is not saved, and the
   assert.ok(!states.includes('identity_changed'));
 });
 
+for (const inSight of [true, false]) {
+  test(`Direct: something else at the pressed host's own address ${inSight ? 'does not hold back a host in sight, which is only asked' : 'is reported when no other host is in sight'}`, async (t) => {
+    const b = await busyHost(t, B);
+    const wrong = await stranger(t);
+    const { link, hellos } = direct(t, [entry(A, wrong), entry(B, b.port)], { resolve: (id) => (inSight && id === B ? { address: '127.0.0.1', port: b.port } : null) });
+    link.connect(true, A);
+    if (inSight) await answered(link, hellos);
+    else await waitFor(() => link.status.state === 'identity_changed', 'the report', 4000);
+    assert.deepEqual(hellos, inSight ? [[B, false]] : []);
+    assert.equal(b.user(), PHONE);
+  });
+}
+
+test('Direct: a dial under way that meets something else leaves the given address to be tried', async (t) => {
+  const a = await busyHost(t, A);
+  const wrong = await stranger(t);
+  const { link, hellos } = direct(t, [entry(A, await freePort())]);
+  link._connect('session', link.hosts[0], '', { address: '127.0.0.1', port: wrong }); // a stale beacon's
+  link.connect(true, { id: A, address: '127.0.0.1', port: a.port });
+  await answered(link, hellos);
+  assert.deepEqual(hellos, [[A, true]]);
+  await waitFor(() => a.user() === ME, 'the session to be ours');
+});
+
 test('Direct: a given address is saved once the host has answered there', async (t) => {
   const a = await busyHost(t, A);
   const { link } = direct(t, [{ ...entry(A, 9), address: '127.0.0.2' }]);
@@ -461,6 +485,8 @@ test('ipc.js: Connect takes nobody over when it is not clear whom: none said any
   assert.equal(shownHost(link).id, B);
   link.hosts = [link.hosts[0]];
   assert.equal(shownHost(link), null);
+  actions.connectAgain(B); // the item still open on B: never the next one
+  assert.deepEqual(calls.at(-1), [false, null]);
   actions.connectAgain(); // the only one left
   assert.deepEqual(calls.at(-1), [true, A]);
 });

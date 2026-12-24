@@ -196,8 +196,9 @@ function setupIpc(ctx) {
     // the one the page shows, or the only one saved. Else whichever is seen first, which is only asked.
     connectAgain(hostId) {
       const { hosts } = ctx.link;
-      const host = hosts.find((h) => h.id === hostId) || shownHost(ctx.link) || (hosts.length === 1 ? hosts[0] : null);
-      ctx.link.connect(!!host, host && host.id);
+      // A named one that was forgotten meanwhile is nobody, never the next one.
+      const host = hostId ? hosts.find((h) => h.id === hostId) : shownHost(ctx.link) || (hosts.length === 1 ? hosts[0] : null);
+      ctx.link.connect(!!host, host ? host.id : null);
     },
     setPhone(partial) {
       setGroup('phone', partial);

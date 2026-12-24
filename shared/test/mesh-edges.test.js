@@ -76,11 +76,11 @@ const cell = (v, f, from, to) => v.cells[f].find((c) => c.from === from && c.to 
   const before = A.pool.stats().published;
   A.tick();
   assert.strictEqual(A.pool.stats().published, before);
-  // A peer that is a key of the consent table itself, not a device, changes nothing; a device does.
+  // A peer that is no known device (a key of the consent table itself, any string) changes nothing; a device does.
   const set = [];
   A.features = [...features, { key: 'notifs', dirs: { out: true, in: true } }];
   Object.assign(A.consent, { set: (...args) => set.push(args), flat: () => true });
-  for (const peer of ['__proto__', 'constructor', 'toString', '*C', '*', 'C']) nodes.A.deliver({ t: 'mesh.cell', peer, key: 'notifs', dir: 'out', on: false }, 'B');
+  for (const peer of ['__proto__', 'constructor', 'toString', '*C', '*', 'foo', 'C']) nodes.A.deliver({ t: 'mesh.cell', peer, key: 'notifs', dir: 'out', on: false }, 'B');
   assert.deepStrictEqual(set, [['C', 'notifs', 'out', false]]);
   console.log('mesh-edges: ok');
 })().catch((e) => { console.error(e); process.exit(1); });
