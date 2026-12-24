@@ -4,7 +4,8 @@
 // took over, still delivers messages for a moment (mac/apps.js _live). The live socket's own
 // requests still apply. Focus and close act only on a window this Mac last listed to that device:
 // any other id does nothing, nor does a listed one once opening apps is off, another device took
-// the session, or it ended. A ReZume app stays followed with opening apps off.
+// the session, or it ended. An app still launching at that moment is not listed either. A ReZume app
+// stays followed with opening apps off.
 // Run: node mac/test/apps-replaced-socket.js
 'use strict';
 
@@ -152,6 +153,73 @@ const REQUESTS = [
     f.server.emit('client', f.server.current);
     for (const t of acts) f.deliver(t, { wid: 7 }, f.server.current, ws);
     assert.deepStrictEqual(f.calls, [], 'another device does not get them');
+  }
+  // An app still launching when opening apps goes off, or another device takes the session over: it is
+  // not followed, so none of its windows is listed or closed.
+  const launching = (setup = () => {}) => {
+    const f = harness();
+    const screen = { id: 1, pixelWidth: 100, pixelHeight: 100, bounds: { x: 0, y: 0, width: 100, height: 100 } };
+    f.apps._captureTarget = () => screen;
+    f.apps._moveOnto = () => {};
+    f.apps.windows = [];
+    setup(f);
+    let opened;
+    f.helper.request = (name, args) => {
+      f.calls.push([name, args]);
+      if (name === 'appLaunch') return new Promise((r) => { opened = () => { r({ pid: process.pid }); return tick(); }; });
+      return Promise.resolve({ windows: [{ wid: 7, pid: process.pid, title: '', x: 0, y: 0, w: 50, h: 50 }] });
+    };
+    f.deliver(P.T.APP_LAUNCH, { id: 'com.example.Editor' });
+    f.opened = () => opened();
+    return f;
+  };
+  const listed = (f) => f.sent.filter((m) => m.t === P.T.APP_WINDOWS && m.windows.length);
+  { // Still on: followed, listed and closable.
+    const f = launching();
+    await f.opened();
+    await f.apps._poll();
+    assert.strictEqual(listed(f).length, 1);
+    f.deliver(P.T.APP_CLOSE, { wid: 7 });
+    assert(f.asked('appClose'), 'a launch that stayed allowed is listed');
+    f.apps._stopPolling();
+  }
+  {
+    const f = launching();
+    f.settings.apps.offer = false;
+    f.apps.applySettings();
+    await f.opened();
+    await f.apps._poll();
+    assert.deepStrictEqual(f.sent.filter((m) => m.t === P.T.APP_LAUNCHED), [{ t: P.T.APP_LAUNCHED, id: 'com.example.Editor', ok: false, why: 'off' }]);
+    assert.deepStrictEqual(listed(f), []);
+    none(f, 7, 'opening apps went off during the launch');
+    assert.strictEqual(f.apps.timer, null);
+  }
+  {
+    const f = launching();
+    const ws = { readyState: 1, OPEN: 1 };
+    const next = f.server.current = { authed: true, released: false, deviceId: 'pc-2', ws, alt: null };
+    f.server.emit('client', next);
+    await f.opened();
+    await f.apps._poll();
+    assert.deepStrictEqual(f.sent, [], 'the other device asked for nothing and hears nothing');
+    for (const t of acts) f.deliver(t, { wid: 7 }, next, ws);
+    assert(!f.asked('appFocus') && !f.asked('appClose'), 'nor may it close that window');
+    assert.strictEqual(f.apps.timer, null);
+  }
+  { // The screen sharing that launch turned on still goes off again.
+    const shared = [];
+    const f = launching((x) => {
+      x.settings.sharing.on = false;
+      x.apps.setSharing = (on) => { shared.push(on); x.settings.sharing.on = on; };
+    });
+    f.settings.apps.offer = false;
+    f.apps.applySettings();
+    await f.opened();
+    assert(f.apps.timer, 'it is looked after until then');
+    f.apps.emptySince = Date.now() - 60000; // nothing open for a while
+    await f.apps._poll();
+    assert.deepStrictEqual(shared, [true, false]);
+    assert.strictEqual(f.apps.timer, null);
   }
   // The session ended: nothing stays listed for the next one.
   {

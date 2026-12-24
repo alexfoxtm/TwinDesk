@@ -994,6 +994,8 @@ app.whenReady().then(() => {
     svc.terminal.applySettings();
     svc.sshClient.applySettings();
     svc.pcApps.applySettings();
+    svc.apps.applySettings(); // this Mac's apps open there: their windows are withdrawn when its switch goes off
+    svc.appSend.applySettings();
     pushState();
   });
   const shadow = new MeshShadow({ hub, kvm: () => svc.kvm, sound: () => svc.audio, mic: () => svc.mic, settings: () => settings, os: 'mac' }).start(); // the graph beside today's routing, logs only (docs/mesh-graph.md, step 1)

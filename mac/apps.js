@@ -116,8 +116,17 @@ class Apps extends EventEmitter {
       this.setSharing(true, 'apps');
     }
     this.emptySince = 0;
+    const servedTo = this._servedId();
     try {
       const { pid } = await this.helper.request('appLaunch', { appId: id }, 20000);
+      // Opening apps went off, or another device took over, while it opened: it stays open here, its
+      // windows are not listed. The other device did not ask for it and gets no answer.
+      const same = this._servedId() === servedTo;
+      if (!same || !this.enabled) {
+        if (this.autoShare && !this.timer) this.timer = setInterval(() => this._poll(), POLL_MS); // the screen share it turned on still ends (_idle)
+        if (same) reply(false, 'off');
+        return;
+      }
       this.launched.set(id, { pid });
       reply(true);
       this.lastKey = '';
@@ -412,7 +421,7 @@ class Apps extends EventEmitter {
       this._dropWindows();
       this.lastKey = '';
       if (!this.launched.size) {
-        this._stopPolling();
+        this._idle(true); // polling stops, once the screen share it turned on is off again
         this.sentOn = null;
         this.server.sendToClient({ t: P.T.APP_WINDOWS, windows: [] });
       }

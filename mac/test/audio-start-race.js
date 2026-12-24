@@ -6,7 +6,8 @@
 // Both directions share one window: while its page loads nothing is sent to it, whoever asked first,
 // and a candidate waits for the start of its own direction.
 // A send whose connection or capture failed starts again by itself, 2 s to 30 s later; a session that
-// moved to another path starts again at once. Send off, or the session gone, ends the wait.
+// moved to another path starts again at once. Send off, or the session gone, ends the wait. A sound
+// window whose page did not load counts as a failed start too, and an offer waiting for it is let go.
 // Run: node mac/test/audio-start-race.js
 'use strict';
 
@@ -16,6 +17,7 @@ const { EventEmitter } = require('events');
 
 const wins = [];
 let loadGate = null; // a promise the next window's loadFile waits on
+let failLoads = 0; // this many next loadFile calls reject
 class FakeWin extends EventEmitter {
   constructor() {
     super();
@@ -24,11 +26,15 @@ class FakeWin extends EventEmitter {
     this.webContents = Object.assign(new EventEmitter(), { send: (ch, m) => this.sent.push([ch, m]) });
     wins.push(this);
   }
-  loadFile() { return loadGate || Promise.resolve(); }
+  loadFile() {
+    const gate = loadGate || Promise.resolve();
+    return failLoads > 0 ? (failLoads--, gate.then(() => { throw new Error('load failed'); })) : gate;
+  }
   isDestroyed() { return this.dead; }
   destroy() { this.dead = true; this.emit('closed'); }
 }
 const ipc = new EventEmitter();
+ipc.setMaxListeners(0); // one Audio per fixture
 const load = Module._load;
 Module._load = function (id, ...args) {
   if (id === 'electron') return { BrowserWindow: FakeWin, ipcMain: ipc };
@@ -238,6 +244,67 @@ function fixture() {
       a.hub.acquire = async () => true;
       await wait(2000);
       assert.deepStrictEqual(starts(), [2]);
+    }
+
+    // The sound window's page does not load: the start is tried again in a new window.
+    const unhandled = [];
+    const onUnhandled = (e) => unhandled.push(e);
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      {
+        failLoads = 1;
+        const { a, acquire, win, wait } = await sending();
+        acquire.resolve(true);
+        await tick();
+        assert.deepStrictEqual(unhandled, [], 'the failed load is caught');
+        assert.strictEqual(a.sending, null, 'not left starting');
+        assert.strictEqual(win.dead, true);
+        await wait(1999);
+        assert.strictEqual(wins[wins.length - 1], win, 'not before the wait');
+        await wait(1);
+        const next = wins[wins.length - 1];
+        assert.notStrictEqual(next, win, 'a new window');
+        assert.deepStrictEqual(next.sent.filter(([ch]) => ch === 'send-start').map(([, m]) => m.session), [2]);
+      }
+      { // Send off during the wait.
+        failLoads = 1;
+        const { a, settings, win, wait } = await sending();
+        settings.audio.send = false;
+        a.applySettings();
+        await wait(60000);
+        assert.strictEqual(wins[wins.length - 1], win, 'Send off ends the wait');
+        assert.strictEqual(a.sending, null);
+      }
+      { // Send off while it still loads: the failure that comes then schedules nothing.
+        const gate = deferred();
+        loadGate = gate.promise;
+        failLoads = 1;
+        const { a, settings, win, wait } = await sending();
+        settings.audio.send = false;
+        a.applySettings();
+        gate.resolve();
+        loadGate = null;
+        await tick();
+        await wait(60000);
+        assert.strictEqual(wins[wins.length - 1], win);
+        assert.strictEqual(a.retryTimer, null);
+      }
+      { // An offer waiting for that page: let go; the next offer plays in a new window.
+        failLoads = 1;
+        const { a, server, settings } = fixture();
+        settings.audio.send = false;
+        server.emit('client');
+        server.emit('t:audio.offer', { dir: 'w2m', session: 7, sdp: 'x' }, server.current);
+        await tick();
+        assert.strictEqual(a.receiving, null, 'not left connecting');
+        server.emit('t:audio.offer', { dir: 'w2m', session: 8, sdp: 'y' }, server.current);
+        await tick();
+        assert.ok(wins[wins.length - 1].sent.some(([ch, m]) => ch === 'recv' && m.session === 8));
+      }
+      await tick();
+      assert.deepStrictEqual(unhandled, []);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
     }
 
     // The session moves to another path: a new start at once; a fallback socket that went does nothing.

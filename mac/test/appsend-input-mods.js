@@ -4,7 +4,8 @@
 // starts forwarding modifier bits, a stuck modifier would be settled there as well, and the Viewer
 // key modifiers row in docs/tests.md would be wrong. Offline: electron is stubbed and a stub
 // helper records the injections. The window is raised for every click, and for a key when it was not
-// raised lately: another app can come in front here at any time, and the input would go to it.
+// raised lately: another app can come in front here at any time, and the input would go to it. Neither
+// while a pop-up of that window is open: raising the window would close its menu.
 // Run with: node mac/test/appsend-input-mods.js
 'use strict';
 
@@ -107,7 +108,7 @@ for (const [swap, code, here] of [[false, 'MetaLeft', 'MetaLeft'], [true, 'MetaL
     f.send(key);
     assert.deepStrictEqual(f.raised.slice(5), [8, 7]);
 
-    // A pop-up is never raised, and keys while its owner's menu is open do not raise the owner either.
+    // A pop-up is never raised, and its owner is not raised either while it is open, by a key or a click.
     f = fixture();
     f.app.windows = [{ wid: 7 }, { wid: 9, popup: true, owner: 7 }];
     f.app.streams.set(9, 4);
@@ -117,7 +118,46 @@ for (const [swap, code, here] of [[false, 'MetaLeft', 'MetaLeft'], [true, 'MetaL
     f.send(click);
     now += 5000;
     f.send({ ...key, code: 'ArrowDown' });
-    assert.deepStrictEqual(f.raised, [7], 'the owner of an open menu');
+    assert.deepStrictEqual(f.raised, [], 'the owner of an open menu');
+    f.app.windows = [{ wid: 7 }, { wid: 8 }, { wid: 9, popup: true, owner: 8 }];
+    f.send(click);
+    f.send(click);
+    assert.deepStrictEqual(f.raised, [7, 7], 'another window\'s menu does not matter: every click');
+
+    // A menu and its submenu, each its own stream: the submenu closes, the menu stays open.
+    f = fixture();
+    f.app.live.add(1);
+    f.send(click);
+    for (const [wid, session] of [[8, 4], [9, 5]]) {
+      f.app.streams.set(wid, session);
+      f.app.live.add(session);
+      f.app.bounds.set(wid, BOUNDS);
+    }
+    const close = (wid) => {
+      const session = f.app.streams.get(wid);
+      f.app.streams.delete(wid);
+      f.app.windows = f.app.windows.filter((w) => w.wid !== wid);
+      f.app._stop(session);
+    };
+    f.app.windows = [{ wid: 7 }, { wid: 8, popup: true, owner: 7 }, { wid: 9, popup: true, owner: 7 }];
+    close(9);
+    f.send(key);
+    now += 5000;
+    f.send(key);
+    assert.deepStrictEqual(f.raised, [7], 'a key while the menu is still open');
+    f.app.front = null; // nothing raised lately: the open menu still says the app is in front
+    f.send(key);
+    assert.deepStrictEqual(f.raised, [7], 'nor when no window counts as raised');
+    close(8);
+    f.send(key);
+    assert.deepStrictEqual(f.raised, [7, 7], 'the menu closed: a key a while later raises it again');
+
+    // A pop-up's stream that stops says nothing about the window raised.
+    f.app.streams.set(9, 6);
+    f.app.live.add(6);
+    close(9);
+    f.send(key);
+    assert.deepStrictEqual(f.raised, [7, 7], 'a tooltip closed right after the raise');
   } finally {
     Date.now = realNow;
   }

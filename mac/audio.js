@@ -156,6 +156,17 @@ class Audio extends EventEmitter {
     return this.winReady;
   }
 
+  // The window for a start: false when its page did not load (_ensureWin dropped it).
+  async _loadWin() {
+    try {
+      await this._ensureWin();
+      return true;
+    } catch (e) {
+      console.error(`[audio] window: ${e.message}`);
+      return false;
+    }
+  }
+
   _dropWin() {
     const w = this.win;
     this.win = null;
@@ -229,8 +240,9 @@ class Audio extends EventEmitter {
       this.sendPath = this._path();
       this.sending = { session, status: 'starting' };
       this.emit('change');
-      await this._ensureWin();
+      const loaded = await this._loadWin();
       if (!this.sending || this.sending.session !== session) return;
+      if (!loaded) return this._retrySend();
       const ok = await this.hub.acquire(this.capName, this.win.webContents);
       // The switch may have gone off while the capture started: that wins. _stopSend already
       // released the capture, and a newer start under the same name keeps its own.
@@ -277,9 +289,10 @@ class Audio extends EventEmitter {
     const session = m.session;
     this.receiving = { session, status: 'connecting' };
     this._unbegin('w2m');
-    await this._ensureWin();
+    const loaded = await this._loadWin();
     // Off, disconnected, or a newer offer while the window loaded: that wins, nothing starts here.
     if (!this.receiving || this.receiving.session !== session) return;
+    if (!loaded) return this._stopRecv();
     this._begin('w2m', 'recv', { session, sdp: m.sdp, ice: this.server.current?.embeddedIce || this.server.current?.ice || null });
     this._syncAudioSticky();
     this.emit('change');

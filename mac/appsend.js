@@ -42,6 +42,7 @@ class AppSend extends EventEmitter {
     this.live = new Set();
     this.front = null; // the window last raised for input, and when
     this.frontAt = 0;
+    this.frontSession = 0; // its stream then
     this.counter = 0;
     this.sentKey = '';
     this.win = null;
@@ -335,7 +336,7 @@ class AppSend extends EventEmitter {
 
   _stop(session) {
     if (!this.live.delete(session)) return;
-    this.front = null;
+    if (session === this.frontSession) this.front = null; // not for a pop-up's: each is its own stream
     this._toWin({ t: 'stop', session });
     if (this.server.current) this.server.sendToClient({ t: T.RTC2_STOP, session, win: 'send' });
     this._idle();
@@ -358,8 +359,9 @@ class AppSend extends EventEmitter {
   // The viewer's input in one of our windows: at that window (normalized 0–1 over its frame).
   // Clicks and keys bring it to the front first; a pop-up is never raised (that closes a menu). The
   // person here can put another app over it at any time and the input would go there: every click raises
-  // it, and a key when it was last raised a while ago. Not a key while its menu is open: raising the
-  // window would close the menu, and an app with an open menu is in front already.
+  // it, and a key when it was last raised a while ago. Neither while its menu is open: raising the window
+  // would close the menu (and the click on the menu's own button would open it again), and it does not
+  // need it, an app with an open menu is in front already.
   _input(m) {
     if (m.wid == null || !this.streams.has(m.wid)) return;
     const bounds = this.bounds.get(m.wid);
@@ -374,9 +376,11 @@ class AppSend extends EventEmitter {
         if (typeof m.code !== 'string' || m.code.length > 32) return;
         ev = { t: m.t, code: this.server.keySwap(this.getSettings()) ? P.mapKeyFromOtherPlatform(m.code) : m.code };
     }
-    const stale = () => this.front !== m.wid || (Date.now() - this.frontAt > REFRONT_MS && !this.windows.some((w) => w.popup && w.owner === m.wid));
-    if (!this._popup(m.wid) && (m.t === T.IN_DOWN || (m.t === T.IN_KEY_DOWN && stale()))) {
+    const menuOpen = () => this.windows.some((w) => w.popup && w.owner === m.wid);
+    const stale = () => this.front !== m.wid || Date.now() - this.frontAt > REFRONT_MS;
+    if ((m.t === T.IN_DOWN || (m.t === T.IN_KEY_DOWN && stale())) && !this._popup(m.wid) && !menuOpen()) {
       this.front = m.wid;
+      this.frontSession = this.streams.get(m.wid);
       this.frontAt = Date.now();
       this.helper.request('appFocus', { wid: m.wid }).catch(() => {});
     }
