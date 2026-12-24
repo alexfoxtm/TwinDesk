@@ -507,11 +507,30 @@ class LinkReconnectTest {
         stalled()
         exec.timers.single().second.run()
         exec.until("the stalled pairing to fail") { link.pair?.phase == "failed" }
+        assertEquals("Couldn’t connect to 127.0.0.1 (No answer).", link.pair?.error)
 
         link.startPairing("127.0.0.1", lan.localPort, "Mac")
         exec.settle()
         assertEquals("connecting", link.pair?.phase)
         assertEquals(2, exec.timers.size)
+    }
+
+    // The person is comparing codes: the computer answered, and it times the pairing out from there.
+    @Test fun thePairingDeadlineLeavesAPairingThatWasAnsweredAlone() = withTimedLink { link, exec ->
+        link.startPairing("127.0.0.1", lan.localPort, "Mac")
+        exec.settle()
+        val dial = link.read("ws") as WebSocket
+        var cancels = 0
+        link.write("ws", object : WebSocket by RecordingSocket() { override fun cancel() { cancels++ } })
+        link.write("pair", link.pair!!.copy(phase = "code", code = "123456"))
+
+        exec.timers.single().second.run()
+        exec.settle()
+
+        assertEquals("the deadline ended an answered pairing", 0, cancels)
+        assertEquals("code", link.pair?.phase)
+        assertEquals("123456", link.pair?.code)
+        dial.cancel()
     }
 
     // The unbound retry (a dial bound to the Wi-Fi that failed) has no deadline of its own, so a

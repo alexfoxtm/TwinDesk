@@ -368,7 +368,7 @@ class Drop(core: Core) : Feature(core) {
 
     // Bidi overrides and invisible marks are removed first, as shared/drop.js does, so a name cannot
     // read as a different one ("Report\u202efdp.exe" showing as "Reportexe.pdf"). DEL joins the controls.
-    private fun safeName(n: String) = n
+    private fun safeName(n: String) = wholeChars(n)
         .replace(Regex("[\\u200b-\\u200f\\u202a-\\u202e\\u2060-\\u2069\\ufeff\\u061c]"), "")
         .replace(Regex("[\\\\/:*?\"<>|\\u0000-\\u001f\\u007f]"), "_")
         .replace(LEADING_DOTS, "_").trim().ifEmpty { "file" }.let(::cutName)

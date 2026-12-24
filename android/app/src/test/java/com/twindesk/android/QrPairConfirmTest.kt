@@ -6,12 +6,16 @@
 package com.twindesk.android
 
 import android.app.Application
+import android.content.Context
 import android.content.DialogInterface
 import android.content.Intent
 import android.net.Uri
 import android.os.Looper
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -28,6 +32,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
+import org.robolectric.shadows.ShadowToast
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.util.concurrent.ExecutorService
@@ -207,5 +212,97 @@ class QrPairConfirmTest {
         assertTrue(text, text.endsWith("y… at 192.0.2.1, 2001:db8::7?"))
         assertTrue(text, text.length < 100)
         assertNotPaired()
+    }
+
+    @Test
+    fun theToastShowsThePlainShortNameToo() {
+        open(external(link(name = "Studio\nMac \u202e<b>x</b>" + "y".repeat(80))))
+        press(DialogInterface.BUTTON_POSITIVE)
+        finishWork()
+        assertEquals("Pairing with Studio Mac  <b>x</b>" + "y".repeat(20) + "…. Allow it there.", ShadowToast.getTextOfLatestToast())
+    }
+
+    @Test
+    fun aNameWithNothingToShowIsYourComputerInTheToast() {
+        open(external(link(name = "\u202e\n")))
+        press(DialogInterface.BUTTON_POSITIVE)
+        finishWork()
+        assertEquals("Pairing with your computer. Allow it there.", ShadowToast.getTextOfLatestToast())
+    }
+
+    // The dialog described a computer this phone doesn't know. The answer names one it does: that
+    // pairing is not replaced, and nothing else is saved either.
+    @Test
+    fun aLinkAnsweredWithAnotherComputersIdStoresNothing() {
+        core.store.putHost(Host("known", "Home Mac", "mac", "192.0.2.9", 47800, "home-pin", "home-token", 5L))
+        val before = saved()
+        assertTrue(core.connectQr("unknown", listOf("127.0.0.1"), computer.localPort, "nonce", "Studio Mac", mayPair = true))
+
+        val sent = answerPairing("known")
+
+        assertEquals("failed", core.link.pair?.phase)
+        assertEquals("The Mac didn’t match the pairing code.", core.link.pair?.error)
+        assertEquals("the saved pairing changed", before, saved())
+        assertNull(core.link.host)
+        assertTrue("a session was asked for", sent.none { it.optString("t") == Proto.T.HELLO })
+    }
+
+    // An unknown id that isn't the link's either.
+    @Test
+    fun aLinkAnsweredWithAnUnknownOtherIdStoresNothing() {
+        assertTrue(core.connectQr("unknown", listOf("127.0.0.1"), computer.localPort, "nonce", "Studio Mac", mayPair = true))
+        answerPairing("stranger")
+        assertEquals("failed", core.link.pair?.phase)
+        assertTrue(core.hosts().isEmpty())
+    }
+
+    @Test
+    fun aLinkAnsweredWithItsOwnIdPairs() {
+        assertTrue(core.connectQr("unknown", listOf("127.0.0.1"), computer.localPort, "nonce", "Studio Mac", mayPair = true))
+        val sent = answerPairing("unknown")
+        assertPairedAs("unknown", sent)
+    }
+
+    // By address or a typed code there is no id to expect: whichever computer answers is the one
+    // whose code the person compared. Also right after a link's pairing, whose id is not kept.
+    @Test
+    fun aPairingWithoutALinkTakesTheIdThatAnswers() {
+        assertTrue(core.connectQr("unknown", listOf("127.0.0.1"), computer.localPort, "nonce", "Studio Mac", mayPair = true))
+        core.link.startPairing("127.0.0.1", computer.localPort, "Studio Mac")
+        val sent = answerPairing("typed")
+        assertPairedAs("typed", sent)
+    }
+
+    private val newPin = "ef".repeat(32)
+    private fun saved() = app.getSharedPreferences("twindesk", Context.MODE_PRIVATE).getString("hosts", null)
+
+    private fun assertPairedAs(id: String, sent: List<JSONObject>) {
+        val h = core.hosts().single()
+        assertEquals(listOf(id, "Answering Mac", "127.0.0.1", newPin, "new-token"), listOf(h.id, h.name, h.address, h.fp, h.token))
+        assertNull(core.link.pair)
+        assertTrue("no session followed", sent.any { it.optString("t") == Proto.T.HELLO })
+    }
+
+    // The computer's side of a pairing, from its nonce to pair.ok with this id. The dial itself waits
+    // for TLS at the listening socket, so its answers come in on a socket put in its place.
+    private fun answerPairing(id: String): List<JSONObject> {
+        val link = core.link
+        val socket = RecordingSocket()
+        lane.submit {
+            (link.read("ws") as WebSocket).also { link.write("ws", socket) }.cancel()
+            link.write("nw", "ab".repeat(16))
+            link.write("seenFp", newPin)
+        }.get(5, TimeUnit.SECONDS)
+        val listener = Class.forName(Link::class.java.name + "\$Listener").declaredConstructors
+            .first { it.parameterCount == 2 }.apply { isAccessible = true }.newInstance(link, null) as WebSocketListener
+        listener.onMessage(socket, msg(Proto.T.PAIR_NONCE, "nonce" to "cd".repeat(16)).toString())
+        lane.submit {}.get(5, TimeUnit.SECONDS)
+        if (link.pair?.phase == "code") link.confirmCode()
+        lane.submit {}.get(5, TimeUnit.SECONDS)
+        assertEquals("waiting", link.pair?.phase)
+        listener.onMessage(socket, msg(Proto.T.PAIR_OK, "macId" to id, "macName" to "Answering Mac", "os" to "mac", "token" to "new-token").toString())
+        lane.submit {}.get(5, TimeUnit.SECONDS)
+        ui.idle()
+        return socket.frames.map { JSONObject(it) }
     }
 }

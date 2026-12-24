@@ -4,6 +4,7 @@ package com.twindesk.android
 import android.content.Context
 import android.os.Looper
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -14,6 +15,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.lang.reflect.Proxy
 import java.util.ArrayDeque
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 
@@ -61,6 +63,30 @@ class BleResumeTest {
         core.disconnect()
         while (bg.tasks.isNotEmpty()) bg.runNext()
         settle(core)
+        assertEquals("", core.link.message)
+    }
+
+    // The same while the pipe is being opened, after the dial passed its check.
+    @Test fun disconnectWhileThePipeOpensEndsTheTriesWithoutAMessage() = withNear { core, bg ->
+        drop(core)
+        bg.runNext() // resume(): the dial goes to the queue
+        var opening = true
+        val near = core.serve.found[h.id]!!
+        core.serve.write("found", object : ConcurrentHashMap<String, Found>(mapOf(h.id to near)) {
+            override fun get(key: String): Found? {
+                if (opening) { opening = false; core.disconnect() }
+                return super.get(key)
+            }
+        })
+        bg.runNext()
+        settle(core)
+        assertFalse("the pipe was never asked for", opening)
+        assertEquals("a cancelled resume is not a failed Connect", "", core.link.message)
+        assertEquals("idle", core.link.state)
+        assertFalse("a cancelled resume is tried again", 1500L in bg.delays())
+        while (bg.tasks.isNotEmpty()) bg.runNext()
+        settle(core)
+        assertEquals("idle", core.link.state)
         assertEquals("", core.link.message)
     }
 

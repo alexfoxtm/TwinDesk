@@ -121,6 +121,7 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
     @Volatile private var hostWs: PeerServer.Ws? = null
     @Volatile private var key = "" // the session's key for its HTTPS requests
     val connected get() = role.isNotEmpty()
+    @Volatile private var session = Any() // a new one when a session ends: work begun in it can tell
     // The other phone: its os (from pairing or its hello) and what it can do (peer.info's caps).
     @Volatile var peerOs = ""; private set
     @Volatile private var peerCaps: Set<String>? = null
@@ -571,6 +572,7 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
         Log.i("TwinDesk", "peer: session with $peerName ended")
         endedAt = System.currentTimeMillis()
         role = ""
+        session = Any() // after role and before the files below: sendFiles relies on that order
         synchronized(recentActivity) { recentActivity.clear() }
         key = ""
         peerCaps = null
@@ -795,15 +797,20 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
 
     // Send these to the other phone. rel: folders kept (its Files).
     fun sendFiles(items: List<Files.Item>): Boolean {
+        val mine = session
         if (!connected || items.isEmpty()) return false
         val batch = UUID.randomUUID().toString()
         val bytes = items.sumOf { it.size.coerceAtLeast(0) }
         batches[batch] = Batch(batch, items.size, bytes, true, if (items.size == 1) items[0].name else Files.plural(items.size, "item")).apply { owner = peerId }
+        val ids = items.map { UUID.randomUUID().toString() }
         items.forEachIndexed { i, it ->
-            val id = UUID.randomUUID().toString()
+            val id = ids[i]
             outFiles[id] = OutFile(id, it.uri, it.name, it.size, batch)
-            send(msg("f.offer", "id" to id, "name" to it.name, "size" to it.size, "batch" to batch, "count" to items.size, "index" to i, "bytes" to bytes, "rel" to it.rel.ifEmpty { it.name }))
+            if (session === mine) send(msg("f.offer", "id" to id, "name" to it.name, "size" to it.size, "batch" to batch, "count" to items.size, "index" to i, "bytes" to bytes, "rel" to it.rel.ifEmpty { it.name }))
         }
+        // The session ended meanwhile: ended() finished only the files added before it looked. Those
+        // are gone from outFiles, so outDone counts each file once.
+        if (session !== mine) for (id in ids) outDone(id, false)
         core.changed()
         return true
     }

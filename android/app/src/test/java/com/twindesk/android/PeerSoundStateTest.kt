@@ -1,6 +1,7 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 package com.twindesk.android
 
+import android.media.MediaCodec
 import android.media.projection.MediaProjection
 import android.os.Looper
 import org.json.JSONObject
@@ -90,6 +91,72 @@ class PeerSoundStateTest {
             shadowOf(Looper.getMainLooper()).idle()
             assertTrue("the capture was never updated", shadowOf(service).isStoppedBySelf)
         } finally { PeerScreen.capture = null }
+    }
+
+    // An older app on the listening phone answers every state with a want. The capture is updated, and
+    // its state sent, once for one want, or the two messages go round on main for as long as it plays.
+    @Test fun theSameWantUpdatesTheCaptureOnce() = withCapture { core, ws, service ->
+        want(core, 5000, 7)
+        assertEquals("the first want is answered", 1, states(ws).size)
+        want(core, 5000, 7)
+        want(core, 5000, 7)
+        assertEquals("the same want was answered again", 1, states(ws).size)
+
+        want(core, 5001, 7)
+        want(core, 5001, 8)
+        want(core, 5001, 8, key = 2)
+        assertEquals("a new port, token or key is a new want", 4, states(ws).size)
+
+        // Switched off there and on again: the same want is a new one.
+        PeerScreen.screenActive = true // the service goes on for the screen
+        service.write("codec", Shadow.newInstanceOf(MediaCodec::class.java))
+        service.write("capturingAudio", true)
+        want(core, 5001, 8, key = 2, on = false)
+        assertFalse(service.capturingAudio)
+        service.write("capturingAudio", true)
+        val before = states(ws).size
+        want(core, 5001, 8, key = 2)
+        assertEquals("a want after a stop was not answered", before + 1, states(ws).size)
+    }
+
+    // The sound stopped on this phone, not by a want: the next one, though the same, is answered.
+    @Test fun theSameWantAfterTheSoundEndedHereUpdatesTheCapture() = withCapture { core, ws, service ->
+        PeerScreen.screenActive = true
+        service.write("codec", Shadow.newInstanceOf(MediaCodec::class.java))
+        want(core, 5000, 7)
+        core.peer.setShareSound(false)
+        assertFalse(service.capturingAudio)
+        core.store.setFlag("peer.share.sound", true)
+        service.write("capturingAudio", true)
+        val before = states(ws).size
+        want(core, 5000, 7)
+        assertEquals(before + 1, states(ws).size)
+    }
+
+    private fun want(core: Core, port: Int, token: Long, key: Int = 1, on: Boolean = true) {
+        val udpKey = android.util.Base64.encodeToString(ByteArray(16) { key.toByte() }, android.util.Base64.NO_WRAP)
+        PeerScreen.onSoundWant(core.peer, JSONObject().put("on", on).put("udpPort", port).put("udpToken", token).put("udpKey", udpKey))
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    private fun states(ws: PeerServer.Ws) = ws.sentMessages().filter { it.optString("t") == Proto.T.PEER_SOUND_STATE }
+
+    // A capture of this pairing that already plays its sound (Robolectric has no playback capture to start).
+    private fun withCapture(test: (Core, PeerServer.Ws, PeerCaptureService) -> Unit) = withPeer { core, ws ->
+        shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(android.Manifest.permission.RECORD_AUDIO)
+        core.store.setPrefsString("peerGuests", JSONObject().put("phone",
+            JSONObject().put("tokenHash", "h").put("name", "Phone").put("at", 0)).toString())
+        val service = Robolectric.buildService(PeerCaptureService::class.java).create().get()
+        service.write("peer", core.peer)
+        service.write("projection", Shadow.newInstanceOf(MediaProjection::class.java))
+        service.write("startedFor", CaptureGrant("phone", core.peer.pairingProof()))
+        service.write("capturingAudio", true)
+        PeerScreen.capture = service
+        try { test(core, ws, service) } finally {
+            PeerScreen.capture = null
+            PeerScreen.screenActive = false
+            PeerScreen.remoteWantsAudio = false
+        }
     }
 
     private fun state(port: Int, token: Long, on: Boolean = true) =

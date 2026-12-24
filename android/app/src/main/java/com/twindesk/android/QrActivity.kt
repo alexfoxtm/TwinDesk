@@ -104,10 +104,11 @@ class QrActivity : Activity() {
         runCatching { TwinService.start(this) }
         val core = Core.get(this)
         val allowed = mayPair
+        val shown = shownName(name)
         core.bg.execute {
             val ok = core.connectQr(id, addrs, port, nonce, name, mayPair = allowed)
             runOnUiThread {
-                Toast.makeText(this, if (ok) tr("Pairing with {name}. Allow it there.", "name" to (name.ifEmpty { tr("your computer") })) else tr("Can’t reach {name}. Is the phone on the same Wi-Fi?", "name" to (name.ifEmpty { tr("the computer") })), Toast.LENGTH_LONG).show()
+                Toast.makeText(this, if (ok) tr("Pairing with {name}. Allow it there.", "name" to shown.ifEmpty { tr("your computer") }) else tr("Can’t reach {name}. Is the phone on the same Wi-Fi?", "name" to shown.ifEmpty { tr("the computer") }), Toast.LENGTH_LONG).show()
                 showTwinDesk()
             }
         }

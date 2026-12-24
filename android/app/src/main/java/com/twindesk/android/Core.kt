@@ -778,7 +778,10 @@ class Core private constructor(val ctx: Context) : Link.Events {
                 // the admit. A Connect made here gets no retry, so it says why.
                 else if (admit != null && resumeHost?.id == h.id) {
                     if (admit() && (resumeUntil == 0L || System.currentTimeMillis() <= resumeUntil)) bg.schedule({ resume() }, 1500, TimeUnit.MILLISECONDS)
-                } else link.unreachable(tr("Couldn’t connect to {address}{reason}.", "address" to h.name, "reason" to ""))
+                }
+                // An attempt cancelled while the pipe was opening (Disconnect, another choice of
+                // connection) needs no message: whoever cancelled it knows, and idle is already shown.
+                else if (admit?.invoke() != false) link.unreachable(tr("Couldn’t connect to {address}{reason}.", "address" to h.name, "reason" to ""))
             }
             return true
         }
@@ -863,8 +866,10 @@ class Core private constructor(val ctx: Context) : Link.Events {
     // The computer's pairing QR code, scanned here (QrActivity): the first of its addresses that
     // answers, then pairing with its nonce (only Allow there, as on the cable). A computer already
     // paired connects where discovery sees it or at its stored address; only when neither answers,
-    // at the code's address for this one attempt, never stored: a browsable link can't re-point it,
-    // and the session pins the computer's certificate, so another machine there fails.
+    // at the code's address. Nothing is stored before the session is welcomed, and the session pins
+    // the computer's certificate, so another machine there fails: a link can't re-point the pairing.
+    // Once welcomed the address is the computer's own and is saved: one that moved is found again.
+    // A computer not paired yet is saved only under the code's id (Link.onPairOk).
     // mayPair: a computer that isn't paired may be paired now (scanned in TwinDesk, or the person said
     // Pair in QrActivity's dialog). Checked here too, so one forgotten meanwhile isn't paired again.
     // false: none of them answers from this network, or it isn't paired and may not be.
@@ -888,7 +893,7 @@ class Core private constructor(val ctx: Context) : Link.Events {
         Log.i("TwinDesk", "QR: pairing with ${name.ifEmpty { id }} at $address")
         invite?.let { discovery.clearInvite(it.id) }
         invite = null
-        link.startPairing(address, port, name.ifEmpty { "Computer" }, nonce, qr = true)
+        link.startPairing(address, port, name.ifEmpty { "Computer" }, nonce, qr = true, id = id)
         return true
     }
 

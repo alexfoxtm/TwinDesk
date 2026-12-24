@@ -133,6 +133,17 @@ class DropTest {
         for ((id, name) in listOf("ascii-200" to "a".repeat(196) + ".pdf", "cyrillic-fits" to "\u0416".repeat(120) + ".pdf", "short-name" to "report.pdf"))
             assertEquals(name, receive(id, name).file!!.name)
 
+        // The cut at 200 characters lands inside the emoji, or the sender's own cut left half of one. Half
+        // an emoji is saved as "?", so the name would not read back.
+        for ((id, name, kept) in listOf(
+            Triple("half-end", "a".repeat(199) + "\ud83d\ude00", "a".repeat(199)),
+            Triple("half-start", "\ude00report.pdf", "report.pdf"),
+            Triple("half-middle", "report\ud83d.pdf", "report.pdf"),
+            Triple("half-space", "report \ud83d", "report"),
+            Triple("half-only", "\ud83d", "file"),
+            Triple("whole-emoji", "a".repeat(198) + "\ud83d\ude00", "a".repeat(198) + "\ud83d\ude00"),
+        )) assertEquals(kept, receive(id, name).file!!.name)
+
         // A name saved here is read back as it is, not dropped as an unsafe one.
         assertEquals(core.drop.view().map { it.file!!.name }, Drop(core).view().map { it.file!!.name })
     }
@@ -163,6 +174,9 @@ class DropTest {
                 assertEquals("cut inside an emoji: $c", c, String(c.toByteArray(Charsets.UTF_8), Charsets.UTF_8))
                 assertTrue(utf8(c) <= 255)
             }
+            // Half an emoji from the sender goes before the name is checked, so it cannot hide a "..".
+            assertEquals("report.pdf", cut("report\ud83d.pdf"))
+            assertEquals("file", cut("\ud83d.."))
         } finally { dir.deleteRecursively() }
     }
 

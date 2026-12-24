@@ -631,7 +631,7 @@ class Files(core: Core) : Feature(core) {
     private fun refuse(id: String, why: String) { core.send(msg(Proto.T.FILE_REFUSE, "id" to id, "why" to why)) }
 
     private fun sanitizeSegment(s: String): String {
-        var n = s.replace(Regex("[\\u0000-\\u001f/:\\\\]"), "_").trim()
+        var n = wholeChars(s).replace(Regex("[\\u0000-\\u001f/:\\\\]"), "_").trim()
         if (n.isEmpty() || n == "." || n == "..") n = "file"
         return n
     }
@@ -1883,6 +1883,23 @@ private fun cutBytes(s: String, max: Int): String {
         i = next
     }
     return s.substring(0, i)
+}
+
+// A name without the halves of surrogate pairs a cut by length left in it, here (str) or at the sender:
+// they are stored as "?", so the name would not read back. Every received or posted name comes through
+// here first, before it is checked, so that what is left is what the checks see ("..", leading dots):
+// Files.sanitizeSegment (a file offer) and Drop.safeName (an item received, posted, or read from
+// room.json). cutName's own cut is by whole characters.
+internal fun wholeChars(s: String): String {
+    if (s.none(Char::isSurrogate)) return s
+    val out = StringBuilder(s.length)
+    var i = 0
+    while (i < s.length) {
+        val c = s.codePointAt(i)
+        if (c !in 0xd800..0xdfff) out.appendCodePoint(c) // a whole pair reads as one character above these
+        i += Character.charCount(c)
+    }
+    return out.toString()
 }
 
 // A received name as it can be stored. One that fits stays as it is; a longer one is cut as

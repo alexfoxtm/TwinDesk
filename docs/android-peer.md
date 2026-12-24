@@ -51,8 +51,9 @@ other phones' beacons, so nothing changes for them.
   - `f.offer` / `f.accept` / `f.done` / `f.cancel`
   - `q` → `r` requests, matched by `qid`
   - `screen.ready` / `screen.state` / `screen.stop`
-  - `peer.sound` / `peer.sound.want` / `peer.sound.state`: the sharing phone answers each want with
-    its state. The listening phone answers a state only when playing its sound is switched on here, and once for each
+  - `peer.sound` / `peer.sound.want` / `peer.sound.state`: the sharing phone answers a want with
+    its state, but not the same want again (on, port, token and key) while that sound is still on, because an older
+    app asks again after every state. The listening phone answers a state only when playing its sound is switched on here, and once for each
     capture (its UDP port and token), so the two do not keep answering each other.
 - **Bytes travel outside the session**, as HTTPS to the host, checked with the session's key
   (`x-twindesk-peer`, sent in `peer.key`) and the session's address:

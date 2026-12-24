@@ -214,6 +214,7 @@ class Link(
     private var mode = "" // session | pair
     private var nw = ""
     private var pairNonce = "" // pairing through the cable: the nonce the computer sent us over adb
+    private var pairId = "" // the computer id the pairing link named; empty for a pairing that names none
     private var seenFp = ""
     private var lastRx = 0L
     private var lastCode: String? = null
@@ -637,7 +638,8 @@ class Link(
     // the request is from the phone on its cable, and the code is confirmed here without asking
     // (only the computer the phone allowed USB debugging for could have sent the nonce).
     // qr: the nonce came in the computer's QR code instead: the same, over the network.
-    fun startPairing(address: String, port: Int, name: String, nonce: String = "", viaBle: Boolean = false, qr: Boolean = false) = run {
+    // id: the computer that code or link names, and the only one whose answer is saved (onPairOk).
+    fun startPairing(address: String, port: Int, name: String, nonce: String = "", viaBle: Boolean = false, qr: Boolean = false, id: String = "") = run {
         val cablePair = nonce.isNotEmpty() && !qr && !viaBle
         if (cableOnly() && !cablePair) return@run
         parting = false // this is a newly requested pairing, after Core revoked the old return intent
@@ -646,6 +648,7 @@ class Link(
         wired = false
         ble = viaBle
         pairNonce = nonce
+        pairId = id
         pair = PairState("connecting", address, port, name, wired = nonce.isNotEmpty() && !qr, ble = viaBle, qr = qr)
         open("pair", address, port, null)
         // Only until it opens: from pair.start on, the computer times the pairing out.
@@ -1902,6 +1905,10 @@ class Link(
                 }
             } ?: return pairFailed(tr("The Mac didn’t match the pairing code."))
         } else {
+            // The person agreed to the computer the link names. Another id here could be one already
+            // paired, whose certificate and token this would replace. A pairing by address, by code or
+            // through the cable carries no id to compare: it saves the computer that answered.
+            if (pairId.isNotEmpty() && id != pairId) return pairFailed(tr("The Mac didn’t match the pairing code."))
             val address = if (p.wired || p.ble) "127.0.0.1" else p.address
             val port = if (p.wired || p.ble) Proto.PORT else p.port
             Host(id, m.optString("macName").take(64).ifEmpty { p.name }, m.optString("os", "mac"),
@@ -2337,7 +2344,9 @@ class Link(
                     setState("idle", "")
                     return
                 }
-                pairFailed(if (p.phase == "connecting") tr("Couldn’t connect to {address}{reason}.", "address" to p.address, "reason" to (failure?.let { " ($it)" } ?: "")) else tr("The connection closed."))
+                // The deadline cancelled the dial: say that, not the library's word for a cancelled call.
+                val why = if (dialExpired) tr("No answer") else failure
+                pairFailed(if (p.phase == "connecting") tr("Couldn’t connect to {address}{reason}.", "address" to p.address, "reason" to (why?.let { " ($it)" } ?: "")) else tr("The connection closed."))
             }
             return
         }

@@ -157,7 +157,8 @@ object PeerScreen {
             if (remotePort > 0 && remoteToken != 0L && remoteKey != null) {
                 peer.peerAddress()?.let { addr -> c.setRemoteUdp(addr, remotePort, remoteToken, remoteKey) }
             }
-            main.post { c.update() } // from the socket's thread: the capture is started and stopped on main only
+            val want = if (on) SoundWant(remotePort, remoteToken, m.optString("udpKey")) else null
+            main.post { c.wanted(want) } // from the socket's thread: the capture is started and stopped on main only
         } else if (on && peer.shareSound) {
             pendingRemoteUdpPort = remotePort
             pendingRemoteUdpToken = remoteToken
@@ -571,6 +572,9 @@ class PeerGrantActivity : ComponentActivity() {
     }
 }
 
+// What a peer.sound.want asks for: where the sound goes, and its key.
+internal data class SoundWant(val port: Int, val token: Long, val key: String)
+
 // The capture and its encoder, while the other phone looks or listens.
 class PeerCaptureService : Service() {
     private var projection: MediaProjection? = null
@@ -685,6 +689,18 @@ class PeerCaptureService : Service() {
         return START_NOT_STICKY
     }
 
+    // The want this capture last answered with a state that says on. An older app on the other phone
+    // answers each such state with the same want, so that one is not answered again. A want for off
+    // always is: no app answers a state that says off. It goes with this service, and is forgotten
+    // when the sound ends before it (update). Main only.
+    private var answered: SoundWant? = null
+
+    internal fun wanted(want: SoundWant?) {
+        if (want != null && want == answered) return
+        answered = want
+        update()
+    }
+
     fun update() {
         val p = projection ?: return
         if (!owned()) {
@@ -720,6 +736,7 @@ class PeerCaptureService : Service() {
         }
         updateNotification()
         PeerScreen.tellSoundState(peer)
+        if (!capturingAudio && !PeerScreen.standaloneSoundActive) answered = null // told off: the same want is a new one
         peer.core.changed()
     }
 

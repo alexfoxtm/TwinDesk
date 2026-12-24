@@ -53,6 +53,49 @@ class PeerOutgoingFileTest {
         assertEquals("the ended session was written to", sent, ws.sentMessages().size)
     }
 
+    // Files are offered from a worker, so the session can end between two of them: ended() then
+    // clears the first offer, and the rest are this send's to finish.
+    @Test fun theSessionEndingBetweenTwoOffersEndsTheSend() = withPeer { core, ws ->
+        core.peer.sendFiles(during(ws) { core.peer.onClose(ws) })
+
+        assertEquals("the session ended after the first offer", 1, offers(ws).size)
+        assertNull("the ended session still says Sending", core.peer.busyLine)
+        assertTrue((core.peer.read("outFiles") as Map<*, *>).isEmpty())
+    }
+
+    // The phone is back on a new session before the loop ends: it gets none of the old send.
+    @Test fun aSessionReplacedBetweenTwoOffersEndsTheSend() = withPeer { core, ws ->
+        val next = peerSocket()
+        core.peer.sendFiles(during(ws) {
+            core.peer.onClose(ws)
+            core.peer.write("hostWs", next)
+            core.peer.write("role", "host")
+        })
+
+        assertEquals("the new session was offered the old send", 0, offers(next).size)
+        assertNull("the replaced session still says Sending", core.peer.busyLine)
+        assertTrue((core.peer.read("outFiles") as Map<*, *>).isEmpty())
+
+        // A send of the new session is its own.
+        assertTrue(core.peer.sendFiles(listOf(item("d.txt"))))
+        assertNotNull(core.peer.busyLine)
+        core.peer.onText(next, msg("f.done", "id" to offers(next).single(), "ok" to true).toString())
+        assertNull(core.peer.busyLine)
+    }
+
+    // Three files; the event happens once, when the first has been offered and the second is next.
+    private fun during(ws: PeerServer.Ws, event: () -> Unit): List<Files.Item> {
+        val items = listOf(item("a.txt"), item("b.txt"), item("c.txt"))
+        var fired = false
+        return object : AbstractList<Files.Item>() {
+            override val size get() = items.size
+            override fun get(index: Int): Files.Item {
+                if (!fired && index == 1 && offers(ws).size == 1) { fired = true; event() }
+                return items[index]
+            }
+        }
+    }
+
     private fun withPeer(block: (Core, PeerServer.Ws) -> Unit) {
         val core = core()
         try {

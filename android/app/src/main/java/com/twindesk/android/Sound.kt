@@ -217,7 +217,7 @@ class SoundService : Service() {
             try { beginSound(p); core.sound.ok() } catch (e: Exception) {
                 Log.w("TwinDesk", "sound: ${e.message}"); endSound(); core.sound.failed(e.message ?: "couldn’t capture")
             }
-        } else if (!core.sound.wanted && capturing) endSound()
+        } else if (!core.sound.wanted && (capturing || record != null)) endSound() // record: the loop stopped by itself on a read error, and the volume is still down
         val sc = screen ?: ScreenStreamer(this, p, core).also { screen = it }
         if (core.mirror.wanted && !sc.running) sc.start()
         else if (!core.mirror.wanted && sc.running) sc.stop()
