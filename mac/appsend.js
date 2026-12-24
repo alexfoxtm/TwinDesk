@@ -55,6 +55,7 @@ class AppSend extends EventEmitter {
     this.ready = false;
     this.queue = [];
     this.timer = null;
+    this.polling = false; // a lookup is in flight (_poll)
 
     server.on('client', () => {
       this.accepts = false;
@@ -256,15 +257,23 @@ class AppSend extends EventEmitter {
     }
   }
 
+  // One loop: a poll asked for during a lookup starts no second one, the loop goes on after it (below).
   _poll() {
-    if (this.timer) return;
+    if (this.timer || this.polling) return;
     const tick = async () => {
       this.timer = null;
       if ((!this.launched.size && !this.moved.size) || !this.server.current) return this._sync([]);
       const pids = [...this.launched.values()].flatMap((a) => [...a.pids]).concat([...this.moved.values()].map((m) => m.pid));
-      const r = await this.helper.request('appWindows', { pids, popups: true }).catch(() => null);
-      if (r && Array.isArray(r.windows)) this._match(r.windows);
-      if (this.launched.size || this.moved.size) this.timer = setTimeout(tick, POLL_MS);
+      this.polling = true;
+      try {
+        const r = await this.helper.request('appWindows', { pids, popups: true }).catch(() => null);
+        if (r && Array.isArray(r.windows)) this._match(r.windows);
+      } finally {
+        this.polling = false;
+      }
+      // Windows still listed with nothing left to follow (brought back during a lookup that failed): once more,
+      // for the empty list.
+      if (this.launched.size || this.moved.size || this.windows.length) this.timer = setTimeout(tick, POLL_MS);
     };
     this.timer = setTimeout(tick, 0);
   }

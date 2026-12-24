@@ -6,7 +6,8 @@
 // released still applies. An app still launching when the Apps switch goes off, or when another device
 // takes the session, is not listed and can't be closed or focused, nor are the apps the first device had
 // open once another one took the session. A list still being made then is not sent either. A window moved
-// over (Move windows) stays as it is when a switch changes. Offline: electron is stubbed and a stub server
+// over (Move windows) stays as it is when a switch changes. Whatever asks for a poll while the windows are
+// being looked up, one poll loop goes on, and what was opened or brought back meanwhile is still told. Offline: electron is stubbed and a stub server
 // and helper record what the app does.
 // Run with: node mac/test/appsend-replaced-socket.js
 'use strict';
@@ -309,6 +310,79 @@ const takeOver = (f) => { f.server.current = f.other; f.server.emit('client', f.
     f.app.applySettings();
     assert.deepStrictEqual(f.app.windows, []);
     assert.strictEqual(f.app.streams.size, 0);
+    f.end();
+  }
+  // A poll asked for while the windows are being looked up: one loop goes on, not one more per ask.
+  const LOOKUP_MS = 20;
+  const slowly = () => { // a window moved over, and a helper that takes its time; f.fail: the lookup finds nothing out
+    const f = launching();
+    f.app.getSettings = () => ({ ...SETTINGS, apps: { offer: false, moveWindows: true } });
+    f.app._toWin = () => {};
+    f.app.moved.set(7, { pid: 5, x: 0, y: 0, w: 50, h: 50 });
+    f.now = 0; // lookups in flight
+    f.most = 0;
+    const answer = f.helper.request;
+    f.helper.request = async (name, args) => {
+      const r = answer(name, args);
+      if (name !== 'appWindows') return r;
+      f.most = Math.max(f.most, ++f.now);
+      await wait(LOOKUP_MS);
+      f.now--;
+      if (f.fail) throw new Error('no answer');
+      const { windows } = await r;
+      return { windows: args.pids.includes(6) ? [...windows, { wid: 8, pid: 6, title: '', x: 0, y: 0, w: 50, h: 50 }] : windows };
+    };
+    f.lookup = async () => { while (!f.now) await wait(1); };
+    return f;
+  };
+  {
+    const f = slowly();
+    f.allowed = false;
+    f.app._poll();
+    await f.lookup();
+    for (let i = 0; i < 3; i++) { f.app.applySettings(); await wait(2); }
+    f.allowed = true;
+    f.app.launched.set(APP, { id: APP, pids: new Set([6]), since: Date.now(), had: false, lastSeen: 0 });
+    f.app._poll(); // as _launch does
+    await wait(600);
+    const before = f.polls();
+    await wait(1100);
+    const polls = f.polls() - before;
+    assert(polls >= 1 && polls <= 5, `one loop: at most 5 lookups in 1.1 s, not ${polls}`);
+    assert.strictEqual(f.most, 1, 'never two lookups at once');
+    assert.deepStrictEqual(f.app.windows.map((w) => w.wid), [7, 8], 'the app opened meanwhile is listed');
+    f.app.moved.clear();
+    f.end();
+  }
+  { // The only window goes back during a lookup, and an app is opened: the loop goes on for that one.
+    const f = slowly();
+    f.app._poll();
+    await f.lookup();
+    f.app.moved.clear();
+    f.app.launched.set(APP, { id: APP, pids: new Set([6]), since: Date.now(), had: false, lastSeen: 0 });
+    f.app._poll();
+    await wait(400);
+    assert.deepStrictEqual(f.app.windows.map((w) => w.wid), [8]);
+    f.end();
+  }
+  { // The last window goes back during a lookup that fails: the other device is still told, and the loop ends.
+    const f = slowly();
+    f.app._poll();
+    await wait(60);
+    assert.strictEqual(f.listed().length, 1);
+    f.fail = true;
+    await f.lookup();
+    f.app.bringBack(7);
+    await wait(400);
+    assert.deepStrictEqual(f.server.sent.at(-1), { t: T.PAPP_WINDOWS, windows: [] }, 'the empty list');
+    const before = f.polls();
+    await wait(300);
+    assert.strictEqual(f.polls(), before, 'nothing left to look up');
+    f.app._poll(); // the next one starts it again
+    f.app.moved.set(7, { pid: 5, x: 0, y: 0, w: 50, h: 50 });
+    await wait(60);
+    assert.strictEqual(f.polls(), before + 1);
+    f.app.moved.clear();
     f.end();
   }
   // The list, still being made when the switch goes off or another device takes the session.
