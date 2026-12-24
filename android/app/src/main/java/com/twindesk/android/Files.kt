@@ -636,7 +636,7 @@ class Files(core: Core) : Feature(core) {
         return n
     }
 
-    private fun cleanSegment(s: String) = sanitizeSegment(s).take(200)
+    private fun cleanSegment(s: String) = cutName(sanitizeSegment(s))
 
     private fun offer(m: JSONObject) {
         val id = m.optString("id")
@@ -1814,7 +1814,8 @@ class Files(core: Core) : Feature(core) {
             val dot = name.lastIndexOf('.')
             val (stem, ext) = if (dot > 0) name.substring(0, dot) to name.substring(dot) else name to ""
             for (i in 1..NAMES_MAX) {
-                val candidate = File(parent, if (i == 1) name else "$stem $i$ext")
+                val end = " $i$ext"
+                val candidate = File(parent, if (i == 1) name else cutBytes(stem, FILE_NAME_BYTES - end.toByteArray().size) + end)
                 try {
                     return candidate to java.nio.channels.FileChannel.open(candidate.toPath(),
                         java.nio.file.StandardOpenOption.CREATE_NEW, java.nio.file.StandardOpenOption.WRITE)
@@ -1866,6 +1867,31 @@ internal fun receivedFilesIntent(placed: List<Pair<Uri, String?>>, folderFor: (U
     val uri = DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:$folder")
     return Intent(Intent.ACTION_VIEW).setDataAndType(uri, DocumentsContract.Document.MIME_TYPE_DIR)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+}
+
+// A file name holds 255 bytes of UTF-8: 127 Cyrillic letters, or 85 Chinese characters.
+private const val FILE_NAME_BYTES = 255
+
+// The start of s that fits in max bytes, never half of a surrogate pair.
+private fun cutBytes(s: String, max: Int): String {
+    var left = max
+    var i = 0
+    while (i < s.length) {
+        val next = i + Character.charCount(s.codePointAt(i))
+        left -= s.substring(i, next).toByteArray().size
+        if (left < 0) break
+        i = next
+    }
+    return s.substring(0, i)
+}
+
+// A received name as it can be stored. One that fits stays as it is; a longer one is cut as
+// LocalSend's are (Ls.cleanSegment), which keeps its extension and leaves room for a " 2".
+internal fun cutName(name: String): String {
+    if (name.length <= 200 && name.toByteArray().size <= FILE_NAME_BYTES) return name
+    val dot = name.lastIndexOf('.')
+    val ext = if (dot > 0 && name.length - dot <= 16) name.substring(dot) else ""
+    return (cutBytes(name.removeSuffix(ext), Ls.MAX_NAME_BYTES - ext.toByteArray().size) + ext).trimEnd()
 }
 
 // InputStream.readNBytes(buf, off, len) is API 33: fill the buffer as far as the stream allows.

@@ -667,6 +667,10 @@ class Link(
 
     fun pairUnreachable(error: String) = run { pairFailed(error) }
 
+    // A Connect that ended before there was anything to dial (Core.connect): why, unless another
+    // dial or session began meanwhile.
+    internal fun unreachable(error: String) = run { if (ws == null && state != "connecting" && state != "connected") setState("idle", error) }
+
     fun confirmCode() = run {
         val p = pair ?: return@run
         if (p.phase != "code" || mode != "pair") return@run

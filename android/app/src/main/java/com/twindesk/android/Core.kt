@@ -772,6 +772,13 @@ class Core private constructor(val ctx: Context) : Link.Events {
                 val port = blePipe(h.id)
                 if (port != null) link.connect(target, blePort = port, admit = admit)
                 else if (target.address != "127.0.0.1" && (admit == null || target.address.isNotBlank())) link.connect(target, admit = admit)
+                // Paired over Bluetooth or the cable only: no address to dial, so no onClosed to schedule
+                // the next resume. A resume (it has an admit and its host) tries again itself while its
+                // window is open; resumeUntil is 0 until resume() has put it back, and Disconnect fails
+                // the admit. A Connect made here gets no retry, so it says why.
+                else if (admit != null && resumeHost?.id == h.id) {
+                    if (admit() && (resumeUntil == 0L || System.currentTimeMillis() <= resumeUntil)) bg.schedule({ resume() }, 1500, TimeUnit.MILLISECONDS)
+                } else link.unreachable(tr("Couldn’t connect to {address}{reason}.", "address" to h.name, "reason" to ""))
             }
             return true
         }

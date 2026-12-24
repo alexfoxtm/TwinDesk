@@ -114,7 +114,12 @@ object PeerScreen {
         return p
     }
 
+    // The capture (its UDP port and token) our last peer.sound.want answered. The other phone answers
+    // every want with its state, so the same state again is not asked for again.
+    @Volatile private var askedCapture: Pair<Int, Long>? = null
+
     fun stopAudio() {
+        askedCapture = null // the next player has a port and key of its own to tell
         audioPlayer?.release()
         audioPlayer = null
     }
@@ -152,7 +157,7 @@ object PeerScreen {
             if (remotePort > 0 && remoteToken != 0L && remoteKey != null) {
                 peer.peerAddress()?.let { addr -> c.setRemoteUdp(addr, remotePort, remoteToken, remoteKey) }
             }
-            c.update()
+            main.post { c.update() } // from the socket's thread: the capture is started and stopped on main only
         } else if (on && peer.shareSound) {
             pendingRemoteUdpPort = remotePort
             pendingRemoteUdpToken = remoteToken
@@ -180,15 +185,18 @@ object PeerScreen {
         if (err.isNotEmpty()) soundError = err
         val remotePort = m.optInt("udpPort", 0)
         val remoteToken = m.optLong("udpToken", 0L)
-        if (on) {
+        if (on && peer.screenSound) {
             val player = ensureAudioPlayer()
             if (remotePort > 0 && remoteToken != 0L) {
                 peer.peerAddress()?.let { addr -> player.connectUdp(addr, remotePort, remoteToken) }
             }
-            if (peer.connected) {
+            val capture = remotePort to remoteToken
+            if (peer.connected && askedCapture != capture) {
+                askedCapture = capture
                 peer.send(msg(Proto.T.PEER_SOUND_WANT, "on" to true, "udpPort" to player.udpPort, "udpToken" to player.udpToken, "udpKey" to player.udpKeyB64))
             }
         } else {
+            askedCapture = null
             if (!peer.screenSound || viewer == null) {
                 stopAudio()
             }
@@ -790,12 +798,12 @@ class PeerCaptureService : Service() {
                 }
             }, "td-peer-aud-udp-rx").apply { isDaemon = true; start() }
         }
-        PeerScreen.tellSoundState(peer)
 
         try {
             r.startRecording()
             capturingAudio = true
             PeerScreen.soundError = ""
+            PeerScreen.tellSoundState(peer) // on, so only once it is
             audioThread = Thread({ audioLoop(r, frame) }, "td-peer-aud").apply { start() }
         } catch (e: Exception) {
             Log.w("TwinDesk", "peer audio start: ${e.message}")

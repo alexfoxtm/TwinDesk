@@ -107,6 +107,67 @@ class DropTest {
         assertArrayEquals(bytes, core.drop.fileOf(received)!!.readBytes())
     }
 
+    // 176 letters and ".pdf" pass a cut at 200 characters but are 356 bytes, and Android stores 255. The
+    // Mac running this may store more, so the length itself is checked.
+    @Test fun aLongCyrillicFileNameIsStoredAndAcknowledged() = withCore { core ->
+        val socket = RecordingSocket()
+        connect(core, socket)
+        val route = requireNotNull(core.link.currentTrustedRoute())
+        core.drop.setOn(true)
+        val bytes = "keep these bytes".toByteArray()
+        fun receive(id: String, name: String): Drop.Item {
+            core.drop.onMessage(Drop.MSG, JSONObject().put("item", JSONObject().put("id", id).put("from", "mac-a").put("name", "Mac").put("os", "mac")
+                .put("at", System.currentTimeMillis()).put("to", core.store.deviceId)
+                .put("file", JSONObject().put("name", name).put("size", bytes.size).put("mime", "application/pdf")
+                    .put("data", android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)))), route)
+            waitUntil { socket.frames.map(::JSONObject).any { it.optString("t") == Drop.ACK && it.optString("id") == id } }
+            return core.drop.view().single { it.id == id }
+        }
+        for ((id, name) in listOf("long-cyrillic" to "\u0416".repeat(176) + ".pdf", "long-cjk" to "\u6f22".repeat(196) + ".pdf")) {
+            val item = receive(id, name)
+            val saved = item.file!!.name
+            assertTrue("${utf8(saved)} bytes", utf8(saved) <= 255)
+            assertTrue(saved, saved.endsWith(".pdf") && name.startsWith(saved.removeSuffix(".pdf")))
+            assertArrayEquals(bytes, core.drop.fileOf(item)!!.readBytes())
+        }
+        for ((id, name) in listOf("ascii-200" to "a".repeat(196) + ".pdf", "cyrillic-fits" to "\u0416".repeat(120) + ".pdf", "short-name" to "report.pdf"))
+            assertEquals(name, receive(id, name).file!!.name)
+
+        // A name saved here is read back as it is, not dropped as an unsafe one.
+        assertEquals(core.drop.view().map { it.file!!.name }, Drop(core).view().map { it.file!!.name })
+    }
+
+    @Test fun aLongReceivedNameIsCutByBytesAndKeepsItsExtension() = withCore { core ->
+        val clean = Files::class.java.getDeclaredMethod("cleanSegment", String::class.java).apply { isAccessible = true }
+        fun cut(name: String) = clean.invoke(core.files, name) as String
+        val dir = File(core.ctx.cacheDir, "long-names").apply { deleteRecursively(); mkdirs() }
+        try {
+            val long = cut("\u0416".repeat(176) + ".pdf")
+            assertTrue("${utf8(long)} bytes", utf8(long) <= 255)
+            assertTrue(long, long.endsWith(".pdf"))
+            // Three of one name: the second and third get " 2" and " 3", still within the limit.
+            // 126 letters and ".md" are exactly 255 bytes, a name that fits only without a number.
+            for (name in listOf(long, "\u0416".repeat(126) + ".md")) {
+                assertEquals(name, cut(name))
+                val made = List(3) { Files.createNew(dir, listOf(name)).also { (_, channel) -> channel.close() }.first.name }
+                assertEquals(name, made[0])
+                assertEquals(3, made.toSet().size)
+                for (n in made) assertTrue("${utf8(n)} bytes: $n", utf8(n) <= 255)
+                assertTrue(made[1], made[1].endsWith(" 2." + name.substringAfterLast('.')))
+            }
+            for (name in listOf("a".repeat(200), "a".repeat(196) + ".pdf", "report.pdf", "\u0416".repeat(120) + ".pdf")) assertEquals(name, cut(name))
+
+            // An emoji is two UTF-16 units and four bytes, so a cut can land inside it.
+            for (pad in 0..3) for (name in listOf("a".repeat(196 + pad) + "\ud83d\ude00\ud83d\ude00", "a".repeat(pad) + "\ud83d\ude00".repeat(90) + ".jpg")) {
+                val c = cut(name)
+                assertEquals("cut inside an emoji: $c", c, String(c.toByteArray(Charsets.UTF_8), Charsets.UTF_8))
+                assertTrue(utf8(c) <= 255)
+            }
+        } finally { dir.deleteRecursively() }
+    }
+
+    private fun utf8(s: String) = s.toByteArray(Charsets.UTF_8).size
+
     @Test fun retiredRoutesAndInvalidDestinationsNeverBroadcastOrWriteReceivedItems() = withCore { core ->
         val old = RecordingSocket()
         connect(core, old)
