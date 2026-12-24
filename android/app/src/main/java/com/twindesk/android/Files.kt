@@ -70,8 +70,9 @@ class Files(core: Core) : Feature(core) {
     class Target(val toDownloads: Boolean, val dir: File? = null, val where: String = "", val onDone: ((Batch) -> Unit)? = null)
 
     // `file` is set only by offer() from createNew, for folder targets: abort(), a failed end() and
-    // closeKept() delete only a file this transfer created. A Downloads transfer has `uri` and no
-    // `file`, and keepForResume never keeps a folder target.
+    // closeKept() delete only a file this transfer created, through deleteIfOurs: `fileKey` says
+    // which file that was, as the path may name another by then. A Downloads transfer has `uri` and
+    // no `file`, and keepForResume never keeps a folder target.
     class Incoming(val id: String, val batch: String, val name: String, val rel: String, val size: Long, val out: OutputStream, val uri: Uri?, val file: File?) {
         val hash: MessageDigest = MessageDigest.getInstance("SHA-256")
         @Volatile var got = 0L
@@ -88,6 +89,7 @@ class Files(core: Core) : Feature(core) {
         var proposed: List<String>? = null
         @Volatile var resumeOff = 0L
         var kept = false
+        var fileKey: Any? = null // of `file` as createNew made it
         var host = ""
         @Volatile var channel: java.nio.channels.FileChannel? = null // read on io, pulls and ranges
         var writer: java.io.Closeable? = null
@@ -154,7 +156,7 @@ class Files(core: Core) : Feature(core) {
     private val batches = ConcurrentHashMap<String, Batch>()
     // A file a dropped connection cut off, kept for the same computer, relative path and size: its
     // stream stays open and its complete leading ranges are proposed when it is offered again.
-    private class Kept(val host: String, val rel: String, val size: Long, val out: OutputStream, val uri: Uri?, val file: File?, val complete: Int, val at: Long)
+    private class Kept(val host: String, val rel: String, val size: Long, val out: OutputStream, val uri: Uri?, val file: File?, val fileKey: Any?, val complete: Int, val at: Long)
     private val kept = ConcurrentHashMap<String, Kept>()
     private fun keptKey(host: String, rel: String, size: Long) = "$host\n$rel\n$size"
     private val expected = ConcurrentHashMap<String, Target>() // batch (fclip id) -> where a paste we asked for goes
@@ -669,9 +671,10 @@ class Files(core: Core) : Feature(core) {
             kept.remove(keptKey(hostId, relText, size))
         } else null
         var reserved: Pair<File, java.nio.channels.FileChannel>? = null // ours until `incoming` holds it
+        var reservedKey: Any? = null
         try {
             val inc = if (prior != null) {
-                Incoming(id, batchId, name, relText, size, prior.out, prior.uri, prior.file).also { it.kept = true }
+                Incoming(id, batchId, name, relText, size, prior.out, prior.uri, prior.file).also { it.kept = true; it.fileKey = prior.fileKey }
             } else if (batch.target.toDownloads) {
                 val dir = (listOf("Download", "TwinDesk") + rel.dropLast(1)).joinToString("/") + "/"
                 val mime = mimeOf(name)
@@ -686,7 +689,9 @@ class Files(core: Core) : Feature(core) {
             } else {
                 val (f, ch) = createNew(batch.target.dir!!, rel)
                 reserved = f to ch
-                Incoming(id, batchId, name, relText, size, java.nio.channels.Channels.newOutputStream(ch), null, f).also { it.channel = ch }
+                reservedKey = fileKeyOf(f)
+                Incoming(id, batchId, name, relText, size, java.nio.channels.Channels.newOutputStream(ch), null, f)
+                    .also { it.channel = ch; it.fileKey = reservedKey }
             }
             inc.host = hostId
             if (prior != null) inc.proposed = Fx2.propose(size, hashesAt(size, prior.complete) { readerOf(prior.uri, prior.file) })
@@ -700,7 +705,7 @@ class Files(core: Core) : Feature(core) {
             Log.w("TwinDesk", "offer $name: ${e.message}")
             reserved?.let { (f, ch) ->
                 runCatching { ch.close() }
-                runCatching { f.delete() }
+                runCatching { deleteIfOurs(f, reservedKey) }
             }
             refuse(id, "not_allowed")
             fileFinished(batch, false)
@@ -820,7 +825,7 @@ class Files(core: Core) : Feature(core) {
         runCatching { f.channel?.close() }
         if (!ok) {
             f.uri?.let { runCatching { core.ctx.contentResolver.delete(it, null, null) } }
-            f.file?.delete()
+            deleteIfOurs(f.file, f.fileKey)
             core.send(msg(Proto.T.FILE_DONE, "id" to f.id, "ok" to false, "error" to "checksum"))
             batch?.let { fileFinished(it, false) }
             return
@@ -887,7 +892,7 @@ class Files(core: Core) : Feature(core) {
         runCatching { f.out.close() }
         runCatching { f.channel?.close() }
         f.uri?.let { runCatching { core.ctx.contentResolver.delete(it, null, null) } }
-        f.file?.delete()
+        deleteIfOurs(f.file, f.fileKey)
         if (tell) core.send(msg(Proto.T.FILE_CANCEL, "id" to id))
         Log.w("TwinDesk", "file ${f.name}: $why")
         batches[f.batch]?.let { fileFinished(it, false) }
@@ -915,7 +920,7 @@ class Files(core: Core) : Feature(core) {
     private fun keep(f: Incoming) {
         incoming.remove(f.id)
         val key = keptKey(f.host, f.rel, f.size)
-        val old = kept.put(key, Kept(f.host, f.rel, f.size, f.out, f.uri, f.file, completeOf(f), System.currentTimeMillis()))
+        val old = kept.put(key, Kept(f.host, f.rel, f.size, f.out, f.uri, f.file, f.fileKey, completeOf(f), System.currentTimeMillis()))
         if (old != null) closeKept(old)
         pruneKept()
     }
@@ -923,7 +928,7 @@ class Files(core: Core) : Feature(core) {
     private fun closeKept(k: Kept) {
         runCatching { k.out.close() }
         k.uri?.let { runCatching { core.ctx.contentResolver.delete(it, null, null) } }
-        k.file?.delete()
+        deleteIfOurs(k.file, k.fileKey)
     }
 
     private fun pruneKept() {
@@ -1815,6 +1820,18 @@ class Files(core: Core) : Feature(core) {
                 }
             }
             throw IOException("no free name")
+        }
+
+        // The identity of what the path names now. A link is itself, not the file it points to.
+        private fun fileKeyOf(file: File): Any? = runCatching {
+            java.nio.file.Files.readAttributes(file.toPath(), java.nio.file.attribute.BasicFileAttributes::class.java,
+                java.nio.file.LinkOption.NOFOLLOW_LINKS).fileKey()
+        }.getOrNull()
+
+        // Deletes the path only while it still names the file with this key. Renamed away or
+        // replaced, or with no key to compare, it is left as it is.
+        private fun deleteIfOurs(file: File?, key: Any?) {
+            if (file != null && key != null && fileKeyOf(file) == key) file.delete()
         }
 
         fun mimeOf(name: String): String =
