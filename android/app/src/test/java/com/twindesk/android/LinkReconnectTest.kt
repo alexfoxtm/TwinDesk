@@ -468,6 +468,127 @@ class LinkReconnectTest {
         }
     }
 
+    // A peer that takes the TCP connection and never answers TLS: the dial ends within its bound,
+    // and the next connect dials again instead of returning early on "connecting".
+    @Test fun aStalledConnectEndsWithinItsBoundAndCanBeDialledAgain() = withTimedLink { link, exec ->
+        val h = host()
+        link.connect(h)
+        exec.settle()
+        assertEquals("connecting", link.state)
+        val first = link.endpoint()
+        assertEquals("no deadline for an ordinary connect", listOf(13_000L), exec.timers.map { it.first })
+
+        stalled()
+        exec.timers.single().second.run()
+        exec.until("the stalled dial to end") { link.state == "idle" }
+        assertNull(link.endpoint())
+        assertEquals("No answer", link.message)
+
+        link.connect(h)
+        exec.settle()
+        assertEquals("connecting", link.state)
+        assertEquals(first, link.endpoint())
+        assertEquals("the second dial has its own deadline", 2, exec.timers.size)
+    }
+
+    @Test fun aStalledBluetoothConnectGetsTheSlowerBound() = withTimedLink { link, exec ->
+        link.connect(host(), blePort = lan.localPort)
+        exec.settle()
+        assertEquals("connecting", link.state)
+        assertEquals(listOf(25_000L), exec.timers.map { it.first })
+    }
+
+    @Test fun aStalledPairingFailsWithinItsBoundAndCanBeStartedAgain() = withTimedLink { link, exec ->
+        link.startPairing("127.0.0.1", lan.localPort, "Mac")
+        exec.settle()
+        assertEquals("connecting", link.pair?.phase)
+        assertEquals("no deadline for a pairing dial", listOf(13_000L), exec.timers.map { it.first })
+
+        stalled()
+        exec.timers.single().second.run()
+        exec.until("the stalled pairing to fail") { link.pair?.phase == "failed" }
+
+        link.startPairing("127.0.0.1", lan.localPort, "Mac")
+        exec.settle()
+        assertEquals("connecting", link.pair?.phase)
+        assertEquals(2, exec.timers.size)
+    }
+
+    // The unbound retry (a dial bound to the Wi-Fi that failed) has no deadline of its own, so a
+    // dial its deadline ended must not come back through it.
+    @Test fun aDialItsDeadlineEndedIsNotRetriedUnbound() = withTimedLink { link, exec ->
+        link.connect(host())
+        exec.settle()
+        link.write("ws", RecordingSocket())
+        val bound = link.read("ws") as WebSocket
+        var retries = 0
+        val listener = Class.forName(Link::class.java.name + "\$Listener").declaredConstructors
+            .first { it.parameterCount == 2 }.apply { isAccessible = true }
+            .newInstance(link, { retries++; RecordingSocket() }) as okhttp3.WebSocketListener
+
+        assertEquals("no deadline for an ordinary connect", 1, exec.timers.size)
+        exec.timers.single().second.run()
+        listener.onFailure(bound, java.io.IOException("Canceled"), null)
+        exec.settle()
+
+        assertEquals("the expired dial went out again", 0, retries)
+        assertEquals("idle", link.state)
+    }
+
+    // The dial has its TCP connection and waits for TLS, as it does when a real deadline passes.
+    private fun stalled() { lan.soTimeout = 5_000; lan.accept() }
+
+    private fun withTimedLink(block: (Link, TimedExec) -> Unit) {
+        val store = Store(context)
+        store.putHost(host())
+        val link = Link(store, object : Link.Events {
+            override fun onChange() {}
+            override fun onWelcome(host: Host) {}
+            override fun onMessage(m: JSONObject, route: Link.TrustedRoute?, source: WebSocket) {}
+            override fun onClosed(host: Host, code: String?) {}
+        })
+        val exec = TimedExec()
+        val original = swapExec(link, exec.exec)
+        try {
+            block(link, exec)
+        } finally {
+            (link.read("ws") as WebSocket?)?.cancel()
+            original.shutdownNow()
+        }
+    }
+
+    // Link's thread run by the test: OkHttp's callbacks arrive from their own threads, and each
+    // timer is kept with its delay so its bound can be read and fired without waiting for it.
+    private class TimedExec {
+        val tasks = java.util.concurrent.LinkedBlockingQueue<Runnable>()
+        val timers = java.util.concurrent.CopyOnWriteArrayList<Pair<Long, Runnable>>()
+        val exec = Proxy.newProxyInstance(
+            ScheduledExecutorService::class.java.classLoader,
+            arrayOf(ScheduledExecutorService::class.java),
+        ) { proxy, method, args ->
+            when (method.name) {
+                "execute" -> { tasks.add(args[0] as Runnable); null }
+                "schedule" -> {
+                    timers.add((args[2] as TimeUnit).toMillis(args[1] as Long) to args[0] as Runnable)
+                    TestFuture()
+                }
+                "hashCode" -> System.identityHashCode(proxy)
+                "equals" -> proxy === args?.get(0)
+                else -> error("unexpected executor call ${method.name}")
+            }
+        } as ScheduledExecutorService
+
+        fun settle() { while (true) (tasks.poll() ?: return).run() }
+
+        fun until(what: String, check: () -> Boolean) {
+            val end = System.nanoTime() + 5_000_000_000
+            while (!check()) {
+                assertTrue("Timed out waiting for $what", System.nanoTime() < end)
+                tasks.poll(20, TimeUnit.MILLISECONDS)?.run()
+            }
+        }
+    }
+
     private fun queueExec(): Pair<ScheduledExecutorService, ArrayDeque<Runnable>> {
         val tasks = ArrayDeque<Runnable>()
         val exec = Proxy.newProxyInstance(

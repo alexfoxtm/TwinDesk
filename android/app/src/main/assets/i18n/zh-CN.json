@@ -657,6 +657,7 @@
   "Pair by address": "按地址配对",
   "Pair it once": "只需配对一次",
   "Pair with {name}": "与 {name} 配对",
+  "Pair with {name} at {address}?": "要与位于 {address} 的 {name} 配对吗？",
   "Pair with {name}?": "要与 {name} 配对吗？",
   "Paired": "已配对",
   "Paired computers": "已配对的电脑",

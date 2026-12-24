@@ -858,8 +858,10 @@ class Core private constructor(val ctx: Context) : Link.Events {
     // paired connects where discovery sees it or at its stored address; only when neither answers,
     // at the code's address for this one attempt, never stored: a browsable link can't re-point it,
     // and the session pins the computer's certificate, so another machine there fails.
-    // false: none of them answers from this network.
-    fun connectQr(id: String, addrs: List<String>, port: Int, nonce: String, name: String): Boolean {
+    // mayPair: a computer that isn't paired may be paired now (scanned in TwinDesk, or the person said
+    // Pair in QrActivity's dialog). Checked here too, so one forgotten meanwhile isn't paired again.
+    // false: none of them answers from this network, or it isn't paired and may not be.
+    fun connectQr(id: String, addrs: List<String>, port: Int, nonce: String, name: String, mayPair: Boolean): Boolean {
         if (cableOnly) return false
         if (id.isBlank() || port !in 1..65535) return false
         val answers = { a: String, p: Int ->
@@ -872,6 +874,7 @@ class Core private constructor(val ctx: Context) : Link.Events {
             connect(use)
             return true
         }
+        if (!mayPair) return false
         val address = addrs.firstOrNull { answers(it, port) } ?: return false
         stopReturn()
         resumeUntil = 0

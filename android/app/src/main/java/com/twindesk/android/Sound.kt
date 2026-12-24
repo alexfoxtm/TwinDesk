@@ -307,7 +307,7 @@ class SoundService : Service() {
     }
 
     private fun endSound() {
-        if (capturing) Quiet.back(core)
+        Quiet.back(core) // also when the loop ended it by itself on a read error; nothing to do if nothing was saved
         capturing = false
         runCatching { thread?.join(500) }
         thread = null

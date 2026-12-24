@@ -37,11 +37,12 @@ object Elevate {
     }
 
     // The same as the computer's setup, for this app (minus what only a computer needs).
+    // The listener's class keeps the code's package, which is not the app's id.
     private fun commands(pkg: String) = listOf(
         "pm grant $pkg android.permission.WRITE_SECURE_SETTINGS",
         "pm grant $pkg android.permission.POST_NOTIFICATIONS",
         "appops set $pkg SYSTEM_ALERT_WINDOW allow",
-        "cmd notification allow_listener $pkg/$pkg.NotifListener",
+        "cmd notification allow_listener $pkg/${NotifListener::class.java.name}",
         "dumpsys deviceidle whitelist +$pkg",
         "appops set $pkg RUN_ANY_IN_BACKGROUND allow",
         "appops set $pkg GET_USAGE_STATS allow",
@@ -49,7 +50,7 @@ object Elevate {
         "cmd notification allow_dnd $pkg",
         "appops set $pkg MANAGE_ONGOING_CALLS allow",
         "appops set $pkg RECEIVE_SENSITIVE_NOTIFICATIONS allow",
-        "cmd notification allow_listener $pkg/$pkg.NotifListener", // again: Android reads the new trust
+        "cmd notification allow_listener $pkg/${NotifListener::class.java.name}", // again: Android reads the new trust
     )
 
     // Grant: asks Shizuku for TwinDesk first if needed (its own dialog), then runs the commands.

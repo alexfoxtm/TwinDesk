@@ -71,12 +71,12 @@ class PingKeepaliveTest {
             return delay
         }
 
-        fun text(json: String) {
+        fun text(json: String, from: WebSocket = socket) {
             Link::class.java.getDeclaredMethod(
                 "onText", String::class.java, WebSocket::class.java, Long::class.javaPrimitiveType,
                 Long::class.javaPrimitiveType, Any::class.java,
             ).apply { isAccessible = true }
-                .invoke(link, json, socket, android.os.SystemClock.elapsedRealtime(),
+                .invoke(link, json, from, android.os.SystemClock.elapsedRealtime(),
                     System.currentTimeMillis(), link.read("widgetRouteRevision"))
             exec.submit {}.get(3, TimeUnit.SECONDS)
             Link::class.java.getDeclaredMethod("cancelBeat").apply { isAccessible = true }.invoke(link)
@@ -604,6 +604,39 @@ class PingKeepaliveTest {
             peerPing(h, Proto.PING_MS_IDLE_PERF + 1_000L)
             h.beat()
             assertEquals("our own stamp in the future does not hide a stale computer ping", 1, h.pings().size)
+        } finally { h.close() }
+    }
+
+    // The Mac judges each of the session's sockets by what arrives on it: a ping on the Bluetooth
+    // fallback answered on the Wi-Fi leaves the fallback silent, and the Mac closes it.
+    @Test fun aPingOnTheFallbackSocketIsAnsweredOnThatSocket() {
+        val h = Harness(context)
+        val alt = RecordingSocket()
+        try {
+            h.link.write("alt", alt)
+            h.link.write("altBle", true)
+
+            h.text("""{"t":"ping","ts":4242}""", from = alt)
+
+            val pongs = alt.frames.map { JSONObject(it) }.filter { it.optString("t") == Proto.T.PONG }
+            assertEquals("the fallback's ping was not answered on it", listOf(4242L), pongs.map { it.getLong("ts") })
+            assertTrue("the pong went out on the primary socket",
+                h.sent.map { JSONObject(it) }.none { it.optString("t") == Proto.T.PONG })
+        } finally { h.close() }
+    }
+
+    @Test fun aPingOnThePrimarySocketIsStillAnsweredThere() {
+        val h = Harness(context)
+        val alt = RecordingSocket()
+        try {
+            h.link.write("alt", alt)
+            h.link.write("altBle", true)
+
+            h.text("""{"t":"ping","ts":77}""")
+
+            assertEquals(listOf(77L), h.sent.map { JSONObject(it) }
+                .filter { it.optString("t") == Proto.T.PONG }.map { it.getLong("ts") })
+            assertTrue(alt.frames.map { JSONObject(it) }.none { it.optString("t") == Proto.T.PONG })
         } finally { h.close() }
     }
 }

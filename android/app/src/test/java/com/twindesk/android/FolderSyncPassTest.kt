@@ -42,6 +42,7 @@ class FolderSyncPassTest {
     private val modified = 1_700_000_000_000L
     private val started = CountDownLatch(1)
     private val gate = CountDownLatch(1)
+    private var names = listOf("sync.txt") // the tree's files; a trailing / is a folder
 
     @Before fun shown() { MainActivity.shown = true }
 
@@ -128,6 +129,75 @@ class FolderSyncPassTest {
         assertFalse(core.files.sending.any { it.id == firstBatch })
     }
 
+    // A name the Mac cannot take, a file over its limit, or a copy whose checksum failed is that
+    // file's own outcome: it is counted as skipped and the next file is still offered.
+    @Test fun aFileTheMacRefusesIsSkippedAndTheNextIsOffered() {
+        names = listOf("case.txt", "huge.txt", "torn.txt", "last.txt")
+        gate.countDown() // this test is about the answers, not the read
+        withSync { core, socket ->
+            core.folderSync.onMessage(Proto.T.FOLDER_SYNC, msg(Proto.T.FOLDER_SYNC, "on" to true, "grant" to "grant-1"))
+            answer(core, socket, 1, "case.txt", msg(Proto.T.FILE_REFUSE, "why" to "bad_name"))
+            answer(core, socket, 2, "huge.txt", msg(Proto.T.FILE_REFUSE, "why" to "too_big"))
+            answer(core, socket, 3, "torn.txt", msg(Proto.T.FILE_DONE, "ok" to false, "error" to "checksum mismatch"))
+            answer(core, socket, 4, "last.txt", msg(Proto.T.FILE_DONE, "ok" to true))
+
+            waitUntil("the pass to end") { !(core.folderSync.read("running") as AtomicBoolean).get() }
+            assertEquals(3, core.folderSync.skipped)
+            assertEquals(1, core.folderSync.copied)
+            assertTrue(core.files.sending.isEmpty())
+        }
+    }
+
+    @Test fun aRefusalThatIsNotAboutTheFileEndsThePass() {
+        names = listOf("first.txt", "second.txt")
+        gate.countDown()
+        withSync { core, socket ->
+            core.folderSync.onMessage(Proto.T.FOLDER_SYNC, msg(Proto.T.FOLDER_SYNC, "on" to true, "grant" to "grant-1"))
+            answer(core, socket, 1, "first.txt", msg(Proto.T.FILE_REFUSE, "why" to "not_allowed"))
+
+            waitUntil("the pass to end") { !(core.folderSync.read("running") as AtomicBoolean).get() }
+            assertEquals("the pass went on after not_allowed", 1, offers(socket).size)
+            assertEquals(0, core.folderSync.skipped)
+        }
+    }
+
+    // A pass the Mac's per-file answer reaches after a Cancel offers nothing more.
+    @Test fun aSkippedFileDoesNotCarryACancelledPassOn() {
+        names = listOf("first.txt", "second.txt")
+        gate.countDown()
+        withSync { core, socket ->
+            core.folderSync.onMessage(Proto.T.FOLDER_SYNC, msg(Proto.T.FOLDER_SYNC, "on" to true, "grant" to "grant-1"))
+            waitUntil("the first offer") { offers(socket).size == 1 }
+            core.files.cancel(offers(socket).single().getString("batch"))
+            core.files.onMessage(Proto.T.FILE_REFUSE, msg(Proto.T.FILE_REFUSE, "id" to offers(socket).single().getString("id"), "why" to "bad_name"), core.link.currentTrustedRoute())
+            waitUntil("the pass to end") { !(core.folderSync.read("running") as AtomicBoolean).get() }
+            assertEquals(1, offers(socket).size)
+        }
+    }
+
+    // Drive's own ignore list (shared/drive.js IGNORE): a prefix or a suffix is enough.
+    @Test fun unfinishedDownloadsAndSystemNamesAreNotOffered() {
+        names = listOf("a.crdownload", "b.PART", "._x", "~\$d.docx", ".Trash-1000/", ".DS_Store", "notes.txt", "my.partial.txt")
+        gate.countDown()
+        withSync { core, socket ->
+            core.folderSync.onMessage(Proto.T.FOLDER_SYNC, msg(Proto.T.FOLDER_SYNC, "on" to true, "grant" to "grant-1"))
+            answer(core, socket, 1, "notes.txt", msg(Proto.T.FILE_DONE, "ok" to true))
+            answer(core, socket, 2, "my.partial.txt", msg(Proto.T.FILE_DONE, "ok" to true))
+            waitUntil("the pass to end") { !(core.folderSync.read("running") as AtomicBoolean).get() }
+            assertEquals(6, core.folderSync.skipped)
+        }
+    }
+
+    // The Mac's answer to the nth offer, once the pass waits for it.
+    private fun answer(core: Core, socket: RecordingSocket, n: Int, name: String, m: JSONObject) {
+        waitUntil("offer $n") { offers(socket).size >= n }
+        val offer = offers(socket)[n - 1]
+        assertEquals(name, offer.getString("name"))
+        val id = offer.getString("id")
+        waitUntil("$name's waiter") { (core.folderSync.read("waiting") as ConcurrentHashMap<*, *>).containsKey(id) }
+        core.files.onMessage(m.getString("t"), m.put("id", id), core.link.currentTrustedRoute())
+    }
+
     private fun offers(socket: RecordingSocket) = socket.frames.map(::JSONObject).filter { it.optString("t") == Proto.T.FILE_OFFER }
 
     private fun waitUntil(what: String, check: () -> Boolean) {
@@ -157,7 +227,11 @@ class FolderSyncPassTest {
                     val columns = projection?.map { it }?.toTypedArray() ?: emptyArray()
                     return if (uri.lastPathSegment == "children") {
                         MatrixCursor(columns).apply {
-                            addRow(arrayOf<Any>("file", "sync.txt", "text/plain", bytes.size.toLong(), modified, 0))
+                            if (DocumentsContract.getDocumentId(uri) != "root") return@apply
+                            for ((n, name) in names.withIndex()) {
+                                val mime = if (name.endsWith("/")) DocumentsContract.Document.MIME_TYPE_DIR else "text/plain"
+                                addRow(arrayOf<Any>("file$n", name.trimEnd('/'), mime, bytes.size.toLong(), modified, 0))
+                            }
                         }
                     } else {
                         MatrixCursor(columns).apply { addRow(arrayOf<Any>(bytes.size.toLong(), modified)) }
@@ -168,11 +242,11 @@ class FolderSyncPassTest {
             ShadowContentResolver.registerProviderInternal(authority, provider)
 
             val root = DocumentsContract.buildTreeDocumentUri(authority, "root")
-            val file = DocumentsContract.buildDocumentUriUsingTree(root, "file")
             core.ctx.contentResolver.takePersistableUriPermission(root, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             core.store.setPrefsString("folderSyncTree", root.toString())
             core.store.setFlag("folderSyncOn", true)
-            shadowOf(core.ctx.contentResolver).registerInputStreamSupplier(file) { GateStream() }
+            for (n in names.indices) shadowOf(core.ctx.contentResolver)
+                .registerInputStreamSupplier(DocumentsContract.buildDocumentUriUsingTree(root, "file$n")) { GateStream() }
 
             connect(core, socket)
             block(core, socket)

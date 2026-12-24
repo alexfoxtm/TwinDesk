@@ -1251,6 +1251,19 @@ private fun appIcon(data: String): ImageBitmap? = if (data.isEmpty()) null else 
 }
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
+// Where a window sits in the drawing of its display (fractions of it, windows[].f: x, y, width, height).
+// It is always inside and at least a sliver, whatever the computer sent: a window at the far edge
+// starts at 0.98 at most, so the room left never goes under the smallest size; a missing number has a default.
+internal data class DeckWindowPlace(val x: Float, val y: Float, val w: Float, val h: Float)
+
+internal fun deckWindowPlace(f: JSONArray): DeckWindowPlace {
+    val at = { i: Int, none: Float -> f.optDouble(i).toFloat().let { if (it.isNaN()) none else it } }
+    val fx = at(0, 0f).coerceIn(0f, 0.98f); val fy = at(1, 0f).coerceIn(0f, 0.98f)
+    // maxOf: 1 - 0.98 can round to just under the smallest size.
+    val fw = at(2, 0.3f).coerceIn(0.02f, maxOf(0.02f, 1f - fx)); val fh = at(3, 0.3f).coerceIn(0.02f, maxOf(0.02f, 1f - fy))
+    return DeckWindowPlace(fx, fy, fw, fh)
+}
+
 @Composable
 private fun WindowSpace(d: Deck, space: JSONObject) {
     LaunchedEffect(space.optString("id")) { while (true) { d.askWins(); delay(4000) } }
@@ -1443,8 +1456,7 @@ private fun WindowSpace(d: Deck, space: JSONObject) {
             val here = apps.flatMap { a -> a.optJSONArray("windows").objs().filter { !it.optBoolean("min") && it.optString("display") == shown }.map { a to it } }.asReversed()
             for ((a, x) in here) {
                 val f = x.optJSONArray("f") ?: continue
-                val fx = f.optDouble(0).toFloat().coerceIn(0f, 1f); val fy = f.optDouble(1).toFloat().coerceIn(0f, 1f)
-                val fw = f.optDouble(2).toFloat().coerceIn(0.02f, 1f - fx); val fh = f.optDouble(3).toFloat().coerceIn(0.02f, 1f - fy)
+                val (fx, fy, fw, fh) = deckWindowPlace(f)
                 val lit = a.optString("key") in sel
                 Box(Modifier.offset(x = maxWidth * fx, y = maxHeight * fy).size(maxWidth * fw, maxHeight * fh).padding(2.dp)
                     .clip(RoundedCornerShape(6.dp)).background(Color(0xFF2A3B5C))

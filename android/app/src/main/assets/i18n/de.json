@@ -821,6 +821,7 @@
   "Pair by address": "Per Adresse koppeln",
   "Pair it once": "Einmal koppeln",
   "Pair with {name}": "Mit {name} koppeln",
+  "Pair with {name} at {address}?": "Mit {name} unter {address} koppeln?",
   "Pair with {name}?": "Mit {name} koppeln?",
   "Paired": "Gekoppelt",
   "Paired computers": "Gekoppelte Computer",

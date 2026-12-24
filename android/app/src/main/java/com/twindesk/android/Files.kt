@@ -137,6 +137,8 @@ class Files(core: Core) : Feature(core) {
     class SyncOffer(val grant: String, val sha256: String)
     // FolderSync hears each sync file's end: (id, ok, same).
     @Volatile var folderSyncHook: ((String, Boolean, Boolean) -> Unit)? = null
+    // (id, reason) just before that hook, when the Mac said why it did not take the file.
+    @Volatile var folderSyncRefused: ((String, String) -> Unit)? = null
     // … and each sync file's progress or its file.end: (id, ended). Every upload route reports
     // its bytes through sentBytes, so this is the one progress path for chunk, fx and fx2.
     @Volatile var folderSyncActivity: ((String, Boolean) -> Unit)? = null
@@ -543,12 +545,15 @@ class Files(core: Core) : Feature(core) {
                 }
                 pump.execute { pumpNext() }
             }
-            Proto.T.FILE_REFUSE -> cancelOut(m.optString("id"))
+            Proto.T.FILE_REFUSE -> cancelOut(m.optString("id"), m.optString("why"))
             Proto.T.FILE_DONE -> {
                 val id = m.optString("id")
                 val sync = outgoing.find { it.folderSync && it.id == id }
                 if (sync != null) {
-                    if (dropSync(sync)) folderSyncHook?.invoke(id, m.optBoolean("ok"), m.optBoolean("same"))
+                    if (dropSync(sync)) {
+                        if (!m.optBoolean("ok")) folderSyncRefused?.invoke(id, m.optString("error"))
+                        folderSyncHook?.invoke(id, m.optBoolean("ok"), m.optBoolean("same"))
+                    }
                     core.changed()
                     return true
                 }
@@ -1726,11 +1731,14 @@ class Files(core: Core) : Feature(core) {
         outDone(msg(Proto.T.FILES_DONE, "ok" to false), batch)
     }
 
-    private fun cancelOut(id: String) {
+    private fun cancelOut(id: String, why: String = "") {
         offered.remove(id)
         val sync = outgoing.find { it.folderSync && it.id == id }
         if (sync != null) {
-            if (dropSync(sync)) folderSyncHook?.invoke(id, false, false)
+            if (dropSync(sync)) {
+                if (why.isNotEmpty()) folderSyncRefused?.invoke(id, why)
+                folderSyncHook?.invoke(id, false, false)
+            }
             return
         }
         val file = outgoing.find { it.photoSocket == null && it.id == id }

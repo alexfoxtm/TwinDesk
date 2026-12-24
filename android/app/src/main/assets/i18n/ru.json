@@ -657,6 +657,7 @@
   "Pair by address": "Сопряжение по адресу",
   "Pair it once": "Сопряжение один раз",
   "Pair with {name}": "Создать пару с {name}",
+  "Pair with {name} at {address}?": "Создать пару с {name} по адресу {address}?",
   "Pair with {name}?": "Создать пару с {name}?",
   "Paired": "Сопряжено",
   "Paired computers": "Сопряжённые компьютеры",

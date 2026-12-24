@@ -438,6 +438,8 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
         if (pairLocked(ws)) return fail(ws, Proto.E.PAIR_REFUSED, "Too many failed pairing attempts; wait a few minutes and try again")
         val p = pairing
         if (p != null && p.ws !== ws) return fail(ws, Proto.E.BUSY, "Another pairing is in progress")
+        // One code a connection, as mac/pairing.js: a second start would draw a new one to try.
+        if (p != null) { pairing = null; pairFailed(ws); fail(ws, "bad_message", "Pairing already started"); core.changed(); return }
         if (m.optInt("v") != Proto.VERSION) return fail(ws, Proto.E.VERSION_MISMATCH, "Different TwinDesk version")
         val id = m.optString("id")
         val commit = m.optString("commit")
@@ -576,7 +578,7 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
         calls.clear()
         main.post { for (cb in waiting) runCatching { cb(JSONObject().put("error", tr("Disconnected"))) } }
         for (id in inFiles.keys.toList()) inFailed(id)
-        outFiles.clear()
+        for (id in outFiles.keys.toList()) outDone(id, false)
         PeerScreen.stopAll(this)
         hosting()
         core.changed()
@@ -668,7 +670,7 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
             "f.accept" -> outAccepted(m.optString("id"))
             "f.pull" -> Unit
             "f.done" -> outDone(m.optString("id"), m.optBoolean("ok"))
-            "f.cancel" -> { inFailed(m.optString("id")); outFiles.remove(m.optString("id")) }
+            "f.cancel" -> { inFailed(m.optString("id")); outDone(m.optString("id"), false) }
             "q" -> if (marker != null) work.execute { answer(m, marker) }
             "r" -> calls.remove(m.optString("qid"))?.let { cb -> main.post { cb(m) } }
             "screen.ready" -> PeerScreen.ready(this)
@@ -742,7 +744,7 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
         val pkg = sbn.packageName
         if (pkg == ctx.packageName || sbn.isOngoing || no.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
         if (no.category == Notification.CATEGORY_TRANSPORT || no.category == Notification.CATEGORY_PROGRESS || no.category == Notification.CATEGORY_SERVICE) return
-        if (n.isMuted(pkg)) return
+        if (!n.sends(pkg)) return // Notifications › Apps, as for the computer: a block list or an allow list
         val title = n.titleOf(no.extras)
         val text = if (store.flag("notifs.hideText", false)) "" else n.textOf(no.extras)
         if (title.isEmpty() && text.isEmpty()) return

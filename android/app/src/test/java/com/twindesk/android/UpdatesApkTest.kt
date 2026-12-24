@@ -48,6 +48,14 @@ class UpdatesApkTest {
         assertNull(Updates.pickApk(foreign, full = false, tag = tag))
     }
 
+    // The release check gives up after 20 seconds. The same limit on the APK's body cut a download
+    // that was still moving; only one that stops arriving is given up.
+    @Test fun aDownloadHasNoWholeCallLimitButStillNoticesSilence() {
+        assertEquals(20_000, Updates.http.callTimeoutMillis)
+        assertEquals("the download is cut while it is still moving", 0, Updates.downloads.callTimeoutMillis)
+        assertEquals(30_000, Updates.downloads.readTimeoutMillis)
+    }
+
     private fun assets(vararg names: String, at: String = tag): JSONArray {
         val assets = JSONArray()
         for (name in names) {

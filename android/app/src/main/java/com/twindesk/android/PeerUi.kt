@@ -260,8 +260,8 @@ fun PeerPage(core: Core, v: Int, tab: String) {
                 if (peer.can("fs")) MacRow(tr("Files on {name}", "name" to name), tr("Browse its storage and save files to this phone.")) { PButton(tr("Open")) { PeerActivity.open(ctx, "files") } }
             }
         }
-        tr("Messages") -> HubBoth(core, peer, name, "messages", tr("Messages"), tr("Read and reply to text messages on {name}.", "name" to name), tr("Allows {name} to read and send this phone’s text messages.", "name" to name), "messages" in mine)
-        tr("Photos") -> HubBoth(core, peer, name, "photos", tr("Photos"), tr("View and save photos and videos from {name}.", "name" to name), tr("Allows {name} to view this phone’s photos and videos.", "name" to name), "photos" in mine)
+        "Messages" -> HubBoth(core, peer, name, "messages", tr("Messages"), tr("Read and reply to text messages on {name}.", "name" to name), tr("Allows {name} to read and send this phone’s text messages.", "name" to name), "messages" in mine)
+        "Photos" -> HubBoth(core, peer, name, "photos", tr("Photos"), tr("View and save photos and videos from {name}.", "name" to name), tr("Allows {name} to view this phone’s photos and videos.", "name" to name), "photos" in mine)
         "FileAccess" -> HubBoth(core, peer, name, "fs", tr("File access"), tr("Browse {name}’s storage and save files to this phone.", "name" to name), tr("Allows {name} to browse this phone’s storage.", "name" to name), "fs" in mine)
         else -> Note(tr("{name} can’t do this.", "name" to name), "warn")
     }

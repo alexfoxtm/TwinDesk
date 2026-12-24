@@ -168,8 +168,11 @@ class MainActivity : ComponentActivity() {
         setContent { Theme { fold.Content {
             App(Core.get(this@MainActivity), resumed.value, focusGains)
         } } }
-        openTab.value = intent?.getStringExtra("tab")
-        if (intent?.getBooleanExtra("update", false) == true) Core.get(this).updates.installNow() // the update notification
+        // Once: rebuilt with the same intent (dark mode, language), it was already done.
+        if (savedInstanceState == null) {
+            openTab.value = intent?.getStringExtra("tab")
+            if (intent?.getBooleanExtra("update", false) == true) Core.get(this).updates.installNow() // the update notification
+        }
     }
 
     // A notification opened a page (the computer's media: Media).

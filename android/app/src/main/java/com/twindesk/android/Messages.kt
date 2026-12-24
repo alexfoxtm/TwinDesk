@@ -318,7 +318,8 @@ class Messages(
             while (c.moveToNext() && items.size <= n) items.add(sms(c))
         }
         var mms = 0
-        cr.query(Uri.parse("content://mms"), MMS_COLS, "thread_id = ? AND date < ? AND msg_box != 3", arrayOf(id.toString(), (before / 1000).toString()), "date DESC")?.use { c ->
+        // MMS times are whole seconds: the last one that starts before `before`, its own second included.
+        cr.query(Uri.parse("content://mms"), MMS_COLS, "thread_id = ? AND date <= ? AND msg_box != 3", arrayOf(id.toString(), ((before - 1) / 1000).toString()), "date DESC")?.use { c ->
             while (c.moveToNext() && mms++ <= n) mms(c)?.let { if (it.optLong("at") < before) items.add(it) }
         }
         val sorted = items.sortedByDescending { it.optLong("at") }

@@ -612,6 +612,7 @@
   "Pair by address": "按位址配對",
   "Pair it once": "只需配對一次",
   "Pair with {name}": "與 {name} 配對",
+  "Pair with {name} at {address}?": "要與位於 {address} 的 {name} 配對嗎？",
   "Pair with {name}?": "要與 {name} 配對嗎？",
   "Paired": "已配對",
   "Paired computers": "已配對的電腦",

@@ -250,6 +250,8 @@ class Link(
     // The next hello is a reclaim (shared/reclaim.js): rc:1 plus a resume string older hosts refuse.
     private var reclaimHello = false
     private var reclaimDeadline = 0L
+    // This dial's deadline passed: its unbound retry, which has no deadline of its own, stays unused.
+    private var dialExpired = false
     // Read on this link's thread before opening, hello and welcome. Disconnect, Forget,
     // replacement or a background pause invalidates a queued automatic return.
     private var dialAdmit: (() -> Boolean)? = null
@@ -418,16 +420,23 @@ class Link(
             }
             else -> open("session", h.address, h.port, h.fp, network = network)
         }
-        if (wantReclaim) {
-            val bound = CONNECT_TIMEOUT_MS + Proto.TIMEOUT_MS
-            reclaimDeadline = SystemClock.elapsedRealtime() + bound
-            // closeSocket cancels this attempt's timer. A pre-open retry keeps its original deadline.
-            helloTimer = exec.schedule({
-                if (!helloSent && !connected) ws?.cancel()
-            }, bound, TimeUnit.MILLISECONDS)
-        }
+        val bound = dialBound(viaBle)
+        if (wantReclaim) reclaimDeadline = SystemClock.elapsedRealtime() + bound
+        // Every dial ends: a computer that takes the connection and never answers would leave this
+        // "connecting", and connect() returns early on that. closeSocket and hello() cancel this
+        // attempt's timer. A pre-open retry keeps its original deadline.
+        helloTimer = exec.schedule({
+            if (!helloSent && !connected) {
+                dialExpired = true
+                if (!wantReclaim) message = tr("No answer")
+                ws?.cancel()
+            }
+        }, bound, TimeUnit.MILLISECONDS)
         setState("connecting", "")
     }
+
+    private fun dialBound(viaBle: Boolean) =
+        CONNECT_TIMEOUT_MS + if (viaBle) Proto.BLE_TIMEOUT_MS else Proto.TIMEOUT_MS
 
     internal fun handbackToLan(h: Host, network: Network, admit: () -> Boolean) = run {
         if (cableOnly()) return@run
@@ -639,6 +648,13 @@ class Link(
         pairNonce = nonce
         pair = PairState("connecting", address, port, name, wired = nonce.isNotEmpty() && !qr, ble = viaBle, qr = qr)
         open("pair", address, port, null)
+        // Only until it opens: from pair.start on, the computer times the pairing out.
+        helloTimer = exec.schedule({
+            if (mode == "pair" && pair?.phase == "connecting") {
+                dialExpired = true
+                ws?.cancel()
+            }
+        }, dialBound(viaBle), TimeUnit.MILLISECONDS)
         events.onChange()
     }
 
@@ -1542,7 +1558,7 @@ class Link(
             this@Link.run {
                 val identity = generateSequence(t) { it.cause }.any { it is CertificateException }
                 if (fallback != null && (webSocket === pending || webSocket === ws) &&
-                    !opened && !identity && response == null && !parting && !cableOnly() &&
+                    !opened && !identity && response == null && !parting && !cableOnly() && !dialExpired &&
                     (!reclaimHello || reclaimDeadline > SystemClock.elapsedRealtime()) &&
                     (mode == "pair" || host?.let { store.savedPair(it, hostsKey) } != null)) {
                     endOf.remove(webSocket)
@@ -1710,7 +1726,9 @@ class Link(
                             runCatching { hook.observe(route, m, receivedWall) }
                         }
                     }
-                    raw(pong)
+                    // On the socket it came in on: the computer judges each of the session's sockets by
+                    // its own traffic, and our own ping is held back there while its pings are fresh.
+                    ingress.send(pong.toString())
                     beat()
                 }
                 return
@@ -2357,6 +2375,7 @@ class Link(
         val wasEmbedded = dial != null
         cancelBeat()
         helloTimer?.cancel(false)
+        dialExpired = false
         reclaimHello = false
         reclaimDeadline = 0L
         dialAdmit = null

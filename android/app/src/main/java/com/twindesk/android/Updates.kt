@@ -62,7 +62,6 @@ class Updates(private val core: Core) {
         get() = core.store.flag("updates.install", false)
         set(on) { core.store.setFlag("updates.install", on); if (on && available) core.bg.execute { autoInstall() }; core.changed() }
 
-    private val http by lazy { OkHttpClient.Builder().callTimeout(20, TimeUnit.SECONDS).build() }
     private var timer: ScheduledFuture<*>? = null
 
     // Start (or stop) the automatic checks after the setting changed.
@@ -168,7 +167,7 @@ class Updates(private val core: Core) {
         stage = "downloading"; progress = 0f; installError = ""; core.changed()
         val sha = MessageDigest.getInstance("SHA-256")
         var got = 0L
-        http.newCall(Request.Builder().url(d.url).header("User-Agent", "TwinDesk/$current").build()).execute().use { res ->
+        downloads.newCall(Request.Builder().url(d.url).header("User-Agent", "TwinDesk/$current").build()).execute().use { res ->
             if (!res.isSuccessful) throw Exception(tr("The download failed ({code})", "code" to res.code))
             val total = res.body.contentLength().takeIf { it > 0 } ?: d.size
             var said = 0L
@@ -256,6 +255,11 @@ class Updates(private val core: Core) {
     class Release(val latest: String, val available: Boolean, val download: Apk?, val page: String = "")
 
     companion object {
+        // The release check: a short answer, or none.
+        internal val http by lazy { OkHttpClient.Builder().callTimeout(20, TimeUnit.SECONDS).build() }
+        // The APK: callTimeout covers the body too, so only a download that stops arriving ends.
+        internal val downloads by lazy { http.newBuilder().callTimeout(0, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build() }
+
         private const val REPO = "alexfoxtm/TwinDesk"
         private const val PER_PAGE = 30
         // The release list, not releases/latest: the fork publishes every build as a prerelease,

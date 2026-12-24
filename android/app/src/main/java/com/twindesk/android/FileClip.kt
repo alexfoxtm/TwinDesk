@@ -72,7 +72,7 @@ class FileClip(core: Core) : Feature(core) {
 
     // The offer's folder, only while neither it nor the clipboard cache leads anywhere else: the
     // copy clears the cache and writes there. A save to Downloads touches neither, so is not checked.
-    private fun offerDir(id: String): File? = runCatching {
+    private fun offerDir(id: String): File? = if (id == PICTURES) null else runCatching {
         val base = File(core.ctx.cacheDir.canonicalFile, "clip")
         val dir = File(clipDir, id)
         dir.takeIf {
@@ -101,7 +101,9 @@ class FileClip(core: Core) : Feature(core) {
             core.files.expect(id, Files.Target(true))
         } else {
             val dir = offerDir(id) ?: return
-            remove(clipDir) // only the newest copy stays
+            // Only the newest copy stays, and the pictures Recent still lists (Clip.receivePicture).
+            // A link under that name is not Clip's folder: it goes too, unlinked.
+            clipDir.listFiles()?.filter { it.name != PICTURES || isSymbolicLink(it.toPath()) }?.forEach(::remove)
             dir.mkdirs()
             core.files.expect(id, Files.Target(false, dir) { b -> onCopied(o, b, from) })
         }
@@ -146,6 +148,7 @@ class FileClip(core: Core) : Feature(core) {
     }
 
     companion object {
+        private const val PICTURES = "pictures" // Clip.kt's folder in the same cache
         private val offerId = Regex("[A-Za-z0-9_-]{1,128}")
 
         fun size(n: Long) = when {

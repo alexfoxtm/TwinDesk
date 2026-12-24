@@ -38,6 +38,7 @@ class FolderSync(core: Core) : Feature(core) {
     private class Activity(val done: CompletableFuture<Boolean>) {
         val last = AtomicLong(System.nanoTime())
         val ended = AtomicBoolean(false)
+        @Volatile var why = "" // the Mac's reason for not taking the file
     }
     private val activity = ConcurrentHashMap<String, Activity>()
     // The wait's bounds. An unanswered offer, or an upload that stops advancing, is retired after
@@ -59,6 +60,7 @@ class FolderSync(core: Core) : Feature(core) {
     @Volatile var copied = 0; private set
 
     init {
+        core.files.folderSyncRefused = { id, why -> activity[id]?.why = why }
         core.files.folderSyncHook = { id, ok, _ ->
             waiting.remove(id)?.complete(ok)
             activity.remove(id)
@@ -311,7 +313,13 @@ class FolderSync(core: Core) : Feature(core) {
             core.changed()
             val read = read(doc) ?: run { skipped++; continue } // unreadable, or changed while read
             if (!current(g, socket)) return false
-            if (!sendOne(doc, rel, read, g, socket, gen)) return false
+            val sent = sendOne(doc, rel, read, g, socket, gen)
+            if (sent == null) { // the Mac did not take this one: the next may still go
+                if (!current(g, socket) || !live(gen)) return false
+                skipped++
+                continue
+            }
+            if (!sent) return false
             copied++
             core.changed()
         }
@@ -373,7 +381,8 @@ class FolderSync(core: Core) : Feature(core) {
         }
     }.getOrNull()
 
-    private fun sendOne(doc: Doc, rel: String, read: Read, g: String, socket: Any?, gen: Int): Boolean {
+    // true: on the Mac. null: refused for what this file is, so only it is skipped. false: the pass ends.
+    private fun sendOne(doc: Doc, rel: String, read: Read, g: String, socket: Any?, gen: Int): Boolean? {
         if (!current(g, socket)) return false
         // This pass began before a cancel: it offers nothing more. The pass a resume or Sync now
         // starts reads the file again.
@@ -416,6 +425,7 @@ class FolderSync(core: Core) : Feature(core) {
         // accepted and uploaded beside the restarted pass's copy of the same file, so two live
         // copies exist and the late one can replace the Mac's file after an explicit Cancel.
         if (result == null) core.files.cancelSyncOffer(madeId)
+        if (result == false && act.why in perFile) return null
         return result == true
     }
 
@@ -454,7 +464,7 @@ class FolderSync(core: Core) : Feature(core) {
         Regex("^\\.fseventsd$"), Regex("^\\.Spotlight-V100$"),
     )
 
-    private fun ignored(name: String) = ignore.any { it.matches(name) }
+    private fun ignored(name: String) = ignore.any { it.containsMatchIn(name) } // as r.test there: a prefix or a suffix is enough
 
     private fun safe(name: String): Boolean =
         name.isNotEmpty() && name != "." && name != ".." && !name.contains('\\') && !name.contains('/') &&
@@ -464,5 +474,8 @@ class FolderSync(core: Core) : Feature(core) {
         private const val TREE = "folderSyncTree"
         private const val SEL = "folderSyncSel"
         private const val ON = "folderSyncOn"
+        // The Mac's reasons (mac/drop.js) that are about one file. Any other one, not_allowed
+        // included, is about the grant or the destination, and would meet the next file too.
+        private val perFile = setOf("bad_name", "too_big", "checksum mismatch", "size mismatch")
     }
 }

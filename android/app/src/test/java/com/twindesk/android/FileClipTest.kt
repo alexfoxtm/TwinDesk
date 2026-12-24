@@ -115,6 +115,44 @@ class FileClipTest {
         }
     }
 
+    // Clip keeps received pictures in clip/pictures while Recent lists them: a file copy clears the
+    // older offers only, and an offer cannot take that folder's name.
+    @Test fun aCopyKeepsTheReceivedPictures() = withRig {
+        val picture = File(clip, "pictures/one.png").apply { parentFile!!.mkdirs(); writeText("picture") }
+        val old = File(clip, "old-offer/old.txt").apply { parentFile!!.mkdirs(); writeText("old") }
+
+        offer("next-1")
+        core.fclip.fetch("next-1", false)
+        assertTrue("a picture still listed in Recent was deleted", picture.exists())
+        assertEquals("picture", picture.readText())
+        assertFalse("the older offer stayed", old.parentFile!!.exists())
+        assertTrue(File(clip, "next-1").isDirectory)
+
+        offer("pictures")
+        core.fclip.fetch("pictures", false)
+        assertEquals("an offer took the pictures' folder", 1, pastes().size)
+        assertEquals("picture", picture.readText())
+        assertTrue(File(clip, "next-1").isDirectory)
+    }
+
+    // Only the real folder is kept: a link under that name is unlinked, never followed.
+    @Test fun aLinkNamedPicturesIsUnlinkedNotKept() = withRig {
+        val outside = createTempDirectory("fclip-pictures").toFile()
+        val link = File(clip, "pictures")
+        try {
+            val sentinel = File(outside, "sentinel.txt").apply { writeText("outside") }
+            clip.mkdirs()
+            createSymbolicLink(link.toPath(), outside.toPath())
+            offer("next-1")
+            core.fclip.fetch("next-1", false)
+            assertFalse(isSymbolicLink(link.toPath()))
+            assertEquals("outside", sentinel.readText())
+        } finally {
+            if (isSymbolicLink(link.toPath())) link.delete()
+            outside.deleteRecursively()
+        }
+    }
+
     @Test fun aBadIdOrARedirectedCacheDoesNothing() = withRig {
         val outside = createTempDirectory("fclip-outside").toFile()
         try {

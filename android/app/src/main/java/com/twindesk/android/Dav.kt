@@ -15,6 +15,7 @@ import android.util.Log
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
+import java.io.EOFException
 import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
@@ -22,6 +23,8 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.nio.file.Files.isSameFile
+import java.nio.file.Files.isSymbolicLink
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -127,7 +130,8 @@ class Dav(private val root: File, private val secret: String, private val volume
             if (left > 0) return true
             if (done) return false
             if (!chunked) { done = true; return false }
-            val size = (readLine(inp) ?: "").substringBefore(';').trim().toLongOrNull(16) ?: 0L
+            // A body cut off here is not a finished one: only a real 0 ends it.
+            val size = readLine(inp)?.substringBefore(';')?.trim()?.toLongOrNull(16)?.takeIf { it >= 0 } ?: throw EOFException("chunk")
             if (size == 0L) {
                 while ((readLine(inp) ?: "").isNotEmpty()) Unit // trailers
                 done = true
@@ -145,7 +149,7 @@ class Dav(private val root: File, private val secret: String, private val volume
         override fun read(b: ByteArray, off: Int, len: Int): Int {
             if (!nextChunk()) return -1
             val n = inp.read(b, off, minOf(len.toLong(), left).toInt())
-            if (n < 0) { done = true; return -1 }
+            if (n < 0) throw EOFException("$left bytes short")
             left -= n
             if (left == 0L && chunked) readLine(inp) // the CRLF after a chunk
             if (left == 0L && !chunked) done = true
@@ -175,7 +179,7 @@ class Dav(private val root: File, private val secret: String, private val volume
 
     // ---- WebDAV ----
 
-    private val hide = Regex("^(\\.metadata_never_index.*|\\.Spotlight-V100|\\.Trashes|\\.fseventsd|\\.hidden|\\.localized|Backups\\.backupdb|\\.ql_disable.*|\\.VolumeIcon\\.icns|\\.com\\.apple\\..*|mach_kernel|\\.TemporaryItems|\\\$RECYCLE\\.BIN|System Volume Information|autorun\\.inf|\\.Trash(-\\d+)?)$", RegexOption.IGNORE_CASE)
+    private val hide = Regex("^(\\.metadata_never_index.*|\\.Spotlight-V100|\\.Trashes|\\.fseventsd|\\.hidden|\\.localized|Backups\\.backupdb|\\.ql_disable.*|\\.VolumeIcon\\.icns|\\.com\\.apple\\..*|mach_kernel|\\.TemporaryItems|\\\$RECYCLE\\.BIN|System Volume Information|autorun\\.inf|\\.Trash(-\\d+)?|\\.twindesk-dav-.*)$", RegexOption.IGNORE_CASE)
     private val sidecar = Regex("^(\\.DS_Store|\\._.*|desktop\\.ini|Thumbs\\.db|ehthumbs(_vista)?\\.db|\\.directory)$", RegexOption.IGNORE_CASE)
 
     private class Entry(val name: String, val dir: Boolean, val size: Long, val mtime: Long)
@@ -203,6 +207,13 @@ class Dav(private val root: File, private val secret: String, private val volume
     private fun file(rel: String) = if (rel.isEmpty()) root else File(root, rel)
     private fun base(rel: String) = rel.substringAfterLast('/')
     private fun parentOf(rel: String) = if (rel.contains('/')) rel.substringBeforeLast('/') else ""
+
+    // A name of ours beside f, on the same storage so a rename is enough; `hide` keeps it out of listings.
+    private fun temp(f: File) = File(f.absoluteFile.parentFile, ".twindesk-dav-${UUID.randomUUID()}.part")
+
+    // Compared as files, not as path strings: shared storage ignores case.
+    private fun within(f: File, dir: File) = dir.exists() &&
+        generateSequence(f.canonicalFile.parentFile) { it.parentFile }.any { it.exists() && isSameFile(it.toPath(), dir.toPath()) }
 
     private fun stat(rel: String): Entry? {
         sidecars[rel]?.let { return Entry(base(rel), false, it.first.size.toLong(), it.second) }
@@ -316,7 +327,10 @@ class Dav(private val root: File, private val secret: String, private val volume
                 val f = file(rel)
                 if (f.parentFile?.isDirectory != true) return respond(out, 409)
                 val existed = f.exists()
-                val ok = runCatching { f.outputStream().use { body.copyTo(it, 64 * 1024) } }.isSuccess
+                // Beside it first, then over it: an upload that stops half way leaves the old file.
+                val part = temp(f)
+                val ok = runCatching { part.outputStream().use { body.copyTo(it, 64 * 1024) }; part.renameTo(f) }.getOrDefault(false)
+                if (!ok) part.delete()
                 respond(out, if (!ok) 409 else if (existed) 204 else 201)
             }
             "MKCOL" -> {
@@ -345,9 +359,34 @@ class Dav(private val root: File, private val secret: String, private val volume
                 val to = file(dest)
                 if (!from.exists()) return respond(out, 404)
                 val exists = to.exists()
+                if (exists && isSameFile(from.toPath(), to.toPath())) {
+                    // A link's other end is the same file too, and renaming over it would lose it.
+                    if (method == "COPY" || isSymbolicLink(from.toPath()) || isSymbolicLink(to.toPath())) return respond(out, 403)
+                    if (rel == dest) return respond(out, 204)
+                    // The same name in another case: shared storage ignores case, so by way of a third name.
+                    val step = temp(from)
+                    if (!from.renameTo(step)) return respond(out, 409)
+                    val ok = step.renameTo(to)
+                    if (!ok && !step.renameTo(from)) Log.w("TwinDesk", "dav: left as ${step.name}")
+                    return respond(out, if (ok) 204 else 409)
+                }
+                // Neither may hold the other: replacing the destination would delete the source with it.
+                if (within(from, to) || within(to, from)) return respond(out, 403)
                 if (exists && !overwrite) return respond(out, 412)
-                if (exists) to.deleteRecursively()
-                val ok = if (method == "MOVE") from.renameTo(to) || (from.copyRecursively(to) && from.deleteRecursively()) else from.copyRecursively(to)
+                // What was there waits beside it until the new one is in place.
+                val aside = if (exists) temp(to) else null
+                if (aside != null && !to.renameTo(aside)) return respond(out, 409)
+                val renamed = method == "MOVE" && from.renameTo(to)
+                val placed = renamed || runCatching { from.copyRecursively(to) }.getOrDefault(false)
+                if (aside != null) {
+                    if (placed) aside.deleteRecursively()
+                    else {
+                        to.deleteRecursively() // a copy that stopped part way
+                        if (!aside.renameTo(to)) Log.w("TwinDesk", "dav: left as ${aside.name}")
+                    }
+                }
+                // The source goes only once its copy is whole.
+                val ok = placed && (method == "COPY" || renamed || from.deleteRecursively())
                 respond(out, if (!ok) 409 else if (exists) 204 else 201)
             }
             else -> respond(out, 405)

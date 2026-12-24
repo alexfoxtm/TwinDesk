@@ -70,3 +70,15 @@ internal class RecordingSocket : WebSocket {
     override fun close(code: Int, reason: String?) = true
     override fun cancel() {}
 }
+
+// A phone at a real address: Socket() alone has none, and the pairing failures are per address.
+internal fun peerSocket(address: String = "192.0.2.7") = PeerServer.Ws(object : java.net.Socket() {
+    override fun getInetAddress(): java.net.InetAddress = java.net.InetAddress.getByName(address)
+}, java.io.ByteArrayOutputStream())
+
+// What a phone-to-phone socket has queued: its text frames (unmasked, final), oldest first.
+internal fun PeerServer.Ws.sentMessages(): List<org.json.JSONObject> =
+    (read("q") as Iterable<*>).map { it as ByteArray }.filter { it.size > 1 && it[0].toInt() and 0x0f == 1 }.map { f ->
+        val head = when (f[1].toInt() and 0x7f) { 126 -> 4; 127 -> 10; else -> 2 }
+        org.json.JSONObject(String(f, head, f.size - head))
+    }

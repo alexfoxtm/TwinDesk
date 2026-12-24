@@ -657,6 +657,7 @@
   "Pair by address": "Adresle eşleştir",
   "Pair it once": "Bir kez eşleştirin",
   "Pair with {name}": "{name} ile eşleştir",
+  "Pair with {name} at {address}?": "{address} adresindeki {name} ile eşleştirilsin mi?",
   "Pair with {name}?": "{name} ile eşleştirilsin mi?",
   "Paired": "Eşlendi",
   "Paired computers": "Eşleştirilmiş bilgisayarlar",

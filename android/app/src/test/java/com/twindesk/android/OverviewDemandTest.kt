@@ -3,6 +3,7 @@ package com.twindesk.android
 
 import android.os.Looper
 import android.os.SystemClock
+import android.view.ViewGroup
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Column
@@ -12,13 +13,18 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.BroadcastFrameClock
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.platform.WindowRecomposerFactory
 import androidx.compose.ui.platform.WindowRecomposerPolicy
 import androidx.compose.ui.platform.createLifecycleAwareWindowRecomposer
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.unit.dp
 import java.time.Duration
 import java.util.concurrent.Executor
@@ -155,6 +161,38 @@ class OverviewDemandTest {
             advance(100, 7)
             card.value = false
             advance(180_000, 7)
+        }
+    }
+
+    // The shortcut picked in Edit opens a Deck page. The computer deletes that page, or the session
+    // starts over with no layout yet: the shortcut has nothing behind it, and the card says what to do.
+    @Test fun anEditedDeckPageShortcutWhosePageIsGoneLeavesTheHint() {
+        Tiles.save(core.store, Tiles.Layout(1, listOf(Tiles.Item("ring", "s"), Tiles.Item("deckpage:x", "s"))))
+        @Suppress("UNCHECKED_CAST") val layout = core.deck.read("layout\$delegate") as MutableState<JSONObject?>
+        layout.value = JSONObject("""{"spaces":[{"id":"s","kind":"tiles","pages":[{"id":"x","name":"Work"}]}]}""")
+        withOverview({ TilesCard(core) }) { activity ->
+            fun nodes(): List<SemanticsNode> {
+                val compose = activity.get().findViewById<ViewGroup>(android.R.id.content).getChildAt(0) as ViewGroup
+                val out = mutableListOf<SemanticsNode>()
+                fun collect(n: SemanticsNode) { out += n; n.children.forEach(::collect) }
+                collect((compose.getChildAt(0) as ViewRootForTest).semanticsOwner.rootSemanticsNode)
+                return out
+            }
+            fun shows(text: String) = nodes().any { n -> n.prop(SemanticsProperties.Text)?.any { it.text == text } == true }
+            fun tap(text: String) {
+                val node = nodes().first { n -> n.prop(SemanticsProperties.Text)?.any { it.text == text } == true && n.prop(SemanticsActions.OnClick) != null }
+                node.config[SemanticsActions.OnClick].action!!.invoke()
+                settle(100)
+            }
+            val hint = "Tap a shortcut to move or resize it, or − to remove it."
+            tap("Edit")
+            assertTrue(shows(hint))
+            tap("Work")
+            assertTrue("the shortcut is picked", shows("Size"))
+            layout.value = null
+            settle(100)
+            assertTrue("nothing picked: the hint is back", shows(hint))
+            assertFalse(shows("Size"))
         }
     }
 

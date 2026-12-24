@@ -274,8 +274,8 @@ fun TilesCard(core: Core) {
                     Text("${layout.rows}", color = pal.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.width(22.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                     RoundButton(Ico.plus, tr("Add"), layout.rows < Tiles.MAX_ROWS) { set(layout.copy(rows = layout.rows + 1)) }
                 }
-                // The selected tile: earlier, later, its size.
-                val cur = sel?.let { id -> layout.items.firstOrNull { x -> x.id == id } }
+                // The selected tile: earlier, later, its size. None while its Deck page is gone.
+                val cur = sel?.let { id -> layout.items.firstOrNull { x -> x.id == id && byId.containsKey(id) } }
                 if (cur != null) {
                     val d = byId[cur.id]!!
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

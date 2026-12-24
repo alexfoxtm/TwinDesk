@@ -81,6 +81,9 @@ object Notify {
         n.createNotificationChannel(NotificationChannel(CH_SCREEN, tr("Shared screens"), NotificationManager.IMPORTANCE_HIGH).apply {
             description = tr("Your computer is sharing its screen with this phone")
         })
+        n.createNotificationChannel(NotificationChannel(CH_ASK, tr("Requests from your computer"), NotificationManager.IMPORTANCE_HIGH).apply {
+            description = tr("Access requested by your computer (Calls, Messages, Photos)")
+        })
         n.createNotificationChannel(NotificationChannel(CH_UPDATES, tr("Updates"), NotificationManager.IMPORTANCE_DEFAULT).apply {
             description = tr("A new version of TwinDesk on GitHub")
         })
