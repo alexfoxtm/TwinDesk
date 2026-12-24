@@ -3,7 +3,8 @@
 // replaces the old session, and a resumed session keeps its old socket as a fallback. Neither may
 // change accepts, list, launch, focus, close, return, resize or inject input. The live session's
 // own messages still do, including one with no ws, and with no live session a context that is not
-// released still applies. Offline: electron is stubbed and a stub server and helper record what
+// released still applies. An app still launching when the Apps switch goes off, or when another device
+// takes the session, is not listed and can't be closed or focused. Offline: electron is stubbed and a stub server and helper record what
 // the app does.
 // Run with: node mac/test/appsend-replaced-socket.js
 'use strict';
@@ -17,6 +18,7 @@ const electron = {
   ipcMain: new EventEmitter(),
   screen: {
     getAllDisplays: () => [],
+    getDisplayMatching: () => ({ workArea: { width: 1512, height: 982 }, scaleFactor: 2 }),
     getPrimaryDisplay: () => ({ bounds: { x: 0, y: 0, width: 1512, height: 982 }, workArea: { x: 0, y: 0, width: 1512, height: 982 }, scaleFactor: 2 }),
   },
   desktopCapturer: { getSources: async () => [] },
@@ -154,4 +156,88 @@ for (const [type, extra, ev] of inputCases) {
   assertBlocked(`input ${type}`, type, msg, streamed, []);
 }
 
-console.log('appsend replaced socket: ok');
+// papp.launch, answered by the helper only when the test says: what changes meanwhile decides.
+const APP = 'com.example.app';
+const OFF = 'This Mac doesn’t let you open its apps (its Apps tab)';
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+function launching() {
+  const server = new StubServer();
+  const helper = new StubHelper();
+  const f = { server, helper, allowed: true, cur: { deviceId: 'pc-1', ws: {} }, other: { deviceId: 'pc-2', ws: {} } };
+  f.app = new AppSend({ server, helper, displays: null, getSettings: () => SETTINGS, allows: () => f.allowed });
+  server.current = f.cur;
+  helper.request = (name, args) => {
+    helper.calls.push(['request', name, args]);
+    if (name === 'appLaunch') return new Promise((resolve, reject) => { f.opened = () => resolve({ pid: 5 }); f.failed = () => reject(new Error('no such app')); });
+    if (name === 'appWindows') return Promise.resolve({ windows: args.pids.includes(5) ? [{ wid: 7, pid: 5, title: '', x: 0, y: 0, w: 50, h: 50 }] : [] });
+    return Promise.resolve({});
+  };
+  server.emit(`t:${T.PAPP_LAUNCH}`, { id: APP }, f.cur, f.cur.ws);
+  // The device connected now asks to raise and to close the window.
+  f.act = () => {
+    const c = server.current;
+    for (const t of [T.PAPP_FOCUS, T.PAPP_CLOSE]) server.emit(`t:${t}`, { wid: 7 }, c, c.ws);
+    return helper.calls.filter((c) => c[1] === 'appFocus' || c[1] === 'appClose').map((c) => c[1]);
+  };
+  f.replies = () => server.sent.filter((m) => m.t === T.PAPP_LAUNCHED);
+  f.listed = () => server.sent.filter((m) => m.t === T.PAPP_WINDOWS && m.windows.length);
+  f.polls = () => helper.calls.filter((c) => c[1] === 'appWindows').length;
+  f.end = () => { f.app.launched.clear(); clearTimeout(f.app.timer); };
+  return f;
+}
+const takeOver = (f) => { f.server.current = f.other; f.server.emit('client', f.other); };
+
+(async () => {
+  { // The switch goes off during the launch.
+    const f = launching();
+    f.allowed = false;
+    f.app.applySettings();
+    f.opened();
+    await wait(30);
+    assert.deepStrictEqual(f.replies(), [{ t: T.PAPP_LAUNCHED, id: APP, ok: false, why: OFF }], 'switched off: told so');
+    assert.deepStrictEqual(f.listed(), [], 'switched off: not listed');
+    assert.deepStrictEqual(f.act(), [], 'switched off: not raised or closed');
+    assert.strictEqual(f.polls(), 0, 'switched off: not followed');
+    f.end();
+  }
+  for (const done of ['opened', 'failed']) { // Another device takes the session during the launch.
+    const f = launching();
+    takeOver(f);
+    f[done]();
+    await wait(30);
+    assert.deepStrictEqual(f.server.sent, [], `taken over, ${done}: the other device asked for nothing and hears nothing`);
+    assert.deepStrictEqual(f.act(), [], `taken over, ${done}: nor may it raise or close that window`);
+    assert.strictEqual(f.polls(), 0, `taken over, ${done}: not followed`);
+    f.end();
+  }
+  { // The session ended during the launch: the next one doesn't get the app.
+    const f = launching();
+    f.server.current = null;
+    f.server.emit('closed', f.cur);
+    f.opened();
+    await wait(0);
+    takeOver(f);
+    await wait(30);
+    assert.deepStrictEqual(f.server.sent, []);
+    assert.deepStrictEqual(f.act(), []);
+    f.end();
+  }
+  { // Still allowed, same device (Multi-device makes a new view of its session on every read): listed and closable.
+    const f = launching();
+    f.server.current = { ...f.cur };
+    f.opened();
+    await wait(30);
+    assert.deepStrictEqual(f.replies(), [{ t: T.PAPP_LAUNCHED, id: APP, ok: true }]);
+    assert.strictEqual(f.listed().length, 1);
+    assert.deepStrictEqual(f.act(), ['appFocus', 'appClose']);
+    f.end();
+  }
+  { // Still allowed and it doesn't start: the reason, as before.
+    const f = launching();
+    f.failed();
+    await wait(0);
+    assert.deepStrictEqual(f.replies(), [{ t: T.PAPP_LAUNCHED, id: APP, ok: false, why: 'no such app' }]);
+    f.end();
+  }
+  console.log('appsend replaced socket: ok');
+})().catch((e) => { console.error(e); process.exit(1); });

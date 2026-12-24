@@ -279,13 +279,13 @@ function checkHero(hero) {
 }
 
 // Paired: the shell draws the page again every 15 s; "Last seen" ages and "Waking…" ends on the same buttons.
-{
+for (const [page, state] of [['mac/ui-overview.js', directState], ['mac/mesh/ui-overview.js', meshState]]) {
   const start = now;
-  const s = directState({
+  const s = state({
     paired: [{ id: 'a', name: 'Air', os: 'mac', lastSeen: start - 60000 }, { id: 'b', name: 'Book', os: 'mac', lastSeen: start - 60000 }],
     wake: { peers: { a: {} }, last: { id: 'a', at: start } },
   });
-  const { body, render } = boot('mac/ui-overview.js', s);
+  const { body, render } = boot(page, s);
   const row = (name) => body.querySelectorAll('.row').find((r) => r.label.textContent === name);
   const air = row('Air');
   const wake = air.querySelectorAll('button')[0];
@@ -293,7 +293,7 @@ function checkHero(hero) {
   assert.equal(wake.textContent, 'Waking…');
   now = start + 5 * 60000;
   render(s);
-  assert.equal(row('Air').hint.textContent, 'Last seen 6 min ago', 'the time ages');
+  assert.equal(row('Air').hint.textContent, 'Last seen 6 min ago', `${page}: the time ages`);
   assert.equal(row('Book').hint.textContent, 'Last seen 6 min ago');
   assert.equal(row('Air').querySelectorAll('button')[0].textContent, 'Wake', 'Waking… ends');
   assert.ok(row('Air') === air && air.querySelectorAll('button')[0] === wake, 'the same row and button, so a focused one keeps the keyboard');

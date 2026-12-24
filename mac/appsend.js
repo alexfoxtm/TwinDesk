@@ -204,21 +204,29 @@ class AppSend extends EventEmitter {
 
   async _launch(id) {
     const reply = (ok, why) => this.server.sendToClient(why ? { t: T.PAPP_LAUNCHED, id, ok, why } : { t: T.PAPP_LAUNCHED, id, ok });
-    if (!this.allowed) return reply(false, 'This Mac doesn’t let you open its apps (its Apps tab)');
+    const off = () => reply(false, 'This Mac doesn’t let you open its apps (its Apps tab)');
+    if (!this.allowed) return off();
     const open = this.windows.find((w) => w.id === id && !w.popup);
     if (open) {
       this.helper.request('appFocus', { wid: open.wid }).catch(() => {});
       return reply(true);
     }
+    // The device that asks, not its session object: Multi-device makes a new view of that on every read.
+    const servedId = () => (this.server.current ? this.server.current.deviceId : null);
+    const servedTo = servedId();
     try {
       const r = await this.helper.request('appLaunch', { appId: id });
+      // Opening apps went off, or another device took over, while it opened: it stays open here, its windows
+      // are not listed. The other device did not ask for it and gets no answer.
+      if (servedId() !== servedTo) return;
+      if (!this.allowed) return off();
       const a = this.launched.get(id) || { id, pids: new Set(), since: Date.now(), had: false, lastSeen: 0 };
       if (r && r.pid) a.pids.add(r.pid);
       this.launched.set(id, a);
       reply(true);
       this._poll();
     } catch (e) {
-      reply(false, e.message);
+      if (servedId() === servedTo) reply(false, e.message);
     }
   }
 
