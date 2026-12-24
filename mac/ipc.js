@@ -74,6 +74,13 @@ const SCHEMA = {
   },
 };
 
+// The saved host (link.js) whose word Connect / Take over shows: in use, asleep, or it let us go. None after
+// our own Disconnect, which is about no host in particular, nor once that host is forgotten.
+function shownHost(link) {
+  const said = link.stopped ? link.stopped.why !== 'local' : link.asleep || link.busyBy;
+  return (said && link.hosts.find((h) => h.id === link.saidBy)) || null;
+}
+
 function setupIpc(ctx) {
   require('../shared/preset-input').registerRecorder(ipcMain, ctx.kvm);
   const { settings, pushState } = ctx;
@@ -186,7 +193,8 @@ function setupIpc(ctx) {
       ctx.server.disconnect();
     },
     connectAgain() {
-      ctx.link.connect(true);
+      const host = shownHost(ctx.link);
+      ctx.link.connect(true, host && host.id); // that one, not whichever is seen first
     },
     setPhone(partial) {
       setGroup('phone', partial);
@@ -1112,4 +1120,4 @@ function setupIpc(ctx) {
   }  return actions;
 }
 
-module.exports = { setupIpc, TABS };
+module.exports = { setupIpc, TABS, shownHost };

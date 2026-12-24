@@ -101,7 +101,7 @@ const { wifiQuiet } = require('../shared/blepolicy.js'); // module level below r
 // loading while they evaluate. Every use below is in a function that runs after loadLater();
 // a use before it would throw (a `let` in its temporal dead zone), never silently read undefined.
 let wakePace, P, Pick, CL, trayMenu, appMenu, menuBarTitle, nowPlayingTrack, Discovery, interfaces, Link, Peer, Server, Pairing,
-  startServices, directSession, setupIpc, TABS, installProximityLock, login, Hud, PairSync, Phone,
+  startServices, directSession, setupIpc, TABS, shownHost, installProximityLock, login, Hud, PairSync, Phone,
   PhoneBridge, Wired, PhoneViews, PhoneDrive, Updates, installedVersion, BleHost, BleLook, NetLink;
 function loadLater() {
   wakePace = require('./wake-pace');
@@ -118,7 +118,7 @@ function loadLater() {
   ({ Pairing } = require('./pairing'));
   ({ startServices } = require('./services'));
   ({ directSession } = require('../shared/connection-doctor-session.js'));
-  ({ setupIpc, TABS } = require('./ipc'));
+  ({ setupIpc, TABS, shownHost } = require('./ipc'));
   ({ installProximityLock } = require('./proximity-lock'));
   login = require('./login');
   ({ Hud } = require('./hud'));
@@ -852,7 +852,8 @@ function updateTray() {
   const OS = { mac: 'Mac', linux: 'Linux', android: t('Phone'), ios: 'iPhone' };
   const g = (svc && link && link.view()) || { status: {}, hosts: [] };
   const again = !c && g.hosts.length && (g.status.state === 'stopped' || !!g.status.busy);
-  const key = JSON.stringify([c && c.name, c && c.transport, phone, again, where, k.linked, k.ble, svc && svc.kvm.locked, settings.keys.lockKeys, k.driveOther, k.beDriven, settings.sharing.on, displayMode(),
+  const againTo = again && (shownHost(link) || g.hosts[0]); // the one connectAgain() names, when a host said something
+  const key = JSON.stringify([c && c.name, c && c.transport, phone, again && [againTo.id, againTo.name], where, k.linked, k.ble, svc && svc.kvm.locked, settings.keys.lockKeys, k.driveOther, k.beDriven, settings.sharing.on, displayMode(),
     !!(svc && svc.pcView.isOpen), phoneView, settings.clipboard.enabled, settings.audio.send, settings.app.hud, k.keyboard, settings.files.dragEdge, settings.files.shortcuts, settings.files.copyKeys, rezumeItems().map((i) => i.label),
     found.map((d) => [d.id, d.name, d.os]), updates && updates.status.available && updates.status.latest]);
   if (key === trayKey) return;
@@ -886,7 +887,7 @@ function updateTray() {
     found: found.map((d) => ({ label: `${d.name} (${OS[d.os] || 'PC'})`, click: () => actions.pairWith(d.id) })),
     byAddress: () => { actions.setTab('overview'); showWindow(); },
     lookAgain: () => actions.refreshDiscovery(),
-    again: again ? { label: t(g.status.busy ? 'Take Over {name}' : 'Connect to {name}', { name: g.hosts[0].name }), click: () => actions.connectAgain() } : null,
+    again: again ? { label: t(g.status.busy ? 'Take Over {name}' : 'Connect to {name}', { name: againTo.name }), click: () => actions.connectAgain() } : null,
     disconnect: c ? { label: phone ? t('Disconnect Phone') : t('Disconnect {name}', { name }), click: () => actions.disconnect() } : null,
     update: updates && updates.status.available ? { label: t('TwinDesk {version} available…', { version: updates.status.latest }), click: showUpdateWindow } : null,
     rezume: rezumeItems(),
@@ -983,13 +984,14 @@ app.whenReady().then(() => {
   link.on('welcome', () => { proximityLock.cancel(); pairing.clearReturn(); });
   link.on('request', showWindow);
   // Take over on a Mac we're a guest of: back to it, taking the session over (a device connected
-  // to us goes first, as Take over here does).
+  // to us goes first, as Take over here does). To the one that asked, not whichever is seen first. Its id
+  // only: anyone can send an invite, so its address is no more than what discovery already knows.
   discovery.on('invite', (d) => {
     if (!d || !link.hosts.some((h) => h.id === d.id)) return;
     if (server.current) {
       server.release();
-      setTimeout(() => link.connect(true), 800);
-    } else link.connect(true);
+      setTimeout(() => link.connect(true, d.id), 800);
+    } else link.connect(true, d.id);
   });
   pairing = new Pairing(server, id, { busy: () => !!link.ctx, yieldTo: () => link.stop() });
   proximityLock = installProximityLock({ server, pairing, settings, i18n, getHelper: () => svc && svc.helper,

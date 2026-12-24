@@ -157,8 +157,64 @@ const wait = async (fn, ms = 8000) => {
     assert.ok(get.got < 64 * 1024 * 1024);
     assert.ok(await wait(() => !left().length && host.live.size === 0, 3000), 'nothing left of them');
     assert.strictEqual(adopted.length, 1);
+
+    // A guest that is gone before the file is open here: nothing is sent, and nothing stays behind.
+    up = true;
+    host.onMessage({ t: P.T.DRIVE_HELLO, v: 1 });
+    host.start();
+    const unhandled = [];
+    const note = (e) => unhandled.push(e.code || e.message);
+    process.on('unhandledRejection', note);
+    let opened, sawClose = false;
+    const open = fake.open;
+    fake.open = () => new Promise((r) => { opened = () => r({ size: 64 * 1024 * 1024, abs: big }); });
+    server.once('request', (_req, res) => res.once('close', () => { sawClose = true; }));
+    const gone = go('GET', 'f?p=x&h=h');
+    gone.req.end();
+    assert.ok(await wait(() => opened), 'the file is being opened');
+    gone.req.destroy();
+    assert.ok(await wait(() => sawClose), 'the host saw it go');
+    opened();
+    await new Promise((r) => setTimeout(r, 100));
+    process.removeListener('unhandledRejection', note);
+    fake.open = open;
+    assert.deepStrictEqual(unhandled, [], 'no unhandled rejection');
+    assert.strictEqual(host.live.size, 0, 'no cut left behind');
     host.destroy();
     host = real;
+  }
+
+  // The guest's side: a GET longer than the host's index said is cut, one of that size is taken.
+  {
+    const EventEmitter = require('events');
+    const temps = [], adopted = [], released = [];
+    let send = null, sent = null;
+    const srv = https.createServer({ key, cert }, (_req, res) => { sent = res; res.on('error', () => {}); send(res); });
+    await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+    const fake = Object.assign(new EventEmitter(), {
+      cursor: () => ({ e: 'e', n: 0 }), entries: () => [], entriesSince: () => [], release: (p) => released.push(p.p),
+      merge: async () => [{ p: 'f', h: 'h', s: 8 }],
+      tempPath: () => { const f = path.join(base, 'get' + temps.length); temps.push(f); return f; },
+      adopt: async (p, tmp) => { adopted.push(fs.readFileSync(tmp, 'utf8')); fs.rmSync(tmp); return true; },
+    });
+    const g = new DriveLink({ drive: fake, send: () => {}, session: () => ({ host: false, token, address: '127.0.0.1', port: srv.address().port, fp, transport: 'ip' }) });
+    g.start();
+    g.onMessage({ t: P.T.DRIVE_HELLO, v: 1 });
+    const fetch = (how) => { send = how; sent = null; g.onMessage({ t: P.T.DRIVE_INDEX, entries: [], last: true }); };
+
+    fetch((res) => { res.write('half'); res.end('half'); });
+    assert.ok(await wait(() => adopted.length === 1), 'a GET of the announced size is taken');
+    assert.deepStrictEqual(adopted, ['halfhalf']);
+
+    fetch((res) => res.write('halfhalf+')); // and it never ends
+    assert.ok(await wait(() => released.length === 1, 3000), 'a GET longer than announced is cut, and its pull given back');
+    assert.ok(await wait(() => sent.destroyed, 3000), 'the host is not listened to any longer');
+    await new Promise((r) => setTimeout(r, 200)); // a temp file still being created when it was cut
+    assert.deepStrictEqual(temps.filter((f) => fs.existsSync(f)), [], 'its temp file goes');
+    assert.strictEqual(adopted.length, 1);
+    g.destroy();
+    srv.closeAllConnections();
+    srv.close();
   }
 
   // An app without Drive never says hello: nothing runs.

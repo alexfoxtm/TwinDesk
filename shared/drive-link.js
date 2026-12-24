@@ -353,8 +353,9 @@ class DriveLink {
       const fail = () => {
         if (finished) return;
         finished = true;
+        const rm = () => fs.rm(tmp, { force: true }, () => {});
         out.destroy();
-        fs.rm(tmp, { force: true }, () => {});
+        if (out.closed) rm(); else out.once('close', rm); // cut while it was still being created
         this.drive.release(pull);
         resolve(false);
       };
@@ -364,6 +365,8 @@ class DriveLink {
       req.on('response', (res) => {
         if (res.statusCode !== 200) { res.resume(); return fail(); }
         res.setTimeout(IDLE_MS, () => res.destroy());
+        let got = 0;
+        res.on('data', (b) => { if ((got += b.length) > pull.s) res.destroy(); }); // more than its index said
         pipeline(res, out, (err) => {
           if (err || !current()) return fail();
           if (finished) return;
@@ -445,6 +448,7 @@ class DriveLink {
     if (req.method === 'GET' && route === 'f') {
       const gen = this.sessionGen;
       this.drive.open(u.searchParams.get('p') || '', u.searchParams.get('h') || '').then((src) => {
+        if (res.destroyed) return; // the guest dropped the request meanwhile: a pipeline to it would throw
         if (gen !== this.sessionGen || !this.ready) return deny(403);
         if (!src) return deny(404);
         res.writeHead(200, { 'content-length': src.size, 'content-type': 'application/octet-stream' });

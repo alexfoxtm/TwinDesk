@@ -398,7 +398,6 @@ class Link extends EventEmitter {
 
   _onError(msg) {
     const code = msg.code;
-    if (this.mode !== 'pair' && this.host) this.saidBy = this.host.id;
     if (this.mode === 'pair') {
       const name = (this.pairState && this.pairState.name) || 'The other computer';
       return this._pairFailed((code === P.E.VERSION_MISMATCH && versionMessage(msg, name)) || PAIR_ERRORS[code] || `Pairing failed (${code}).`);
@@ -408,6 +407,8 @@ class Link extends EventEmitter {
       this.forget(this.host.id);
       return this._setStatus('idle', `${name} forgot this Mac. Pair again.`);
     }
+    // Only for the codes that set one of the three: another host's other error leaves them, and whose they are.
+    if (this.host && [P.E.REPLACED, P.E.RELEASED, P.E.BUSY, P.E.ASLEEP].includes(code)) this.saidBy = this.host.id;
     if (code === P.E.REPLACED || code === P.E.RELEASED) {
       this.stopped = { why: code, message: String(msg.message || (code === P.E.RELEASED ? 'Disconnected' : 'Another device took over')).slice(0, 120) };
     } else if (code === P.E.BUSY) this.lastError = this.busyBy = String(msg.message || 'In use by another device').slice(0, 120);

@@ -2,18 +2,21 @@
 // Take over ends another device's session on the host, so it belongs to one Connect press: it goes to
 // the host that press was for, shortly after it, and to nobody else. Real Direct servers on loopback
 // with a phone on them; the wall clock is moved instead of waited for.
+// main.js's invite and ipc.js's Connect name that host too.
 // Also here: an address Connect was given is saved only once the host has proven to be there.
 // Run with: node --test mac/test/link-takeover.test.js
 'use strict';
 
 const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
-const { once } = require('node:events');
+const { EventEmitter, once } = require('node:events');
 const fs = require('node:fs');
 const https = require('node:https');
+const Module = require('node:module');
 const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
+const vm = require('node:vm');
 const { WebSocketServer } = require('ws');
 const P = require('../../shared/protocol.js');
 const store = require('../store.js');
@@ -291,4 +294,122 @@ test('Multi-device: a given address outlives the wait for an inbound link, and i
   retry(link);
   await waitFor(() => link.authed, 'the session', 4000);
   assert.deepEqual([saved.at(-1).address, saved.at(-1).port], ['127.0.0.1', a.port]);
+});
+
+// main.js needs Electron, so its invite handler is sliced out of the source and run on a real Link.
+function invited(link, server) {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
+  const code = /discovery\.on\('invite', (\(d\) => \{[\s\S]*?\n {2}\})\);/.exec(src);
+  assert.ok(code, 'the invite handler is in main.js');
+  return new Function('link', 'server', `return ${code[1]};`)(link, server);
+}
+
+for (const held of [false, true]) {
+  test(`main.js: an invite takes over the host that sent it, not the first one in sight${held ? ', after our own guest is let go' : ''}`, async (t) => {
+    const a = await busyHost(t, A);
+    const b = await busyHost(t, B);
+    const at = { [A]: a.port, [B]: b.port };
+    const { link, hellos } = direct(t, [entry(A, a.port), entry(B, b.port)], { resolve: (id) => ({ address: '127.0.0.1', port: at[id] }) });
+    const calls = [];
+    const connect = link.connect;
+    link.connect = function (...args) { calls.push(args); return connect.apply(this, args); };
+    const server = { current: held ? { deviceId: PHONE } : null, release() { this.current = null; } };
+    invited(link, server)({ id: B, address: '127.0.0.9', port: 9 });
+    await answered(link, hellos);
+    assert.deepEqual(hellos, [[B, true]]);
+    await waitFor(() => b.user() === ME, 'the session to be ours');
+    assert.equal(a.user(), PHONE);
+    assert.deepEqual(calls, [[true, B]], 'the id only: the address a beacon gives is not one a person gave');
+  });
+}
+
+// The page's Connect / Take over (ipc.js connectAgain) with a real Link.
+function ipc(link) {
+  const ipcMain = new EventEmitter();
+  ipcMain.setMaxListeners(0);
+  ipcMain.handle = () => {};
+  const load = Module._load;
+  Module._load = function (name) { return name === 'electron' ? { ipcMain } : load.apply(this, arguments); };
+  try {
+    const { setupIpc, shownHost } = require('../ipc.js');
+    return { actions: setupIpc({ state: { connect: {}, permissions: {} }, server: new EventEmitter(), link }), shownHost };
+  } finally {
+    Module._load = load;
+  }
+}
+
+test('ipc.js: Take over goes to the host the page shows as busy, asleep or taken, not the first one', async (t) => {
+  const a = await busyHost(t, A);
+  const b = await busyHost(t, B);
+  for (const code of [P.E.BUSY, P.E.ASLEEP, P.E.REPLACED, P.E.RELEASED]) {
+    const { link, hellos } = direct(t, [entry(A, a.port), entry(B, b.port)]);
+    link.host = link.hosts[1];
+    link._onError({ t: P.T.ERROR, code });
+    link._onClose();
+    const { actions, shownHost } = ipc(link);
+    assert.equal(shownHost(link).id, B, code);
+    let named;
+    const connect = link.connect;
+    link.connect = function (takeover, id) { named = id; return connect.call(this, takeover, id); };
+    if (code === P.E.BUSY) { // one real dial; the others only have to name it
+      actions.connectAgain();
+      await answered(link, hellos);
+      assert.deepEqual(hellos, [[B, true]]);
+      await waitFor(() => b.user() === ME, 'the session to be ours');
+      assert.equal(a.user(), PHONE);
+    } else actions.connectAgain();
+    assert.equal(named, B, code);
+    link.stop();
+  }
+});
+
+test('ipc.js: another host\'s other error leaves the busy one shown and named', (t) => {
+  const { link } = direct(t, [entry(A, 9), entry(B, 9)]);
+  const { shownHost } = ipc(link);
+  link.host = link.hosts[1];
+  link._onError({ t: P.T.ERROR, code: P.E.BUSY });
+  link.host = link.hosts[0];
+  link._onError({ t: P.T.ERROR, code: P.E.VERSION_MISMATCH });
+  assert.ok(link.busyBy);
+  assert.equal(shownHost(link).id, B);
+});
+
+test('ipc.js: Connect names no host when none said anything, after our own Disconnect, or once it is forgotten', (t) => {
+  const { link } = direct(t, [entry(A, 9), entry(B, 9)]);
+  const { actions, shownHost } = ipc(link);
+  const calls = [];
+  link.connect = (...args) => calls.push(args);
+  actions.connectAgain();
+  link.host = link.hosts[1];
+  link._onError({ t: P.T.ERROR, code: P.E.BUSY });
+  link.disconnect(); // the page shows Disconnected now, not what B said earlier
+  actions.connectAgain();
+  assert.deepEqual(calls.map(([takeover, id]) => [takeover, id || null]), [[true, null], [true, null]]);
+  link.stopped = null;
+  assert.equal(shownHost(link).id, B);
+  link.hosts = [link.hosts[0]];
+  assert.equal(shownHost(link), null);
+});
+
+test('main.js: the menu bar names the host its Take Over goes to', (t) => {
+  const { link } = direct(t, [entry(A, 9), entry(B, 9)]);
+  const { shownHost } = ipc(link);
+  const src = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
+  const code = src.slice(src.indexOf('function updateTray() {'), src.indexOf('app.whenReady().then'));
+  let label = '';
+  const context = {
+    link, shownHost, state: { client: null, found: [] }, settings: store.loadSettings(), id: { macName: 'me' }, updates: null,
+    svc: { phoneViews: { list: () => [] }, kvm: {}, pcView: {} }, tray: { setToolTip() {}, setContextMenu() {} }, trayKey: '',
+    Menu: { buildFromTemplate: (x) => x }, P, CL: require('../../shared/cursorlock.js'), trayMenu: { template: (m) => { label = m.again && m.again.label; return []; } },
+    t: (text, vars = {}) => text.replace(/\{(\w+)\}/g, (_, k) => vars[k]), rezumeItems: () => [], displayMode: () => 'mirror',
+    actions: {}, app: {}, modulesAtStart: [], applyAppMenu() {}, showWindow() {}, showUpdateWindow() {}, shareAs() {},
+  };
+  const update = vm.runInNewContext(code + '\nupdateTray;', context);
+  link.host = link.hosts[1];
+  link._onError({ t: P.T.ERROR, code: P.E.BUSY });
+  update();
+  assert.equal(label, 'Take Over b');
+  link.saidBy = A; // the other one says so next: the label follows
+  update();
+  assert.equal(label, 'Take Over a');
 });

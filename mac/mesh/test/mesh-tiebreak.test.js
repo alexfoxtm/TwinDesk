@@ -382,8 +382,8 @@ async function directMac(id, m) {
     invited() { // mac/main.js, the 'invite' handler
       if (server.current) {
         server.release();
-        setTimeout(() => link.connect(true), 800);
-      } else link.connect(true);
+        setTimeout(() => link.connect(true, m.id), 800);
+      } else link.connect(true, m.id);
     },
     close() {
       link.disconnect();
