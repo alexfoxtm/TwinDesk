@@ -4,13 +4,21 @@
 'use strict';
 
 const assert = require('assert');
-const { EventEmitter } = require('events');
+const { EventEmitter, once } = require('events');
+const fs = require('fs');
 const Module = require('module');
+const os = require('os');
+const path = require('path');
 const P = require('../../../shared/protocol.js');
 const overlappingDials = require('../../../shared/test/lib/mesh-overlapping-dials.js');
 const { runTests } = require('./lib/run.js');
 const { Peer } = require('../peer.js');
-const { node, close, waitFor, pair, linked, socketCount } = require('./lib/mesh.js');
+const { node, close, waitFor, pair, linked, socketCount, loadTestCert, hello } = require('./lib/mesh.js');
+const directStore = require('../../store.js');
+const { Server: DirectServer } = require('../../server.js');
+const { Pairing: DirectPairing } = require('../../pairing.js');
+const { Link: DirectLink } = require('../../link.js');
+const { Peer: DirectPeer } = require('../../peer.js');
 
 const LO = 'aaaaaaaa-0000-4000-8000-000000000001'; // smaller id
 const HI = 'bbbbbbbb-0000-4000-8000-000000000002'; // larger id
@@ -104,10 +112,11 @@ test('Disconnect on the side that was dialled holds until Connect', async () => 
 });
 
 // The control window's actions (ipc.js) on node `on`, which discovery sees `peer` from. An invite
-// reaches the peer as in main.js: it wakes a link paused on our sleep, nothing else.
-function actionsOf(on, peer, invites) {
+// reaches a Multi-device peer as in main.js: it wakes a link paused on our sleep, nothing else.
+function actionsOf(on, peer, invites, answer = () => peer.links.wake(on.id)) {
   const ipcMain = new EventEmitter();
   ipcMain.handle = () => {};
+  ipcMain.setMaxListeners(0); // ipc.js keeps the first one: every call of this adds its listeners there
   const load = Module._load;
   Module._load = function (id, ...args) { return id === 'electron' ? { ipcMain } : load.call(this, id, ...args); };
   try {
@@ -117,7 +126,7 @@ function actionsOf(on, peer, invites) {
       hub: on.hub, link: on.links, pairing: on.pairing,
       discovery: {
         get: () => ({ id: peer.id, name: peer.name, os: P.OS.MAC, address: '127.0.0.1', port: peer.port }),
-        invite: (address) => { invites.push(address); peer.links.wake(on.id); },
+        invite: (address) => { invites.push(address); answer(); },
       },
     });
   } finally {
@@ -127,6 +136,10 @@ function actionsOf(on, peer, invites) {
 
 const disconnect = (on, peer) => new Peer(on.hub.route(() => peer.id), on.server).disconnect();
 
+// Both links stay stopped after the Disconnect, so only our own dial, once the invite brought nothing,
+// links them. The inbound wait is short here: in the app, Connect on the larger id takes that wait
+// (INBOUND_WAIT_MS, 5 s) longer. It is not skipped: nothing tells us that the other link is stopped, and
+// a smaller id that is about to dial would meet our dial.
 test('Connect in the paired list brings a two-way pair back after Disconnect', async () => {
   for (const presses of ['the side that was dialled', 'the other side']) {
     const { lo, hi } = await mutual({ inboundWaitMs: 500 });
@@ -181,6 +194,183 @@ test('Connect to a two-way pair that forgot this Mac is refused', async () => {
     assert.ok(!linked(lo, hi) && socketCount(lo, hi) === 0, 'no session without the token');
   } finally {
     close(lo, hi);
+  }
+});
+
+// A two-way pair with Disconnect pressed on `host`, the side that was dialled.
+async function disconnected() {
+  const { lo, hi } = await mutual({ inboundWaitMs: 500 });
+  await waitFor(() => linked(lo, hi) && socketCount(lo, hi) === 1, 'one link');
+  const [host, guest] = hi.links.get(LO).authed ? [lo, hi] : [hi, lo];
+  disconnect(host, guest);
+  await waitFor(() => !linked(lo, hi) && host.server.clients.size === 0, 'the link to go down');
+  return { host, guest };
+}
+
+test('Connect dials the address discovery just gave, not the stored one', async () => {
+  const { host, guest } = await disconnected();
+  try {
+    const own = host.links.get(guest.id);
+    own.pairing.address = '127.0.0.2'; // its address before the router gave it another
+    own.pairing.port = 9;
+    actionsOf(host, guest, []).pairWith(guest.id);
+    await waitFor(() => linked(host, guest), 'the new address to be dialled', 6000);
+    const [stored] = host.storage.read('hosts.json', []);
+    assert.strictEqual(stored.address, '127.0.0.1', 'and it is saved');
+    assert.strictEqual(stored.port, guest.port);
+  } finally {
+    close(host, guest);
+  }
+});
+
+test('The dial after an invite is dropped when something else happened meanwhile', async () => {
+  const after = {
+    'Disconnect again': ({ host, guest }) => host.links.get(guest.id).disconnect(),
+    Forget: ({ host, guest }) => host.hub.forgetPeer(guest.id),
+    Quit: ({ host }) => host.links.close(),
+    'a session that came and was ended there': async ({ host, guest }) => {
+      guest.links.get(host.id).connect(true);
+      await waitFor(() => linked(host, guest), 'the invited side to dial');
+      disconnect(guest, host);
+    },
+  };
+  await Promise.all(Object.entries(after).map(async ([what, act]) => {
+    const pairOf = await disconnected();
+    const { host, guest } = pairOf;
+    try {
+      const own = host.links.get(guest.id);
+      let dials = 0;
+      const connect = own.connect;
+      own.connect = function (...args) { dials++; return connect.apply(this, args); };
+      actionsOf(host, guest, []).pairWith(guest.id);
+      await act(pairOf);
+      await new Promise((r) => setTimeout(r, 2500));
+      assert.strictEqual(dials, 0, `${what}: no dial`);
+      assert.ok(!linked(host, guest) && socketCount(host, guest) === 0, `${what}: no session`);
+    } finally {
+      close(host, guest);
+    }
+  }));
+});
+
+test('Connect pressed twice dials once', async () => {
+  for (const again of ['pairWith', 'connectAgain']) {
+    const { host, guest } = await disconnected();
+    try {
+      const own = host.links.get(guest.id);
+      let dials = 0;
+      const connect = own.connect;
+      own.connect = function (...args) { dials++; return connect.apply(this, args); };
+      const actions = actionsOf(host, guest, []);
+      actions.pairWith(guest.id);
+      await new Promise((r) => setTimeout(r, 300));
+      host.hub.select(guest.id);
+      actions[again](guest.id);
+      await waitFor(() => linked(host, guest), 'the link', 6000);
+      await new Promise((r) => setTimeout(r, 1800));
+      assert.strictEqual(dials, 1, again);
+      assert.ok(linked(host, guest) && socketCount(host, guest) === 1);
+    } finally {
+      close(host, guest);
+    }
+  }
+});
+
+test('Take over ends with the inbound link that answered it', async () => {
+  const { lo, hi } = await mutual({ inboundWaitMs: 500 });
+  try {
+    await waitFor(() => linked(lo, hi) && socketCount(lo, hi) === 1, 'one link');
+    const [host, guest] = hi.links.get(LO).authed ? [lo, hi] : [hi, lo];
+    disconnect(host, guest);
+    await waitFor(() => !linked(lo, hi) && host.server.clients.size === 0, 'the link to go down');
+    const own = hi.links.get(LO);
+    const hellos = [];
+    const raw = own._raw;
+    own._raw = function (m) { if (m.t === P.T.HELLO) hellos.push(m); return raw.call(this, m); };
+    own.connect(true); // it waits for the inbound link, which comes
+    assert.strictEqual(own.takeover, true);
+    lo.links.get(HI).connect(true);
+    await waitFor(() => linked(lo, hi), 'the inbound link');
+    assert.strictEqual(hellos.length, 0, 'before our own dial got a welcome');
+    lo.links.get(HI).disconnect(); // that link ends later: ours dials by itself
+    await waitFor(() => hellos.length === 1, 'the automatic dial');
+    assert.ok(!('takeover' in hellos[0]), 'it must not end a session of someone else there');
+  } finally {
+    close(lo, hi);
+  }
+});
+
+const PHONE = 'dddddddd-0000-4000-8000-000000000003';
+
+// A Mac in Direct mode, wired as mac/main.js does it, paired both ways with node `m`.
+async function directMac(id, m) {
+  const tls = loadTestCert();
+  const server = new DirectServer(tls, { hold: true });
+  server.https.listen(0, '127.0.0.1');
+  await once(server.https, 'listening');
+  const port = server.https.address().port;
+  directStore.write('paired.json', [
+    { id: m.id, name: m.name, os: P.OS.MAC, tokenHash: P.sha256Hex('mesh-token') },
+    { id: PHONE, name: 'Phone', os: P.OS.ANDROID, tokenHash: P.sha256Hex('phone-token') },
+  ]);
+  directStore.write('hosts.json', [{ id: m.id, name: m.name, os: P.OS.MAC, address: '127.0.0.1', port: m.port, fp: tls.fp, token: 'direct-token', lastSeen: Date.now() }]);
+  let pairing = null;
+  const link = new DirectLink({ macId: id, macName: 'direct' }, {
+    canConnect: () => !server.current && !(pairing && pairing.pending) && !server.phoneHolds(),
+    inbound: () => server.current,
+    endInbound: (ctx) => server.endDuplicate(ctx),
+  });
+  pairing = new DirectPairing(server, { macId: id, macName: 'direct', fp: tls.fp }, { busy: () => !!link.ctx, yieldTo: () => link.stop() });
+  const peer = new DirectPeer(server, link);
+  server.on('phoneFree', () => link.poke());
+  m.pairing.paired.push({ id, name: 'direct', os: P.OS.MAC, tokenHash: P.sha256Hex('direct-token') });
+  m.links.addGrant({ macId: id, macName: 'direct', os: P.OS.MAC, address: '127.0.0.1', port, fp: tls.fp, token: 'mesh-token' });
+  m.links.start();
+  m.links.get(id).disconnect(); // Disconnect stopped both
+  link.disconnect();
+  const events = [];
+  for (const name of ['client', 'closed']) peer.on(name, (ctx) => ctx.deviceId === m.id && events.push(name));
+  return {
+    id, name: 'direct', server, link, port, events,
+    invited() { // mac/main.js, the 'invite' handler
+      if (server.current) {
+        server.release();
+        setTimeout(() => link.connect(true), 800);
+      } else link.connect(true);
+    },
+    close() {
+      link.disconnect();
+      server.close();
+    },
+  };
+}
+
+test('Connect to a Mac in Direct mode, which dials on the invite, makes one session and drops none', async () => {
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'twindesk-tiebreak-direct-'));
+  directStore.init(profile);
+  try {
+    for (const [mid, did] of [[LO, HI], [HI, LO]]) for (const how of [0, 3, 40, 'phone']) {
+      const m = await node('mesh', { deviceId: mid });
+      const d = await directMac(did, m);
+      let phone = null;
+      try {
+        // The phone on that Mac goes first, and the Mac dials 800 ms later.
+        if (how === 'phone') phone = (await hello(d.port, { id: PHONE, name: 'Phone', os: P.OS.ANDROID, token: 'phone-token' })).client;
+        m.events.length = 0;
+        actionsOf(m, d, [], () => setTimeout(d.invited, how === 'phone' ? 0 : how)).pairWith(did);
+        await new Promise((r) => setTimeout(r, 2600));
+        const at = `${mid === LO ? 'smaller' : 'larger'} id, ${how}`;
+        assert.deepStrictEqual(d.events, ['client'], `one session there, none dropped (${at})`);
+        assert.deepStrictEqual(m.events.filter(([, id]) => id === did), [], `none dropped here (${at})`);
+        assert.ok(d.link.ctx && !d.server.current && m.server.clients.has(did) && !m.links.get(did).authed, `it dialled us (${at})`);
+      } finally {
+        if (phone) phone.close();
+        d.close();
+        close(m);
+      }
+    }
+  } finally {
+    fs.rmSync(profile, { recursive: true, force: true });
   }
 });
 

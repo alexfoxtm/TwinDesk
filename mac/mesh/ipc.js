@@ -20,6 +20,7 @@ const { historyOpenItem } = require('../clipboard-history.js');
 const { createLocationRequest } = require('../location-permission');
 const { planConnect, settleConnect, sessionIsUp } = require('../connect-plan');
 
+const INVITE_WAIT_MS = 1500; // an invited Mac in Direct mode dials within 800 ms (mac/main.js); then we do
 const SETTINGS_URLS = {
   camera: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Camera',
   microphone: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone',
@@ -114,18 +115,48 @@ function setupIpc(ctx) {
   // The pending "Asked … / Connecting …" hint ends when that device's session is up (any device: it
   // needn't be the selected one).
   if (ctx.hub) ctx.hub.bus.onPeer('welcome', (deviceId) => {
+    dropFollowUp(deviceId); // the invite brought it
     const next = settleConnect(connect, { deviceId });
     if (!next) return;
     Object.assign(connect, next);
     pushState();
   });
-  // A host we dial: if it is also connected to us (it dials us), that socket goes first, then we dial.
-  const dial = (l, id) => {
+  // A host we dial, where discovery sees it now: if it is also connected to us (it dials us), that socket
+  // goes first, then we dial.
+  const dial = (l, { id, address, port }) => {
+    if (address && l.pairing && l.pairing.address !== address) {
+      l.pairing.address = address;
+      if (port) l.pairing.port = port;
+      if (l.store) l.store.save(l.pairing);
+    }
     const inbound = ctx.server.server.clients.get(id);
     if (inbound) {
       ctx.server.server.release(inbound);
       setTimeout(() => l.connect(true), 800);
     } else l.connect(true);
+  };
+  // The dial of a two-way pair that follows an invite, if the invite brought nothing. A Mac in Direct mode
+  // answers one by dialling us, up to 800 ms later (mac/main.js): dialling at once would meet that dial, and
+  // either could end the other's session. A Multi-device one only wakes a link paused on our sleep.
+  const followUps = new Map(); // device id -> timer
+  const dropFollowUp = (id) => {
+    if (!followUps.has(id)) return;
+    clearTimeout(followUps.get(id));
+    followUps.delete(id);
+  };
+  const dialAfterInvite = (l, target) => {
+    const { id } = target;
+    const { stopped } = l;
+    dropFollowUp(id);
+    const timer = setTimeout(() => {
+      followUps.delete(id);
+      // Forgotten (and maybe paired anew), quitting, or stopped since: Disconnect sets a new `stopped`, the
+      // one from before this Connect is what we undo.
+      if (up(id) || ctx.link.get(id) !== l || l.destroyed || l.stopped !== stopped) return;
+      dial(l, target);
+    }, INVITE_WAIT_MS);
+    if (timer.unref) timer.unref();
+    followUps.set(id, timer);
   };
   async function connectTo(dev, address) {
     const { discovery, pairing } = ctx;
@@ -136,6 +167,7 @@ function setupIpc(ctx) {
       pairedIds: pairing.list().map((p) => p.id),
       hosts: link.hosts || [],
     });
+    dropFollowUp(plan.id); // this Connect decides now
     // Already on this socket: leave the live session alone (the hint was stuck on "Asked …").
     if (plan.id && up(plan.id)) return report('');
     if (plan.action === 'phone') {
@@ -145,11 +177,11 @@ function setupIpc(ctx) {
     }
     if (plan.action === 'invite') {
       discovery.invite(plan.address);
-      // A two-way pair: we hold it as a host too, and Disconnect stopped both links. The invite only wakes
-      // a link paused on our sleep, so we dial as well. A computer that only dials us has no link here: it
-      // needs no dial, and its own Disconnect is not ours to undo (main.js, the 'invite' handler).
-      const own = link.get(plan.id);
-      if (own) dial(own, plan.id);
+      // A two-way pair: we hold it as a host too, and Disconnect stopped both links, so we dial if the invite
+      // brings nothing. A computer that only dials us has no link here: it needs no dial, and its own
+      // Disconnect is not ours to undo (main.js, the 'invite' handler). Nor has one not paired yet (!expect).
+      const own = plan.expect ? link.get(plan.id) : null;
+      if (own) dialAfterInvite(own, { id: plan.id, address: plan.address, port: dev.port });
       if (plan.inviting) { // the popup says Pair has to be pressed on the phone, for a minute at most
         const inv = { id: plan.id, name: plan.name };
         connect.inviting = inv;
@@ -160,12 +192,7 @@ function setupIpc(ctx) {
     if (plan.action === 'dial') {
       const l = link.get(plan.id);
       if (l) {
-        if (plan.address && l.pairing && l.pairing.address !== plan.address) {
-          l.pairing.address = plan.address;
-          if (plan.port) l.pairing.port = plan.port;
-          if (l.store) l.store.save(l.pairing);
-        }
-        dial(l, plan.id);
+        dial(l, plan);
         return report(plan.message, false, plan.pending, plan.messageKey, plan.messageVars);
       }
     }
@@ -205,7 +232,9 @@ function setupIpc(ctx) {
     connectAgain() {
       // Connect again, or Take over, the selected computer (its link)
       const l = ctx.hub.selectedId ? ctx.link.get(ctx.hub.selectedId) : null;
-      if (l) l.connect(true);
+      if (!l) return;
+      dropFollowUp(ctx.hub.selectedId);
+      l.connect(true);
     },
     setPhone(partial) {
       setGroup('phone', partial);

@@ -166,6 +166,7 @@ class Link extends EventEmitter {
   // until the inbound one ends (poke()).
   yieldSession() {
     if (this.destroyed) return;
+    this.takeover = false; // the session it was for is up: poke() dials by itself later, and must not end someone else's there
     if (this.authed) {
       this._closeSocket();
       return this._scheduleReconnect();

@@ -54,6 +54,7 @@ class Link extends EventEmitter {
     this.stopped = null;
     // The host reported it is asleep: no retries until it invites us after waking (or Connect).
     this.asleep = false;
+    this.saidBy = null; // the id of the host that said the latest of stopped, asleep, busyBy
     this.takeover = false; // the next hello takes the session from whoever has it (Take over)
     this.preferId = null; // connect(takeover, {id}) dials this host, not whichever discovery sees first
     this.busyBy = ''; // the host is in use by someone else: tried again now and then
@@ -111,8 +112,10 @@ class Link extends EventEmitter {
 
   forget(hostId) {
     clearTimeout(this.timers.reconnect); // it may be waiting to dial this host
-    if (this.host && this.host.id === hostId) {
-      this._closeSocket();
+    const current = !!this.host && this.host.id === hostId;
+    if (current) this._closeSocket();
+    // A pairing attempt has no stored host (_connect), but what the last one said still holds the others back.
+    if (current || (!this.host && this.saidBy === hostId)) {
       // What this host said (asleep, in use, let us go) and a Take over meant for it go with it, or the
       // others are never tried. Our own Disconnect was not about this host: it holds until Connect.
       this.asleep = false;
@@ -380,6 +383,7 @@ class Link extends EventEmitter {
 
   _onError(msg) {
     const code = msg.code;
+    if (this.mode !== 'pair' && this.host) this.saidBy = this.host.id;
     if (this.mode === 'pair') {
       const name = (this.pairState && this.pairState.name) || 'The other computer';
       return this._pairFailed((code === P.E.VERSION_MISMATCH && versionMessage(msg, name)) || PAIR_ERRORS[code] || `Pairing failed (${code}).`);
@@ -465,7 +469,14 @@ class Link extends EventEmitter {
       const preferred = this.preferId && this.hosts.find((h) => h.id === this.preferId);
       this.preferId = null;
       if (this.pairState || this.ws) return;
-      if (!this.canConnect()) return this._setStatus('standby', '');
+      if (!this.canConnect()) {
+        // As in _onWelcome: the dial after this is an automatic one. Not while the session we let go for this
+        // very Connect is still closing (ipc.js releases it and calls connect() 800 ms later, an older app's
+        // socket takes up to 1 s): its close pokes, and that dial is the one the person asked for.
+        const held = this.inbound();
+        if (!held || !held.released) this.takeover = false;
+        return this._setStatus('standby', '');
+      }
       const seen = preferred || this.hosts.find((h) => this._seen(h)) || this.hosts[0];
       const at = this._seen(seen);
       const moved = at && (at.address !== seen.address || at.port !== seen.port) ? at : null;

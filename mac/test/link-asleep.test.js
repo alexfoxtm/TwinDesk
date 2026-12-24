@@ -186,7 +186,7 @@ const OTHER = { ...HOST, id: 'host-2', name: 'Other Mac' };
 function answered(t, said) {
   const link = direct(t, [HOST, OTHER]);
   const dialled = [];
-  link._connect = (mode, host) => dialled.push(host.id);
+  link._connect = (mode, host) => dialled.push(host && host.id);
   link.host = link.hosts[0];
   link.takeover = true; // Connect was pressed for this host
   link._onError({ t: P.T.ERROR, ...said });
@@ -255,4 +255,67 @@ test('Standing by drops Take over: the automatic dial after it evicts nobody', (
   link.poke();
   assert.ok(link.timers.reconnect);
   assert.ok(!('takeover' in dial()[0]), 'the next hello asks for a free host only');
+});
+
+// Connect pressed while this Mac cannot dial (canConnect), then the dial after it is free again.
+async function pressedWhileHeld(t, held) {
+  const state = { held };
+  const link = direct(t, [HOST], { canConnect: () => !state.held, inbound: () => state.held });
+  const takeovers = [];
+  link._connect = () => takeovers.push(link.takeover);
+  link.connect(true);
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(link.status.state, 'standby');
+  assert.deepEqual(takeovers, []);
+  state.held = null;
+  link.poke(); // that session ended (mac/peer.js)
+  await new Promise((r) => setTimeout(r, 350));
+  return { link, takeovers };
+}
+
+test('Connect that finds this Mac in use drops Take over: the dial hours later evicts nobody', async (t) => {
+  const { link, takeovers } = await pressedWhileHeld(t, { deviceId: 'phone', released: false });
+  assert.deepEqual(takeovers, [false]);
+  link.connect(true); // pressed again: this one does take over
+  await new Promise((r) => setTimeout(r, 30));
+  assert.deepEqual(takeovers, [false, true]);
+});
+
+test('Connect that let a slow phone go still takes over once its socket closed', async (t) => {
+  const { takeovers } = await pressedWhileHeld(t, { deviceId: 'phone', released: true });
+  assert.deepEqual(takeovers, [true]);
+});
+
+test('Forgetting the sleeping host after a pairing attempt tries the others', async (t) => {
+  for (const said of [{ code: P.E.ASLEEP }, { code: P.E.BUSY }, { code: P.E.RELEASED }]) {
+    const { link, dialled } = answered(t, said);
+    dialled.length = 0;
+    link.startPairing({ address: '127.0.0.1', port: 9, name: 'Third Mac' });
+    link.host = null; // the pairing dial has no stored host (_connect)
+    link.cancelPair();
+    link.forget(OTHER.id);
+    assert.ok(link.asleep || link.busyBy || link.stopped, `${said.code}: the other host did not say it`);
+    link.hosts.push(OTHER);
+    link.forget(HOST.id);
+    assert.equal(link.asleep, false);
+    assert.equal(link.view().status.busy, '');
+    assert.equal(link.stopped, null);
+    link._scheduleReconnect(0);
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(dialled.at(-1), 'host-2', said.code);
+  }
+});
+
+test('Forgetting the sleeping host after a pairing attempt keeps a Disconnect', async (t) => {
+  const { link, dialled } = answered(t, { code: P.E.ASLEEP });
+  link.disconnect();
+  link.startPairing({ address: '127.0.0.1', port: 9, name: 'Third Mac' });
+  link.host = null;
+  link.cancelPair();
+  dialled.length = 0;
+  link.forget(HOST.id);
+  link._scheduleReconnect(0);
+  await new Promise((r) => setTimeout(r, 30));
+  assert.deepEqual(dialled, []);
+  assert.deepEqual(link.stopped, { why: 'local', message: '' });
 });
