@@ -105,6 +105,8 @@ class Link(private val store: Store, private val events: Events) {
     fun startPairing(address: String, port: Int, name: String) = run {
         parting = false
         closeSocket()
+        state = "idle" // closeSocket leaves an attempt that never connected as "connecting"
+        message = ""
         host = null
         pair = PairState("connecting", address, port, name)
         open("pair", address, port, null)

@@ -14,6 +14,10 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 
+// Whether the service stays: only while something needs it.
+internal fun serviceNeeded(linkConnected: Boolean, linkState: String, phoneConnected: Boolean): Boolean =
+    linkConnected || linkState == "connecting" || phoneConnected
+
 class TvService : Service() {
     companion object {
         fun start(c: Context) { runCatching { if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(Intent(c, TvService::class.java)) else c.startService(Intent(c, TvService::class.java)) } }
@@ -35,7 +39,7 @@ class TvService : Service() {
             .setOngoing(true)
             .build()
         if (Build.VERSION.SDK_INT >= 29) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE) else startForeground(1, n)
-        if (!tv.link.connected && tv.link.state != "connecting") stopSelf()
+        if (!serviceNeeded(tv.link.connected, tv.link.state, tv.phones.connected)) stopSelf()
         return START_NOT_STICKY
     }
 }

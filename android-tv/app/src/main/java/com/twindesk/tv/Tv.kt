@@ -133,6 +133,7 @@ class Tv private constructor(val ctx: Context) : Link.Events {
             send(info())
             inputChanged(force = true)
             sound.sendPolicy()
+            screen.onWelcome()
             files.onWelcome()
             TvService.start(ctx)
             changed()

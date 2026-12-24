@@ -83,12 +83,7 @@ class Files(private val tv: Tv) {
             Proto.T.FILE_CHUNK -> io.execute { chunk(m) }
             Proto.T.FILE_END -> io.execute { end(m) }
             Proto.T.FILE_PULL -> io.execute { pull(m) }
-            Proto.T.FILE_CANCEL -> io.execute {
-                val id = m.optString("id")
-                // Pause keeps the file's whole ranges for the batch that carries on.
-                if (m.optBoolean("pause")) incoming[id]?.let { park(it) } else abort(id, "cancelled", false)
-                outgoing.removeAll { it.id == id }
-            }
+            Proto.T.FILE_CANCEL -> cancelled(m.optString("id"), m.optBoolean("pause"))
             FILE_RESUME -> io.execute { incoming[m.optString("id")]?.r?.resume(m.optLong("off", 0)) }
             Proto.T.FILE_ACCEPT -> outgoing.find { it.id == m.optString("id") }?.let {
                 it.state = "accepted"
@@ -100,6 +95,15 @@ class Files(private val tv: Tv) {
             else -> return false
         }
         return true
+    }
+
+    internal fun cancelled(id: String, pause: Boolean) {
+        // At once, not on io: pump() holds io for the whole send and looks here before each piece.
+        outgoing.removeAll { it.id == id }
+        io.execute {
+            // Pause keeps the file's whole ranges for the batch that carries on.
+            if (pause) incoming[id]?.let { park(it) } else abort(id, "cancelled", false)
+        }
     }
 
     // ---- in ----
@@ -398,15 +402,18 @@ class Files(private val tv: Tv) {
             } catch (e: Exception) {
                 Log.w("TwinDeskTV", "send ${f.name}: ${e.message}")
                 tv.send(msg(Proto.T.FILE_CANCEL, "id" to f.id))
-                outgoing.remove(f)
+                if (!outgoing.remove(f)) stopped()
                 continue
             }
             if (sha != null) tv.send(msg(Proto.T.FILE_END, "id" to f.id, "sha256" to sha))
             else chunks(f)
-            outgoing.remove(f)
-            if (outgoing.isEmpty()) note("Sent to ${tv.link.host?.name ?: "the computer"}")
+            if (!outgoing.remove(f)) stopped() // cancelled meanwhile: not sent
+            else if (outgoing.isEmpty()) note("Sent to ${tv.link.host?.name ?: "the computer"}")
         }
     }
+
+    // The computer cancelled the file being sent: no "Sending…" left when it was the last one.
+    private fun stopped() { if (outgoing.isEmpty()) { line = ""; tv.changed() } }
 
     private class Early(message: String) : IOException(message)
 

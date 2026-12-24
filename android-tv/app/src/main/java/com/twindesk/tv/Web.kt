@@ -127,6 +127,12 @@ class WebHost(ctx: Context, private val page: String, private val tv: Tv) {
     }
 }
 
+// What screen.policy tells the computer: the open viewer and its size, or that no one is watching.
+internal object ScreenPolicy {
+    fun fields(viewing: Boolean, width: Int, height: Int): List<Pair<String, Any>> =
+        if (viewing) listOf("accept" to true, "width" to width, "height" to height) else listOf("accept" to false)
+}
+
 // The computer's screen: what it shares (screen.state), the viewer while ViewerActivity is open
 // (screen.policy: stream to us at the TV's size, the computer sizes Extend to it), and opening the viewer
 // when the computer starts sharing to the TV by itself.
@@ -140,6 +146,8 @@ class Screen(private val tv: Tv) {
     private var startedByUs = false
     private var wantStart = false
     private var generation = 0
+    private var width = 0 // the open viewer's size, told again on each session
+    private var height = 0
 
     val sharing get() = state?.optBoolean("on") == true
     private val remote get() = state?.optBoolean("remote", true) != false
@@ -147,13 +155,21 @@ class Screen(private val tv: Tv) {
     private fun opts() = msg("opts", "sound" to true, "pacing" to tv.store.value("pace", "fast"), "inputOn" to false, "name" to (tv.link.host?.name ?: "the computer"),
         "touch" to "pad", "speed" to 1.0, "tap" to true, "pen" to false, "penFast" to false, "ink" to false)
 
+    private fun tellPolicy() { tv.send(msg("screen.policy", *ScreenPolicy.fields(viewing, width, height).toTypedArray())) }
+
+    // Said on each session, open or not: a computer that hears nothing takes us for an old viewer that
+    // is watching, and streams to nobody.
+    fun onWelcome() = tellPolicy()
+
     fun attach(h: WebHost, w: Int, hpx: Int) {
         host = h
         viewing = true
         h.post(opts())
         lastInfo?.let { h.post(it) }
         state?.let { h.post(it) }
-        tv.send(msg("screen.policy", "accept" to true, "width" to w, "height" to hpx))
+        width = w
+        height = hpx
+        tellPolicy()
         if (state == null) wantStart = true else startIfNeeded()
         tv.changed()
     }
@@ -166,7 +182,7 @@ class Screen(private val tv: Tv) {
         generation++ // the detached page's callbacks carry the old generation: they publish nothing
         wantStart = false
         if (tv.link.connected) {
-            tv.send(msg("screen.policy", "accept" to false))
+            tellPolicy()
             if (startedByUs && sharing) tv.send(msg("screen.ctl", "share" to false))
         }
         startedByUs = false

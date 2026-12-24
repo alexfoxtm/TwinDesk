@@ -34,6 +34,7 @@ class MainActivity : Activity() {
     private var drawn = ""
     private val redraw: () -> Unit = { render() }
     private var pendingShare: List<Uri> = emptyList()
+    private val PENDING_SHARE = "pendingShare"
     private val dp get() = resources.displayMetrics.density
 
     private val tabs = listOf("overview" to "Overview", "connection" to "Connection", "screen" to "Screen", "sound" to "Sound", "files" to "Files", "general" to "General", "about" to "About")
@@ -95,8 +96,20 @@ class MainActivity : Activity() {
         if (Build.VERSION.SDK_INT < 29 && checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(android.Manifest.permission.WRITE_EXTERNAL_STORAGE), 2)
         }
-        shared(intent)
+        // Once: rebuilt with the same intent (night mode, language), the file was already taken. One
+        // still waiting for a computer comes back from the saved state.
+        if (savedInstanceState == null) shared(intent)
+        else {
+            @Suppress("DEPRECATION") val waiting = savedInstanceState.getParcelableArrayList<Uri>(PENDING_SHARE)
+            pendingShare = waiting.orEmpty()
+            if (pendingShare.isNotEmpty()) tab = "files"
+        }
         rail.getValue(tab).requestFocus()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        if (pendingShare.isNotEmpty()) outState.putParcelableArrayList(PENDING_SHARE, ArrayList(pendingShare))
     }
 
     override fun onNewIntent(intent: Intent) {
