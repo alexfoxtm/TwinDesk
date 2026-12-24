@@ -175,7 +175,7 @@ func (i installation) open(ctx context.Context, create bool, label string) (*pro
 		if err := root.Mkdir(accountName, 0700); err != nil && !errors.Is(err, fs.ErrExist) {
 			return nil, err
 		}
-		if err := checkAccount(root); err != nil {
+		if _, err := readAccount(root, true); err != nil {
 			return nil, err
 		}
 	}
@@ -312,8 +312,10 @@ func readStateMap(root *os.Root) (map[ipn.StateKey][]byte, error) {
 	return state, nil
 }
 
-func checkAccount(root *os.Root) error {
-	neverStarted := true
+// Startup needs a profile the SDK can resume. Explicit logout can still revoke
+// a persisted node when the SDK's profile index has been lost.
+func readAccount(root *os.Root, startup bool) (map[ipn.StateKey][]byte, error) {
+	neverStarted, hasProfileData := true, false
 	err := fs.WalkDir(root.FS(), accountName, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -325,22 +327,47 @@ func checkAccount(root *os.Root) error {
 		if !private(info, entry.IsDir()) {
 			return errors.New("unsafe account entry")
 		}
+		if path == accountName+"/profile-data" {
+			hasProfileData = true
+		}
 		if path != accountName && !beforeState(entry.Name(), info) {
 			neverStarted = false
 		}
 		return nil
 	})
-	if err != nil {
-		return err
+	if err != nil || neverStarted {
+		return nil, err
 	}
-	if neverStarted {
-		return nil
+	state, err := readStateMap(root)
+	if err != nil || !startup {
+		return state, err
 	}
-	// Fail closed when an initialized account directory has a missing,
-	// zero-byte or corrupt tailscaled.state; tsnet's FileStore would otherwise
-	// treat a 0-byte or missing file as fresh and mint a brand-new node.
-	_, err = readStateMap(root)
-	return err
+	// The initial store is {} before the first login. Once a profile exists,
+	// an empty store or a missing current profile makes tsnet start a new login.
+	_, indexed := state[ipn.KnownProfilesStateKey]
+	_, selected := state[ipn.CurrentProfileStateKey]
+	if (hasProfileData || indexed || selected) && !canResumeProfile(state) {
+		return nil, errors.New("incomplete enrolled account state")
+	}
+	return state, nil
+}
+
+func canResumeProfile(state map[ipn.StateKey][]byte) bool {
+	current := ipn.StateKey(state[ipn.CurrentProfileStateKey])
+	var profiles map[ipn.ProfileID]ipn.LoginProfile
+	var machine key.MachinePrivate
+	if current == "" || json.Unmarshal(state[ipn.KnownProfilesStateKey], &profiles) != nil ||
+		machine.UnmarshalText(state[ipn.MachineKeyStateKey]) != nil || machine.IsZero() {
+		return false
+	}
+	for id, profile := range profiles {
+		if profile.Key == current && id != "" && profile.ID == id {
+			var prefs ipn.Prefs
+			return json.Unmarshal(state[current], &prefs) == nil &&
+				prefs.Persist != nil && !prefs.Persist.PrivateNodeKey.IsZero()
+		}
+	}
+	return false
 }
 
 // beforeState reports whether tsnet writes this entry before it first creates
@@ -358,10 +385,7 @@ func beforeState(name string, info fs.FileInfo) bool {
 // node when there is none to revoke.
 func persistedNode(root *os.Root) (key.MachinePrivate, *persist.Persist) {
 	var machine key.MachinePrivate
-	if err := checkAccount(root); err != nil {
-		return machine, nil
-	}
-	state, err := readStateMap(root)
+	state, err := readAccount(root, false)
 	if err != nil || machine.UnmarshalText(state[ipn.MachineKeyStateKey]) != nil || machine.IsZero() {
 		return machine, nil
 	}

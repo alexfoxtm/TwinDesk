@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"tailscale.com/ipn"
 	"tailscale.com/logpolicy"
 	"tailscale.com/logtail"
 	"tailscale.com/tailcfg"
@@ -366,18 +367,52 @@ func TestLifecycleInterruptedFirstStart(t *testing.T) {
 // The counterpart: an enrolled account that lost only its state must not
 // register a second node. The SDK's profile-data directory tells them apart.
 func TestLifecycleLostStateFailsClosed(t *testing.T) {
-	l := newBareLab(t)
-	l.mode = childMode{shippedSDK: true}
-	l.phone = l.started("android")
-	approvePrivateNode(t, l.phone, l.control, false)
-	l.stopAndExit()
-	if err := os.Remove(filepath.Join(l.accountPath(), stateFileName)); err != nil {
-		t.Fatal(err)
-	}
-	l.phone = l.started("android")
-	l.phone.waitError()
-	if keys, _ := l.witness.totals(); keys != 1 || l.control.NumNodes() != 1 {
-		t.Errorf("a lost state registered another node: keys=%d nodes=%d", keys, l.control.NumNodes())
+	for _, missing := range []ipn.StateKey{"file", "all", ipn.CurrentProfileStateKey, ipn.KnownProfilesStateKey, "prefs", ipn.MachineKeyStateKey} {
+		t.Run(string(missing), func(t *testing.T) {
+			l := newBareLab(t)
+			l.mode = childMode{shippedSDK: true}
+			l.phone = l.started("android")
+			approvePrivateNode(t, l.phone, l.control, false)
+			l.stopAndExit()
+			path := filepath.Join(l.accountPath(), stateFileName)
+			saved, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var state map[ipn.StateKey][]byte
+			if err := json.Unmarshal(saved, &state); err != nil {
+				t.Fatal(err)
+			}
+			var damaged []byte
+			if missing == "file" {
+				err = os.Remove(path)
+			} else {
+				switch missing {
+				case "all":
+					clear(state)
+				case "prefs":
+					delete(state, ipn.StateKey(state[ipn.CurrentProfileStateKey]))
+				default:
+					delete(state, missing)
+				}
+				damaged, err = json.Marshal(state)
+				if err == nil {
+					err = os.WriteFile(path, damaged, 0600)
+				}
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			l.phone = l.started("android")
+			l.phone.waitError()
+			got, readErr := os.ReadFile(path)
+			if (damaged == nil && !errors.Is(readErr, fs.ErrNotExist)) || (damaged != nil && (readErr != nil || !bytes.Equal(got, damaged))) {
+				t.Fatal("startup changed damaged state")
+			}
+			if keys, _ := l.witness.totals(); keys != 1 || l.control.NumNodes() != 1 {
+				t.Errorf("a lost state registered another node: keys=%d nodes=%d", keys, l.control.NumNodes())
+			}
+		})
 	}
 }
 

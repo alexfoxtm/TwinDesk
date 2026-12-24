@@ -75,7 +75,14 @@ func writeSyntheticAccountState(t *testing.T, accountPath string, loggedOut bool
 	if err != nil {
 		t.Fatal(err)
 	}
+	profiles, err := json.Marshal(map[ipn.ProfileID]ipn.LoginProfile{
+		"fixture": {ID: "fixture", Key: "profile-fixture"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	state := map[ipn.StateKey][]byte{
+		ipn.KnownProfilesStateKey:       profiles,
 		ipn.MachineKeyStateKey:          machineKey,
 		ipn.CurrentProfileStateKey:      []byte("profile-fixture"),
 		ipn.StateKey("profile-fixture"): prefsBytes,
@@ -301,6 +308,7 @@ func TestAccountWithoutState(t *testing.T) {
 		files map[string]string
 		fresh bool
 	}{
+		{"initial empty store", map[string]string{stateFileName: "{}"}, true},
 		{"log config only", map[string]string{conf: "{}"}, true},
 		{"interrupted log config", map[string]string{conf + ".tmp1": ""}, true},
 		{"interrupted first state", map[string]string{conf: "{}", stateFileName + ".tmp1": "{}"}, true},
