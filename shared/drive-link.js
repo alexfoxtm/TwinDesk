@@ -26,7 +26,8 @@
 //
 // new DriveLink({drive, send, session, peerName, onChange, folder, memory, partGapMs, stableMs})
 //   send(msg); session(): {host, token, address, port?, fp?, transport} or null (an app without fast
-//   files: Drive doesn't run with it); peerName().
+//   files: Drive doesn't run with it); peerName(). As host also cuts, a Set: the app calls each function
+//   in it when it takes the session's access away, before the session has ended (Forget, Disconnect).
 //   folder: an extra shared folder id, added to every message and HTTPS request; empty for Drive.
 //   memory: kept for that computer and folder across sessions ({have, ups}).
 'use strict';
@@ -81,6 +82,7 @@ class DriveLink {
     this.queue = []; // downloads to do
     this.active = 0;
     this.wants = new Map(); // id -> {pull, resolve, timer} (host: waiting for the guest's PUT)
+    this.live = new Set(); // host: what cuts each GET and PUT on its way
     this.agent = null;
     this.retryTimer = null;
     this.moving = 0;
@@ -140,6 +142,16 @@ class DriveLink {
     this.holding = false;
     clearTimeout(this.holdTimer);
     this._clearWork();
+    // Not in _clearWork, which kick() runs too: the session goes on there, and so may what it is fetching.
+    for (const cut of [...this.live]) cut();
+  }
+
+  // As host: a request's bytes are on their way; cut ends them when the session does, or loses its access.
+  // Returns what to call once they're through.
+  _track(s, cut) {
+    const sets = [this.live, s.cuts].filter(Boolean);
+    for (const set of sets) set.add(cut);
+    return () => { for (const set of sets) set.delete(cut); };
   }
 
   _clearWork() {
@@ -436,7 +448,8 @@ class DriveLink {
         if (gen !== this.sessionGen || !this.ready) return deny(403);
         if (!src) return deny(404);
         res.writeHead(200, { 'content-length': src.size, 'content-type': 'application/octet-stream' });
-        pipeline(fs.createReadStream(src.abs), res, () => {});
+        const through = this._track(s, () => res.destroy());
+        pipeline(fs.createReadStream(src.abs), res, through);
       }, () => deny(500));
       return true;
     }
@@ -449,9 +462,14 @@ class DriveLink {
       const tmp = this.drive.tempPath();
       const out = fs.createWriteStream(tmp);
       req.setTimeout(IDLE_MS, () => req.destroy());
+      const through = this._track(s, () => req.destroy());
+      let got = 0;
+      req.on('data', (b) => { if ((got += b.length) > w.pull.s) req.destroy(); }); // more than its index said
       pipeline(req, out, (err) => {
+        through();
         if (err || this.wants.get(id) !== w) {
-          fs.rm(tmp, { force: true }, () => {});
+          const rm = () => fs.rm(tmp, { force: true }, () => {});
+          if (out.closed) rm(); else out.once('close', rm); // cut while it was still being created
           this._wantDone(id, w, false);
           return deny(500);
         }

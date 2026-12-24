@@ -96,6 +96,71 @@ const wait = async (fn, ms = 8000) => {
   guest.kick();
   assert.ok(await wait(() => read(G, 'secret.txt') === 'not for impostors'));
 
+  // By hand, against the host's side: a PUT longer than announced is cut, one of the announced size is
+  // taken, and either way what is on its way when the session ends is cut and its temp file goes.
+  {
+    const EventEmitter = require('events');
+    const big = path.join(base, 'served.bin');
+    fs.closeSync(fs.openSync(big, 'w'));
+    fs.truncateSync(big, 64 * 1024 * 1024);
+    const temps = [], adopted = [], wants = [], results = [];
+    const pulls = (n) => Array.from({ length: n }, (_, i) => ({ p: 'f' + i, h: 'h', s: 8 }));
+    let up = true, asked = 1;
+    const fake = Object.assign(new EventEmitter(), {
+      cursor: () => ({ e: 'e', n: 0 }), entries: () => [], entriesSince: () => [], release: (p) => results.push(p.p),
+      merge: async () => pulls(asked), open: async () => ({ size: 64 * 1024 * 1024, abs: big }),
+      tempPath: () => { const f = path.join(base, 'part' + temps.length); temps.push(f); return f; },
+      adopt: async (p, tmp) => { adopted.push(fs.readFileSync(tmp, 'utf8')); fs.rmSync(tmp); return true; },
+    });
+    const real = host;
+    host = new DriveLink({ drive: fake, send: (m) => { if (m.t === P.T.DRIVE_WANT) wants.push(m.id); }, session: () => (up ? { host: true, token, address: '127.0.0.1', transport: 'ip' } : null) });
+    const index = async (n) => { wants.length = 0; asked = n; host.onMessage({ t: P.T.DRIVE_INDEX, entries: [], last: true }); assert.ok(await wait(() => wants.length === n)); };
+    const go = (method, url) => {
+      const r = { got: 0, done: null };
+      r.req = https.request({ host: '127.0.0.1', port, method, path: '/twindesk/drive/' + url, rejectUnauthorized: false, agent: false, headers: { 'x-twindesk-drive': token } }, (res) => {
+        res.on('data', (b) => { r.got += b.length; });
+        res.on('error', () => {});
+        res.on('close', () => { r.done = res.complete ? res.statusCode : 'cut'; });
+      });
+      r.req.on('error', () => { r.done = r.done || 'cut'; });
+      return r;
+    };
+    const left = () => temps.filter((f) => fs.existsSync(f));
+    host.onMessage({ t: P.T.DRIVE_HELLO, v: 1 });
+
+    await index(1);
+    const exact = go('PUT', 'u?id=' + wants[0]);
+    exact.req.write('half');
+    exact.req.end('half');
+    assert.ok(await wait(() => exact.done === 200), 'a PUT of the announced size is taken');
+    assert.deepStrictEqual(adopted, ['halfhalf']);
+
+    await index(1);
+    const over = go('PUT', 'u?id=' + wants[0]);
+    over.req.write('halfhalf+'); // and it never ends
+    assert.ok(await wait(() => over.done === 'cut', 3000), 'a PUT longer than announced is cut');
+    assert.ok(await wait(() => !left().length, 3000), 'its temp file goes');
+    assert.strictEqual(results.length, 1, 'its pull is given back');
+
+    await index(1);
+    const put = go('PUT', 'u?id=' + wants[0]);
+    put.req.write('half');
+    const get = go('GET', 'f?p=x&h=h');
+    get.req.on('response', (res) => res.pause());
+    get.req.end();
+    assert.ok(await wait(() => left().length === 1 && fs.statSync(left()[0]).size === 4 && host.live.size === 2), 'both on their way');
+    up = false; // the session ended
+    host.stop();
+    get.req.res.resume();
+    assert.ok(await wait(() => put.done && get.done, 3000), 'both cut');
+    assert.deepStrictEqual([put.done, get.done], ['cut', 'cut']);
+    assert.ok(get.got < 64 * 1024 * 1024);
+    assert.ok(await wait(() => !left().length && host.live.size === 0, 3000), 'nothing left of them');
+    assert.strictEqual(adopted.length, 1);
+    host.destroy();
+    host = real;
+  }
+
   // An app without Drive never says hello: nothing runs.
   const lone = new DriveLink({ drive: engine('lone'), send: () => {}, session: () => ({ host: true, token, address: '127.0.0.1', transport: 'ip' }) });
   assert.strictEqual(lone.ready, false);

@@ -19,12 +19,13 @@ const { FastFiles } = require('./fastfile.js');
 const TOKEN = /^[0-9a-f]{32}$/;
 
 function hooks() {
-  return { pressures: [], hooks: [], active: null, onFallback: null, fx2: require('./meshfx2.js').MeshFx2.make() };
+  return { sessions: new Set(), pressures: [], hooks: [], active: null, onFallback: null, fx2: require('./meshfx2.js').MeshFx2.make() };
 }
 
 function sessionFx(s, shared) {
   s.fx2v = shared.fx2 ? shared.fx2.view() : null; // need(on) while the session is up
   const fx = new FastFiles({ session: () => s._fxSession(), deliver: (m) => s._deliver(m, true), send: (m) => s.send(m), fx2: s.fx2v });
+  if (shared.sessions) shared.sessions.add(s); // for fxRevoked; the hub keeps a device's session as long
   fx.pressures = shared.pressures;
   fx.hooks = shared.hooks;
   fx.active = () => shared.active && shared.active();
@@ -33,7 +34,7 @@ function sessionFx(s, shared) {
 }
 
 // What FastFiles needs: as the guest (link: the token from its welcome, where we reached the host),
-// as the host (ctx: the token we gave). null: none (an older app).
+// as the host (ctx: the token we gave). null: none (an older app). cuts: see shared/drive-link.js.
 function guestInfo(link, transport) {
   if (!link || !link.fx) return null;
   return { host: false, token: link.fx, transport, address: link.fxAddress || link.pairing.address, port: link.pairing.port, fp: link.pairing.fp, fx2: !!link.fx2Port, fx2Port: link.fx2Port || 0 };
@@ -41,7 +42,7 @@ function guestInfo(link, transport) {
 
 function hostInfo(ctx, transport) {
   if (!ctx || !ctx.fx || ctx.released || ctx.expectedClose) return null; // forgotten, let go or refused: only its close is awaited
-  return { host: true, token: ctx.fx, plainToken: '', transport, address: ctx.address, fx2: !!ctx.fx2 };
+  return { host: true, token: ctx.fx, plainToken: '', transport, address: ctx.address, fx2: !!ctx.fx2, cuts: ctx.fxCuts || (ctx.fxCuts = new Set()) };
 }
 
 // The welcome's token (the guest's side), or ''.
@@ -57,17 +58,21 @@ const fx2Port = (msg) => {
 // as a socket comes in, and its port goes in a welcome that asked (server.js waits a moment for it).
 function attachServer(shared, server) {
   const m = shared.fx2;
+  // Forgotten or let go: its files on their way (Drive's too) stop and the engine takes its token no more,
+  // before the socket has closed. Only that device's: every session has its own fast files.
+  server.fxRevoked = (ctx) => {
+    for (const cut of [...(ctx.fxCuts || [])]) cut();
+    // Not with our own link to it up: fast files are that link's then, and it ends by itself.
+    for (const s of shared.sessions || []) if (s.ctx === ctx && !s.linkUp) s.fx.reset();
+    if (!m || !ctx.fx) return;
+    for (const [key, t] of m.tokens) if (t === ctx.fx) m.tokens.delete(key);
+    m._syncTokens();
+  };
   if (!m) return;
   m.listen(server.tls);
   server.fx2Port = () => m.port;
   server.fx2Wait = (ms) => m.whenReady(ms);
   server.https.on('secureConnection', () => m.warm());
-  // Forgotten or let go: the engine takes its token no more, before the socket has closed.
-  server.fxRevoked = (ctx) => {
-    if (!ctx.fx) return;
-    for (const [key, t] of m.tokens) if (t === ctx.fx) m.tokens.delete(key);
-    m._syncTokens();
-  };
 }
 
 // The guest's side: hello says fx2 while the engine can run.

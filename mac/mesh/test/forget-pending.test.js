@@ -1,6 +1,7 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // Forget during the fast-files wait ends a Mesh hello that has not committed: no welcome, no client.
-// Forget and Disconnect end the device's input lane and fast-files token at once.
+// Forget and Disconnect end the device's input lane and fast-files token at once, and cut its files on
+// their way (fast files, TwinDesk Drive); another device's go on.
 // Run with: node mac/mesh/test/forget-pending.test.js
 'use strict';
 
@@ -8,7 +9,11 @@ process.env.TWINDESK_NO_FX2 = '1'; // the files engine is not the subject, and i
 
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
+const fs = require('node:fs');
 const https = require('node:https');
+const Module = require('node:module');
+const os = require('node:os');
+const path = require('node:path');
 const { test } = require('node:test');
 const { InputLane } = require('../../../shared/inputlane');
 const { attachServer } = require('../../../shared/meshfx');
@@ -16,6 +21,17 @@ const { MeshFx2 } = require('../../../shared/meshfx2');
 const P = require('../../../shared/protocol');
 const { Pairing } = require('../pairing');
 const { Server } = require('../server');
+const { hubAdapter } = require('../../../shared/drive-host');
+const { DriveLink } = require('../../../shared/drive-link');
+
+const load = Module._load;
+Module._load = function (id, ...args) {
+  if (id === 'electron') return { shell: { showItemInFolder() {} }, screen: { getCursorScreenPoint: () => ({ x: 0, y: 0 }) } };
+  return load.call(this, id, ...args);
+};
+const { Drop } = require('../../drop');
+Module._load = load;
+const { ScopedPhonePeer } = require('../phones');
 
 const ID = 'a'.repeat(32);
 const OTHER = 'b'.repeat(32);
@@ -241,5 +257,120 @@ for (const [why, end, os, code] of [
     assert.equal(n.events.filter(([e]) => e === 'client-closed').length, 1, 'closed only once');
     client.ws.resume();
     assert.equal((await client.until((m) => m.t === P.T.ERROR)).code, code, 'it was told why');
+  });
+}
+
+// ---- files on their way ----
+
+function openPut(t, port, url, headers) {
+  const r = { done: null };
+  r.req = https.request({ host: '127.0.0.1', port, method: 'PUT', path: url, rejectUnauthorized: false, agent: false, headers }, (res) => { res.resume(); r.done = res.statusCode; });
+  r.req.on('error', () => { r.done = r.done || 'cut'; });
+  t.after(() => r.req.destroy());
+  return r;
+}
+
+// Two devices on a real node, each with its own Drop (as dropset.js makes them) and its own Drive link.
+async function two(t) {
+  const { node, close, rawConnect, waitFor } = require('./lib/mesh.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'twindesk-mesh-end-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const storage = memoryStorage();
+  storage.write('paired.json', [ID, OTHER].map((id) => ({ id, name: id[0], os: P.OS.WIN, tokenHash: P.sha256Hex(TOKEN) })));
+  const n = await node('mac', { storage });
+  t.after(() => close(n));
+  const drives = hubAdapter(n.hub, () => n.server);
+  const links = new Map();
+  drives.setRequest((req, res) => {
+    for (const [id, l] of links) if (drives.session(id)?.token === req.headers['x-twindesk-drive']) return l.request(req, res);
+    res.writeHead(403);
+    res.end();
+    return true;
+  });
+  const device = async (id) => {
+    const d = { id, dir: path.join(dir, id[0]), part: path.join(dir, `${id[0]}.part`), adopted: [], wants: [] };
+    fs.mkdirSync(d.dir);
+    const peer = new ScopedPhonePeer(n.hub, n.server, id);
+    d.drop = new Drop({ server: peer, helper: Object.assign(new EventEmitter(), { request: async () => ({}), send() {} }), displays: { target: () => null }, getSettings: () => ({ files: { acceptDrops: true, folder: d.dir } }) });
+    d.client = await rawConnect(n.port);
+    t.after(() => d.client.close());
+    d.client.send({ t: P.T.HELLO, v: P.PROTOCOL_VERSION, id, name: id[0], os: P.OS.WIN, token: TOKEN, mesh: 1, fx: 1 });
+    d.fx = (await d.client.until((m) => m.t === P.T.WELCOME)).fx;
+    await waitFor(() => peer.current, 'its route');
+    const engine = Object.assign(new EventEmitter(), {
+      cursor: () => ({ e: 'e', n: 0 }), entries: () => [], entriesSince: () => [], release() {},
+      merge: async () => [{ p: 'f', h: 'h', s: 8 }], tempPath: () => d.part, open: async () => null,
+      adopt: async (pull, tmp) => { d.adopted.push(fs.readFileSync(tmp, 'utf8')); fs.rmSync(tmp); return true; },
+    });
+    const link = new DriveLink({ drive: engine, send: (m) => { if (m.t === P.T.DRIVE_WANT) d.wants.push(m.id); }, session: () => drives.session(id) });
+    links.set(id, link);
+    t.after(() => link.destroy());
+    link.onMessage({ t: P.T.DRIVE_HELLO, v: 1 });
+    link.onMessage({ t: P.T.DRIVE_INDEX, entries: [], last: true });
+    await waitFor(() => d.wants.length, 'Drive to ask');
+    return d;
+  };
+  return { n, waitFor, a: await device(ID), b: await device(OTHER) };
+}
+
+for (const [why, end] of [
+  ['forgotten', (n) => n.hub.forgetPeer(ID)],
+  ['disconnected', (n) => n.server.release(n.server.clients.get(ID))],
+]) {
+  test(`a ${why} device's files on their way are cut at once, another device's go on`, async (t) => {
+    const { n, waitFor, a, b } = await two(t);
+    for (const d of [a, b]) {
+      d.client.send({ t: P.T.FILE_OFFER, id: 'f', name: 'late.txt', size: 8 });
+      await waitFor(() => d.drop.active.has('f'), 'the offer');
+      d.file = openPut(t, n.port, '/twindesk/fx/f', { 'x-twindesk-fx': d.fx, 'content-length': 8 });
+      d.drive = openPut(t, n.port, `/twindesk/drive/u?id=${d.wants[0]}`, { 'x-twindesk-drive': d.fx });
+      d.file.req.write('half');
+      d.drive.req.write('half');
+      const fx = n.hub.sessions.get(d.id).fx;
+      await waitFor(() => fx.arriving.get('f')?.size === 4 && fs.existsSync(d.part) && fs.statSync(d.part).size === 4, 'both halves');
+      d.client.send({ t: P.T.FILE_END, id: 'f', sha256: P.sha256Hex('halfhalf') });
+      await waitFor(() => fx.arriving.get('f').held, 'the end of the fast file');
+    }
+    a.client.ws.pause(); // it never answers the close
+    end(n);
+    await waitFor(() => a.file.done && a.drive.done, 'both to be cut', 700);
+    assert.deepEqual([a.file.done, a.drive.done], ['cut', 'cut']);
+    assert.equal(n.events.length, 0, 'before its socket has closed');
+    for (const d of [a, b]) { d.file.req.end('half'); d.drive.req.end('half'); }
+    await waitFor(() => b.file.done && b.drive.done, 'the other device\'s');
+    assert.deepEqual([b.file.done, b.drive.done, b.adopted], [200, 200, ['halfhalf']]);
+    await waitFor(() => fs.readdirSync(b.dir).join() === 'late.txt', 'the other device\'s file');
+    await waitFor(() => !n.server.clients.has(ID), 'the socket to end', 2000);
+    await waitFor(() => !fs.readdirSync(a.dir).length && !fs.existsSync(a.part), 'nothing left of the cut ones', 2000);
+    assert.deepEqual([a.adopted, a.drop.active.size], [[], 0]);
+  });
+}
+
+for (const [what, away, saved] of [
+  ['leaves', (d) => d.client.ws.terminate(), false],
+  ['is replaced by its own new connection', () => {}, false],
+  ['stays', null, true],
+]) {
+  test(`a device that ${what} while Finder answers ${saved ? 'has its file taken' : 'leaves nothing in Receiving'}`, async (t) => {
+    const { n, waitFor, a } = await two(t);
+    let found;
+    a.drop._destination = () => new Promise((r) => { found = () => r(a.dir); }); // Finder is slow to answer
+    a.client.send({ t: P.T.FILE_OFFER, id: 's', name: 's.bin', size: 4 });
+    await waitFor(() => found, 'the offer');
+    const old = n.server.clients.get(ID);
+    if (away) {
+      away(a);
+      if (what !== 'leaves') {
+        const c = await require('./lib/mesh.js').rawConnect(n.port);
+        t.after(() => c.close());
+        c.send({ t: P.T.HELLO, v: P.PROTOCOL_VERSION, id: ID, name: 'a', os: P.OS.WIN, token: TOKEN, mesh: 1, fx: 1 });
+        await c.until((m) => m.t === P.T.WELCOME);
+      }
+      await waitFor(() => n.server.clients.get(ID) !== old, 'the old session to end');
+    }
+    found();
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(a.drop.active.size, saved ? 1 : 0);
+    assert.equal(fs.readdirSync(a.dir).length, saved ? 1 : 0);
   });
 }

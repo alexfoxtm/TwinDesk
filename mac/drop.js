@@ -368,7 +368,7 @@ class Drop extends EventEmitter {
     // Photos › Save / Files › Save (#239): one Send from the session that was asked, with Accept files off.
     this.asked = new AskedSends();
     this.dragIn = new DragIn({ server, helper, getSettings, reserveFileWrite, remember: (r) => this._remember(r) });
-    this.dragIn.replayOffer = (m) => this._offer(m);
+    this.dragIn.replayOffer = (m, ctx) => this._offer(m, ctx);
     this.dragIn.onAbort = (drag) => {
       for (const t of [...this.active.values()]) if (t.drag === drag) this._abort(t.id, 'cancelled', false);
     };
@@ -455,7 +455,9 @@ class Drop extends EventEmitter {
       }
       if (changed) this.emit('pasteRouteChanged');
     };
+    this.ended = 0; // sessions that ended (_offer)
     server.on('closed', (ctx) => {
+      this.ended++;
       this.asked.release(ctx); // Stop / Forget / the session replaced: this Save is over
       routeChanged();
       if (!server.current) {
@@ -985,10 +987,12 @@ class Drop extends EventEmitter {
     if (m.drop === 'drag') return this._offerDrag(m, size, name, ctx);
     const release = m.drop === 'release';
     if (release && !this.drag) this.drag = { dest: null, waiting: [] }; // offer before kvm.take: fine
+    const { ended } = this;
     const dir = release ? INCOMING : await this._destination(m);
-    // Taken over while Finder answered: its 'closed' may be past, so nothing would end this file. Not in
-    // Multi-device: another device never takes over there, and ctx is a view made for each message.
-    if (ctx && !this.server.route && ctx !== this.server.current) return;
+    // Its session ended, or was taken over, while Finder answered: its 'closed' may be past, so nothing would
+    // end this file. In Multi-device ctx is a view made for each message, so it can't be compared; there every
+    // 'closed' is this one device's. In Direct one may be the session that this one took over.
+    if (ctx && (this.server.route ? this.ended !== ended : ctx !== this.server.current)) return;
     const tmp = path.join(dir, `.${name}.${P.randomHex(4)}.macshare-part`); // not m.id: the PC's string
     let fd;
     try {
@@ -1430,9 +1434,9 @@ class Drop extends EventEmitter {
     }
   }
 
-  // A file of a native drag (dragin.js): streamed into the drag's temp tree. ctx: none when dragIn held the offer.
+  // A file of a native drag (dragin.js): streamed into the drag's temp tree.
   _offerDrag(m, size, name, ctx) {
-    if (this.dragIn.holdOffer(m)) return;
+    if (this.dragIn.holdOffer(m, ctx)) return;
     const final = this.dragIn.tmpFor(m);
     if (!final) return this.server.sendToClient({ t: P.T.FILE_REFUSE, id: m.id, why: 'not_allowed' });
     const tmp = `${final}.macshare-part`;

@@ -46,13 +46,15 @@ class Peer extends EventEmitter {
       link.ilHello = () => this.il.helloField();
       server.ilOffer = (ctx) => (ctx.ilOn = this.il.offer(ctx.ilWanted, ctx.address));
     }
-    // Forgotten or let go: the device may never answer the close. Its input lane and the files engine's
-    // token end now, not up to a second later. Only the current session's: a taken-over one that is still
-    // closing has neither left, and the lane is the new device's by then.
+    // Forgotten or let go: the device may never answer the close. Its input lane, the files engine's token
+    // and its files on their way (Drive's too) end now, not up to a second later. The lane and fast files
+    // only for the current session: a taken-over one that is still closing has neither left, and they are
+    // the new device's by then.
     server.revoked = (ctx) => {
+      for (const cut of [...(ctx.fxCuts || [])]) cut();
       if (ctx !== server.current) return;
       if (this.il && this.il.role === 'host') this.il.stop();
-      this.fx._syncTokens();
+      this.fx.reset();
     };
     server.https.on('request', (req, res) => {
       if (this.fx.request(req, res)) return;
@@ -110,12 +112,13 @@ class Peer extends EventEmitter {
     this.fx.setPlain(on);
   }
 
-  // For fast files: {host, token, transport, address, port?, fp?}, or null (an older app).
+  // For fast files: {host, token, transport, address, port?, fp?}, or null (an older app). cuts: see
+  // shared/drive-link.js; called by server.revoked.
   _fxSession() {
     const c = this.current;
     if (!c || !c.fx || c.released || c.expectedClose) return null; // forgotten, let go or refused: only its close is awaited
     if (c === this.link.ctx) return { host: false, token: c.fx, transport: 'ip', address: this.link.address, port: this.link.host.port, fp: this.link.host.fp, fx2: !!c.fx2Port, fx2Port: c.fx2Port, plain: FastFiles.parsePlain({ fxPlain: c.fxPlainMsg }) };
-    return { host: true, token: c.fx, plainToken: c.fxPlain || '', transport: c.transport, address: c.address, fx2: !!c.fx2 };
+    return { host: true, token: c.fx, plainToken: c.fxPlain || '', transport: c.transport, address: c.address, fx2: !!c.fx2, cuts: c.fxCuts || (c.fxCuts = new Set()) };
   }
 
   // The input lane while it can carry input (started with this session, and not through

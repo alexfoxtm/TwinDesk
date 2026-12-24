@@ -156,6 +156,8 @@ Only the host serves:
   token, that the request comes from the session's address, and that the other side said hello.
 - The server only serves a path that's in the index, at the hash asked for, and only if that's what
   is on disk now.
+- A `PUT` longer than the size its index gave is cut. Forget, Disconnect and the end of the session
+  cut every transfer the host has running with that device, and a partial upload is deleted.
 
 ### When a session comes back
 
@@ -262,7 +264,7 @@ is thrown away when it lands and asked for again later, which finds nothing to d
 | `shared/ui-drive.js` | The card on File Sharing |
 | `shared/test/ui-drive.js` | The shared-folder editor: the native dialog's name, exact Save, Stop and Cancel calls, and focus return |
 | `shared/test/drive.js` | 2 and 3 devices: edits, deletes, conflicts, relay, tampering, Windows names |
-| `shared/test/drive-link.js` | Over real HTTPS: GET, PUT, a 3 MB file, a bad token, a wrong certificate |
+| `shared/test/drive-link.js` | Over real HTTPS: GET, PUT, a 3 MB file, a bad token, a wrong certificate, a PUT longer than announced, transfers cut when the session ends |
 | `shared/test/drive-mesh.js` | Multi-device: two computers and a phone, a change passed on, requests by token |
 
 The index lives in the app's data folder (`drive-index.json`). Choosing a new folder starts a new

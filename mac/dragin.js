@@ -53,7 +53,13 @@ class DragIn {
     const live = (ctx, ws) => !!connectionOf(ctx, ws);
     server.on(`t:${P.T.DRAG_START}`, (m, ctx, ws) => { if (live(ctx, ws)) this._start(m); });
     server.on(`t:${P.T.DRAG_CANCEL}`, (m, ctx, ws) => { if (live(ctx, ws) && this.cur && m.drag === this.cur.id) this.cancel(); });
-    server.on('closed', () => !server.current && this.cancel());
+    server.on('closed', () => {
+      if (server.current) return;
+      this._dropEarly();
+      this.cancel();
+    });
+    // Taken over: the old session closes later, with this one current. What was held is the old one's.
+    server.on('client', () => this._dropEarly());
     helper.on('event', (name, ev) => {
       const d = this.cur;
       if (!d || !ev || ev.drag !== d.id) return;
@@ -83,7 +89,7 @@ class DragIn {
       early.timer = setTimeout(() => {
         this.early = null;
         fail();
-        for (const o of early.offers) this.server.sendToClient({ t: P.T.FILE_REFUSE, id: o.id, why: 'not_allowed' });
+        for (const o of early.offers) this.server.sendToClient({ t: P.T.FILE_REFUSE, id: o.m.id, why: 'not_allowed' });
       }, 1500);
       this.early = early;
       return;
@@ -146,14 +152,21 @@ class DragIn {
     clearTimeout(e.timer);
     this.early = null;
     this._start(e.m);
-    for (const o of e.offers) this.replayOffer(o); // its files, offered before the take
+    for (const o of e.offers) this.replayOffer(o.m, o.ctx); // its files, offered before the take
   }
 
-  // drop.js: an offer for a drag that is waiting for its kvm.take is answered later.
-  holdOffer(m) {
+  // drop.js: an offer for a drag that is waiting for its kvm.take is answered later. ctx: the session
+  // that offered it.
+  holdOffer(m, ctx) {
     if (!this.early || this.early.m.drag !== m.drag) return false;
-    this.early.offers.push(m);
+    this.early.offers.push({ m, ctx });
     return true;
+  }
+
+  // The session of a drag still waiting for its take is gone: nobody is left to answer.
+  _dropEarly() {
+    clearTimeout(this.early?.timer);
+    this.early = null;
   }
 
   // drop.js: where a `drop:'drag'` file goes while it arrives, or null to refuse it.
