@@ -72,7 +72,7 @@ class MeshClipQueue {
     nameOf = (id) => id,
     activePair = (id) => id, knownPair = () => true, currentSocket = () => null,
     takes = () => clip.cfg.enabled && clip.cfg.receive,
-    sendsTo = () => true, changed = () => clip.onChange() } = {}) {
+    sendsTo = () => !!clip.cfg.send, changed = () => clip.onChange() } = {}) {
     this.clip = clip;
     this.concealed = concealed;
     this.readSample = readSample;
@@ -121,7 +121,8 @@ class MeshClipQueue {
 
   applies() {
     const c = this.clip.cfg;
-    return c.enabled && c.send && c.queue !== false;
+    // Send is asked of each device's own pair: the settings hold only the selected device's.
+    return c.enabled && c.queue !== false && [...this.known.keys()].some((id) => this.sendsTo(id));
   }
 
   configure() {

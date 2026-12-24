@@ -4,6 +4,9 @@
 const fs = require('fs');
 const path = require('path');
 
+// What link() says on a volume without hard links (exFAT, many network shares).
+const NO_LINKS = new Set(['ENOTSUP', 'EOPNOTSUPP', 'EPERM', 'EXDEV']);
+
 function suggestedName(name) {
   const base = typeof name === 'string' ? name.split(/[\\/]/).pop() : '';
   const clean = base.replace(/[\x00-\x1f\x7f:]/g, '_').trim().replace(/^\.+/, '');
@@ -42,7 +45,13 @@ function publish(target, tmp) {
   const { final, previous } = target;
   checkDirectory(target);
   if (!previous) {
-    fs.linkSync(tmp, final); // atomic no-clobber even if a file appeared during the transfer
+    try {
+      fs.linkSync(tmp, final); // atomic no-clobber even if a file appeared during the transfer
+    } catch (e) {
+      if (!NO_LINKS.has(e.code)) throw e;
+      // The copy is exclusive too: it never replaces a file, and one cut short removes only what it made.
+      fs.copyFileSync(tmp, final, fs.constants.COPYFILE_EXCL);
+    }
     return;
   }
   const now = entry(final);

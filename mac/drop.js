@@ -43,6 +43,9 @@ const BATCH_IDLE_MS = 120000; // a legacy sender has no active file and still ow
 const VERIFY_MS = 120000;
 const reservedPaths = new Map(); // all Drop instances can receive into the same folder
 const stagingDirs = new Map();
+const STAGE_NAME = /^\.twindesk-incoming-[A-Za-z0-9]{6}$/; // as stageFile's mkdtemp makes it
+const SYNC_PART_NAME = /^\.twindesk-sync-[0-9a-f]{16}\.part$/; // a folder sync's stage
+const SYNC_PART_MS = 86400000;
 
 function claimPath(key) {
   reservedPaths.set(key, (reservedPaths.get(key) || 0) + 1);
@@ -224,6 +227,16 @@ function releaseStage(stage) {
   try { fs.rmdirSync(stage.dir); } catch { /* already removed or still in use */ }
 }
 
+// One regular file last written longer ago than `olderMs`: removed, → 1. Never a link or a folder.
+function removeOld(file, olderMs, now) {
+  try {
+    const st = fs.lstatSync(file);
+    if (!st.isFile() || now - st.mtimeMs < olderMs) return 0;
+    fs.unlinkSync(file);
+    return 1;
+  } catch { return 0; } // gone, or not ours to remove
+}
+
 function sameDirectory(before, after) {
   return after.isDirectory() && before.dev === after.dev && before.ino === after.ino &&
     before.birthtimeNs === after.birthtimeNs && before.mtimeNs === after.mtimeNs &&
@@ -319,7 +332,7 @@ class Drop extends EventEmitter {
     // before they are active. All of them die with the socket or the grant.
     this.fs = { conn: null, sel: null, want: false, on: false, grant: null, pending: new Map() };
     // Half-received files a crash or a kill left behind: a day after they were last written.
-    try { sweepLater(INCOMING, this.cfg.folder || DOWNLOADS); } catch (_) { /* tests: no settings yet */ }
+    try { sweepLater(INCOMING, this.cfg.folder || DOWNLOADS, async () => this._sweepStages() + await this._sweepSyncParts()); } catch (_) { /* tests: no settings yet */ }
     if (server.fx) server.fx.pressure((id) => this.pressure(id)); // fast files wait for our disk
     // Fast files v2 (shared/fx2.js): the files engine writes the file into its tmp; we finish it.
     if (server.fx && server.fx.receiver) {
@@ -1739,6 +1752,55 @@ class Drop extends EventEmitter {
     return stage;
   }
 
+  // Staging folders a crash left in the received folder: as old as a kept batch may be, no transfer and
+  // no kept record has them. Only old regular files in a real folder with exactly that name go, then the
+  // folder if nothing is left in it. → how many files went.
+  _sweepStages(now = Date.now()) {
+    const root = this.cfg.folder || DOWNLOADS;
+    const used = new Set(); // asked now, not when the sweep was scheduled
+    const use = (dir) => { try { used.add(directoryKey(dir)); } catch { /* gone */ } };
+    for (const stage of stagingDirs.values()) use(stage.dir);
+    for (const v of this.kept.values()) for (const rec of v.files?.values() || []) if (rec.tmp) use(path.dirname(rec.tmp));
+    let names = [];
+    try { names = fs.readdirSync(root); } catch { return 0; }
+    let n = 0;
+    for (const name of names) {
+      if (!STAGE_NAME.test(name)) continue;
+      const dir = path.join(root, name);
+      try {
+        const st = fs.lstatSync(dir);
+        if (!st.isDirectory() || used.has(directoryKey(dir))) continue;
+        let went = 0;
+        for (const file of fs.readdirSync(dir)) went += removeOld(path.join(dir, file), KEPT_MS, now);
+        n += went;
+        // A new empty one may be another TwinDesk's, about to be used.
+        if (went || now - st.mtimeMs >= KEPT_MS) fs.rmdirSync(dir); // fails while anything is in it
+      } catch { /* gone, or something is left in it */ }
+    }
+    return n;
+  }
+
+  // A folder sync's stages from before, a day after their last write. Each was made next to its file, so
+  // in any real folder under the root; a link is never followed. This run's own stages are not that old.
+  async _sweepSyncParts(now = Date.now()) {
+    const root = this._folderSyncRoot();
+    const dirs = root ? [root] : [];
+    let n = 0;
+    while (dirs.length) {
+      const dir = dirs.pop();
+      let entries = [];
+      try {
+        if (await fs.promises.realpath(dir) !== dir) continue; // it became a link meanwhile
+        entries = await fs.promises.readdir(dir, { withFileTypes: true });
+      } catch { continue; }
+      for (const e of entries) {
+        if (e.isDirectory()) dirs.push(path.join(dir, e.name)); // a link is not one
+        else if (SYNC_PART_NAME.test(e.name)) n += removeOld(path.join(dir, e.name), SYNC_PART_MS, now);
+      }
+    }
+    return n;
+  }
+
   // The same bounds as before: 7 days and 20 batches, the oldest gone first.
   _keptPrune() {
     const now = Date.now();
@@ -1794,7 +1856,9 @@ class Drop extends EventEmitter {
     // fx2 truncates the tmp to its full size up front: its length says nothing. The engine's
     // per-range hashes are what actually arrived.
     const fx2Hashes = t.fx2 && Array.isArray(t.rangeHashes) ? t.rangeHashes : null;
-    if (!(t.got > 0) && !(fx2Hashes && fx2Hashes.some((h) => typeof h === 'string'))) return null;
+    // A continuation cut again before its first new byte still has the ranges it proposed. One that was
+    // refused was emptied (_restart), so no complete range is found below. Not for fx2: its hashes have them.
+    if (!(t.got > 0) && !(t.proposed && !t.fx2) && !(fx2Hashes && fx2Hashes.some((h) => typeof h === 'string'))) return null;
     const ranges = plan(t.size);
     // The staged fd is write-only: hash through a read-only one.
     let fd;

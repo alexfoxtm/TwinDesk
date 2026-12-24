@@ -325,6 +325,8 @@ UI.tab({
       else if (e.key === 'Home') next = orderIds[0];
       else if (e.key === 'End') next = orderIds[orderIds.length - 1];
       if (next != null) { select(next); if (e.preventDefault) e.preventDefault(); return; }
+      // On a sort header or a row's own button these are that button's, not the selected clip's.
+      if (['Enter', 'Backspace', 'Delete'].includes(e.key) && e.target && e.target.closest && e.target.closest('button')) return;
       if (e.key === 'Enter' && h) {
         const kind = openKind(h);
         if (kind) api.openClip({ id: selectedId });

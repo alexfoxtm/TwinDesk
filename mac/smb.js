@@ -132,22 +132,34 @@ class Smb extends EventEmitter {
     if (this.onBle) return this.emit('change');
     const c = this.server.server.current;
     if (c && c.address) o.host = c.address; // where the session is now (it moves off Bluetooth)
-    this.mount = { path: null, error: null, busy: true };
+    const mine = this.mount = { path: null, error: null, busy: true }; // unmountPc puts another in its place
     this.emit('change');
     let err = null;
+    let where = null;
+    let made = false;
     if (!(await portOpen(o.host, o.port))) {
       err = `can’t reach ${o.host}. Check its firewall.`;
     } else {
       const url = `smb://${o.host}${o.port === 445 ? '' : `:${o.port}`}/${encodeURIComponent(o.share)}`;
       try {
-        this.mount.path = (await this.helper.request('smbMount', { url, user: o.user, password: o.password }, 60000)).path;
+        where = (await this.helper.request('smbMount', { url, user: o.user, password: o.password }, 60000)).path;
+        made = true;
       } catch (e) {
-        this.mount.path = existingMount(o.host, o.share);
-        if (!this.mount.path) err = e.message;
+        where = existingMount(o.host, o.share);
+        if (!where) err = e.message;
       }
     }
-    this.mount.busy = false;
-    this.mount.error = err;
+    if (this.mount !== mine || !this.offer || !this.cfg.connectPc) {
+      // Revoked or turned off while it was mounting. A mount that was already there isn't ours to take away,
+      // and one that a newer attempt is after (off and on again) or has is that attempt's.
+      const wanted = this.mount !== mine && (this.mount.busy || this.mount.path === where);
+      if (this.mount === mine) this.mount = { path: null, error: null, busy: false };
+      if (made && !wanted) await this.helper.request('smbUnmount', { path: where }).catch((e) => console.error(`[smb] unmount: ${e.message}`));
+      return this.emit('change');
+    }
+    mine.path = where;
+    mine.busy = false;
+    mine.error = err;
     this._state(err ? { mounted: false, error: err } : { mounted: true });
     if (!err && !this.shownOnce) {
       this.shownOnce = true;

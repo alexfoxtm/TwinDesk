@@ -204,4 +204,146 @@ test('selecting a device whose cursor switch is off shows it without sending hom
   }
 });
 
+// The other way round: `from` drives `to`, whose side towards it is known from the layout.
+async function drivenBy(to, from, side) {
+  await driveVia(from, to, side);
+  await waitFor(() => to.kvm.mode === 'driven' && to.kvm.partner === from.id, `${from.name} drives ${to.name}`);
+}
+
+test('a device that isn’t selected is stopped at once when its cursor switch here goes off', async () => {
+  const N = await world(['A', 'B', 'C'], TRIANGLE);
+  try {
+    const { A, B, C } = N;
+    kvmOn(A); kvmOn(B); kvmOn(C);
+    await row(N, CELLS);
+    await drivenBy(A, B, 'left');
+    A.hub.select(C.id);
+    assert.strictEqual(A.kvm.mode, 'driven', 'B still drives A with C selected');
+    assert.strictEqual(A.hub.consent.set(B.id, 'cursor', 'in', false), true);
+    assert.strictEqual(A.kvm.mode, 'home', 'A let go');
+    await waitFor(() => got(B, T.KVM_HOME).length === 1, 'B is told');
+    const injected = A.helper.count('inject');
+    B.hub.bus.send(A.id, { t: T.K_KEY_DOWN, code: 'KeyA' });
+    B.hub.bus.send(A.id, { t: T.K_MOVE, dx: 5, dy: 5 });
+    await waitFor(() => got(A, T.K_MOVE).length === 1, 'B’s late input arrives');
+    assert.strictEqual(A.helper.count('inject'), injected, 'and is not typed here');
+  } finally {
+    closeAll(N);
+  }
+});
+
+test('another device’s cursor switch leaves the one being driven alone, and the watched edges follow it', async () => {
+  const N = await world(['A', 'B', 'C'], TRIANGLE);
+  try {
+    const { A, B, C } = N;
+    kvmOn(A); kvmOn(B); kvmOn(C);
+    await row(N, CELLS);
+    await driveVia(A, C, 'left');
+    assert.strictEqual(A.hub.selectedId, C.id);
+    A.hub.consent.set(B.id, 'cursor', 'out', false);
+    assert.deepStrictEqual(A.helper.last('kvmConfig').sides, ['left'], 'the edge to B is not watched any more');
+    assert.strictEqual(A.kvm.mode, 'driving', 'A still drives C');
+    A.hub.consent.set(B.id, 'cursor', 'out', true);
+    assert.deepStrictEqual([...A.helper.last('kvmConfig').sides].sort(), ['left', 'right'], 'and back');
+  } finally {
+    closeAll(N);
+  }
+});
+
+test('a device that reconnects is told its own cursor switch, not the selected device’s', async () => {
+  // B and C dial A, so A is the one that tells its cursor switch when they come up.
+  const N = await world(['A', 'B', 'C'], [['B', 'A'], ['C', 'A'], ['B', 'C']]);
+  try {
+    const { A, B, C } = N;
+    kvmOn(A); kvmOn(B); kvmOn(C);
+    await row(N, CELLS);
+    A.hub.select(C.id);
+    A.kvm.setLinked(false); // C’s switch
+    await waitFor(() => C.settings.kvm.linkedBy[A.id] === false, 'C follows');
+    const told = [];
+    B.hub.bus.on(T.KVM_LINK, (m, from) => told.push([from, m.on]));
+    B.links.get(A.id).ws.terminate();
+    await waitFor(() => told.length === 1, 'B is back and is told');
+    assert.deepStrictEqual(told, [[A.id, true]], 'sharing with B is on');
+    assert.strictEqual(B.kvm._linkedFor(A.id), true);
+  } finally {
+    closeAll(N);
+  }
+});
+
+test('kvm.link from a device that isn’t selected changes the watched edges at once', async () => {
+  const N = await world(['A', 'B', 'C'], TRIANGLE);
+  try {
+    const { A, B, C } = N;
+    kvmOn(A); kvmOn(B); kvmOn(C);
+    await row(N, CELLS);
+    A.hub.select(C.id);
+    assert.deepStrictEqual([...A.helper.last('kvmConfig').sides].sort(), ['left', 'right']);
+    let changes = 0;
+    A.kvm.on('change', () => changes++);
+    B.hub.bus.send(A.id, { t: T.KVM_LINK, on: false });
+    await waitFor(() => A.settings.kvm.linkedBy[B.id] === false, 'A hears B');
+    assert.deepStrictEqual(A.helper.last('kvmConfig').sides, ['left'], 'the edge to B is not watched');
+    assert.ok(changes > 0, 'the pages are told');
+    B.hub.bus.send(A.id, { t: T.KVM_LINK, on: true });
+    await waitFor(() => A.settings.kvm.linkedBy[B.id] === true, 'A hears B again');
+    assert.deepStrictEqual([...A.helper.last('kvmConfig').sides].sort(), ['left', 'right'], 'and is again');
+  } finally {
+    closeAll(N);
+  }
+});
+
+test('selecting a device with no cursor memory shows it on, not the previous device’s off', async () => {
+  const N = await world(['A', 'B', 'C'], TRIANGLE);
+  try {
+    const { A, B, C } = N;
+    kvmOn(A); kvmOn(B); kvmOn(C);
+    await row(N, CELLS);
+    A.hub.select(B.id);
+    A.settings.kvm.linkedBy = { [C.id]: false };
+    A.hub.select(C.id);
+    assert.strictEqual(A.kvm.linked, false, 'C’s own off');
+    A.hub.select(B.id);
+    assert.strictEqual(A.kvm.linked, true, 'B was never switched off');
+    assert.ok(A.helper.last('kvmConfig').sides.includes('right'), 'its edge is watched');
+  } finally {
+    closeAll(N);
+  }
+});
+
+test('the emergency keys keep out the device that was driving, selected or not', async () => {
+  const N = await world(['A', 'B', 'C'], TRIANGLE);
+  try {
+    const { A, B, C } = N;
+    kvmOn(A); kvmOn(B); kvmOn(C);
+    await row(N, CELLS);
+    await drivenBy(A, B, 'left');
+    A.hub.select(C.id);
+    A.helper.emit('event', 'emergency', {});
+    assert.strictEqual(A.kvm.mode, 'home');
+    assert.strictEqual(A.helper.last('emergencyActive').on, false);
+    await waitFor(() => B.kvm.mode === 'home' && B.kvm._linkedFor(A.id) === false, 'B is home and follows the switch');
+    B.hub.bus.send(A.id, { t: T.KVM_TAKE, route: 99, mouse: true, keyboard: true, side: 'right', offset: 0.5 });
+    await waitFor(() => got(A, T.KVM_TAKE).some((x) => x.m.route === 99), 'B tries again');
+    assert.strictEqual(A.kvm.mode, 'home', 'A refuses');
+  } finally {
+    closeAll(N);
+  }
+});
+
+test('kvm.take at offset 0 lands at the start of the side; a missing offset is the middle', async () => {
+  const N = await world(['A', 'B'], [['A', 'B']]);
+  try {
+    const { A, B } = N;
+    kvmOn(A); kvmOn(B);
+    await row(N, { A: [0, 0], B: [1, 0] });
+    A.kvm._onTake({ t: T.KVM_TAKE, route: 1, side: 'right', offset: 0 }, B.id);
+    assert.strictEqual(A.helper.last('place').offset, 0);
+    A.kvm._onTake({ t: T.KVM_TAKE, route: 2, side: 'right' }, B.id);
+    assert.strictEqual(A.helper.last('place').offset, 0.5);
+  } finally {
+    closeAll(N);
+  }
+});
+
 runTests(tests);

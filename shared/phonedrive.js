@@ -426,14 +426,20 @@ class PhoneDrive extends EventEmitter {
           req.on('aborted', () => child.kill());
         });
         // adb may return before the phone's cat has written it all: the size that comes next
-        // (WebClient asks at once) is the whole file's.
-        for (let i = 0; code === 0 && i < 30; i++) {
-          const r = await this._sh(serial, `stat -c %s ${q(p)}`, 5000);
-          if (Number(r.out.trim()) >= sent) break;
+        // (WebClient asks at once) is the whole file's. exec-in doesn't tell how the cat ended (a full
+        // phone), so that size is also the only proof: a file still short once it has stopped growing failed.
+        const length = req.headers['content-length'];
+        const whole = length === undefined || Number(length) === sent;
+        let landed = false;
+        let size = -1;
+        for (let i = 0; code === 0 && whole && i < 30; i++) {
+          const out = (await this._sh(serial, `stat -c %s ${q(p)}`, 5000)).out.trim();
+          if (out && Number(out) >= sent) { landed = true; break; }
+          if (out && Number(out) > size) { size = Number(out); i = 0; } // still being written
           await new Promise((res) => setTimeout(res, 100));
         }
         this._changed(p);
-        return done(code === 0 ? 201 : 409);
+        return done(code !== 0 ? 409 : landed ? 201 : 507);
       }
       case 'MKCOL': {
         const r = await this._sh(serial, `[ -e ${q(p)} ] && echo exists || mkdir ${q(p)}`);

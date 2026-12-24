@@ -15,7 +15,7 @@ const { PhoneHub } = require('../../shared/phonehub.js');
 const { Hub } = require('../mesh/hub.js');
 const { Peer: MeshPeer } = require('../mesh/peer.js');
 const { Peer: DirectPeer } = require('../peer.js');
-const { action } = require('../photo-save-as.js');
+const { action, publish } = require('../photo-save-as.js');
 
 const electron = {
   app: { getPath() { throw new Error('expected the test folder'); } },
@@ -229,6 +229,42 @@ test('cancel, socket replacement, and a newly occupied destination leave the fil
   assert.equal(fs.readFileSync(target, 'utf8'), 'appeared meanwhile');
   assert.deepEqual(fs.readdirSync(s.dir), ['picked.jpg']);
   assert.equal(s.drop.recent[0].ok, false);
+});
+
+test('Save As on a volume without hard links still publishes, and still never replaces a file that appeared', async (t) => {
+  const link = fs.linkSync;
+  t.after(() => { fs.linkSync = link; });
+  for (const code of ['ENOTSUP', 'EPERM']) {
+    fs.linkSync = () => { throw Object.assign(new Error(`${code}: operation not supported on socket, link`), { code }); };
+    const s = setup(t, false);
+    s.enable();
+    electron.dialog.showSaveDialog = () => ({ filePath: s.target });
+    assert.equal(await s.click(), true);
+    s.offer(s.requests().at(-1).batch);
+    s.receive(chunk);
+    s.receive(end);
+    await s.flush();
+    assert.deepEqual(fs.readFileSync(s.target), bytes, `${code}: a new file lands`);
+    assert.deepEqual(fs.readdirSync(s.dir), ['picked.jpg'], 'nothing else is left there');
+
+    fs.unlinkSync(s.target);
+    assert.equal(await s.click(), true);
+    s.offer(s.requests().at(-1).batch);
+    s.receive(chunk);
+    fs.writeFileSync(s.target, 'appeared meanwhile');
+    s.receive(end);
+    await s.flush();
+    assert.equal(fs.readFileSync(s.target, 'utf8'), 'appeared meanwhile', `${code}: a file at the name stays`);
+    assert.equal(s.drop.recent[0].ok, false);
+  }
+  // Any other error is the publication's own: no second way in.
+  fs.linkSync = () => { throw Object.assign(new Error('EACCES'), { code: 'EACCES' }); };
+  const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'td-photo-save-as-'));
+  t.after(() => fs.rmSync(dir, { force: true, recursive: true }));
+  fs.writeFileSync(path.join(dir, 'tmp'), bytes);
+  const target = { dir, final: path.join(dir, 'final'), previous: null, directory: fs.lstatSync(dir, { bigint: true }) };
+  assert.throws(() => publish(target, path.join(dir, 'tmp')), { code: 'EACCES' });
+  assert.equal(fs.existsSync(target.final), false);
 });
 
 function batchDone(s) {

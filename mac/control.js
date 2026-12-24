@@ -220,6 +220,8 @@ const UI = {
     const out = UI.el('output');
     let dragging = false;
     input.onpointerdown = () => { dragging = true; };
+    // Let go with the value unchanged: no 'change' comes. When one does, it is handled first.
+    input.onpointerup = input.onpointercancel = () => { setTimeout(() => { dragging = false; }, 0); };
     input.oninput = () => { out.textContent = format(Number(input.value)); };
     input.onchange = () => { dragging = false; onChange(Number(input.value)); };
     return {

@@ -367,6 +367,56 @@ test('the away queue never sends to a device whose clipboard Send consent is off
   assert.deepEqual(sent, ['copied while Send was on'], 'and the queue goes once it is back');
 });
 
+test('a copy still goes to a device whose pair sends while the selected device’s Send is off', async () => {
+  const { clip, clipboard, settings, texts } = setup();
+  clip.consent = { get: (id) => id === 'peer' };
+  settings.clipboard.send = false; // the settings hold the selected device's pair
+  clipboard.text = 'for the peer';
+  await clip.sendIfChanged('instant');
+  assert.deepEqual(texts(), ['for the peer']);
+  clip.consent = { get: () => false };
+  clipboard.text = 'for nobody';
+  await clip.sendIfChanged('instant');
+  assert.deepEqual(texts(), ['for the peer'], 'no pair sends: nothing goes');
+});
+
+test('Send turned off during the read stops the copy', async () => {
+  const { clip, texts } = setup();
+  let on = true;
+  clip.consent = { get: () => on };
+  let release;
+  clip._readText = () => new Promise((resolve) => { release = resolve; });
+  const pending = clip.sendIfChanged('instant');
+  await tick();
+  on = false;
+  release('too late');
+  await pending;
+  assert.deepEqual(texts(), []);
+});
+
+test('the away queue of a device whose pair sends survives the selected device’s Send off', async () => {
+  const { clip, clipboard, bus, settings } = setup();
+  let sendOut = true;
+  clip.consent = { get: (_id, _feature, dir) => dir !== 'out' || sendOut };
+  clip.away.destroy();
+  clip.away.welcome('peer');
+  bus.setIds([]);
+  clipboard.text = 'baseline';
+  await clip.away._look();
+  clipboard.text = 'one';
+  await clip.away._look();
+  assert.equal(clip.away.size, 1);
+  settings.clipboard.send = false; // another device was selected: its pair doesn't send
+  clip.away.configure();
+  assert.equal(clip.away.size, 1, 'the queue is kept');
+  clipboard.text = 'two';
+  await clip.away._look();
+  assert.equal(clip.away.size, 2, 'and still filled');
+  sendOut = false;
+  clip.away.configure();
+  assert.equal(clip.away.size, 0, 'no pair sends: nothing is kept');
+});
+
 test('one watcher event during picture readback still sends the local copy', async () => {
   const { clip, clipboard, helper, texts, settings } = setup();
   settings.clipboard.images = true;

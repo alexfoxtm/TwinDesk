@@ -140,10 +140,12 @@ function sweepParts(dir, { plainPart = false, olderMs = DAY, now = Date.now() } 
   return n;
 }
 
-// At start, a little later (nothing waits on it): the app's incoming folder and the received folder.
-function sweepLater(incoming, received) {
-  const t = setTimeout(() => {
-    const n = (incoming ? sweepParts(incoming, { plainPart: true }) : 0) + (received ? sweepParts(received) : 0);
+// At start, a little later (nothing waits on it): the app's incoming folder and the received folder,
+// then `more()` → how many it removed (the Mac's staging folders, mac/drop.js).
+function sweepLater(incoming, received, more = null) {
+  const t = setTimeout(async () => {
+    let n = (incoming ? sweepParts(incoming, { plainPart: true }) : 0) + (received ? sweepParts(received) : 0);
+    try { if (more) n += await more(); } catch (_) { /* the next start tries again */ }
     if (n) console.log(`[files] removed ${n} half-received file${n === 1 ? '' : 's'} left from before`);
   }, 30000);
   if (t.unref) t.unref();

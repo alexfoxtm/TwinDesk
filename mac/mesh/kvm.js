@@ -174,6 +174,14 @@ class Kvm extends EventEmitter {
     // Onto Bluetooth with Over Bluetooth off: everything home; back on Wi-Fi it crosses again.
     this.hub.bus.onPeer('transport', (id) => this._bleCheck(id));
     this.hub.on('selected', (id) => this._onSelected(id));
+    // A device's own cursor switches (hub.consent) act when they change, as settingsChanged() does for the selected one.
+    const consent = this.hub.consent;
+    if (consent && typeof consent.on === 'function') consent.on('change', (id) => {
+      this.config();
+      if (id && id !== this.partner) return; // another device's switch: the one we share input with stays
+      if (this.mode === 'driving' && !this._driveOtherFor(this.partner)) this.goHome('Turned off');
+      if (this.mode === 'driven' && !this._beDrivenFor(this.partner)) this._sendHome(undefined, 'Turned off');
+    });
 
     const checkPortals = () => this.helper.request('portalCapabilities', {}, 1000).then((r) => {
       this.helperPortalVersion = r && r.version === PORTAL_VERSION ? PORTAL_VERSION : 0;
@@ -618,14 +626,16 @@ class Kvm extends EventEmitter {
     else {
       this.cfg.linkedBy = { ...(this.cfg.linkedBy || {}), [from]: on };
       store.saveSettings(this.getSettings());
+      this.config(); // its edge is watched, or not, from now
+      this.emit('change');
     }
   }
 
   // The selection changed: cursor sharing follows the selected device's own memory.
   _onSelected(id) {
-    const by = this.cfg.linkedBy || {};
-    if (id && id in by && by[id] !== this.linked) { // the switch shows its pair; the pointer stays where it is (#245)
-      this.cfg.linked = by[id];
+    const on = (this.cfg.linkedBy || {})[id] !== false; // read as _linkedFor does: never switched off is on
+    if (id && on !== this.linked) { // the switch shows its pair; the pointer stays where it is (#245)
+      this.cfg.linked = on;
       store.saveSettings(this.getSettings());
       this.emit('change');
     }
@@ -638,7 +648,7 @@ class Kvm extends EventEmitter {
     if (s && s.hostUp && !s.linkUp) {
       const side = this._sideOf(id);
       if (side) this._send(id, { t: P.T.KVM_LAYOUT, pcSide: side });
-      this._send(id, { t: P.T.KVM_LINK, on: this.linked });
+      this._send(id, { t: P.T.KVM_LINK, on: this._linkedFor(id) }); // it keeps it as its own switch for us
     }
     this.config();
   }
@@ -1029,7 +1039,7 @@ class Kvm extends EventEmitter {
     this.drivenMouse = m.mouse !== false;
     if (m.mouse !== false) {
       if (this.portalReturn) { /* placed by placePortal */ }
-      else if (typeof m.side === 'string') this.helper.send('place', { side: m.side, offset: Number(m.offset) || 0.5 });
+      else if (typeof m.side === 'string') this.helper.send('place', { side: m.side, offset: m.offset != null && Number.isFinite(Number(m.offset)) ? Number(m.offset) : 0.5 }); // 0 is the start of the side
       else if (first) this.helper.send('place', { center: true });
       if (!this.locked) this._armReturn();
     }
@@ -1679,9 +1689,19 @@ class Kvm extends EventEmitter {
   }
 
   // The emergency shortcut (#178; the helper already stopped capturing, or let go of what it
-  // injected): everything home, and sharing off until it's turned on again.
+  // injected): everything home, and sharing off until it's turned on again. For the selected device that is the
+  // switch; the device we shared input with, when it is another one, is switched off by its own memory. The
+  // rest have nothing to do with it and stay as they are.
   _emergency() {
+    const partner = this.partner;
     this.home();
+    if (partner && partner !== this.hub.selectedId) {
+      this.cfg.linkedBy = { ...(this.cfg.linkedBy || {}), [partner]: false };
+      store.saveSettings(this.getSettings());
+      this._send(partner, { t: P.T.KVM_LINK, on: false });
+      this.config();
+      this.emit('change');
+    }
     if (this.linked) this.setLinked(false);
     this.helper.send('emergencyActive', { on: false });
   }

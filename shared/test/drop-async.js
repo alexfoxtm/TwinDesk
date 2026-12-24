@@ -1,7 +1,8 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // mac/drop.js receives files without blocking the main thread: writes go in order on a chain,
 // file.end waits for them, fast files get backpressure past 8 MB, and an abort closes the file only
-// after its writes (its fd number can't go to another file under them).
+// after its writes (its fd number can't go to another file under them). An interrupted batch that is
+// cut again before its first new byte keeps what it had.
 // Run with: node shared/test/drop-async.js
 'use strict';
 
@@ -14,6 +15,7 @@ const Module = require('module');
 const { EventEmitter } = require('events');
 const P = require('../protocol.js');
 const { placedIdentity, sameFile } = require('../received.js');
+const { plan } = require('../fx2-engine.js');
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drop-async-'));
 const peer = (deviceId) => ({ deviceId, authed: true, ws: { readyState: 1 } });
@@ -169,6 +171,51 @@ const until = async (fn, ms = 5000) => {
     assert.equal(result.ok, true);
     assert.equal(fs.readFileSync(result.placed[0], 'utf8'), payloads[i]);
     assert.ok(sameFile(result.receipt, placedIdentity(result.placed[0])));
+  }
+
+  // Cut, continued, and cut again before the first new byte: the ranges already here are kept.
+  for (const answered of [false, true, 'restart']) {
+    const cont = `again-${answered}`;
+    const big = crypto.randomBytes(10 * 1024 * 1024 + 5); // four ranges
+    const [r0, r1] = plan(big.length);
+    const offer = (n) => {
+      const id = `${cont}-${n}`;
+      emit({ t: P.T.FILE_OFFER, id, name: 'big.bin', rel: `${cont}.bin`, size: big.length, drop: 'send', batch: n ? id : cont, count: 1, ...(n ? { cont } : {}) });
+      const accept = sent.find((m) => m.t === P.T.FILE_ACCEPT && m.id === id);
+      assert.ok(accept, `${id}: accepted`);
+      return { id, resume: accept.resume, tmp: drop.active.get(id).tmp };
+    };
+    const cut = async () => { // the session drops, and the same device comes back
+      const last = server.current;
+      server.current = null;
+      server.emit('closed', last);
+      await new Promise((r) => setTimeout(r, 20));
+      server.current = peer(last.deviceId);
+      server.emit('client', server.current);
+    };
+    const first = offer(0);
+    emit({ t: P.T.FILE_CHUNK, id: first.id, seq: 0, data: big.subarray(0, r1.off + 100) });
+    await drop.active.get(first.id).q;
+    await cut();
+    const second = offer(1);
+    assert.deepStrictEqual(second.resume, [crypto.createHash('sha256').update(big.subarray(0, r0.len)).digest('hex')], 'one range kept');
+    if (answered) emit({ t: P.T.FILE_RESUME, id: second.id, off: answered === 'restart' ? 0 : r1.off });
+    await cut();
+    if (answered === 'restart') {
+      assert.strictEqual(offer(2).resume, undefined, 'refused: the file was emptied, so there is nothing to keep');
+      await cut();
+      continue;
+    }
+    assert.ok(fs.existsSync(second.tmp), 'the partial is still on the disk');
+    const third = offer(2);
+    assert.deepStrictEqual(third.resume, second.resume, 'and is offered again');
+    emit({ t: P.T.FILE_RESUME, id: third.id, off: r1.off });
+    emit({ t: P.T.FILE_CHUNK, id: third.id, seq: 0, off: r1.off, data: big.subarray(r1.off) });
+    emit({ t: P.T.FILE_END, id: third.id, sha256: crypto.createHash('sha256').update(big).digest('hex') });
+    await until(() => sent.some((m) => m.t === P.T.FILE_DONE && m.id === third.id));
+    const done = sent.find((m) => m.t === P.T.FILE_DONE && m.id === third.id);
+    assert.ok(done.ok, done.error);
+    assert.ok(fs.readFileSync(shownPath(done.path)).equals(big), 'the file is whole');
   }
 
   console.log('drop-async: ok');

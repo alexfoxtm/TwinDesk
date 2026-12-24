@@ -451,7 +451,7 @@ class Clip extends EventEmitter {
     };
     if (defer()) return;
     const sequence = ++this.readSequence;
-    const valid = () => sequence === this.readSequence && this.cfg.enabled && this.cfg.send && !defer();
+    const valid = () => sequence === this.readSequence && this._anySend() && !defer(); // each pair's own Send, not the selected device's
     ++this.readsInFlight;
     try {
       return await this._readAndSend(why, valid);

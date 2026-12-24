@@ -116,6 +116,7 @@ class Kvm extends EventEmitter {
     // host tells it so both computers agree; after that kvm.link keeps them in step.
     server.on('client', (ctx) => {
       this.lastName = ctx.name;
+      this._replaced();
       // So a session that is "connected but the keyboard is dead" can be told from a healthy one in the log (#337).
       console.log(`[kvm] ${ctx.name} connected: ${this.mode}, cursor sharing ${this.linked ? 'on' : 'off'}${this.locked ? ', locked' : ''}`);
       this.map.reset();
@@ -485,6 +486,20 @@ class Kvm extends EventEmitter {
     }
   }
 
+  // A new session starts from home. When it took over from another device, the old one's 'closed' comes
+  // later, with this one already current (server.authenticate), so what ran with the old device ends here.
+  // Nothing is said to the new device, which was never taken; the ids of a drag cut short mean nothing to it.
+  _replaced() {
+    this.pendingPortal = null;
+    if (this.mode === 'driving') {
+      if (this.dragOut) this.fileSend._dragEnd({ drag: this.dragOut, result: 'cancelled' }); // no drag.cancel
+      this.dragOut = null;
+      this.goHome('', false);
+    } else if (this.mode === 'driven') this._drivenHome('', false);
+    this.peerRoute = 0; // its routes start again
+    this.locked = false;
+  }
+
   // ---- owner: this Mac drives the PC ----
 
   _canDrive() {
@@ -752,7 +767,7 @@ class Kvm extends EventEmitter {
     this.helper.send('crossingFlags', pending ? { flags: initialFlags, pending: true } : { flags: initialFlags });
     if (m.mouse !== false) {
       if (portalAccepted) { /* the portal placement was acknowledged before accepting input */ }
-      else if (typeof m.side === 'string') this.helper.send('place', { side: m.side, offset: Number(m.offset) || 0.5 });
+      else if (typeof m.side === 'string') this.helper.send('place', { side: m.side, offset: m.offset != null && Number.isFinite(Number(m.offset)) ? Number(m.offset) : 0.5 }); // 0 is the start of the side
       else if (first) this.helper.send('place', { center: true });
       if (!this.locked) this.helper.send('armReturn', this._returnCfg());
     }
@@ -937,8 +952,8 @@ class Kvm extends EventEmitter {
     if (h && this.mode === 'driven') this._injectEv({ t: P.T.K_MOVE, dx: h.dx, dy: h.dy });
   }
 
-  // Rows 8b / 9b: stop being driven.
-  _drivenHome(message) {
+  // Rows 8b / 9b: stop being driven. clip false: no crossing back (another device took the session over).
+  _drivenHome(message, clip = true) {
     if (this.mode !== 'driven') return;
     this.heldMove = null;
     this.drop.cancelDrag();
@@ -946,7 +961,7 @@ class Kvm extends EventEmitter {
     this.helper.send('releaseAll');
     this.helper.send('armReturn', { on: false });
     this._setMode('home', message);
-    this.clipboard.sendIfChanged('switch');
+    if (clip) this.clipboard.sendIfChanged('switch');
   }
 
   // Menu bar "Bring Mouse and Keyboard Back".

@@ -5,20 +5,23 @@
 // client replaced an older one, or after a resume left the old socket as a fallback, what it
 // still had queued changes nothing. Messages the app sends itself carry no ws and are still
 // decided by the live context.
-// Offline: a stub server and helper; nothing is mounted and no port is opened.
+// A folder revoked or turned off while it is still mounting is unmounted again when the mount comes.
+// Offline: a stub server and helper; nothing is mounted. The mounting cases reach a listener on 127.0.0.1.
 // Run with: node mac/test/smb-replaced-socket.js
 'use strict';
 
 const assert = require('assert');
 const Module = require('module');
+const net = require('net');
 const { EventEmitter } = require('events');
 
 // smb.js loads electron for safeStorage and shell; stub it before the require.
+const opened = [];
 const load = Module._load;
 Module._load = function (id, ...args) {
   if (id === 'electron') {
     return {
-      shell: {},
+      shell: { openPath: (p) => { opened.push(p); return p ? Promise.resolve('') : Promise.reject(new TypeError('no path')); } },
       safeStorage: {
         decryptString: () => '',
         decryptStringAsync: () => Promise.resolve({ result: null }),
@@ -139,6 +142,70 @@ const OFFER = { share: 'pc-share', user: 'u', password: 'p', port: 445 };
     f.send('smb.revoke', {}, f.ctx('10.0.0.5', true));
     assert.strictEqual(f.smb.offer?.share, 'pc-share', 'a released context is refused without a current session');
   }
+
+  // Mounting takes a while. What revokes it, or turns it off, meanwhile wins.
+  const rejected = [];
+  process.on('unhandledRejection', (e) => rejected.push(e));
+  const listener = net.createServer((s) => s.destroy());
+  await new Promise((r) => listener.listen(0, '127.0.0.1', r));
+  const slow = async () => {
+    const mounts = [];
+    const unmounts = [];
+    const told = [];
+    const server = Object.assign(new EventEmitter(), { sendToClient: (m) => told.push(m), server: {} });
+    const helper = { on() {}, request: (name, args) => {
+      if (name === 'smbMount') return new Promise((resolve, reject) => mounts.push({ resolve, reject }));
+      unmounts.push(args.path);
+      return Promise.resolve({});
+    } };
+    const settings = { smb: { sharing: false, connectPc: true } };
+    const smb = new Smb({ server, helper, getSettings: () => settings, saveSettings() {} });
+    const live = { address: '127.0.0.1', ws: {}, authed: true };
+    server.current = live;
+    const until = async (fn) => { for (let i = 0; !fn(); i++) { assert.ok(i < 500, 'timed out'); await new Promise((r) => setTimeout(r, 5)); } };
+    const send = (t, m) => server.emit(`t:${t}`, m, live, live.ws);
+    send('smb.offer', { ...OFFER, port: listener.address().port });
+    await until(() => mounts.length === 1);
+    return { smb, settings, send, mounts, unmounts, told, until };
+  };
+  {
+    const f = await slow();
+    f.mounts[0].resolve({ path: '/Volumes/pc-share' });
+    await f.until(() => !f.smb.mount.busy);
+    assert.strictEqual(f.smb.mount.path, '/Volumes/pc-share', 'left alone, it mounts');
+    assert.deepStrictEqual(f.told.map((m) => m.mounted), [true]);
+    assert.deepStrictEqual(opened.splice(0), ['/Volumes/pc-share']);
+  }
+  for (const how of ['revoked', 'turned off']) {
+    const f = await slow();
+    if (how === 'revoked') f.send('smb.revoke', {});
+    else { f.settings.smb.connectPc = false; f.smb.unmountPc(); }
+    f.mounts[0].resolve({ path: '/Volumes/pc-share' });
+    await f.until(() => f.unmounts.length || opened.length);
+    await tick();
+    assert.deepStrictEqual(f.unmounts, ['/Volumes/pc-share'], `${how}: the late mount is unmounted`);
+    assert.deepStrictEqual(f.told, [], `${how}: the PC is not told it is mounted`);
+    assert.strictEqual(f.smb.mount.path, null);
+    assert.deepStrictEqual(opened, [], `${how}: nothing is shown in Finder`);
+  }
+  { // off and on again while mounting: the first mount is the second attempt's to keep
+    const f = await slow();
+    f.settings.smb.connectPc = false;
+    f.smb.unmountPc();
+    f.settings.smb.connectPc = true;
+    f.smb.mountPc();
+    await f.until(() => f.mounts.length === 2);
+    f.mounts[0].resolve({ path: '/Volumes/pc-share' });
+    await tick();
+    f.mounts[1].resolve({ path: '/Volumes/pc-share' });
+    await f.until(() => !f.smb.mount.busy);
+    assert.deepStrictEqual(f.unmounts, [], 'the second attempt keeps it');
+    assert.strictEqual(f.smb.mount.path, '/Volumes/pc-share');
+    assert.deepStrictEqual(f.told.map((m) => m.mounted), [true], 'told once');
+  }
+  listener.close();
+  await tick();
+  assert.deepStrictEqual(rejected, [], 'nothing rejects unhandled');
 
   console.log('mac replaced-socket smb ok');
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -2,6 +2,7 @@
 // mac/kvm.js in one-to-one: kvm.take, kvm.link and kvm.layout come from whichever socket sent them,
 // and a replaced socket may still be open. Only the live session (ctx === server.current) may take,
 // link or change the layout; dropping one guard would let the old socket do it after a reconnect.
+// A device that takes the session over starts from home: nothing driven or driving carries over to it.
 // A real Kvm is built with a fake server, helper and settings; no device, Electron or network.
 // Run: node mac/test/kvm-replaced-socket.js
 'use strict';
@@ -44,25 +45,29 @@ const REPLACED = { name: 'Replaced', deviceId: 'replaced', os: 'mac', transport:
 
 function makeKvm() {
   const sent = [];
+  const helped = []; // [cmd, args] sent to the helper
+  const calls = []; // what the file drag and the clipboard were asked
   const server = new EventEmitter();
   server.current = LIVE;
   server.sendToClient = (m) => { sent.push(m); return true; };
   const helper = new EventEmitter();
   helper.running = false;
-  helper.send = () => {};
+  helper.send = (cmd, args) => { helped.push([cmd, args]); };
   helper.request = () => Promise.resolve({});
   const fileSend = new EventEmitter();
   fileSend.dragOn = false;
   fileSend.peerDrag = false;
+  fileSend.cancelDrag = (drag, tell) => { calls.push(['cancelDrag', drag, tell]); };
+  fileSend._dragEnd = (m) => { calls.push(['dragEnd', m.drag, m.result]); };
   const kvm = withStubs(() => new Kvm({
     server, helper,
     getSettings: () => settings,
-    clipboard: { sendIfChanged() {} },
+    clipboard: { sendIfChanged(why) { calls.push(['clipboard', why]); } },
     input: { releaseAll() {} },
-    drop: { dragIn: {}, armDrag() {} },
+    drop: { dragIn: { onDriven() {}, cancel() {} }, armDrag() {}, cancelDrag() {} },
     fileSend,
   }));
-  return { kvm, server, sent };
+  return { kvm, server, sent, helped, calls };
 }
 
 // kvm.take: driving, so every take it handles is answered with a refusal.
@@ -99,6 +104,57 @@ function makeKvm() {
   server.emit(`t:${P.T.KVM_LAYOUT}`, msg, LIVE);
   assert.strictEqual(settings.kvm.pcSide, 'left', 'the live session can change the layout');
   assert.strictEqual(settings.kvm.along, -5);
+}
+
+// Another device takes the session over (server.authenticate): 'client' comes with the new session
+// already current, and the old one's 'closed' after it.
+const NEXT = { name: 'Next', deviceId: 'next', os: 'mac', transport: 'ip' };
+function takeover(server) {
+  server.current = NEXT;
+  server.emit('client', NEXT);
+  server.emit('closed', LIVE);
+}
+
+// Driving: the input comes home, and the new device hears nothing of a take it never had.
+{
+  const { kvm, server, sent, helped, calls } = makeKvm();
+  kvm._take({ mouse: true, where: { side: 'left', offset: 0.5 } });
+  assert.strictEqual(kvm.mode, 'driving');
+  kvm.dragOut = 'd1';
+  sent.length = helped.length = calls.length = 0;
+  takeover(server);
+  assert.strictEqual(kvm.mode, 'home', 'the old device is gone: not driving any more');
+  assert.ok(helped.some(([cmd, a]) => cmd === 'capture' && a.on === false), 'the input is let go');
+  assert.ok(!sent.some((m) => m.t === P.T.KVM_RELEASE), 'no release to a device that was never taken');
+  assert.deepStrictEqual(calls, [['dragEnd', 'd1', 'cancelled']], 'the drag ends here, with no drag.cancel to the new device');
+  assert.strictEqual(kvm.dragOut, null);
+}
+
+// Driven: held keys are let go, and the new device's first take (route 1) is accepted.
+{
+  const { kvm, server, sent, helped, calls } = makeKvm();
+  server.emit(`t:${P.T.KVM_TAKE}`, { t: P.T.KVM_TAKE, route: 7, mouse: true, side: 'left', offset: 0.5 }, LIVE);
+  assert.strictEqual(kvm.mode, 'driven');
+  sent.length = helped.length = calls.length = 0;
+  takeover(server);
+  assert.strictEqual(kvm.mode, 'home', 'the driver is gone: not driven any more');
+  assert.ok(helped.some(([cmd]) => cmd === 'releaseAll'), 'a key the old driver held is let go');
+  assert.ok(!sent.some((m) => m.t === P.T.KVM_HOME), 'no way home told to a device that never drove');
+  assert.deepStrictEqual(calls, [], 'the clipboard does not go over for a crossing the new device never made');
+  sent.length = 0;
+  server.emit(`t:${P.T.KVM_TAKE}`, { t: P.T.KVM_TAKE, route: 1, mouse: true, side: 'left', offset: 0.5 }, NEXT);
+  assert.ok(sent.some((m) => m.t === P.T.KVM_ACCEPT && m.route === 1), 'the new device takes with its own first route');
+  assert.strictEqual(kvm.mode, 'driven');
+  kvm._drivenHome('');
+}
+
+// kvm.take's offset: 0 is the very start of the side, only a missing one is the middle.
+for (const [given, placed] of [[0, 0], [0.25, 0.25], [undefined, 0.5], [null, 0.5], ['x', 0.5]]) {
+  const { kvm, server, helped } = makeKvm();
+  server.emit(`t:${P.T.KVM_TAKE}`, { t: P.T.KVM_TAKE, route: 1, mouse: true, side: 'left', offset: given }, LIVE);
+  const place = helped.find(([cmd]) => cmd === 'place');
+  assert.strictEqual(place && place[1].offset, placed, `offset ${given}`);
+  kvm._drivenHome('');
 }
 
 console.log('kvm replaced socket: only the live session takes, links or lays out');

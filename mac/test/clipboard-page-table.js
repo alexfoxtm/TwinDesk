@@ -180,6 +180,21 @@ assert.strictEqual(JSON.stringify(calls.at(-1)), JSON.stringify(['copyHistory', 
 table.onkeydown({ key: 'Backspace', preventDefault() {} });
 assert.strictEqual(JSON.stringify(calls.at(-1)), JSON.stringify(['removeHistory', { id: 2 }]), '⌫ removes the selected row');
 
+// On a button inside the table (a sort header, a row's own Copy or Pin) Return and ⌫ are the button's.
+{
+  const before = calls.length;
+  let prevented = 0;
+  const onButton = { closest: (sel) => (sel === 'button' ? {} : null) };
+  for (const key of ['Enter', 'Backspace', 'Delete']) table.onkeydown({ key, target: onButton, preventDefault() { prevented++; } });
+  assert.strictEqual(calls.length, before, 'the selected clip is not opened, copied or removed');
+  assert.strictEqual(prevented, 0, 'and the button still gets its own click');
+  table.onkeydown({ key: 'ArrowDown', target: onButton, preventDefault() { prevented++; } });
+  assert.strictEqual(prevented, 1, 'arrow keys still move the selection from a button');
+  table.onkeydown({ key: 'ArrowUp', target: onButton, preventDefault() {} });
+  table.onkeydown({ key: 'Enter', target: { closest: () => null }, preventDefault() {} });
+  assert.strictEqual(JSON.stringify(calls.at(-1)), JSON.stringify(['openClip', { id: 2 }]), 'on a row Return still opens it');
+}
+
 // A header sorts, and says so.
 const textHead = sortButtons().find((b) => b.textContent === 'Text');
 textHead.onclick();
