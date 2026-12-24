@@ -323,9 +323,18 @@ What still ran on the facade and only served (or heard) the selected device:
   Terminal are turned on for one device only, so an on gives them back only to the devices that had them on before
   the off. The shared on/off values (Share Keyboard) follow the same rule; a value that is no switch (Pace) is
   every device's. One device's own switch, set while it is away (`shared/consent.js`), is that device's alone and
-  is told when it is back. `settings.pairAway` keeps what is still to be told until it is sent. Apps turned on by
+  is told when it is back. The one switch at the top of the Clipboard and Notifications pages is no choice for a
+  single device: flipped with nothing connected it follows the same rule, and with chosen devices (Edit) an on is
+  only for those of them it would reach; Edit's Save is each device's own choice.
+  `settings.pairAway` keeps what is still to be told until it is sent. When both ends changed the same switch
+  while apart, off wins whichever side dials: the host sends its waiting offs as single `pair.sync` messages
+  before its `{all}`, and a guest takes a single one over what it had waiting (an older app takes them the same
+  way). `settings.pairLoose` notes where the settings and the pair of the device shown last came to differ here
+  (Sound turned on for nobody, a link's Apps), so after a restart that isn't mistaken for Direct mode's use of the
+  settings with another device. Apps turned on by
   opening an app's link is no person's change: with nothing connected it is no device's. The pointer's own
-  sharing switch (`*/mesh/kvm.js`, `kvm.onAway` and `kvm.shownId`) goes the same way. The one-to-one
+  sharing switch (`*/mesh/kvm.js`, `kvm.onAway` and `kvm.shownId`) goes the same way; a device with no
+  memory of its own there (settings of an older version) goes by the switch itself, and an on records no off for it. The one-to-one
   `pairsync.js` is unchanged.
 - **`pairFor` is gone**: sound (`mac/audio.js`, `shared/sound-mesh.js`), the
   shadow and the pointer (`*/mesh/kvm.js`) ask `hub.consent` (shared/consent.js) for each device's pair.

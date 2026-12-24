@@ -621,13 +621,15 @@ class Kvm extends EventEmitter {
     } else if (!this.hub.selectedId && on !== this.linked) {
       // Nothing is connected: an off is every paired device's, or the first one back would undo it. An on is only
       // for the devices that had it on before that off (kvm.onAway) and the one selected last, whose switch this
-      // is (kvm.shownId). One switched off by itself stays off (as shared/pairsync-mesh.js).
+      // is (kvm.shownId). One switched off by itself stays off (as shared/pairsync-mesh.js). One with no memory of
+      // its own never was: it goes by the switch itself (_linkedMemory), so an on makes up no off for it.
       const ids = this.hub.peers().map((p) => p.id);
       const had = ids.filter((p) => this._linkedMemory(p) || (this.cfg.onAway || []).includes(p));
       const last = this.cfg.shownId;
       if (last && this._linkedMemory(last) !== this.linked) this.cfg.shownId = null; // Direct mode changed the switch since: not its
       const its = (p) => on && (had.includes(p) || p === this.cfg.shownId);
-      this.cfg.linkedBy = { ...(this.cfg.linkedBy || {}), ...Object.fromEntries(ids.map((p) => [p, its(p)])) };
+      const by = this.cfg.linkedBy || {};
+      this.cfg.linkedBy = { ...by, ...Object.fromEntries(ids.filter((p) => !on || p in by || its(p)).map((p) => [p, its(p)])) };
       this.cfg.offAway = on ? [] : ids; // not yet told; saved, as the off is: the app may restart first
       this.cfg.onAway = on ? [] : had;
     }

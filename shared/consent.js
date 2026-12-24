@@ -18,6 +18,9 @@
 //                            device (its switch is the settings: set those). Not connected (send says
 //                            false): it waits in settings.pairAway (pairsync-mesh.js), or that device's
 //                            {all}, from before it, would undo it
+//     set('*' + id, …)       the page's one switch for that device, not a choice for it alone (shared/ui-feed.js),
+//                            with none selected: as pairsync-mesh.js does the settings' switch, an off isn't
+//                            the device's own, and an on is only for one that had it on before, or shown last
 //     changed(id)            PairSync stashed a pair for a device: 'change' (id)
 //   Events: 'change' (id | null): a pair changed; null = the settings (the selected device's pair).
 // Terminal and Sound (pairsync-mesh.js FRESH_OFF) are never the settings' for a device with no pair of its
@@ -28,7 +31,7 @@ const { EventEmitter } = require('events');
 const P = require('./protocol.js');
 
 const T = P.T;
-const { FRESH_OFF, pend, unpend } = require('./pairsync-mesh.js');
+const { FRESH_OFF, pend, unpend, before, loosen } = require('./pairsync-mesh.js');
 
 class Consent extends EventEmitter {
   constructor({ features, settings, selectedId, send = () => false, save = () => {} }) {
@@ -63,16 +66,40 @@ class Consent extends EventEmitter {
   }
 
   set(id, feature, dir, on) {
+    if (typeof id === 'string' && id[0] === '*') return this._page(id.slice(1), feature, dir, !!on);
     if (!id || id === this.selectedId() || !this.features[feature] || !this.features[feature][dir]) return false;
     const s = this.settings();
     if (!s.pairSync || typeof s.pairSync !== 'object') s.pairSync = {};
     const was = this.get(id, feature, dir);
-    const cur = s.pairSync[id] || { values: {} };
-    cur[feature] = { ...(cur[feature] || {}), [dir]: !!on };
-    s.pairSync[id] = cur;
+    this._write(s, id, feature, dir, !!on);
     const sent = this.send(id, { t: T.PAIR_SYNC, feature, dir, on: !!on }); // told from our side; it flips the direction
     if (sent === false) pend(s, id, `${feature}.${dir}`, !!on, was, { own: true });
     else unpend(s, id, `${feature}.${dir}`);
+    this.save();
+    this.emit('change', id);
+    return true;
+  }
+
+  _write(s, id, feature, dir, on) {
+    const cur = s.pairSync[id] || { values: {} };
+    cur[feature] = { ...(cur[feature] || {}), [dir]: on };
+    s.pairSync[id] = cur;
+    if (id === s.pairShown) loosen(s, `${feature}.${dir}`, this.flat(feature, dir));
+  }
+
+  _page(id, feature, dir, on) {
+    // One was selected as it was clicked: an off is still wanted, an on would be a choice nobody made for it.
+    if (this.selectedId()) return on ? false : this.set(id, feature, dir, false);
+    const s = this.settings();
+    if (!this.saved(id, feature)) return false; // no pair of its own: it goes by the settings
+    const cur = this.get(id, feature, dir);
+    if (cur === on) return false;
+    const key = `${feature}.${dir}`;
+    const { had, own } = before(s, id, key, cur);
+    const shown = id === s.pairShown && !(FRESH_OFF[feature] || []).includes(dir);
+    if (on && (own || !(had || shown))) return false;
+    pend(s, id, key, on, cur, { had });
+    this._write(s, id, feature, dir, on);
     this.save();
     this.emit('change', id);
     return true;

@@ -504,13 +504,49 @@ test('cursor sharing on with nothing connected: not for a last one that is forgo
   N = await bothAway({ B: false, C: false });
   try {
     const { A, C } = N;
-    A.settings.kvm.linkedBy = {}; // switched off before either was met
+    A.settings.kvm.linkedBy = {}; // switched off before either was met: neither was switched off by itself
     A.kvm.setLinked(true);
-    assert.deepStrictEqual(A.settings.kvm.linkedBy, { [N.B.id]: false, [C.id]: true });
+    assert.deepStrictEqual([A.kvm._linkedFor(N.B.id), A.kvm._linkedFor(C.id)], [true, true]);
+    assert.ok(!Object.values(A.settings.kvm.linkedBy).includes(false), 'and no off is made up for them');
   } finally {
     closeAll(N);
   }
 });
+
+// Settings from a version that kept no memory of an off with nothing connected: the switch off, no device's own.
+for (const restart of [false, true]) {
+  test(`cursor sharing off from an older version, turned on with nothing connected, is on when a device comes back${restart ? ', over restarts' : ''}`, async () => {
+    for (const [linkedBy, flips, want] of [
+      [{}, [true], { B: true, C: true }],
+      [{}, [true, false], { B: false, C: false }],
+      [{}, [true, false, true], { B: true, C: true }],
+      [{ B: false }, [true], { B: false, C: true }], // B's own off stays
+      [{ B: false }, [true, false, true], { B: false, C: true }],
+    ]) {
+      const N = await bothAway({ B: true, C: true });
+      try {
+        const { A, B, C } = N;
+        A.settings.kvm.linked = false;
+        A.settings.kvm.linkedBy = 'B' in linkedBy ? { [B.id]: false } : {};
+        delete A.settings.kvm.shownId;
+        for (const on of flips) {
+          if (restart) again(A);
+          A.kvm.setLinked(on);
+        }
+        if (restart) again(A);
+        const name = JSON.stringify([linkedBy, flips]);
+        assert.deepStrictEqual({ B: A.kvm._linkedFor(B.id), C: A.kvm._linkedFor(C.id) }, want, name);
+        for (const [k, x] of [['B', B], ['C', C]]) { // back, one after the other
+          A.hub.selectedId = x.id;
+          A.hub.emit('selected', x.id);
+          assert.strictEqual(A.kvm.linked, want[k], `${name}: ${k} is back`);
+        }
+      } finally {
+        closeAll(N);
+      }
+    }
+  });
+}
 
 test('cursor sharing: a device back and told its off is off by itself from then', async () => {
   const N = await bothAway({ B: true, C: true });

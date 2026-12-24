@@ -417,4 +417,86 @@ for (const dials of ['X', 'Y']) for (const [f, dir] of EACH) {
   x.ps.check();
   assert.deepStrictEqual(x.wire, [['C', { t: 'pair.sync', feature: 'apps', dir: 'in', on: true }]]);
 }
+
+// ---- both ends changed the same switch while apart: off wins, whoever dials ----
+for (const dials of ['X', 'Y']) for (const [f, dir] of EACH) {
+  const back = dir === 'out' ? 'in' : 'out';
+  if (!FX[f][back]) continue; // the other end has no switch for it
+  if (f === 'terminal') continue; // an on that lets the other one in is only ever asked (GUARD, terminal-ask.test.js)
+  const name = `${dials} dials: ${f}.${dir}`;
+  const offAt = (n, peer, feat, d) => { n.settings.pairSync[peer][feat][d] = false; flip(n.settings, feat, d, false); n.start(); };
+  // It was off; X turned it on for Y, Y went on and off again (or off by itself for X).
+  for (const how of ['page', 'own']) {
+    const r = apart(dials, (a, b) => {
+      offAt(a, 'Y', f, dir); offAt(b, 'X', f, back);
+      a.consent.set('Y', f, dir, true);
+      if (how === 'page') { b.consent.set('X', f, back, true); b.set(f, back, true); b.set(f, back, false); } else { b.consent.set('X', f, back, true); b.consent.set('X', f, back, false); }
+      assert.strictEqual(b.settings.pairAway.X[`${f}.${back}`].on, false);
+    });
+    assert.deepStrictEqual([r.x.consent.get('Y', f, dir), r.y.consent.get('X', f, back)], [false, false], `${name}, off (${how}) over on`);
+    assert.deepStrictEqual([r.x.settings.pairAway, r.y.settings.pairAway], [{}, {}], `${name}, nothing left to tell`);
+    // Turned on after that, connected: a person's, followed as ever.
+    r.y.heard({ feature: f, dir, on: true }, 'X');
+    assert.strictEqual(r.y.consent.get('X', f, back), true, `${name}, on after connecting`);
+  }
+  // Only X changed it: its on goes over Y's old off, as before.
+  const r = apart(dials, (a, b) => { offAt(a, 'Y', f, dir); offAt(b, 'X', f, back); a.consent.set('Y', f, dir, true); });
+  assert.deepStrictEqual([r.x.consent.get('Y', f, dir), r.y.consent.get('X', f, back)], [true, true], `${name}, on over an old off`);
+}
+// The same for a shared on/off value. The host says its offs one by one, before its {all}: any app takes those.
+{
+  const r = apart('X', (a, b) => {
+    for (const [n, id] of [[a, 'Y'], [b, 'X']]) { n.settings.pairSync[id].values.keyboard = false; n.settings.kvm.keyboard = false; n.settings.pairShown = id; n.start(); }
+    a.settings.kvm.keyboard = true; a.ps.check();
+    b.settings.kvm.keyboard = true; b.ps.check(); b.settings.kvm.keyboard = false; b.ps.check();
+  });
+  assert.deepStrictEqual([r.x.settings.kvm.keyboard, r.y.settings.kvm.keyboard], [false, false]);
+  const x = threeAway('clipboard', 'out');
+  x.set('clipboard', 'out', false); x.settings.kvm.keyboard = false; x.ps.check();
+  x.consent.set('D', 'notifs', 'out', false); x.settings.pairSync.D.notifs.out = true; // changed for D since: not said
+  x.up('D', 'guest');
+  assert.deepStrictEqual(x.wire.map(([, m]) => (m.all ? 'all' : m)), [
+    { t: 'pair.sync', feature: 'clipboard', dir: 'out', on: false }, { t: 'pair.sync', key: 'keyboard', value: false }, 'all']);
+  // An older host says only its {all}: ours goes over it, as before.
+  const y = threeAway('clipboard', 'out');
+  y.consent.set('B', 'clipboard', 'out', true);
+  y.up('B', 'host');
+  y.heard({ all: { clipboard: { out: true, in: false } } }, 'B');
+  assert.strictEqual(y.consent.get('B', 'clipboard', 'out'), true);
+}
+
+// ---- after a restart the device shown last is still that, whatever was turned on for nobody meanwhile ----
+for (const how of ['sound', 'terminal', 'link', 'allowed', 'all of them']) {
+  const files = () => { const p = without('files', 'in'); p.audio.out = p.terminal.out = p.apps.in = false; return p; };
+  const x = threeAway('files', 'in', { B: files(), C: files(), D: files() });
+  if (how === 'sound' || how === 'all of them') x.set('audio', 'out', true);
+  if (how === 'terminal' || how === 'all of them') x.set('terminal', 'out', true);
+  if (how === 'allowed') x.ps.answer('C', 'terminal', true); // a shell here, asked for before it left
+  if (how === 'link' || how === 'all of them') x.ps.byApp(() => flip(x.settings, 'apps', 'in', true));
+  x.start(); x.start();
+  x.set('files', 'in', true);
+  assert.deepStrictEqual(has(x, 'files', 'in'), { B: false, C: true, D: false }, `${how}: Accept files is C's`);
+  for (const [f, dir] of [['audio', 'out'], ['terminal', 'out'], ['apps', 'in']]) assert.strictEqual(x.consent.get('C', f, dir), how === 'allowed' && f === 'terminal', `${how}: ${f} is as it was`);
+  // Another device's settings since (Direct mode): a real difference, also in those switches.
+  for (const [f, dir] of [['clipboard', 'out'], ['audio', 'in'], ['audio', 'out']]) {
+    const y = threeAway('files', 'in', { B: files(), C: files(), D: files() });
+    y.set('audio', 'out', true); y.set('audio', 'out', false);
+    y.start();
+    flip(y.settings, f, dir, !y.consent.flat(f, dir)); y.start();
+    y.set('files', 'in', true);
+    assert.strictEqual(y.consent.get('C', 'files', 'in'), false, `${f}.${dir} is another device's`);
+  }
+}
+// Its own switch, set back to what it was while the page's stays off: no difference of another device's either.
+{
+  const x = threeAway('clipboard', 'out', { C: without('files', 'in') });
+  x.set('clipboard', 'out', false);
+  x.consent.set('C', 'clipboard', 'out', true);
+  x.start();
+  x.set('files', 'in', true);
+  assert.strictEqual(x.consent.get('C', 'files', 'in'), true);
+  // Shown again: nothing of that is kept.
+  x.up('C', 'guest');
+  assert.strictEqual(x.settings.pairLoose, undefined);
+}
 console.log('pairsync-mesh: ok');

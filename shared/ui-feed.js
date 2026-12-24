@@ -10,7 +10,9 @@
 //     shareLabel, receiveLabel, grid: {el, render(s)} | null, settings: [cards], devices?: [cards], pinClip? })
 //   f.render(s)
 // The pickers' choice is kept on this computer (localStorage); each device's own switch is consent
-// (setConsent), the same the grid shows.
+// (setConsent), the same the grid shows. With nothing connected the two switches at the top are no choice for any
+// one device: off is every device's, on goes only where it was on before and to the device shown last
+// (shared/pairsync-mesh.js); setConsent('*' + id) says so for one device. Edit's Save is a choice for each.
 'use strict';
 
 (function () {
@@ -143,6 +145,24 @@
         if (d[dir] !== want) api.setConsent(d.id, o.feature, dir, want);
       }
     }
+
+    // The switch at the top with nothing connected (see the head of this file).
+    function flipAway(dir, on) {
+      const sel = chosen(dir);
+      if (sel === 'all' || !on) o.setFlat(dir, on);
+      if (on) { // the chosen ones only: which of them it is for is decided there
+        if (sel !== 'all') for (const id of sel) api.setConsent('*' + id, o.feature, dir, true);
+        return;
+      }
+      // The settings may have been off already (the switch shows on for any device), and then say nothing.
+      const devs = new Map(devicesOf(last, o.feature, o.flat(last)).map((d) => [d.id, d]));
+      for (const p of last.peers || []) if (p && p.id && !devs.has(p.id)) devs.set(p.id, { id: p.id, [dir]: true }); // not in the grid: not known
+      for (const d of devs.values()) if (d[dir]) api.setConsent('*' + d.id, o.feature, dir, false);
+    }
+    const flip = (dir, on) => {
+      const away = last && mesh(last) && !(last.peers || []).some((p) => p && p.connected);
+      return away ? flipAway(dir, on) : apply(dir, on);
+    };
     const edit = (dir) => {
       if (!last) return;
       const devs = devicesOf(last, o.feature, o.flat(last));
@@ -161,8 +181,8 @@
     };
 
     // ---- the top: two switches in a line, Edit beside each, More settings ----
-    const shareSw = UI.switch((v) => apply('out', v), { label: o.shareLabel });
-    const recvSw = UI.switch((v) => apply('in', v), { label: o.receiveLabel });
+    const shareSw = UI.switch((v) => flip('out', v), { label: o.shareLabel });
+    const recvSw = UI.switch((v) => flip('in', v), { label: o.receiveLabel });
     const shareEdit = UI.button(t('Edit'), () => edit('out'), 'small');
     const recvEdit = UI.button(t('Edit'), () => edit('in'), 'small');
     const shareSub = el('small', { class: 'feed-sub' });
