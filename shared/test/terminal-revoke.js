@@ -4,8 +4,9 @@
 // A file edited or synced on Windows has \r before each \n (and an editor may leave trailing
 // spaces); sshd still honours the key there, so a marker match that needs the exact end of
 // line leaves a revoked device with a shell.
-// A forgotten device's socket is open for up to a second more: a key it sends then is not written
-// (the real Direct Server, Pairing, Peer and Terminal; the client does not answer the close).
+// A forgotten device's socket is open for up to a second more: a key it sends then is not written,
+// and no message of it reaches the server's listeners (the real Direct Server, Pairing, Peer and
+// Terminal; the client does not answer the close). Nor does one of a device that was taken over.
 // Run: node shared/test/terminal-revoke.js
 'use strict';
 
@@ -41,7 +42,7 @@ async function lateKey() {
   const { Server } = require('../../mac/server.js');
   const { Pairing } = require('../../mac/pairing.js');
   const { Peer } = require('../../mac/peer.js');
-  const { loadTestCert, hello, waitFor } = require('../../mac/mesh/test/lib/mesh.js');
+  const { loadTestCert, hello, rawConnect, waitFor } = require('../../mac/mesh/test/lib/mesh.js');
   const id = 'c'.repeat(32);
   const token = 'ab'.repeat(32);
   store.init(path.join(home, 'profile'));
@@ -63,13 +64,35 @@ async function lateKey() {
     term.forget(id);
     pairing.forget(id);
     assert.ok(!has(), 'Forget removes the key');
-    const rx = ctx.lastRx;
-    await new Promise((r) => setTimeout(r, 20));
+    let late = 0;
+    let delivered = 0;
+    ctx.ws.on('message', () => late++);
+    server.on('message', (m, from) => { if (from === ctx) delivered++; });
     client.send({ t: P.T.SSH_KEY, pub: KEY });
-    await waitFor(() => ctx.lastRx > rx, 'the late key to arrive');
-    await waitFor(() => !server.current, 'the forgotten socket to end', 2000);
+    client.send({ t: 'test.note' });
+    await waitFor(() => late === 2, 'the late messages to arrive');
+    await waitFor(() => ctx.ws.readyState === 3, 'the forgotten socket to end', 2000);
+    assert.equal(delivered, 0, 'nothing sent after Forget is delivered');
     assert.ok(!has(), 'a key sent after Forget is not written');
     assert.equal(term.keys.has(id), false, 'nor kept for later');
+
+    // Taken over: its session waits for the close to be answered, so the guard in _onMessage alone mutes it.
+    pairing.paired = [id, 'e'.repeat(32)].map((x) => ({ id: x, name: 'PC', os: P.OS.WIN, tokenHash: P.sha256Hex(token) }));
+    const old = await hello(server.https.address().port, { id, name: 'PC', token });
+    const was = server.current;
+    let sent = 0;
+    let heard = 0;
+    was.ws.on('message', () => sent++);
+    server.on('message', (m, from) => { if (from === was) heard++; });
+    old.client.ws.pause();
+    const next = await rawConnect(server.https.address().port);
+    next.send({ t: P.T.HELLO, v: P.PROTOCOL_VERSION, id: 'e'.repeat(32), name: 'PC', os: P.OS.WIN, token, takeover: true });
+    assert.equal((await next.until((m) => m.t === P.T.WELCOME || m.t === P.T.ERROR)).t, P.T.WELCOME);
+    old.client.send({ t: 'test.note' });
+    await waitFor(() => sent === 1, 'the late message to arrive');
+    assert.equal(heard, 0, 'nothing sent after a Take over is delivered');
+    old.client.close();
+    next.close();
   } finally {
     client.close();
     server.close();

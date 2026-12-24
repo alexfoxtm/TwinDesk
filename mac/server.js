@@ -423,6 +423,7 @@ class Server extends EventEmitter {
       c.resumeKey = null;
       this.laptopPower?.dropCtx(c);
       this.fail(c, P.E.RELEASED, 'The Mac disconnected');
+      this.revoked?.(c); // peer.js: what works beside this socket ends now, not at the close
       setTimeout(() => c.ws.terminate(), 1000); // an older app never answers the close
     }
     this.endPhoneGrace();
@@ -487,6 +488,7 @@ class Server extends EventEmitter {
       ctx.resumeKey = null;
       this.laptopPower?.dropCtx(ctx);
       this.fail(ctx, code, message);
+      this.revoked?.(ctx); // peer.js: what works beside this socket ends now, not at the close
       setTimeout(() => ctx.ws.terminate(), 1000).unref(); // an older app never answers the close
     }
     if (this.phoneGrace && this.phoneGrace.id === deviceId) this.endPhoneGrace();

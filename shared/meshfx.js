@@ -40,7 +40,7 @@ function guestInfo(link, transport) {
 }
 
 function hostInfo(ctx, transport) {
-  if (!ctx || !ctx.fx) return null;
+  if (!ctx || !ctx.fx || ctx.released || ctx.expectedClose) return null; // forgotten, let go or refused: only its close is awaited
   return { host: true, token: ctx.fx, plainToken: '', transport, address: ctx.address, fx2: !!ctx.fx2 };
 }
 
@@ -62,6 +62,12 @@ function attachServer(shared, server) {
   server.fx2Port = () => m.port;
   server.fx2Wait = (ms) => m.whenReady(ms);
   server.https.on('secureConnection', () => m.warm());
+  // Forgotten or let go: the engine takes its token no more, before the socket has closed.
+  server.fxRevoked = (ctx) => {
+    if (!ctx.fx) return;
+    for (const [key, t] of m.tokens) if (t === ctx.fx) m.tokens.delete(key);
+    m._syncTokens();
+  };
 }
 
 // The guest's side: hello says fx2 while the engine can run.

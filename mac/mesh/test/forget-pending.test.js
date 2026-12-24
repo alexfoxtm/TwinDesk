@@ -1,5 +1,6 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // Forget during the fast-files wait ends a Mesh hello that has not committed: no welcome, no client.
+// Forget and Disconnect end the device's input lane and fast-files token at once.
 // Run with: node mac/mesh/test/forget-pending.test.js
 'use strict';
 
@@ -7,7 +8,11 @@ process.env.TWINDESK_NO_FX2 = '1'; // the files engine is not the subject, and i
 
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
+const https = require('node:https');
 const { test } = require('node:test');
+const { InputLane } = require('../../../shared/inputlane');
+const { attachServer } = require('../../../shared/meshfx');
+const { MeshFx2 } = require('../../../shared/meshfx2');
 const P = require('../../../shared/protocol');
 const { Pairing } = require('../pairing');
 const { Server } = require('../server');
@@ -159,41 +164,82 @@ for (const [why, end, os] of [
   });
 }
 
-// ---- messages after Forget, over a real socket ----
+test('Forget takes the device\'s token from the files engine, and no other device\'s', () => {
+  const h = host();
+  h.server.https = new EventEmitter();
+  let engine = null;
+  const fx2 = Object.assign(Object.create(MeshFx2.prototype), {
+    tokens: new Map([['1', 'one'], ['2', 'two']]), fx2: { listen() {}, setTokens(list) { engine = list; } },
+  });
+  attachServer({ fx2 }, h.server);
+  h.server.fx2Wait = null;
+  hello(h.server, ID).ctx.fx = 'one';
+  hello(h.server, OTHER).ctx.fx = 'two';
+  h.pairing.forget(ID);
+  assert.deepEqual(engine, ['2=two']);
+});
 
-// A device that ignores the close frame keeps its socket open, and can still send.
-for (const [why, end] of [
-  ['forgotten', (n, id) => n.hub.forgetPeer(id)],
-  ['disconnected', (n, id) => n.server.release(n.server.clients.get(id))],
+// ---- after Forget, over a real socket ----
+
+function put(port, token, id) {
+  return new Promise((resolve, reject) => {
+    const req = https.request({ host: '127.0.0.1', port, method: 'PUT', path: `/twindesk/fx/${id}`, rejectUnauthorized: false, agent: false, headers: { 'x-twindesk-fx': token, 'content-length': 4 } }, (res) => { res.resume(); resolve(res.statusCode); });
+    req.on('error', reject);
+    req.end('late');
+  });
+}
+
+// A device that ignores the close frame keeps its socket open, and can still send: there, on its input
+// lane (UDP, beside the socket) and with its fast-files token (HTTPS).
+for (const [why, end, os, code] of [
+  ['forgotten', (n, id) => n.hub.forgetPeer(id), P.OS.WIN, P.E.BAD_TOKEN],
+  ['disconnected', (n, id) => n.server.release(n.server.clients.get(id)), P.OS.WIN, P.E.RELEASED],
+  ['disconnected phone', (n) => n.server.releasePhone(), P.OS.ANDROID, P.E.RELEASED],
 ]) {
-  test(`a ${why} device's messages reach nobody, and its socket ends within a second or so`, async () => {
-    const { node, close, hello, waitFor } = require('./lib/mesh.js');
+  test(`a ${why} device's lane and token end at once, and its socket within a second or so`, async (t) => {
+    const { node, close, rawConnect, waitFor } = require('./lib/mesh.js');
     const storage = memoryStorage();
-    storage.write('paired.json', [{ id: ID, name: 'PC', os: P.OS.WIN, tokenHash: P.sha256Hex(TOKEN) }]);
+    storage.write('paired.json', [{ id: ID, name: 'PC', os, tokenHash: P.sha256Hex(TOKEN) }]);
     const n = await node('mac', { storage });
-    const { client, reply } = await hello(n.port, { id: ID, name: 'PC', token: TOKEN });
-    try {
-      assert.equal(reply.t, P.T.WELCOME);
-      const got = [];
-      n.server.on('message', (m) => got.push(m.n));
-      client.send({ t: 'test.note', n: 'before' });
-      await waitFor(() => got.length === 1, 'a message while paired');
-      const ctx = n.server.clients.get(ID);
+    const lane = new InputLane();
+    t.after(() => { lane.close(); close(n); });
+    await lane.bind();
+    await waitFor(() => n.server.ilPool.spare.port, 'our lane');
+    const client = await rawConnect(n.port);
+    t.after(() => client.close());
+    client.send({ t: P.T.HELLO, v: P.PROTOCOL_VERSION, id: ID, name: 'PC', os, token: TOKEN, mesh: 1, fx: 1, il: lane.helloField() });
+    const welcome = await client.until((m) => m.t === P.T.WELCOME);
+    assert.ok(lane.accept(welcome.il, '127.0.0.1'), 'the lane starts');
+    const got = [];
+    const keys = [];
+    const ctx = n.server.clients.get(ID);
+    n.server.on('message', (m) => got.push(m.n));
+    ctx.ilLane.on('event', (m) => keys.push(m.es));
+    const key = (es) => lane.sendEvent({ t: P.T.K_KEY_DOWN, es, code: 'KeyA' });
+    client.send({ t: 'test.note', n: 'before' });
+    key(1);
+    await waitFor(() => got.length === 1 && keys.length, 'a message and a key while paired');
+    assert.equal(await put(n.port, welcome.fx, 'before'), 200, 'its token works while connected');
+    keys.length = 0;
 
-      client.ws.pause(); // it never reads the close frame, so it never answers it
-      end(n, ID);
-      const at = Date.now();
-      const rx = ctx.lastRx;
-      await new Promise((r) => setTimeout(r, 20));
-      client.send({ t: 'test.note', n: 'after' });
-      client.send({ t: P.T.PING, ts: 1 });
-      await waitFor(() => ctx.lastRx > rx, 'the late frames to arrive');
-      await waitFor(() => !n.server.clients.has(ID) && !n.server.sockets.has(ctx), 'the socket to end', 1500);
-      assert.ok(Date.now() - at < 2000);
-      assert.deepEqual(got, ['before'], 'nothing sent after it is delivered');
-    } finally {
-      client.close();
-      close(n);
-    }
+    let late = 0;
+    ctx.ws.on('message', () => late++);
+    client.ws.pause(); // it never reads the close frame, so it never answers it
+    end(n, ID);
+    const at = Date.now();
+    key(2);
+    client.send({ t: 'test.note', n: 'after' });
+    client.send({ t: P.T.PING, ts: 1 });
+    const status = await put(n.port, welcome.fx, 'after');
+    await waitFor(() => late === 2, 'the late frames to arrive');
+    await new Promise((r) => setTimeout(r, 100));
+    assert.deepEqual({ keys, status }, { keys: [], status: 403 }, 'no key after it, and its token is refused');
+    assert.deepEqual(got, ['before'], 'nothing sent after it is delivered');
+
+    await waitFor(() => !n.server.clients.has(ID) && !n.server.sockets.has(ctx), 'the socket to end', 2000);
+    assert.ok(Date.now() - at < 2000);
+    assert.equal(n.events.filter(([e]) => e === 'client-closed').length, 1, 'closed only once');
+    client.ws.resume();
+    assert.equal((await client.until((m) => m.t === P.T.ERROR)).code, code, 'it was told why');
   });
 }

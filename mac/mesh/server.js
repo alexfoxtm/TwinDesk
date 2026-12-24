@@ -432,6 +432,13 @@ class Server extends EventEmitter {
     this.emit('phoneFree');
   }
 
+  // A client that was forgotten or let go may never answer the close. What works beside its muted socket
+  // ends now, not up to a second later: its input lane (UDP) and the files engine's token (HTTPS).
+  _revoke(ctx) {
+    if (ctx.ilLane) this.ilPool.drop(ctx);
+    this.fxRevoked?.(ctx); // shared/meshfx.js
+  }
+
   // Disconnect a client on purpose (a phone or a computer): it doesn't resume or reconnect by itself,
   // and the other side may connect at once. Default: the primary client.
   release(ctx = this.current) {
@@ -441,6 +448,7 @@ class Server extends EventEmitter {
       this.laptopPower?.dropCtx(ctx);
       if (ctx.os === P.OS.ANDROID && this.clients.get(ctx.deviceId) === ctx) this.emit('noreclaim', ctx.deviceId);
       this.fail(ctx, P.E.RELEASED, 'The Mac disconnected');
+      this._revoke(ctx);
       setTimeout(() => ctx.ws.terminate(), 1000); // an older app never answers the close
     }
     this.endPhoneGrace();
@@ -455,6 +463,7 @@ class Server extends EventEmitter {
       this.laptopPower?.dropCtx(c);
       if (c.os === P.OS.ANDROID) this.emit('noreclaim', c.deviceId);
       this.fail(c, P.E.RELEASED, 'The Mac disconnected the phone');
+      this._revoke(c);
       setTimeout(() => c.ws.terminate(), 1000); // an older phone app never answers the close
     }
     this.endPhoneGrace();
@@ -498,6 +507,7 @@ class Server extends EventEmitter {
       ctx.resumeKey = null;
       this.laptopPower?.dropCtx(ctx);
       this.fail(ctx, code, message);
+      this._revoke(ctx);
       setTimeout(() => ctx.ws.terminate(), 1000).unref(); // an older app never answers the close
     }
   }

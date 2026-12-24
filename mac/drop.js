@@ -324,7 +324,7 @@ class Drop extends EventEmitter {
   constructor({ server, helper, displays, getSettings, accepts = null, relayDir = null }) {
     super();
     Object.assign(this, { server, helper, displays, getSettings, accepts, relayDir });
-    this.active = new Map(); // id -> transfer
+    this.active = new Map(); // id -> transfer (owner: the session that sends it, not its device id: the same device may be back on a new one)
     this.recent = []; // newest first: {name, size, path, at, ok, error}
     this.drag = null; // { dest: null|dir, waiting: [transfer] } while files are dragged in (drop:'release')
     this.batches = new Map(); // Batch -> { kind, dir, count, done, ok, tops: Map, placed: Map }
@@ -461,6 +461,10 @@ class Drop extends EventEmitter {
       if (!server.current) {
         for (const id of [...this.active.keys()]) this._abort(id, 'disconnected', false);
         this._changed();
+      } else if (ctx) {
+        // Taken over: the new session is current already, and no more of the old one's files comes. One whose
+        // end is here needs nothing more and finishes; batches, photos and a folder sync went with their route.
+        for (const t of [...this.active.values()]) if (t.owner === ctx && !t.ending) this._abort(t.id, 'disconnected', false);
       }
     });
     server.on('client', routeChanged);
@@ -978,10 +982,13 @@ class Drop extends EventEmitter {
     const size = Number(m.size);
     if (!Number.isFinite(size) || size < 0 || size > P.FILE_MAX_BYTES) return refuse('too_big');
     const name = cleanName(m.name);
-    if (m.drop === 'drag') return this._offerDrag(m, size, name);
+    if (m.drop === 'drag') return this._offerDrag(m, size, name, ctx);
     const release = m.drop === 'release';
     if (release && !this.drag) this.drag = { dest: null, waiting: [] }; // offer before kvm.take: fine
     const dir = release ? INCOMING : await this._destination(m);
+    // Taken over while Finder answered: its 'closed' may be past, so nothing would end this file. Not in
+    // Multi-device: another device never takes over there, and ctx is a view made for each message.
+    if (ctx && !this.server.route && ctx !== this.server.current) return;
     const tmp = path.join(dir, `.${name}.${P.randomHex(4)}.macshare-part`); // not m.id: the PC's string
     let fd;
     try {
@@ -994,7 +1001,7 @@ class Drop extends EventEmitter {
     }
     const reservation = photoSave.pathKey(tmp);
     claimPath(reservation);
-    this.active.set(m.id, { id: m.id, name, size, dir, tmp, fd, release, reservation, got: 0, seq: 0, hash: crypto.createHash('sha256'), at: Date.now(), fx: this._receiveEngine(), ...writes() });
+    this.active.set(m.id, { id: m.id, name, size, dir, tmp, fd, release, reservation, owner: ctx, got: 0, seq: 0, hash: crypto.createHash('sha256'), at: Date.now(), fx: this._receiveEngine(), ...writes() });
     this.server.sendToClient({ t: P.T.FILE_ACCEPT, id: m.id });
     this._changed();
   }
@@ -1423,8 +1430,8 @@ class Drop extends EventEmitter {
     }
   }
 
-  // A file of a native drag (dragin.js): streamed into the drag's temp tree.
-  _offerDrag(m, size, name) {
+  // A file of a native drag (dragin.js): streamed into the drag's temp tree. ctx: none when dragIn held the offer.
+  _offerDrag(m, size, name, ctx) {
     if (this.dragIn.holdOffer(m)) return;
     const final = this.dragIn.tmpFor(m);
     if (!final) return this.server.sendToClient({ t: P.T.FILE_REFUSE, id: m.id, why: 'not_allowed' });
@@ -1438,7 +1445,7 @@ class Drop extends EventEmitter {
       this.dragIn.arrived({ drag: m.drag, rel: m.rel, id: m.id }, false);
       return this.server.sendToClient({ t: P.T.FILE_REFUSE, id: m.id, why: 'not_allowed' });
     }
-    this.active.set(m.id, { id: m.id, name, size, tmp, final, fd, drag: m.drag, rel: m.rel, got: 0, seq: 0, hash: crypto.createHash('sha256'), at: Date.now(), fx: this._receiveEngine(), ...writes() });
+    this.active.set(m.id, { id: m.id, name, size, tmp, final, fd, drag: m.drag, rel: m.rel, owner: ctx || this.server.current, got: 0, seq: 0, hash: crypto.createHash('sha256'), at: Date.now(), fx: this._receiveEngine(), ...writes() });
     this.server.sendToClient({ t: P.T.FILE_ACCEPT, id: m.id });
     this._changed();
   }
