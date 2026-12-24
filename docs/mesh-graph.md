@@ -315,7 +315,10 @@ What still ran on the facade and only served (or heard) the selected device:
   own session, not the facade's. The host tells a device its pair when its session starts (`pair.sync
   {all}`, as before, so an older app is unchanged); a `pair.sync` from any device is kept for it; the
   settings hold the pair of the device the pages show and take the next one's when the hub says the
-  selection changed ('selected'); a change on the pages goes to that device alone. The one-to-one
+  selection changed ('selected'); a change on the pages goes to that device alone. With nothing connected
+  no device is shown, so a change is every paired device's: it is kept in each one's pair and holds when one
+  comes back, whichever side dials (`settings.pairAway` keeps what is still to be told). Sound and Terminal are
+  turned on for one device only, so with nothing connected only their off counts for all. The one-to-one
   `pairsync.js` is unchanged.
 - **`pairFor` is gone**: sound (`mac/audio.js`, `shared/sound-mesh.js`), the
   shadow and the pointer (`*/mesh/kvm.js`) ask `hub.consent` (shared/consent.js) for each device's pair.

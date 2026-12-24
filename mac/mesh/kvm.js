@@ -93,7 +93,6 @@ class Kvm extends EventEmitter {
     this.lockAt = 0;
     this.lockKey = new CL.LockKey(() => this.getSettings().keys.lockKeys);
     this.jumpKeys = new (require('../../shared/jumpkeys.js').JumpKeys)(() => this.cfg.jumps, (id) => this.jumpTo(id)); // jump shortcuts while driving
-    this.offAway = new Set(); // switched off here with nothing connected, and not yet told: device ids
     this.drivenMouse = false; // driven with the mouse too (not keyboard only): the edges are watched
     this.helperLocalPortals = false;
     this.helperPortalVersion = 0; // the helper's portalCapabilities (0: an older helper, no portals)
@@ -617,12 +616,12 @@ class Kvm extends EventEmitter {
     const id = this._connectedTo(this.hub.selectedId) ? this.hub.selectedId : null;
     if (id) {
       this.cfg.linkedBy = { ...(this.cfg.linkedBy || {}), [id]: on }; // per pair
-      this.offAway.delete(id);
+      this._toldOff(id);
     } else if (!this.hub.selectedId && on !== this.linked) {
       // Nothing is connected: the switch is every paired device's, or the first one back would undo it.
       const ids = this.hub.peers().map((p) => p.id);
       this.cfg.linkedBy = { ...(this.cfg.linkedBy || {}), ...Object.fromEntries(ids.map((p) => [p, on])) };
-      this.offAway = new Set(on ? [] : ids);
+      this.cfg.offAway = on ? [] : ids; // not yet told; saved, as the off is: the app may restart first
     }
     if (on === this.linked) {
       if (id) store.saveSettings(this.getSettings());
@@ -637,12 +636,22 @@ class Kvm extends EventEmitter {
     this.emit('change');
   }
 
+  // An off set with nothing connected (kvm.offAway: device ids) is that device's to hear once: true when it
+  // was waiting, and is still its switch (Direct mode may have switched it on since).
+  _toldOff(id) {
+    const ids = this.cfg.offAway || [];
+    if (!ids.includes(id)) return false;
+    this.cfg.offAway = ids.filter((x) => x !== id);
+    store.saveSettings(this.getSettings());
+    return (this.cfg.linkedBy || {})[id] === false;
+  }
+
   // The other side switched cursor sharing (kvm.link). For the selected device it is the switch itself.
   _onLink(m, from) {
     const on = m.on !== false;
     // The computer we dial tells its switch as it comes up: an "on" from before we switched off here with
     // nothing connected. Ours is the newer, so it gets ours. Only that first one: a later "on" is a person's.
-    if (this.offAway.delete(from) && on) return void this._send(from, { t: P.T.KVM_LINK, on: false });
+    if (this._toldOff(from) && on) return void this._send(from, { t: P.T.KVM_LINK, on: false });
     if (from === this.hub.selectedId) this.setLinked(on, false);
     else {
       this.cfg.linkedBy = { ...(this.cfg.linkedBy || {}), [from]: on };
@@ -674,7 +683,7 @@ class Kvm extends EventEmitter {
       const side = this._sideOf(id);
       if (side) this._send(id, { t: P.T.KVM_LAYOUT, pcSide: side });
       this._send(id, { t: P.T.KVM_LINK, on: this._linkedFor(id) }); // it keeps it as its own switch for us
-      this.offAway.delete(id);
+      this._toldOff(id);
     }
     this.config();
   }

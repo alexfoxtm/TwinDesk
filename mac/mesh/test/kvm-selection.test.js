@@ -371,6 +371,52 @@ test('the same when this Mac is the one that dials: the other computer’s old �
   }
 });
 
+test('the same after the app restarts before the computer it dials is back', async () => {
+  const N = await world(['A', 'B'], [['A', 'B']]);
+  try {
+    const { A, B } = N;
+    kvmOn(A); kvmOn(B);
+    await row(N, { A: [0, 0], B: [1, 0] });
+    const heard = [];
+    A.hub.bus.on(T.KVM_LINK, (m) => heard.push(m.on));
+    A.links.get(B.id).ws.terminate();
+    await waitFor(() => A.hub.selectedId === null, 'nothing is connected');
+    A.kvm.setLinked(false);
+    // The restart: a new Kvm on the settings as they were saved, the old one deaf.
+    for (const t of Object.keys(A.kvm.handlers)) A.kvm.handlers[t] = () => {};
+    A.kvm._onLink = A.kvm._onPeerUp = A.kvm._onSelected = () => {};
+    A.settings = store.loadSettings();
+    assert.strictEqual(A.settings.kvm.linkedBy[B.id], false);
+    kvmOn(A);
+    await waitFor(() => A.hub.selectedId === B.id && heard.length === 1, 'B is back and tells its switch');
+    assert.deepStrictEqual(heard, [true]);
+    await waitFor(() => B.kvm.linked === false, 'B follows ours');
+    assert.strictEqual(A.kvm.linked, false, 'still off here');
+    assert.deepStrictEqual(A.settings.kvm.offAway, [], 'told: not kept for the next start');
+    B.kvm.setLinked(true); // a person’s own switch there, later
+    await waitFor(() => A.kvm.linked === true, 'is followed as before');
+  } finally {
+    closeAll(N);
+  }
+});
+
+test('an off that was undone for the device since (Direct mode) is not said again', async () => {
+  const N = await world(['A', 'B'], [['A', 'B']]);
+  try {
+    const { A, B } = N;
+    A.settings.kvm.offAway = [B.id];
+    A.settings.kvm.linkedBy = { [B.id]: true };
+    kvmOn(A); kvmOn(B);
+    await row(N, { A: [0, 0], B: [1, 0] });
+    A.kvm._onLink({ t: T.KVM_LINK, on: true }, B.id);
+    assert.strictEqual(A.kvm._linkedFor(B.id), true);
+    await sleep(50);
+    assert.strictEqual(B.kvm.linked, true, 'B is not told off');
+  } finally {
+    closeAll(N);
+  }
+});
+
 test('cursor sharing switched off and on again with nothing connected is on for the device that comes back', async () => {
   const N = await world(['A', 'B'], [['B', 'A']]);
   try {
