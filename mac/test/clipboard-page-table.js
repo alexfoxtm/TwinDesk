@@ -161,6 +161,20 @@ assert.strictEqual(rowsEl.children[0].attrs['aria-selected'], 'true', 'the first
 assert.strictEqual(rowsEl.children[0].attrs.tabindex, '0', 'the table has one tab stop');
 assert.strictEqual(rowsEl.children[1].attrs.tabindex, '-1');
 
+// The shell draws the page again every 15 s so relative times age: only their text changes, not the rows.
+{
+  const { ago } = UI;
+  const rows = [...rowsEl.children];
+  const whens = () => rowsEl.children.map((r) => dom.byClass(r, 'clip-when').textContent);
+  assert.deepStrictEqual(whens(), ['t300', 't200', 't100']);
+  UI.ago = (at) => `t${at}, 5 min later`;
+  render(state);
+  assert.deepStrictEqual(whens(), ['t300, 5 min later', 't200, 5 min later', 't100, 5 min later'], 'the times age');
+  assert.ok(rowsEl.children.length === 3 && rowsEl.children.every((r, i) => r === rows[i]), 'the same rows, so the focused one keeps the keyboard');
+  UI.ago = ago;
+  render(state);
+}
+
 // Arrow keys move the selection.
 table.onkeydown({ key: 'ArrowDown', preventDefault() {} });
 assert.strictEqual(rowsEl.children[1].attrs['aria-selected'], 'true', '↓ moves the selection');

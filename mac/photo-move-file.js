@@ -3,7 +3,7 @@
 
 const fs = require('fs');
 const crypto = require('crypto');
-const { statIdentity, placedIdentity, sameFile, removePlaced } = require('../shared/received.js');
+const { statIdentity, placedIdentity, sameFile, placeFile, removePlaced } = require('../shared/received.js');
 
 function destination(folder) {
   const dir = fs.realpathSync.native(folder);
@@ -44,20 +44,22 @@ async function publish(t, target, live) {
   await readBack(tmp, receipt, size, sha256, live);
   checkDirectory(target);
   if (!live() || !sameFile(receipt, placedIdentity(tmp))) throw new Error('The copy changed');
-  fs.linkSync(tmp, final); // The path may have been claimed since staging. Never replace it.
+  // The path may have been claimed since staging. Never replace it. On a volume without hard links (exFAT,
+  // many network shares) it is an exclusive copy, whose receipt is its own, checked below like a link's.
+  const placed = await placeFile(t, final);
   try {
-    for (const [name, identity] of [[final, receipt], [target.dir, target.directory]]) {
+    for (const [name, identity] of [[final, placed], [target.dir, target.directory]]) {
       const fd = await fs.promises.open(name, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
       try {
         if (!live() || !sameFile(identity, statIdentity(await fd.stat()))) throw new Error('The copy changed');
         await fd.sync();
       } finally { await fd.close(); }
     }
-    await readBack(final, receipt, size, sha256, live);
+    await readBack(final, placed, size, sha256, live);
     checkDirectory(target);
-    return { path: final, receipt, size, sha256 };
+    return { path: final, receipt: placed, size, sha256 };
   } catch (error) {
-    removePlaced(final, receipt);
+    removePlaced(final, placed);
     throw error;
   }
 }

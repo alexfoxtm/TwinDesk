@@ -25,6 +25,9 @@ const BODY_MS = 5 * 60_000;
 const RETRY_MS = 60_000;
 const PART = /^\.pb-[0-9a-f]{16}\.part$/;
 
+// What link() says on a volume without hard links (exFAT, many network shares).
+const NO_LINKS = new Set(['ENOTSUP', 'EOPNOTSUPP', 'EPERM', 'EXDEV']);
+
 function fieldOk(s) {
   return typeof s === 'string' && s.length > 0 && s.length <= 128 && !/[\u0000-\u001f]/.test(s);
 }
@@ -115,6 +118,29 @@ function hashFile(file, progress) {
     fs.closeSync(fd);
   }
   return h.digest('hex');
+}
+
+// The verified part copied to a name nothing has yet: EEXIST when something does, and never over it. One cut
+// short takes away only the file it made. → the new file's own stat, from its handle.
+function copyNew(part, dest, progress) {
+  const from = fs.openSync(part, 'r');
+  try {
+    const to = fs.openSync(dest, 'wx', 0o600);
+    try {
+      const buf = Buffer.allocUnsafe(1024 * 1024);
+      for (let n; (n = fs.readSync(from, buf, 0, buf.length, null)) > 0;) {
+        for (let o = 0; o < n;) o += fs.writeSync(to, buf, o, n - o);
+        progress?.();
+      }
+      fs.fsyncSync(to);
+      return fs.fstatSync(to);
+    } catch (e) {
+      const mine = fs.fstatSync(to);
+      const now = fs.lstatSync(dest, { throwIfNoEntry: false });
+      if (now && now.dev === mine.dev && now.ino === mine.ino) fs.unlinkSync(dest);
+      throw e;
+    } finally { fs.closeSync(to); }
+  } finally { fs.closeSync(from); }
 }
 
 function fsyncDir(dir) {
@@ -283,7 +309,7 @@ class Ledger {
     if (!rowPath({ root }, part, true) || path.dirname(part) !== dir) throw new Error('archive part');
     const ext = path.extname(name);
     const base = name.slice(0, name.length - ext.length);
-    const source = fs.lstatSync(part);
+    let source = fs.lstatSync(part);
     if (!source.isFile() || source.size !== size) throw new Error('archive size');
     for (let n = 1; n < 500; n++) {
       const dest = path.join(dir, n === 1 ? name : `${base}-${n}${ext}`);
@@ -295,7 +321,12 @@ class Ledger {
       progress?.();
       beforePublish?.();
       if (!present) {
-        try { fs.linkSync(part, dest); } catch (e) {
+        try {
+          try { fs.linkSync(part, dest); } catch (e) {
+            if (!NO_LINKS.has(e.code)) throw e;
+            source = copyNew(part, dest, progress);
+          }
+        } catch (e) {
           if (e.code === 'EEXIST') continue;
           throw e;
         }

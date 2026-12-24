@@ -311,6 +311,80 @@ test('selecting a device with no cursor memory shows it on, not the previous dev
   }
 });
 
+// B dials A, so a dropped link comes back by itself and A is the one that tells its switch.
+async function awayAndBack(N, whileAway) {
+  const { A, B } = N;
+  const told = [];
+  B.hub.bus.on(T.KVM_LINK, (m) => told.push(m.on));
+  B.links.get(A.id).ws.terminate();
+  await waitFor(() => A.hub.selectedId === null, 'nothing is connected');
+  await whileAway();
+  await waitFor(() => A.hub.selectedId === B.id && told.length === 1, 'B is back and is told');
+  return told[0];
+}
+
+test('cursor sharing switched off with nothing connected stays off when a device comes back', async () => {
+  for (const linkedBy of ['none', 'on', 'pairedLater']) {
+    const N = await world(['A', 'B'], [['B', 'A']]);
+    try {
+      const { A, B } = N;
+      kvmOn(A); kvmOn(B);
+      await row(N, { A: [0, 0], B: [1, 0] });
+      if (linkedBy === 'on') A.settings.kvm.linkedBy = { [B.id]: true };
+      const told = await awayAndBack(N, () => {
+        A.kvm.setLinked(false);
+        if (linkedBy === 'pairedLater') A.settings.kvm.linkedBy = {}; // B wasn't there to be switched off
+      });
+      assert.strictEqual(A.kvm.linked, false, `${linkedBy}: the switch is still off`);
+      assert.strictEqual(told, false, `${linkedBy}: B is told off, not on`);
+      await waitFor(() => B.kvm.linked === false, 'B shows it off');
+      assert.strictEqual(A.kvm._linkedFor(B.id), false);
+      B.hub.bus.send(A.id, { t: T.KVM_TAKE, route: 7, mouse: true, keyboard: true, side: 'right', offset: 0.5 });
+      await waitFor(() => got(A, T.KVM_TAKE).some((x) => x.m.route === 7), 'B tries');
+      assert.strictEqual(A.kvm.mode, 'home', `${linkedBy}: the take is refused`);
+      assert.strictEqual(A.settings.kvm.linkedBy[B.id], false, 'and it is B’s own from now, whatever is selected next');
+    } finally {
+      closeAll(N);
+    }
+  }
+});
+
+test('the same when this Mac is the one that dials: the other computer’s old “on” doesn’t undo the off', async () => {
+  const N = await world(['A', 'B'], [['A', 'B']]);
+  try {
+    const { A, B } = N;
+    kvmOn(A); kvmOn(B);
+    await row(N, { A: [0, 0], B: [1, 0] });
+    const heard = [];
+    A.hub.bus.on(T.KVM_LINK, (m) => heard.push(m.on));
+    A.links.get(B.id).ws.terminate();
+    await waitFor(() => A.hub.selectedId === null, 'nothing is connected');
+    A.kvm.setLinked(false);
+    await waitFor(() => A.hub.selectedId === B.id && heard.length === 1, 'B is back and tells its switch');
+    assert.deepStrictEqual(heard, [true]);
+    await waitFor(() => B.kvm.linked === false, 'B follows ours');
+    assert.strictEqual(A.kvm.linked, false, 'still off here');
+    B.kvm.setLinked(true); // a person’s own switch there, later
+    await waitFor(() => A.kvm.linked === true, 'is followed as before');
+  } finally {
+    closeAll(N);
+  }
+});
+
+test('cursor sharing switched off and on again with nothing connected is on for the device that comes back', async () => {
+  const N = await world(['A', 'B'], [['B', 'A']]);
+  try {
+    const { A, B } = N;
+    kvmOn(A); kvmOn(B);
+    await row(N, { A: [0, 0], B: [1, 0] });
+    const told = await awayAndBack(N, () => { A.kvm.setLinked(false); A.kvm.setLinked(true); });
+    assert.strictEqual(A.kvm.linked, true);
+    assert.strictEqual(told, true);
+  } finally {
+    closeAll(N);
+  }
+});
+
 test('the emergency keys keep out the device that was driving, selected or not', async () => {
   const N = await world(['A', 'B', 'C'], TRIANGLE);
   try {

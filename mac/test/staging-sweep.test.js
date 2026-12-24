@@ -154,3 +154,43 @@ test('a folder sync’s stage goes a day after its last write, wherever under th
   for (const p of [...stay, link, dir]) assert.ok(has(p), p);
   assert.equal(await makeDrop(t, root)._sweepSyncParts(), 0, 'no folder set');
 });
+
+test('one walk per folder, however many devices have a Drop of their own', async (t) => {
+  const root = tempDir(t, 'once');
+  const put = (name) => { const p = path.join(root, name); fs.writeFileSync(p, 'x'); age(p, 2); return p; };
+  const first = put(SYNC);
+  assert.equal(await makeDrop(t, tempDir(t, 'recv'), root)._sweepSyncParts(), 1);
+  assert.equal(has(first), false);
+  const second = put(SYNC);
+  const link = path.join(tempDir(t, 'alias'), 'root');
+  fs.symlinkSync(root, link); // the same folder by another path
+  for (const folder of [root, link]) assert.equal(await makeDrop(t, tempDir(t, 'recv'), folder)._sweepSyncParts(), 0);
+  assert.ok(has(second), 'the next start takes it');
+  const other = tempDir(t, 'other');
+  fs.writeFileSync(path.join(other, SYNC), 'x');
+  age(path.join(other, SYNC), 2);
+  assert.equal(await makeDrop(t, tempDir(t, 'recv'), other)._sweepSyncParts(), 1, 'another folder has its own');
+});
+
+test('the walk stops at its number of folders and its depth, the nearest folders first', async (t) => {
+  const root = tempDir(t, 'cap');
+  const part = (dir) => { fs.mkdirSync(dir, { recursive: true }); const p = path.join(dir, SYNC); fs.writeFileSync(p, 'x'); age(p, 2); return p; };
+  const near = Array.from({ length: 5 }, (_, i) => part(path.join(root, `d${i}`)));
+  const below = near.map((p) => part(path.join(path.dirname(p), 'below')));
+  const drop = makeDrop(t, tempDir(t, 'recv'), root);
+  const readdir = fs.promises.readdir;
+  const seen = [];
+  t.mock.method(fs.promises, 'readdir', (dir, ...a) => { seen.push(dir); return readdir(dir, ...a); });
+  assert.equal(await drop._sweepSyncParts(Date.now(), 6), 5);
+  assert.equal(seen.length, 6, 'the root and five more');
+  for (const p of near) assert.equal(has(p), false, p);
+  for (const p of below) assert.ok(has(p), p);
+
+  const deep = tempDir(t, 'deep');
+  const levels = Array.from({ length: 20 }, (_, i) => String(i));
+  const kept = part(path.join(deep, ...levels));
+  const gone = part(path.join(deep, ...levels.slice(0, 16)));
+  assert.equal(await makeDrop(t, tempDir(t, 'recv'), deep)._sweepSyncParts(), 1);
+  assert.equal(has(gone), false);
+  assert.ok(has(kept));
+});

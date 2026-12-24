@@ -46,6 +46,11 @@ const stagingDirs = new Map();
 const STAGE_NAME = /^\.twindesk-incoming-[A-Za-z0-9]{6}$/; // as stageFile's mkdtemp makes it
 const SYNC_PART_NAME = /^\.twindesk-sync-[0-9a-f]{16}\.part$/; // a folder sync's stage
 const SYNC_PART_MS = 86400000;
+// The walk for them, once a run for each folder (every device has its own Drop) and bounded, since the folder
+// may be a whole home. Safe: a leftover past the bounds is only a hidden file that stays where it is.
+const SYNC_SWEEP_DIRS = 5000;
+const SYNC_SWEEP_DEPTH = 16;
+const syncSwept = new Set(); // the real paths walked by this process
 
 function claimPath(key) {
   reservedPaths.set(key, (reservedPaths.get(key) || 0) + 1);
@@ -1782,20 +1787,23 @@ class Drop extends EventEmitter {
 
   // A folder sync's stages from before, a day after their last write. Each was made next to its file, so
   // in any real folder under the root; a link is never followed. This run's own stages are not that old.
-  async _sweepSyncParts(now = Date.now()) {
+  async _sweepSyncParts(now = Date.now(), maxDirs = SYNC_SWEEP_DIRS) {
     const root = this._folderSyncRoot();
-    const dirs = root ? [root] : [];
+    if (!root || syncSwept.has(root)) return 0;
+    syncSwept.add(root);
+    const dirs = [{ dir: root, depth: 0 }]; // the nearest first; never holds more than maxDirs
     let n = 0;
-    while (dirs.length) {
-      const dir = dirs.pop();
+    for (let i = 0; i < dirs.length; i++) {
+      const { dir, depth } = dirs[i];
       let entries = [];
       try {
         if (await fs.promises.realpath(dir) !== dir) continue; // it became a link meanwhile
         entries = await fs.promises.readdir(dir, { withFileTypes: true });
       } catch { continue; }
       for (const e of entries) {
-        if (e.isDirectory()) dirs.push(path.join(dir, e.name)); // a link is not one
-        else if (SYNC_PART_NAME.test(e.name)) n += removeOld(path.join(dir, e.name), SYNC_PART_MS, now);
+        if (e.isDirectory()) { // a link is not one
+          if (depth < SYNC_SWEEP_DEPTH && dirs.length < maxDirs) dirs.push({ dir: path.join(dir, e.name), depth: depth + 1 });
+        } else if (SYNC_PART_NAME.test(e.name)) n += removeOld(path.join(dir, e.name), SYNC_PART_MS, now);
       }
     }
     return n;

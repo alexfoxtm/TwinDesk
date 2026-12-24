@@ -114,6 +114,10 @@ const visible = (n) => {
   return true;
 };
 
+// The page's clock, moved by the test.
+let now = Date.now();
+const clock = class extends Date { static now() { return now; } };
+
 // ---- the real page, in a vm with a stand-in kit ----
 function boot(page, state) {
   const opened = [];
@@ -165,7 +169,7 @@ function boot(page, state) {
     osClass: (os) => (os === 'mac' ? 'mac' : 'pc'),
     via: () => 'Wi-Fi',
     isPhone: (s) => !!(s && s.client && (s.client.os === 'android' || s.client.os === 'ios')),
-    ago: () => 'now',
+    ago: (at) => (at ? `${Math.round((now - at) / 60000)} min ago` : 'now'),
     rttView() {},
     selectMeshPeer() {},
     go(id) { opened.push(id); },
@@ -176,7 +180,7 @@ function boot(page, state) {
   const context = {
     UI, I18n, document, console,
     window: { UI, I18n, UnlockPeers: null, dispatchEvent() {}, addEventListener() {} },
-    setTimeout, clearTimeout,
+    setTimeout, clearTimeout, Date: clock,
   };
   runInNewContext(readFileSync(path.join(REPO, page), 'utf8'), context, { filename: page });
   const def = UI.tabs.find((d) => d.id === 'connection');
@@ -272,6 +276,28 @@ function checkHero(hero) {
   const resume = checkHero(guestHero);
   assert.ok(resume, 'a stopped guest link offers one action');
   assert.ok(['Connect', 'Take over'].includes(resume.textContent), resume.textContent);
+}
+
+// Paired: the shell draws the page again every 15 s; "Last seen" ages and "Waking…" ends on the same buttons.
+{
+  const start = now;
+  const s = directState({
+    paired: [{ id: 'a', name: 'Air', os: 'mac', lastSeen: start - 60000 }, { id: 'b', name: 'Book', os: 'mac', lastSeen: start - 60000 }],
+    wake: { peers: { a: {} }, last: { id: 'a', at: start } },
+  });
+  const { body, render } = boot('mac/ui-overview.js', s);
+  const row = (name) => body.querySelectorAll('.row').find((r) => r.label.textContent === name);
+  const air = row('Air');
+  const wake = air.querySelectorAll('button')[0];
+  assert.equal(air.hint.textContent, 'Last seen 1 min ago');
+  assert.equal(wake.textContent, 'Waking…');
+  now = start + 5 * 60000;
+  render(s);
+  assert.equal(row('Air').hint.textContent, 'Last seen 6 min ago', 'the time ages');
+  assert.equal(row('Book').hint.textContent, 'Last seen 6 min ago');
+  assert.equal(row('Air').querySelectorAll('button')[0].textContent, 'Wake', 'Waking… ends');
+  assert.ok(row('Air') === air && air.querySelectorAll('button')[0] === wake, 'the same row and button, so a focused one keeps the keyboard');
+  now = start;
 }
 
 // ---- Multi-device window ----

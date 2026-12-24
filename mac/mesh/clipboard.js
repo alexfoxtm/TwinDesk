@@ -108,7 +108,10 @@ class Clip extends EventEmitter {
     this.away = new (require('../../shared/clipqueue.js').MeshClipQueue)(this, {
       readSample: (allowed) => this._readAwaySample(allowed),
       takes: (id) => this._takes(id),
-      sendsTo: (id) => this._sendsTo(id),
+      // With no device selected (nothing connected) the page's Send switch is nobody's pair, so the pairs
+      // never hear of it: its off counts for all of them. With one selected it is that device's own, and only
+      // its. A live send needs no such check: it goes to connected devices, and then one of them is selected.
+      sendsTo: (id) => (!!this.cfg.send || !!this.bus.selectedId()) && this._sendsTo(id),
       nameOf: (id) => this.mesh.get(id)?.name || id,
       changed: () => this._changed(),
       activePair: opts.activePair,

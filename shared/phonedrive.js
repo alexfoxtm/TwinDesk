@@ -468,18 +468,40 @@ class PhoneDrive extends EventEmitter {
         const sc = this.sidecars.get(p);
         if (sc || sidecar.test(base(dest))) {
           if (sc) this.sidecars.set(dest, { ...sc });
-          if (req.method === 'MOVE') this.sidecars.delete(p);
+          if (req.method === 'MOVE' && p !== dest) this.sidecars.delete(p);
           this._changed(p);
           this._changed(dest);
           return done(201);
         }
-        const exists = (await this._sh(serial, `[ -e ${q(dest)} ] && echo yes`)).out.includes('yes');
-        if (exists && !overwrite) return done(412);
-        const cmd = `${exists ? `rm -rf ${q(dest)} && ` : ''}${req.method === 'MOVE' ? 'mv' : 'cp -r'} ${q(p)} ${q(dest)}`;
+        // Compared on the phone as files, not as path strings: shared storage ignores case, so another
+        // spelling of the destination can be the source itself, or a folder that holds it.
+        const move = req.method === 'MOVE';
+        const holds = (inner, outer) => `d=${inner}; while d="\${d%/*}"; [ "$d" != ${q(ROOT)} ] && [ -n "$d" ]; do [ "$d" -ef ${outer} ] && { echo nested; exit; }; done; `;
+        const how = (await this._sh(serial, `a=${q(p)}; b=${q(dest)}; [ -e "$a" ] || { echo missing; exit; }; `
+          + `if [ "$a" -ef "$b" ]; then if [ -L "$a" ] || [ -L "$b" ]; then echo link; else echo same; fi; exit; fi; `
+          + `${holds('"$a"', '"$b"')}${holds('"$b"', '"$a"')}`
+          + `if [ -e "$b" ]; then echo exists; else echo free; fi`)).out.trim();
+        if (how === 'missing') return done(404);
+        if (how === 'nested' || how === 'link' || (how === 'same' && !move)) return done(403);
+        if (how === 'same' && p === dest) return done(204);
+        if (how === 'exists' && !overwrite) return done(412);
+        if (!['same', 'exists', 'free'].includes(how)) return done(409); // the phone didn't answer
+        const temp = (of) => q(`${dirOf(of)}/.twindesk-dav-${crypto.randomUUID()}.part`); // beside it: a rename is enough
+        const [from, to] = [q(p), q(dest)];
+        let cmd = `${move ? 'mv' : 'cp -r'} ${from} ${to}`;
+        if (how === 'same') { // the same name in another case: by way of a third name
+          const step = temp(p);
+          cmd = `mv ${from} ${step} && { mv ${step} ${to} || { mv ${step} ${from}; false; }; }`;
+        } else if (how === 'exists') {
+          // What was there waits beside it until the new one is in place. A copy that stopped part way is
+          // cleared for it; a move is not, since across storages part of the source may be only there.
+          const aside = temp(dest);
+          cmd = `mv ${to} ${aside} && if ${cmd}; then rm -rf ${aside}; true; else ${move ? '' : `rm -rf ${to}; `}[ -e ${to} ] || mv ${aside} ${to}; false; fi`;
+        }
         const r = await this._sh(serial, cmd, 600000);
         this._changed(p);
         this._changed(dest);
-        return done(r.code === 0 ? (exists ? 204 : 201) : 409);
+        return done(r.code === 0 ? (how === 'free' ? 201 : 204) : 409);
       }
       default:
         return done(405);

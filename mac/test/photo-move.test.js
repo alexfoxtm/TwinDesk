@@ -112,3 +112,39 @@ test('a missing or mismatched whole-file offer hash fails the batch without publ
   assert.equal(s.act('trash', { op }), false);
   assert.equal(s.sent.some((m) => m.t === T.MEDIA_MOVE && m.a === 'trash'), false);
 });
+
+test('on a volume without hard links a verified copy still lands, and never on a name taken meanwhile', { timeout: 5000 }, async (t) => {
+  const { linkSync } = fs;
+  const { link } = fs.promises;
+  t.after(() => { fs.linkSync = linkSync; fs.promises.link = link; });
+  let onLink = () => {};
+  const refuse = (_from, to) => { onLink(to); throw Object.assign(new Error('ENOTSUP: operation not supported on socket, link'), { code: 'ENOTSUP' }); };
+  fs.linkSync = refuse;
+  fs.promises.link = async (from, to) => refuse(from, to);
+
+  const s = fixture(t);
+  assert.equal(s.act('start', { ids: ['i10'] }), true);
+  s.offer();
+  const verified = s.see('verified');
+  await s.stream();
+  const { op } = await verified;
+  assert.deepEqual(fs.readFileSync(path.join(s.dir, 'source 2.jpg')), bytes);
+  assert.deepEqual(fs.readdirSync(s.dir).sort(), ['source 2.jpg', 'source.jpg'], 'nothing else is left there');
+  const checking = s.see('checking');
+  assert.equal(s.act('trash', { op }), true);
+  assert.equal(s.act('trash', { op }), true);
+  await checking; // the receipt is the copy's own, so it still counts as the verified file
+  assert.equal(s.sent.filter((m) => m.t === T.MEDIA_MOVE && m.a === 'trash').length, 1);
+
+  const other = fixture(t);
+  let claimed = '';
+  onLink = (to) => { claimed = to; fs.writeFileSync(to, 'appeared meanwhile'); };
+  assert.equal(other.act('start', { ids: ['i10'] }), true);
+  other.offer();
+  const partial = other.see('partial');
+  await other.stream();
+  assert.equal((await partial).done, 0);
+  assert.equal(fs.readFileSync(claimed, 'utf8'), 'appeared meanwhile');
+  assert.equal(fs.readFileSync(other.existing, 'utf8'), 'existing');
+  assert.equal(other.sent.some((m) => m.t === T.MEDIA_MOVE && m.a === 'trash'), false);
+});

@@ -165,6 +165,64 @@ function main() {
   fs.rmSync(root, { recursive: true, force: true });
 }
 
+// A volume without hard links (exFAT, many network shares): the verified photo is copied into place instead.
+function noLinks() {
+  const root = fs.mkdtempSync(path.join(scratch, 'twindesk-pb-nolink-'));
+  const { linkSync, writeSync } = fs;
+  try {
+    const box = open(root);
+    const folder = path.join(root, 'archive');
+    fs.mkdirSync(folder);
+    const taken = new Date(2026, 2, 15, 12, 0, 0).getTime();
+    const { y, m } = PB.yearMonth(taken, taken);
+    const at = (name) => path.join(folder, y, m, name);
+    let id = 40;
+    const send = (name, photo) => {
+      const item = PB.itemKey('external_primary', 'vol-9', ++id);
+      arm(box, { folder });
+      feed(box, [{ item, gen: 1, size: photo.length, name, taken, added: 5000 }]);
+      const take = takeOf(box.sent);
+      acceptBody(box, take, photo);
+      return { row: box.ledger.get('phone-1', item, 1), why: box.sent.find((x) => x.t === 'backup.refuse' && x.req === take.req)?.why };
+    };
+    let onLink = () => {};
+    let code = 'ENOTSUP';
+    fs.linkSync = (_from, to) => { onLink(to); throw Object.assign(new Error(code), { code }); };
+
+    const one = Buffer.alloc(PB.CHUNK * 3 + 5, 1);
+    const first = send('IMG_1.jpg', one);
+    assert.strictEqual(first.row?.state, 'done', `a new photo lands (${first.why})`);
+    assert.ok(fs.readFileSync(at('IMG_1.jpg')).equals(one));
+    assert.ok(box.ledger.hasArchived(first.row, folder, one.length), 'the ledger names the copy, not the part');
+
+    // A file that takes the name between the look and the copy stays; the photo gets the next name.
+    onLink = (to) => { onLink = () => {}; fs.writeFileSync(to, 'appeared meanwhile'); };
+    const two = Buffer.from('second photo');
+    assert.strictEqual(send('IMG_2.jpg', two).row.dest, at('IMG_2-2.jpg'));
+    assert.strictEqual(fs.readFileSync(at('IMG_2.jpg'), 'utf8'), 'appeared meanwhile');
+    assert.ok(fs.readFileSync(at('IMG_2-2.jpg')).equals(two));
+
+    // A copy cut short (a full disk) takes only its own file away.
+    let part = false;
+    onLink = () => { part = true; };
+    fs.writeSync = (fd, ...a) => {
+      if (!part) return writeSync(fd, ...a);
+      fs.writeSync = writeSync;
+      writeSync(fd, 'x');
+      throw Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' });
+    };
+    assert.strictEqual(send('IMG_3.jpg', Buffer.from('third photo')).why, 'disk');
+    onLink = () => {};
+
+    code = 'EACCES'; // any other refusal is the archive's own: no second way in
+    assert.strictEqual(send('IMG_4.jpg', Buffer.from('fourth photo')).why, 'disk');
+    assert.deepStrictEqual(filesUnder(folder).sort(), [at('IMG_1.jpg'), at('IMG_2.jpg'), at('IMG_2-2.jpg')].sort());
+  } finally {
+    Object.assign(fs, { linkSync, writeSync });
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
 async function failure() {
   const root = fs.mkdtempSync(path.join(scratch, 'twindesk-pb-fail-'));
   const box = open(root);
@@ -297,6 +355,7 @@ async function failure() {
 }
 
 main();
+noLinks();
 failure().then(() => console.log('photobackup: ok'), (error) => {
   console.error(error);
   process.exitCode = 1;

@@ -257,7 +257,14 @@ UI.tab({
       const peerName = UI.clipRecipientLabel && UI.peer ? UI.peer(s).name : '';
       const key = JSON.stringify([peerName, items.map((h) => [h.historyId, h.at, h.dir, h.from, h.to, h.text, h.size, h.pinned,
         h.image && [h.image.w, h.image.h, h.image.shot, h.image.copy], h.truncated, h.clipped]), sort]);
-      if (key === paintKey) return;
+      if (key === paintKey) { // only time has passed: the rows stay, so a focused one keeps the keyboard
+        for (const h of lastItems) {
+          const when = rowsById.get(h.historyId)?.querySelector('.clip-when');
+          const text = (UI.ago && UI.ago(h.at)) || '';
+          if (when && when.textContent !== text) when.textContent = text;
+        }
+        return;
+      }
       paintKey = key;
       lastItems = items;
       const list = sorted(items, s);

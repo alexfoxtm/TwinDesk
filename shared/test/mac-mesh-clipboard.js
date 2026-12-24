@@ -400,7 +400,7 @@ test('the away queue of a device whose pair sends survives the selected deviceâ€
   clip.consent = { get: (_id, _feature, dir) => dir !== 'out' || sendOut };
   clip.away.destroy();
   clip.away.welcome('peer');
-  bus.setIds([]);
+  bus.setIds(['other']);
   clipboard.text = 'baseline';
   await clip.away._look();
   clipboard.text = 'one';
@@ -415,6 +415,39 @@ test('the away queue of a device whose pair sends survives the selected deviceâ€
   sendOut = false;
   clip.away.configure();
   assert.equal(clip.away.size, 0, 'no pair sends: nothing is kept');
+});
+
+test('Send turned off with nothing connected empties the away queue and stops it', async () => {
+  const { clip, clipboard, bus, settings } = setup();
+  const sent = [];
+  bus.send = (_id, m) => { if (m.t === P.T.CLIP_QUEUE) sent.push(m); return true; };
+  // The real consent: the saved pair of a device that isn't the selected one, and that pair still sends.
+  clip.consent = { get: (id) => (id === bus.selectedId() ? settings.clipboard.send : true) };
+  clip.away.destroy();
+  clip.away.activePair = clip.away.knownPair = () => true;
+  clip.away.welcome('peer');
+  bus.setIds([]);
+  const copy = async (text) => { clipboard.text = text; await clip.away._look(); };
+  await copy('baseline');
+  await copy('before');
+  assert.equal(clip.away.size, 1);
+  settings.clipboard.send = false; // the page's switch: no device is shown, so no pair hears of it
+  clip.applySettings();
+  assert.equal(clip.away.size, 0, 'what waited is gone');
+  await copy('private one');
+  await copy('private two');
+  assert.equal(clip.away.size, 0, 'and nothing more is kept');
+  clip.away.policy('peer', { queue: true, accept: true });
+  bus.setIds(['peer']);
+  clip.away.policy('peer', { queue: true, accept: true });
+  assert.deepEqual(sent, [], 'nothing goes when the device is back');
+
+  bus.setIds([]);
+  settings.clipboard.send = true;
+  clip.applySettings();
+  await copy('private two');
+  await copy('after');
+  assert.equal(clip.away.size, 1, 'Send on again: only the new copy');
 });
 
 test('one watcher event during picture readback still sends the local copy', async () => {
