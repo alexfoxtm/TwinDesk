@@ -114,4 +114,31 @@ class FsBrowseUploadTest {
         send(Proto.T.FILE_CANCEL, "id" to "1")
         assertEquals(before, snapshot())
     }
+
+    @Test fun cancellingLeavesAFileThatTookTheUploadsPlace() = withRig {
+        replacedMidUpload { send(Proto.T.FILE_CANCEL, "id" to "1") }
+    }
+
+    @Test fun aBadChecksumLeavesAFileThatTookTheUploadsPlace() = withRig {
+        replacedMidUpload {
+            end("1", old)
+            val done = frames(Proto.T.FILE_DONE).single()
+            assertFalse(done.getBoolean("ok"))
+            assertEquals("checksum", done.getString("error"))
+        }
+    }
+
+    // Part of an upload arrives, its file is renamed aside and another takes the name; then it fails.
+    private fun Rig.replacedMidUpload(fail: Rig.() -> Unit) {
+        upload("b")
+        offer("1", "report.txt", new.size)
+        assertEquals("1", frames(Proto.T.FILE_ACCEPT).single().getString("id"))
+        val half = new.copyOf(new.size / 2)
+        chunk("1", half)
+        assertTrue(File(dir, "report.txt").renameTo(File(dir, "moved.txt")))
+        put("report.txt", old)
+        fail()
+        assertArrayEquals(old, File(dir, "report.txt").readBytes())
+        assertArrayEquals(half, File(dir, "moved.txt").readBytes())
+    }
 }
