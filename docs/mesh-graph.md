@@ -316,9 +316,16 @@ What still ran on the facade and only served (or heard) the selected device:
   {all}`, as before, so an older app is unchanged); a `pair.sync` from any device is kept for it; the
   settings hold the pair of the device the pages show and take the next one's when the hub says the
   selection changed ('selected'); a change on the pages goes to that device alone. With nothing connected
-  no device is shown, so a change is every paired device's: it is kept in each one's pair and holds when one
-  comes back, whichever side dials (`settings.pairAway` keeps what is still to be told). Sound and Terminal are
-  turned on for one device only, so with nothing connected only their off counts for all. The one-to-one
+  no device is shown. A switch turned off then is off for every paired device: it is kept in each one's pair and
+  holds when one comes back, whichever side dials. A switch turned on then is on only for the devices that had it
+  on before that off, and for the device shown last (`settings.pairShown`), whose value the page shows. A device
+  switched off individually stays off until it is turned on for that device, and nothing waits for it. Sound and
+  Terminal are turned on for one device only, so an on gives them back only to the devices that had them on before
+  the off. The shared on/off values (Share Keyboard) follow the same rule; a value that is no switch (Pace) is
+  every device's. One device's own switch, set while it is away (`shared/consent.js`), is that device's alone and
+  is told when it is back. `settings.pairAway` keeps what is still to be told until it is sent. Apps turned on by
+  opening an app's link is no person's change: with nothing connected it is no device's. The pointer's own
+  sharing switch (`*/mesh/kvm.js`, `kvm.onAway` and `kvm.shownId`) goes the same way. The one-to-one
   `pairsync.js` is unchanged.
 - **`pairFor` is gone**: sound (`mac/audio.js`, `shared/sound-mesh.js`), the
   shadow and the pointer (`*/mesh/kvm.js`) ask `hub.consent` (shared/consent.js) for each device's pair.

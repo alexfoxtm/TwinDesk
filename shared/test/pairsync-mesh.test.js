@@ -1,8 +1,9 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // shared/pairsync-mesh.js: the two-way switches per pair on the bus. Every device's pair is kept and told on
 // its own session; the settings hold the pair of the device the pages show, and follow the selection;
-// a change on the pages goes to that device only; a pair.sync from any device is kept for it. A change with
-// nothing connected is every paired device's, and holds when one comes back.
+// a change on the pages goes to that device only; a pair.sync from any device is kept for it. With nothing
+// connected an off is every paired device's and holds when one comes back; an on is only for the devices that had
+// it on before and the device shown last. A device's own switch set while it is away is told when it is back.
 // Run: node shared/test/pairsync-mesh.test.js
 'use strict';
 
@@ -103,13 +104,22 @@ function end(id, settings, peers) { // peers: [{id, os}] paired; role(peer) = wh
     n.subs = { welcome: [], forgotten: [] };
     n.hub.removeAllListeners();
     n.ps = pairSyncMesh({
-      bus: { on: (t, fn) => { n.heard = fn; }, onPeer: (ev, fn) => (n.subs[ev] = n.subs[ev] || []).push(fn), send: (to, m) => { n.wire.push([to, clone(m)]); return true; } },
+      bus: { on: (t, fn) => { n.heard = fn; }, onPeer: (ev, fn) => (n.subs[ev] = n.subs[ev] || []).push(fn), send: (to, m) => n.send(to, m) },
       hub: n.hub, features: FX, values: VX, settings: () => n.settings, save: () => {},
       setFeature: (f, dir, v) => { flip(n.settings, f, dir, v); n.ps.check(); },
       setValue: (k, v) => { const [sec, key] = VX[k].path; n.settings[sec][key] = v; n.ps.check(); },
       peerRole: (pid) => n.roles[pid] || null, peerOs: () => 'mac', onPair: () => {},
     });
-    n.consent = consent({ features: FX, settings: () => n.settings, selectedId: () => n.hub.selectedId });
+    n.consent = consent({ features: FX, settings: () => n.settings, selectedId: () => n.hub.selectedId, send: (to, m) => n.send(to, m) });
+  };
+  n.send = (to, m) => { // as Session.send: false when the device isn't connected
+    if (!n.roles[to] || n.dead) return false;
+    n.wire.push([to, clone(m)]);
+    return true;
+  };
+  n.down = (pid, next = null) => { // hub.js _down
+    delete n.roles[pid];
+    if (n.hub.selectedId === pid) n.select(next);
   };
   n.up = (pid, role) => { // hub.js _up: welcome, then selected when nothing is
     n.roles[pid] = role;
@@ -155,11 +165,12 @@ for (const dials of ['X', 'Y']) {
     }
     assert.ok(!Object.keys(x.settings.pairAway).length && !Object.keys(y.settings.pairAway).length, 'nothing left to tell');
   }
-  // On, from a pair that was off.
+  // On, from a pair that was off: Y is the device shown last, so it is Y's.
   {
     const { x, y } = apart(dials, (a, b) => {
       a.settings.pairSync.Y.clipboard.out = false; b.settings.pairSync.X.clipboard.in = false;
       a.settings.clipboard.send = false; a.start();
+      a.up('Y', 'guest'); a.down('Y'); a.wire.length = 0;
       a.set('clipboard', 'out', true);
     });
     assert.strictEqual(x.consent.get('Y', 'clipboard', 'out'), true, `${dials} dials: Send on is on`);
@@ -230,5 +241,180 @@ for (const dials of ['X', 'Y']) {
   assert.ok(x.settings.pairAway.N);
   for (const fn of x.subs.forgotten) fn('N');
   assert.ok(!x.settings.pairAway.N);
+}
+
+// ---- an on with nothing connected is only for the devices that had it on, and the one shown last ----
+const EACH = Object.entries(FX).flatMap(([f, d]) => Object.keys(d).map((dir) => [f, dir]));
+const FRESH = ['audio', 'terminal'];
+const MACS = ['B', 'C', 'D'].map((id) => ({ id, os: 'mac' }));
+const without = (f, dir) => { const p = PAIR_ON(); p[f][dir] = false; return p; };
+// B has the switch off by itself, C and D have it on; C was shown last, then everything went away.
+function threeAway(f, dir, pairs = {}) {
+  const x = end('X', flatOn({ B: without(f, dir), C: PAIR_ON(), D: PAIR_ON(), ...pairs }), MACS);
+  x.up('C', 'guest');
+  x.down('C');
+  x.wire.length = 0;
+  return x;
+}
+const has = (x, f, dir) => Object.fromEntries(MACS.map(({ id }) => [id, x.consent.get(id, f, dir)]));
+const onsFor = (x, id) => Object.entries(x.settings.pairAway[id] || {}).filter(([, v]) => v.on === true).map(([k]) => k);
+
+for (const [f, dir] of EACH) for (const restart of [false, true]) {
+  const name = `${f}.${dir}${restart ? ' over restarts' : ''}`;
+  const step = (x, v) => { x.set(f, dir, v); if (restart) x.start(); };
+  const x = threeAway(f, dir);
+  if (restart) x.start();
+  step(x, false);
+  assert.deepStrictEqual(has(x, f, dir), { B: false, C: false, D: false }, `${name}: off is every device's`);
+  step(x, true);
+  assert.deepStrictEqual(has(x, f, dir), { B: false, C: true, D: true }, `${name}: off and on again leaves B off`);
+  assert.strictEqual(x.settings.pairAway.B, undefined, `${name}: nothing waits for B`);
+  // However often, and whoever comes back in whatever way: B is told off and stays off.
+  for (const v of [false, true, false, false, true, true]) step(x, v);
+  assert.deepStrictEqual(has(x, f, dir), { B: false, C: true, D: true }, `${name}: again and again`);
+  for (const role of ['guest', 'host']) {
+    x.up('B', role);
+    x.heard({ all: { [f]: { in: false, out: false } } }, 'B');
+    assert.strictEqual(x.consent.get('B', f, dir), false, `${name}: B back as ${role}`);
+    assert.ok(!x.wire.some(([to, m]) => to === 'B' && m.feature === f && m.on), `${name}: B isn't told on`);
+    x.down('B');
+  }
+
+  // One on, from off everywhere: the device shown last. Sound and Terminal: nobody's.
+  const off = () => without(f, dir);
+  const y = end('X', flatOn({ B: off(), C: off(), D: PAIR_ON() }), MACS);
+  y.up('C', 'guest'); y.down('C');
+  assert.strictEqual(FX[f][dir] && y.consent.flat(f, dir), false);
+  if (restart) y.start();
+  step(y, true);
+  assert.deepStrictEqual(has(y, f, dir), { B: false, C: !FRESH.includes(f), D: true }, `${name}: one on`);
+  assert.deepStrictEqual(onsFor(y, 'B'), [], `${name}: nothing on waits for B`);
+}
+
+// The app was quit with C connected: C is still the device shown last. A device never met isn't turned on.
+{
+  const x = end('X', flatOn({ B: without('clipboard', 'out'), C: without('clipboard', 'out') }), [...MACS, { id: 'N', os: 'mac' }]);
+  x.up('B', 'guest'); x.up('C', 'guest'); x.select('C');
+  x.roles = {}; x.hub.selectedId = null; x.start();
+  x.set('clipboard', 'out', true);
+  assert.deepStrictEqual(['B', 'C', 'N'].map((id) => x.consent.get(id, 'clipboard', 'out')), [false, true, false]);
+  assert.strictEqual(x.settings.pairAway.N, undefined);
+}
+// The settings aren't the last device's any more (another one used them in Direct mode): the on isn't its.
+{
+  const x = threeAway('clipboard', 'out', { C: without('clipboard', 'out') });
+  x.settings.clipboard.send = true; x.start(); // left on by another device
+  x.set('clipboard', 'out', false); x.start(); x.set('clipboard', 'out', true);
+  assert.strictEqual(x.consent.get('C', 'clipboard', 'out'), false);
+}
+// Forgotten: not the device shown last any more.
+{
+  const x = threeAway('clipboard', 'out', { C: without('clipboard', 'out') });
+  for (const fn of x.subs.forgotten) fn('C');
+  x.set('clipboard', 'out', true);
+  assert.strictEqual(x.consent.get('C', 'clipboard', 'out'), false);
+}
+// A shared on/off value goes the same way; a value that is no switch (Pace) is every device's as before.
+{
+  const own = PAIR_ON(); own.values.keyboard = false;
+  const x = threeAway('clipboard', 'out', { B: own });
+  const kb = (v) => { x.settings.kvm.keyboard = v; x.ps.check(); return ['B', 'C', 'D'].map((id) => x.settings.pairSync[id].values.keyboard); };
+  assert.deepStrictEqual(kb(false), [false, false, false]);
+  assert.deepStrictEqual(kb(true), [false, true, true]);
+  assert.strictEqual(x.settings.pairAway.B, undefined);
+  x.settings.sharing.pace = 'steady'; x.ps.check();
+  assert.deepStrictEqual(['B', 'C', 'D'].map((id) => x.settings.pairSync[id].values.pace), ['steady', 'steady', 'steady']);
+}
+
+// ---- one device's own switch, set while it is away ----
+for (const dials of ['X', 'Y']) for (const [f, dir] of EACH) {
+  const back = dir === 'out' ? 'in' : 'out';
+  const name = `${dials} dials: ${f}.${dir}`;
+  // Off for Y alone.
+  let r = apart(dials, (n) => { n.consent.set('Y', f, dir, false); n.ps.check(); });
+  assert.strictEqual(r.x.consent.get('Y', f, dir), false, `${name}, its own off holds`);
+  if (FX[f][back]) assert.strictEqual(r.y.consent.get('X', f, back), false, `${name}, the other end follows`);
+  assert.deepStrictEqual([r.x.settings.pairAway, r.y.settings.pairAway], [{}, {}], `${name}, nothing left to tell`);
+  // The same with the app restarted, and with the page's switch flipped after it.
+  r = apart(dials, (n) => { n.consent.set('Y', f, dir, false); n.start(); n.set(f, dir, false); n.set(f, dir, true); });
+  assert.strictEqual(r.x.consent.get('Y', f, dir), false, `${name}, its own off isn't undone by the page's on`);
+  r = apart(dials, (n) => { n.set(f, dir, false); n.consent.set('Y', f, dir, false); n.set(f, dir, true); });
+  assert.strictEqual(r.x.consent.get('Y', f, dir), false, `${name}, nor when the page was off already`);
+  // The page shows the switch on for Y while the last device's is off: the click only sets Y's.
+  r = apart(dials, (n) => { flip(n.settings, f, dir, false); n.start(); n.set(f, dir, false); n.consent.set('Y', f, dir, false); n.ps.check(); });
+  assert.strictEqual(r.x.consent.get('Y', f, dir), false, `${name}, the page's switch over another device's off`);
+  // On for Y alone: that is the person's own choice for it. (A shell on the other computer is its to allow.)
+  if (f === 'terminal' && dir === 'in') continue;
+  r = apart(dials, (a, b) => {
+    a.settings.pairSync.Y[f][dir] = false;
+    if (FX[f][back]) { b.settings.pairSync.X[f][back] = false; flip(b.settings, f, back, false); }
+    a.start(); b.start();
+    a.consent.set('Y', f, dir, true);
+  });
+  assert.strictEqual(r.x.consent.get('Y', f, dir), true, `${name}, its own on`);
+}
+// Its own on, then the page's off and on: it had it on.
+{
+  const x = threeAway('clipboard', 'out');
+  x.consent.set('B', 'clipboard', 'out', true);
+  x.set('clipboard', 'out', false); x.set('clipboard', 'out', true);
+  assert.strictEqual(x.consent.get('B', 'clipboard', 'out'), true);
+  assert.deepStrictEqual(onsFor(x, 'B'), ['clipboard.out'], 'and is still told');
+}
+// Connected: told at once, nothing waits.
+{
+  const x = threeAway('clipboard', 'out');
+  x.up('C', 'guest'); x.up('D', 'guest');
+  x.consent.set('D', 'clipboard', 'out', false);
+  assert.deepStrictEqual(x.settings.pairAway, {});
+}
+
+// ---- said only when it was sent ----
+{
+  const x = threeAway('clipboard', 'out');
+  x.set('clipboard', 'out', false);
+  x.dead = true; x.up('C', 'guest'); // the socket went before our {all}
+  x.down('C'); x.dead = false;
+  assert.ok(x.settings.pairAway.C, 'still to be told');
+  x.up('C', 'host');
+  x.heard({ all: PAIR_ON() }, 'C');
+  assert.strictEqual(x.settings.clipboard.send, false, 'C’s old on doesn’t undo it');
+  assert.deepStrictEqual(x.wire.filter(([, m]) => m.feature), [['C', { t: 'pair.sync', feature: 'clipboard', dir: 'out', on: false }]]);
+  assert.strictEqual(x.settings.pairAway.C, undefined);
+  // The same for ours over its {all}, and for a switch of the device shown, as it drops.
+  x.dead = true; x.set('clipboard', 'in', false); x.down('C'); x.dead = false;
+  x.up('C', 'host'); x.dead = true;
+  x.heard({ all: PAIR_ON() }, 'C');
+  x.down('C'); x.dead = false; x.up('C', 'host');
+  x.heard({ all: PAIR_ON() }, 'C');
+  assert.strictEqual(x.settings.clipboard.receive, false);
+  assert.strictEqual(x.settings.pairAway.C, undefined);
+}
+// A switch flipped off for the shown device as it dropped is that device's own: another page's on leaves it.
+{
+  const x = threeAway('notifs', 'out');
+  x.up('C', 'guest'); x.dead = true; x.set('clipboard', 'out', false); x.down('C'); x.dead = false;
+  x.up('D', 'guest'); x.down('D');
+  x.set('clipboard', 'out', false); x.set('clipboard', 'out', true);
+  assert.deepStrictEqual(has(x, 'clipboard', 'out'), { B: true, C: false, D: true });
+  assert.strictEqual(x.settings.pairAway.C['clipboard.out'].on, false, 'and it is still told');
+}
+
+// ---- a switch the app turns on by itself (a Dock icon's link) is no person's change ----
+{
+  const x = threeAway('apps', 'in', { C: without('apps', 'in') });
+  x.ps.byApp(() => flip(x.settings, 'apps', 'in', true));
+  x.ps.check();
+  assert.deepStrictEqual(has(x, 'apps', 'in'), { B: false, C: false, D: true });
+  assert.deepStrictEqual(x.settings.pairAway, {});
+  // A person's change waiting for its push is still theirs; with a device shown it is that device's.
+  flip(x.settings, 'clipboard', 'out', false);
+  x.ps.byApp(() => {});
+  assert.deepStrictEqual(has(x, 'clipboard', 'out'), { B: false, C: false, D: false });
+  x.up('C', 'guest');
+  x.wire.length = 0;
+  x.ps.byApp(() => flip(x.settings, 'apps', 'in', true));
+  x.ps.check();
+  assert.deepStrictEqual(x.wire, [['C', { t: 'pair.sync', feature: 'apps', dir: 'in', on: true }]]);
 }
 console.log('pairsync-mesh: ok');

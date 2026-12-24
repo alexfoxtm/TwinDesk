@@ -166,6 +166,14 @@ function exercise(mesh) {
     clear();
     assert.equal(open(fork + 'pc-app/dock-id'), true, `${label} claims a Dock app`);
     assert.deepEqual(seen, [['pc', 'dock-id']], `${label} opens the Dock app`);
+    // Apps off: the link turns them on. In Multi-device as the app's own change, not a person's switch
+    // (pairsync-mesh.js byApp), or with nothing connected it would count for a paired device.
+    clear();
+    ctx.settings.papps.on = false;
+    if (mesh) ctx.pairSync = { byApp(fn) { seen.push(['byApp']); fn(); } };
+    open(fork + 'pc-app/dock-id');
+    assert.deepEqual(seen.map(([k]) => k), mesh ? ['byApp', 'papps', 'pc'] : ['papps', 'pc'], `${label} turns Apps on for it`);
+    ctx.settings.papps.on = true;
 
     clear();
     assert.equal(open(fork + 'pc-app/phone%3Acom.example.app'), true, `${label} claims a phone app`);

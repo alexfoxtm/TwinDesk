@@ -197,7 +197,11 @@ function handleLink(url) {
   let id;
   try { id = decodeURIComponent(m[1]).slice(0, 1024); } catch { return; } // a malformed link: nothing to open
   if (id.startsWith('phone:')) return openPhoneApp(id.slice(6));
-  if (!settings.papps.on) actions.setPcApps({ on: true });
+  if (!settings.papps.on) {
+    const on = () => actions.setPcApps({ on: true });
+    if (pairSync) pairSync.byApp(on); // no person's switch: with nothing connected it is no device's
+    else on();
+  }
   svc.pcApps.openFromLink(id);
 }
 app.on('open-url', (e, url) => {

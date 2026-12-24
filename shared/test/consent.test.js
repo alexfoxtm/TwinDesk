@@ -54,6 +54,21 @@ assert.strictEqual(c.set('A', 'clipboard', 'in', true), false);
 assert.strictEqual(c.set('C', 'remote', 'out', true), false, 'no such way for that feature');
 assert.strictEqual(sent.length, 0);
 
+// Not connected (send says false): kept as still to be told (pairsync-mesh.js pairAway), and an off is the device's own.
+{
+  const st = { clipboard: { send: true, receive: true }, pairSync: { B: { clipboard: { out: true, in: false }, values: {} } } };
+  let up = false;
+  const d = consent({ features: FEATURES, settings: () => st, selectedId: () => null, send: () => up });
+  d.set('B', 'clipboard', 'out', false);
+  d.set('B', 'clipboard', 'in', true);
+  assert.deepStrictEqual(st.pairAway, { B: { 'clipboard.out': { on: false, was: true, own: true }, 'clipboard.in': { on: true, was: false } } });
+  d.set('B', 'clipboard', 'in', false);
+  assert.strictEqual(st.pairAway.B['clipboard.in'].on, false, 'the last one is what waits');
+  up = true;
+  d.set('B', 'clipboard', 'out', true); d.set('B', 'clipboard', 'in', true);
+  assert.deepStrictEqual(st.pairAway, {}, 'told: nothing waits');
+}
+
 // PairSync stashed a pair for a device: 'change' with its id.
 c.changed('B');
 assert.deepStrictEqual(changes, ['C', 'B']);

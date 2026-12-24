@@ -431,6 +431,100 @@ test('cursor sharing switched off and on again with nothing connected is on for 
   }
 });
 
+// A, with B and C paired and gone: C was the last selected.
+async function bothAway(linkedBy) {
+  const N = await world(['A', 'B', 'C'], [['A', 'B'], ['A', 'C']]);
+  const { A, B, C } = N;
+  kvmOn(A);
+  A.settings.kvm.linkedBy = { [B.id]: linkedBy.B, [C.id]: linkedBy.C };
+  A.hub.select(B.id);
+  A.hub.select(C.id);
+  const peers = A.hub.peers();
+  A.hub.peers = () => peers; // still paired
+  A.hub.selectedId = null;
+  A.hub.emit('selected', null);
+  A.kvm._connectedTo = () => false;
+  return N;
+}
+// A new Kvm on the settings as saved.
+function again(A) {
+  store.saveSettings(A.settings);
+  A.settings = store.loadSettings();
+  kvmOn(A);
+  A.kvm._connectedTo = () => false;
+}
+
+for (const restart of [false, true]) {
+  test(`cursor sharing turned on with nothing connected leaves a device switched off by itself off${restart ? ', over restarts' : ''}`, async () => {
+    for (const [linkedBy, flips, want] of [
+      [{ B: false, C: true }, [false, true], { B: false, C: true }],
+      [{ B: false, C: true }, [false, true, false, true], { B: false, C: true }],
+      [{ B: false, C: true }, [false], { B: false, C: false }],
+      [{ B: false, C: false }, [true], { B: false, C: true }], // C is the one shown
+      [{ B: true, C: false }, [true], { B: true, C: true }],
+      [{ B: true, C: true }, [false, true], { B: true, C: true }],
+    ]) {
+      const N = await bothAway(linkedBy);
+      try {
+        const { A, B, C } = N;
+        for (const on of flips) {
+          if (restart) again(A);
+          A.kvm.setLinked(on);
+        }
+        const name = JSON.stringify([linkedBy, flips]);
+        assert.deepStrictEqual({ B: A.kvm._linkedFor(B.id), C: A.kvm._linkedFor(C.id) }, want, name);
+        assert.strictEqual(A.settings.kvm.linkedBy[B.id], want.B, name);
+      } finally {
+        closeAll(N);
+      }
+    }
+  });
+}
+
+test('cursor sharing on with nothing connected: not for a last one that is forgotten or not what is shown', async () => {
+  let N = await bothAway({ B: false, C: false });
+  try {
+    const { A, C } = N;
+    A.hub._peerEvent('forgotten', C.id);
+    A.kvm.setLinked(true);
+    assert.strictEqual(A.kvm._linkedFor(C.id), false, 'forgotten: not the one shown');
+  } finally {
+    closeAll(N);
+  }
+  N = await bothAway({ B: false, C: false });
+  try {
+    const { A, C } = N;
+    A.settings.kvm.linked = true; // another device's, left by Direct mode
+    A.kvm.setLinked(false);
+    A.kvm.setLinked(true);
+    assert.strictEqual(A.kvm._linkedFor(C.id), false, 'the page didn’t show C’s');
+  } finally {
+    closeAll(N);
+  }
+  N = await bothAway({ B: false, C: false });
+  try {
+    const { A, C } = N;
+    A.settings.kvm.linkedBy = {}; // switched off before either was met
+    A.kvm.setLinked(true);
+    assert.deepStrictEqual(A.settings.kvm.linkedBy, { [N.B.id]: false, [C.id]: true });
+  } finally {
+    closeAll(N);
+  }
+});
+
+test('cursor sharing: a device back and told its off is off by itself from then', async () => {
+  const N = await bothAway({ B: true, C: true });
+  try {
+    const { A, B, C } = N;
+    A.kvm.setLinked(false);
+    A.kvm._toldOff(B.id);
+    A.kvm.setLinked(true);
+    assert.deepStrictEqual([A.kvm._linkedFor(B.id), A.kvm._linkedFor(C.id)], [false, true]);
+  } finally {
+    closeAll(N);
+  }
+});
+
 test('the emergency keys keep out the device that was driving, selected or not', async () => {
   const N = await world(['A', 'B', 'C'], TRIANGLE);
   try {

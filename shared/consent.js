@@ -15,7 +15,9 @@
 //     any(ids, feature, dir) on for one of them
 //     set(id, feature, dir, on)  a device that isn't selected: its pair saved and told to it
 //                            (pair.sync, as PairSync tells the selected one); false for the selected
-//                            device (its switch is the settings: set those)
+//                            device (its switch is the settings: set those). Not connected (send says
+//                            false): it waits in settings.pairAway (pairsync-mesh.js), or that device's
+//                            {all}, from before it, would undo it
 //     changed(id)            PairSync stashed a pair for a device: 'change' (id)
 //   Events: 'change' (id | null): a pair changed; null = the settings (the selected device's pair).
 // Terminal and Sound (pairsync-mesh.js FRESH_OFF) are never the settings' for a device with no pair of its
@@ -26,7 +28,7 @@ const { EventEmitter } = require('events');
 const P = require('./protocol.js');
 
 const T = P.T;
-const { FRESH_OFF } = require('./pairsync-mesh.js');
+const { FRESH_OFF, pend, unpend } = require('./pairsync-mesh.js');
 
 class Consent extends EventEmitter {
   constructor({ features, settings, selectedId, send = () => false, save = () => {} }) {
@@ -64,11 +66,14 @@ class Consent extends EventEmitter {
     if (!id || id === this.selectedId() || !this.features[feature] || !this.features[feature][dir]) return false;
     const s = this.settings();
     if (!s.pairSync || typeof s.pairSync !== 'object') s.pairSync = {};
+    const was = this.get(id, feature, dir);
     const cur = s.pairSync[id] || { values: {} };
     cur[feature] = { ...(cur[feature] || {}), [dir]: !!on };
     s.pairSync[id] = cur;
+    const sent = this.send(id, { t: T.PAIR_SYNC, feature, dir, on: !!on }); // told from our side; it flips the direction
+    if (sent === false) pend(s, id, `${feature}.${dir}`, !!on, was, { own: true });
+    else unpend(s, id, `${feature}.${dir}`);
     this.save();
-    this.send(id, { t: T.PAIR_SYNC, feature, dir, on: !!on }); // told from our side; it flips the direction
     this.emit('change', id);
     return true;
   }

@@ -171,6 +171,7 @@ class Kvm extends EventEmitter {
 
     this.hub.bus.onPeer('welcome', (id) => { this.lanes.attach(id); this._onPeerUp(id); });
     this.hub.bus.onPeer('closed', (id) => this._onPeerDown(id));
+    this.hub.bus.onPeer('forgotten', (id) => this._onForgotten(id));
     // Onto Bluetooth with Over Bluetooth off: everything home; back on Wi-Fi it crosses again.
     this.hub.bus.onPeer('transport', (id) => this._bleCheck(id));
     this.hub.on('selected', (id) => this._onSelected(id));
@@ -618,10 +619,17 @@ class Kvm extends EventEmitter {
       this.cfg.linkedBy = { ...(this.cfg.linkedBy || {}), [id]: on }; // per pair
       this._toldOff(id);
     } else if (!this.hub.selectedId && on !== this.linked) {
-      // Nothing is connected: the switch is every paired device's, or the first one back would undo it.
+      // Nothing is connected: an off is every paired device's, or the first one back would undo it. An on is only
+      // for the devices that had it on before that off (kvm.onAway) and the one selected last, whose switch this
+      // is (kvm.shownId). One switched off by itself stays off (as shared/pairsync-mesh.js).
       const ids = this.hub.peers().map((p) => p.id);
-      this.cfg.linkedBy = { ...(this.cfg.linkedBy || {}), ...Object.fromEntries(ids.map((p) => [p, on])) };
+      const had = ids.filter((p) => this._linkedMemory(p) || (this.cfg.onAway || []).includes(p));
+      const last = this.cfg.shownId;
+      if (last && this._linkedMemory(last) !== this.linked) this.cfg.shownId = null; // Direct mode changed the switch since: not its
+      const its = (p) => on && (had.includes(p) || p === this.cfg.shownId);
+      this.cfg.linkedBy = { ...(this.cfg.linkedBy || {}), ...Object.fromEntries(ids.map((p) => [p, its(p)])) };
       this.cfg.offAway = on ? [] : ids; // not yet told; saved, as the off is: the app may restart first
+      this.cfg.onAway = on ? [] : had;
     }
     if (on === this.linked) {
       if (id) store.saveSettings(this.getSettings());
@@ -642,6 +650,7 @@ class Kvm extends EventEmitter {
     const ids = this.cfg.offAway || [];
     if (!ids.includes(id)) return false;
     this.cfg.offAway = ids.filter((x) => x !== id);
+    this.cfg.onAway = (this.cfg.onAway || []).filter((x) => x !== id); // it knows: the off is its own now
     store.saveSettings(this.getSettings());
     return (this.cfg.linkedBy || {})[id] === false;
   }
@@ -661,9 +670,22 @@ class Kvm extends EventEmitter {
     }
   }
 
+  // Forgotten: nothing here is that device's any more.
+  _onForgotten(id) {
+    const k = this.cfg;
+    if (k.shownId !== id && !(k.offAway || []).includes(id)) return;
+    if (k.shownId === id) k.shownId = null;
+    this._toldOff(id);
+    store.saveSettings(this.getSettings());
+  }
+
   // The selection changed: cursor sharing follows the selected device's own memory.
   _onSelected(id) {
     const on = this._linkedMemory(id); // read as _linkedFor does: never switched off is on
+    if (id && this.cfg.shownId !== id) {
+      this.cfg.shownId = id; // whose switch the page shows, also once it is gone
+      store.saveSettings(this.getSettings());
+    }
     if (id && !on && !(id in (this.cfg.linkedBy || {}))) { // the off it came back to is its own from now
       this.cfg.linkedBy = { ...(this.cfg.linkedBy || {}), [id]: false };
       store.saveSettings(this.getSettings());

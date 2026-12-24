@@ -16,11 +16,17 @@
 //     features / values: the platform's pairsync.js FEATURES / VALUES (only those this app syncs)
 //     setFeature / setValue: apply one to the settings with its side effects (ipc.set, the Mac's actions)
 //     check()   with every state push: what changed in the settings goes to the device shown, and is kept
+//     byApp(fn) fn changes a setting for the app itself, not a person: with no device shown it is no device's
 //
-// With no device shown (nothing connected) a change on the pages is every paired device's (hub.peers()): kept
-// in each one's pair, or the first one back would undo it. A device that dials us is told by our {all}. One we
-// dial tells its {all}, from before the change: ours is the newer, so what changed (settings.pairAway[id], saved)
-// goes over it once and is told to that device.
+// With no device shown (nothing connected) a switch turned off on the pages is off for every paired device
+// (hub.peers()): kept in each one's pair, or the first one back would undo it. Turned on it is on only for the
+// devices that had it on before that off, and for the one shown last (settings.pairShown), whose value the page
+// shows. A device switched off by itself stays off, and nothing waits for it. The shared on/off values (Share
+// Keyboard) go the same way. A value that is no switch (Pace, Speed) lets nothing in: it is every device's.
+// A device that dials us is told by our {all}. One we dial tells its {all}, from before the change: ours is the
+// newer, so what changed goes over it once and is told to that device. It waits in settings.pairAway[id], saved,
+// as `feature.dir` (or `values.key`) → { on, was, had?, own? } (pend()), until it is sent. A device's own switch
+// set while it is away (shared/consent.js) waits there too.
 //
 // Off at first (FRESH_OFF): Terminal and Sound start off for a device met for the first time, both ways.
 //
@@ -43,6 +49,36 @@ const GUARD = { terminal: 'out' }; // feature → our direction that lets the ot
 const FRESH_OFF = { terminal: ['out', 'in'], audio: ['out', 'in'] };
 const ASK_MAX = 10;
 
+// What a device that isn't connected is still to be told, for one switch. cur: the pair's value until now.
+//   on, was   the new value, and what both sides had before: back to that is no change, and leaves what the
+//             other side chose meanwhile (an off always waits)
+//   had       only where it isn't `was`: the pair had it on when it was switched off with none shown
+//   own       switched off for this device by itself: only turning it on for this device undoes that
+function pend(settings, id, key, on, cur, { had, own } = {}) {
+  if (!settings.pairAway || typeof settings.pairAway !== 'object') settings.pairAway = {};
+  const all = settings.pairAway;
+  const said = pending(settings, id, key, cur);
+  const was = said ? said.was : cur;
+  if (on === was && on !== false) return unpend(settings, id, key);
+  const e = { on, was };
+  if (on === false && had !== undefined && had !== (was !== false)) e.had = had;
+  if (on === false && own) e.own = true;
+  all[id] = { ...(all[id] || {}), [key]: e };
+}
+
+// What waits for that switch; one the pair no longer has (changed for the device since) says nothing.
+function pending(settings, id, key, cur) {
+  const e = ((settings.pairAway || {})[id] || {})[key];
+  return e && e.on === cur ? e : null;
+}
+
+function unpend(settings, id, key) {
+  const all = settings.pairAway;
+  if (!all || !all[id]) return;
+  delete all[id][key];
+  if (!Object.keys(all[id]).length) delete all[id];
+}
+
 class PairSyncMesh {
   constructor(o) {
     Object.assign(this, { guard: GUARD }, o);
@@ -50,6 +86,8 @@ class PairSyncMesh {
     if (!this.settings().pairAsk || typeof this.settings().pairAsk !== 'object') this.settings().pairAsk = {};
     if (!this.settings().pairAway || typeof this.settings().pairAway !== 'object') this.settings().pairAway = {};
     this.shownId = this.hub.selectedId || null; // whose pair the settings hold
+    if (this.shownId) this.settings().pairShown = this.shownId;
+    else if (!this._showsLast()) delete this.settings().pairShown;
     this.flatWas = this._snapshot(null, true); // the settings as last seen with no device shown
     this.mirroring = false;
     // Only the socket this device is reachable on now (hub.js passes the arrival's ws): a message
@@ -59,7 +97,13 @@ class PairSyncMesh {
       this._heard(m, from);
     });
     this.bus.onPeer('welcome', (id) => this._welcome(id));
-    this.bus.onPeer('forgotten', (id) => { if (this._aways[id]) { delete this._aways[id]; this.save(); } });
+    this.bus.onPeer('forgotten', (id) => {
+      const last = this.settings().pairShown === id;
+      if (!this._aways[id] && !last) return;
+      delete this._aways[id];
+      if (last) delete this.settings().pairShown;
+      this.save();
+    });
     this.hub.on('selected', (id) => this._show(id || null));
   }
 
@@ -71,6 +115,23 @@ class PairSyncMesh {
     const p = this.features[f] && this.features[f][dir];
     const sec = p && this.settings()[p[0]];
     return sec && typeof sec === 'object' ? !!sec[p[1]] : undefined;
+  }
+
+  // At start with none shown: do the settings still hold the pair of the device shown last? Not when another
+  // one used them since (Direct mode): then an on is not that device's. A switch set for it by itself while it
+  // was away is not in the settings, and says nothing about the others.
+  _showsLast() {
+    const id = this.settings().pairShown;
+    const pair = id && this.all[id];
+    if (!pair) return false;
+    for (const f of Object.keys(this.features)) {
+      for (const dir of ['out', 'in']) {
+        const v = (pair[f] || {})[dir];
+        const flat = this._flat(f, dir);
+        if (typeof v === 'boolean' && flat !== undefined && v !== flat && !pending(this.settings(), id, `${f}.${dir}`, v)) return false;
+      }
+    }
+    return true;
   }
 
   _valuesFor(id, phone = !!(this.peerOs && P.isPhoneOs(this.peerOs(id)))) {
@@ -234,8 +295,8 @@ class PairSyncMesh {
   _welcome(id) {
     if (id === this.shownId || !this.shownId) this.check();
     if (this.peerRole && this.peerRole(id) !== 'guest') return;
-    this.bus.send(id, { t: T.PAIR_SYNC, all: this.pairOf(id) });
-    if (this._aways[id]) { delete this._aways[id]; this.save(); } // told with it
+    const sent = this.bus.send(id, { t: T.PAIR_SYNC, all: this.pairOf(id) });
+    if (sent !== false && this._aways[id]) { delete this._aways[id]; this.save(); } // told with it
   }
 
   // The pages show another device: the last one's pair kept as it is now, the next one's into the settings.
@@ -243,7 +304,8 @@ class PairSyncMesh {
     if (id === this.shownId) return;
     this.check();
     this.shownId = id;
-    if (!id) { this.flatWas = this._snapshot(null, true); return; }
+    if (!id) { this.flatWas = this._snapshot(null, true); return; } // the pages still show the last one's
+    if (this.settings().pairShown !== id) { this.settings().pairShown = id; this.save(); }
     const saved = this.all[id];
     if (saved) { // a guarded switch its pair never had: off, not the device shown before
       const p = { ...saved };
@@ -277,7 +339,7 @@ class PairSyncMesh {
         if (typeof old !== 'boolean') { fresh = true; continue; }
         changed = true;
         if (this.guard[f] === dir) this._unask(id, f); // answered on the pages themselves
-        this.bus.send(id, { t: T.PAIR_SYNC, feature: f, dir, on: v });
+        this._tell(id, f, dir, v, old);
       }
     }
     for (const [k, v] of Object.entries(now.values)) {
@@ -285,13 +347,22 @@ class PairSyncMesh {
       if (v === undefined || v === old) continue;
       if (old === undefined) { fresh = true; continue; }
       changed = true;
-      this.bus.send(id, { t: T.PAIR_SYNC, key: k, value: v });
+      this._tell(id, 'values', k, v, old);
     }
     if (changed || fresh) this._keep(id, now);
   }
 
-  // No device shown: what changed in the settings, for every paired device.
-  _checkAway() {
+  // One switch or value to the device shown. Not sent (it is dropping, and the hub hasn't said so yet): it waits.
+  // An off was for this device by itself, so an on with none shown isn't its unless it is still the one shown.
+  _tell(id, f, k, v, old) {
+    const key = `${f}.${k}`;
+    const sent = this.bus.send(id, { t: T.PAIR_SYNC, ...(f === 'values' ? { key: k, value: v } : { feature: f, dir: k, on: v }) });
+    if (sent === false) pend(this.settings(), id, key, v, old, { had: false });
+    else unpend(this.settings(), id, key);
+  }
+
+  // No device shown: what changed in the settings, for the paired devices.
+  _checkAway(person = true) {
     const was = this.flatWas;
     const now = this.flatWas = this._snapshot(null, true);
     const changes = [];
@@ -299,29 +370,40 @@ class PairSyncMesh {
     if (!changes.length) return;
     for (const p of this.hub.peers()) {
       const vals = this._valuesFor(p.id, P.isPhoneOs(p.os));
-      for (const [f, k, v] of changes) if (f !== 'values' || vals[k]) this._keepAway(p.id, f, k, v, was, vals);
+      for (const [f, k, v] of changes) if (f !== 'values' || vals[k]) this._keepAway(p.id, f, k, v, was, vals, person);
     }
   }
 
-  // One of them for one device: into its pair, and what is still to be said over its {all}: `on`, and `was`,
-  // what both had before, so off and on again is no change and leaves what the other side chose meanwhile.
-  _keepAway(id, f, k, v, flat, vals) {
+  // A setting the app turns on by itself (a Dock icon's link turns Apps on). With a device shown it is that
+  // device's as ever: the person opened the app from it. With none it is nobody's.
+  byApp(fn) {
+    if (this.shownId) return void fn();
+    this.check(); // a person's change still waiting for its push
+    fn();
+    this._checkAway(false);
+  }
+
+  // One of them for one device: into its pair, and what is still to be said over its {all} (pend()).
+  _keepAway(id, f, k, v, flat, vals, person) {
     const fresh = !!FRESH_OFF[f] && FRESH_OFF[f].includes(k);
     const saved = this.all[id];
     const old = saved && saved[f] ? saved[f][k] : undefined;
-    const cur = old !== undefined ? old : !fresh && flat[f][k];
-    const key = `${f}.${k}`;
-    const said = this._aways[id] && this._aways[id][key];
-    const was = said && said.on === cur ? said.was : cur;
-    // Sound and Terminal are turned on for one device only, so an on with none shown is nobody's. Only the
-    // device that had it on before the off made here gets it back. Their off is every device's.
-    if (fresh && v && was !== true) return;
+    const cur = old !== undefined ? old : f === 'values' ? flat[f][k] : !fresh && !!flat[f][k];
     if (!saved) this._keep(id, this._closed({ ...flat, values: Object.fromEntries(Object.keys(vals).map((x) => [x, flat.values[x]])) }));
-    const away = { ...(this._aways[id] || {}) };
-    if (v === was && v !== false) delete away[key]; // an off always holds
-    else away[key] = { on: v, was };
-    if (Object.keys(away).length) this._aways[id] = away;
-    else delete this._aways[id];
+    const key = `${f}.${k}`;
+    const said = pending(this.settings(), id, key, cur);
+    const had = said && said.on === false ? (said.had !== undefined ? said.had : said.was !== false) : cur !== false;
+    const own = !!(said && said.own);
+    // An on is this device's only when it had it on before the off made here, or is the one the page shows. Sound
+    // and Terminal are turned on for one device only, so for them not even that one: a page with none connected
+    // names nobody.
+    const its = person && !own && (had || (!fresh && id === this.settings().pairShown));
+    if (!person || (v === true && !its)) {
+      if (old === undefined && typeof cur === 'boolean') this._keep(id, { [f]: { [k]: cur } }); // its own from now: with none the settings count
+      if (person && said && !own && said.was === false) { unpend(this.settings(), id, key); this.save(); } // it was off before too: nothing to tell
+      return;
+    }
+    pend(this.settings(), id, key, v, cur, { had, own });
     if (this.guard[f] === k) this._unask(id, f);
     this._keep(id, { [f]: { [k]: v } });
   }
@@ -335,19 +417,23 @@ class PairSyncMesh {
   _oursOver(raw, id, all) {
     const away = this._aways[id];
     if (!away) return;
-    for (const [key, { on }] of Object.entries(away)) {
+    const left = {};
+    for (const [key, e] of Object.entries(away)) {
+      const { on } = e;
       const [f, k] = key.split('.');
       const theirs = raw[f] && raw[f][k];
-      if (theirs === undefined) continue;
-      if (!all) { delete away[key]; continue; }
+      if (theirs === undefined) { if (!all) left[key] = e; continue; }
+      if (!all) continue;
       const mine = (this.all[id] && this.all[id][f]) || {};
       if (theirs === on || mine[k] !== on) continue; // the same, or changed for this device since
       raw[f][k] = on;
-      this.bus.send(id, { t: T.PAIR_SYNC, ...(f === 'values' ? { key: k, value: on } : { feature: f, dir: k, on }) });
+      const sent = this.bus.send(id, { t: T.PAIR_SYNC, ...(f === 'values' ? { key: k, value: on } : { feature: f, dir: k, on }) });
+      if (sent === false) left[key] = e; // gone again: for its next {all}
     }
-    if (all || !Object.keys(away).length) delete this._aways[id];
+    if (Object.keys(left).length) this._aways[id] = left;
+    else delete this._aways[id];
     this.save();
   }
 }
 
-module.exports = { PairSyncMesh, pairSyncMesh: (o) => new PairSyncMesh(o), GUARD, FRESH_OFF };
+module.exports = { PairSyncMesh, pairSyncMesh: (o) => new PairSyncMesh(o), GUARD, FRESH_OFF, pend, unpend };
