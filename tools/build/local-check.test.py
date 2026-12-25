@@ -690,6 +690,14 @@ class Gate(unittest.TestCase):
         self.assertEqual(code, 2, out)
         self.assertEqual(self.posts(), [])
 
+    def test_plan_check_gradle_must_not_reuse_an_earlier_build(self):
+        for command in ('cd android && ./gradlew test',
+                        'cd android && ./gradlew --no-build-cache test',
+                        'cd android && ./gradlew --rerun-tasks test'):
+            code, out = self.gate('--plan-check', command)
+            self.assertNotEqual(code, 0, out)
+            self.assertIn('--no-build-cache --rerun-tasks', out)
+
     def test_plan_check_holds_both_locks_and_the_slot(self):
         command = 'test -d "$TWINDESK_COMPILE_SLOT"'
         code, out = self.gate('--plan-check', command)
@@ -752,7 +760,7 @@ class Gate(unittest.TestCase):
         code, out = self.gate()
         self.assertEqual(code, 0, out)
         with open(args) as handle:
-            self.assertEqual(handle.read().strip(), '--no-daemon --offline --no-build-cache '
+            self.assertEqual(handle.read().strip(), '--no-daemon --offline --no-build-cache --rerun-tasks '
                              ':app:testFullDebugUnitTest --tests *FooTest')
         self.assertIn(self.env['TWINDESK_GRADLE_LOCK'], self.step('gradle-android')['locks'])
 

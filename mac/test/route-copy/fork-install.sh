@@ -434,7 +434,8 @@ build_android() {
   src="$ROOT/android/app/build/outputs/apk/full/release/app-full-release.apk"
   CURRENT_STEP="android: assembleFullRelease"
   step "android: assembleFullRelease -> $(basename "$NEW_APK")"
-  run_in "$ROOT/android" ./gradlew assembleFullRelease
+  # --no-build-cache: R8 output is cacheable, and nothing later can tell old code under this build number.
+  run_in "$ROOT/android" ./gradlew --no-build-cache assembleFullRelease
   moved_same=0
   if [ "$DRY_RUN" -eq 1 ]; then
     would mkdir -p "$ROOT/android/dist"

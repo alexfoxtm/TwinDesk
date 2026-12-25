@@ -428,9 +428,14 @@ def generate(root, scratch, kind, target):
         handle.write(text)
 
 
+# The gate's verdict never rests on an earlier build. --no-build-cache stops Gradle loading a stored
+# output; --rerun-tasks stops it calling a task UP-TO-DATE from the build folder the worktree still
+# has (two tests read files Gradle is not told about, so an old result could be a wrong one).
+GRADLE_FRESH = ('--no-build-cache', '--rerun-tasks')
+
+
 def gradle_step(root, project, task, filters):
-    # --no-build-cache: the gate's verdict never rests on an output an earlier build stored.
-    command = ['./gradlew', '--no-daemon', '--offline', '--no-build-cache', task]
+    command = ['./gradlew', '--no-daemon', '--offline', *GRADLE_FRESH, task]
     for name in filters:
         command += ['--tests', name]
     return Step('gradle-' + project, [command], ['gradle'], cwd=project, timeout=900, slot=True)
@@ -1068,6 +1073,10 @@ def parse_args(argv):
         parser.error('--timeout-total must be 1..%d seconds' % MAX_TOTAL)
     if args.post_status and args.pr is None and args.mode == 'fast':
         parser.error('--post-status in fast mode needs --pr')
+    for command in args.plan_check:
+        if 'gradlew' in command and not all(flag in command.split() for flag in GRADLE_FRESH):
+            parser.error('a --plan-check that runs gradlew must pass %s: %s'
+                         % (' '.join(GRADLE_FRESH), command))
     return args
 
 
