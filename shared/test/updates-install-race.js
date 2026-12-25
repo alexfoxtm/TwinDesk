@@ -140,6 +140,7 @@ async function race(name, body) {
     releaseOne();
     await installing;
     assert.deepStrictEqual(f.installs, [], 'no empty path and no new version with the old bytes');
+    assert.strictEqual(f.u.view.installError, '', 'an obsolete operation cannot report a failure on the new release');
     const retry = f.u.install();
     await waitFor(() => held.length === 1, 'the retry’s hash read');
     releaseOne();

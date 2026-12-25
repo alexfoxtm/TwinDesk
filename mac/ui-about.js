@@ -118,6 +118,7 @@ UI.tab({
             ? t(u.skipped ? '{version} is available (skipped)' : '{version} is available', { version: u.latest })
             : u.checkedAt ? t('Up to date') : '';
         if (updStatus.textContent !== statusText) updStatus.textContent = statusText;
+        if (updStatus.hidden !== !!u.installError) updStatus.hidden = !!u.installError;
         const action = u.download ? t('Download {file}', { file: u.download.name }) : t('Opens the release page');
         const checked = u.checkedAt ? t(' · checked {time}', { time: new Date(u.checkedAt).toLocaleTimeString(I18n.locale, { hour: 'numeric', minute: '2-digit' }) }) : '';
         updRow.setHint(u.error ? t('Couldn’t check: {error}', { error: u.error })
@@ -126,18 +127,19 @@ UI.tab({
               : t('Version {version}{checked}', { version: u.current, checked }));
         // In place: Update downloads and installs; the row says how far it is.
         const busy = u.stage === 'downloading' || u.stage === 'installing';
-        const getText = !u.canInstall ? t('Download')
+        const getText = !u.installable ? t('Download')
           : u.stage === 'downloading' ? t('Downloading… {percent}%', { percent: Math.round((u.progress || 0) * 100) })
             : u.stage === 'installing' ? t('Installing…')
               : t('Install now');
         if (updGet.textContent !== getText) updGet.textContent = getText;
         if (updGet.disabled !== busy) updGet.disabled = busy;
-        const webHide = !u.available || !u.canInstall;
+        const webHide = !u.installable;
         if (updWeb.hidden !== webHide) updWeb.hidden = webHide;
+        if (updWeb.disabled !== busy) updWeb.disabled = busy;
         if (instRow.hidden !== !u.canInstall) instRow.hidden = !u.canInstall;
         updInstall.set(!!u.install);
         if (u.installError) updRow.setHint(t('Couldn’t update: {error}', { error: u.installError }));
-        else if (u.canInstall && u.available && !u.error) updRow.setHint(t('You have {version}. Updates in place: no reinstall, your settings and permissions stay', { version: u.current }));
+        else if (u.installable && !u.error) updRow.setHint(t('You have {version}. Updates in place: no reinstall, your settings and permissions stay', { version: u.current }));
       }
     };
   },

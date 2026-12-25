@@ -230,7 +230,7 @@
       const u = lastUpdates;
       const url = (u && u.releaseUrl) || 'https://github.com/alexfoxtm/TwinDesk/releases';
       if (window.macshare && window.macshare.openLink) {
-        window.macshare.openLink('releases');
+        window.macshare.openLink(u && u.canInstall ? 'downloadUpdate' : 'updateRelease');
       } else {
         window.open(url, '_blank');
       }
@@ -240,9 +240,8 @@
       if (window.macshare && window.macshare.openUpdate) {
         window.macshare.openUpdate();
       }
-      // A release with no file for this computer, or a failure, keeps the dialog up so it can say
-      // why and the button stays usable; a started download or install closes it as before.
-      if (!u || u.download || u.stage === 'downloading' || u.stage === 'installing') hide();
+      // A browser launch can still fail. Keep its error and retry button in view.
+      if (u && u.installable) hide();
     };
 
     overlay.onclick = (e) => {
@@ -322,6 +321,7 @@
 
     const lead = document.createElement('span');
     lead.className = 'updater-banner-lead';
+    lead.setAttribute('role', 'status');
 
     const sub = document.createElement('span');
     sub.className = 'updater-banner-sub';
@@ -396,7 +396,7 @@
       assetBar.hidden = false;
       assetName.innerHTML = `📦 <span>${escapeHtml(u.download.name)}</span>`;
       assetSize.textContent = formatBytes(u.download.size);
-      updateBtn.textContent = u.canInstall ? t('Install now') : t('Download & Install');
+      updateBtn.textContent = u.installable ? t('Install now') : t('Download');
     } else {
       assetBar.hidden = true;
       updateBtn.textContent = t('Update Now');
@@ -407,6 +407,7 @@
     errorEl.textContent = problem;
     errorEl.hidden = !problem;
     updateBtn.disabled = u.stage === 'downloading' || u.stage === 'installing';
+    overlay._refs.linkBtn.disabled = updateBtn.disabled;
 
     // In place: Install now, and the release on GitHub to download by hand.
     overlay._refs.linkBtn.textContent = u.canInstall ? t('Download from GitHub ↗') : t('View on GitHub ↗');
@@ -526,9 +527,10 @@
       const showBanner = u.available && !u.skipped && bannerDismissedFor !== u.latest;
       banner.hidden = !showBanner;
       if (showBanner) {
-        banner._refs.lead.textContent = t('TwinDesk {version} is available.', { version: u.latest });
-        banner._refs.sub.textContent = u.current ? t('(current: v{version})', { version: u.current }) : '';
-        banner._refs.getBtn.textContent = u.canInstall ? t('Install now') : u.download ? t('Download') : t('Update');
+        const lead = u.installError || t('TwinDesk {version} is available.', { version: u.latest });
+        if (banner._refs.lead.textContent !== lead) banner._refs.lead.textContent = lead;
+        banner._refs.sub.textContent = !u.installError && u.current ? t('(current: v{version})', { version: u.current }) : '';
+        banner._refs.getBtn.textContent = u.installable ? t('Install now') : u.download ? t('Download') : t('Update');
         banner._refs.getBtn.disabled = u.stage === 'downloading' || u.stage === 'installing';
       }
     }
@@ -540,6 +542,7 @@
       if (refs.errorEl.textContent !== problem) refs.errorEl.textContent = problem;
       if (refs.errorEl.hidden !== !problem) refs.errorEl.hidden = !problem;
       refs.updateBtn.disabled = u.stage === 'downloading' || u.stage === 'installing';
+      refs.linkBtn.disabled = refs.updateBtn.disabled;
     }
 
     // Auto-prompt modal if newly available and not dismissed yet
