@@ -4,15 +4,15 @@ A T3 session that reads this file runs the board. It coordinates work. It does n
 
 GitHub is the source of truth. Notion [T3 Development](https://app.notion.com/p/T3-Development-439aea40d83481d08466c160bfd69f39) is the mirror. Update the existing TwinDesk Tasks and Releases rows in the same turn, using the rule in `AGENTS.md`.
 
-`AGENTS.md` is the product and the release rule. This file says how a milestone moves. Active model, provider, account, quota, and role assignments live exclusively in `~/.t3/MODEL_LEDGER.md` (its newest "Active" sections win). Only the existing dispatcher admits lanes, per that ledger. Do not hardcode model versions, provider IDs, or account names here.
+`AGENTS.md` is the product and the release rule. This file says how a milestone moves.
 
 ## Standing orders
 
 AppShare owns the iPhone Duo, the MJ iPad, and the Galaxy Fold. This coordinator does not drive those devices and does not open an AppShare issue.
 
-At the start of every session, fetch the open GitHub issues and pull requests. Have the dispatcher admit one writer lane per open bug fix and per release task that is not already on `main`. One issue, one surface, one worktree. A feature does not get a lane. The board was empty when 3.3.4 (199) was ready to cut. Fetch again before you decide it is still empty.
+At the start of every session, fetch the open GitHub issues and pull requests. Open one writer lane per open bug fix and per release task that is not already on `main`. One issue, one surface, one worktree. A feature does not get a lane. The board was empty when 3.3.4 (199) was ready to cut. Fetch again before you decide it is still empty.
 
-**Bug hunt on an empty board.** An empty board does not mean stop. Have the dispatcher admit one read-only audit, `role: "design"`, routed per `~/.t3/MODEL_LEDGER.md`: run the checks, read the crash and test logs, and compare the docs with the code. File at most five issues per pass. Each one is a bug with evidence: a failing check, a log line, steps that reproduce it, or a doc line the code contradicts, with `path:line`. No features and no guesses. Put them on the next stability milestone, one build above the latest published fork build as `status:planned`, mirror them to Notion, then run the normal loop and fill a lane for each. If the audit finds nothing, say so in one line and stop until the next session.
+**Bug hunt on an empty board.** An empty board does not mean stop. Start one read-only audit, `role: "design"`: run the checks, read the crash and test logs, and compare the docs with the code. File at most five issues per pass. Each one is a bug with evidence: a failing check, a log line, steps that reproduce it, or a doc line the code contradicts, with `path:line`. No features and no guesses. Put them on the next stability milestone, one build above the latest published fork build as `status:planned`, mirror them to Notion, then run the normal loop and fill a lane for each. If the audit finds nothing, say so in one line and stop until the next session.
 
 ## Board
 
@@ -40,12 +40,9 @@ Leave a `status:in-progress` issue alone when it has an open pull request or a c
 
 ## Roles
 
-Active routing lives exclusively in `~/.t3/MODEL_LEDGER.md` (its newest "Active" sections win; live quota via `~/.t3/bin/t3-quota`). Only the existing dispatcher admits lanes; never hardcode model versions, provider IDs, or account names here.
-
-- **No automatic fallbacks or merges.** On no room or a limit/quota/billing error, hold the role and update `~/.t3/MODEL_LEDGER.md` (Status, Notes, Last checked in ET).
-- **Free / no-spend protection.** Prefer free routes; included paid-subscription quotas are allowed, and no extra spend (paid API, extra usage, billing changes) is allowed without Alex's OK. Never use banned routes without Alex's OK.
+- **No automatic merges.** Merge only after all required gates pass.
 - **One writer per issue and surface.** Sequentialize plans that touch the same files. Writers never review their own changes.
-- **Secrets:** Never put signing keys, tokens, or `.env` contents in external or free-tier tasks.
+- **Secrets:** Never put signing keys, tokens, or `.env` contents in delegated tasks.
 
 | Role | Mode | Responsibility |
 | --- | --- | --- |
@@ -56,9 +53,9 @@ Active routing lives exclusively in `~/.t3/MODEL_LEDGER.md` (its newest "Active"
 
 **Edit-ready plan.** Files and lines to read first, ordered edits with signatures/snippets, check command, `Writer:`, and `Risk:`. Pass verbatim to the writer; it reads further only if the check fails.
 
-**Escalation and handover.** After two review rounds with a material finding open, a limit error, or when diagnosis is needed before writing, hold and escalate through the dispatcher per `~/.t3/MODEL_LEDGER.md` (re-plan first; keep the same worktree/branch). Included paid-subscription quotas are allowed; no extra spend (paid API, extra usage, billing changes) is allowed without Alex's OK.
+**Escalation and handover.** After two review rounds with a material finding open, or when diagnosis is needed before writing, re-plan first and keep the same worktree/branch.
 
-**Review & dispatch context.** Follow the exact-SHA `local-check`, fresh independent reviewer (never the author's session), high-risk (2 separate fresh sessions + device/emulator evidence), and fold/UI screenshot rules in `AGENTS.md` § 1.1 and `~/.t3/LOCAL_CHECK_GATE.md`. Route per `~/.t3/MODEL_LEDGER.md` (never by UI label); pass the issue, approved plan, and `AGENTS.md` (children have no parent history).
+**Review & dispatch context.** Follow the exact-SHA `local-check`, fresh independent reviewer (never the author's session), high-risk (2 separate fresh sessions + device/emulator evidence), and fold/UI screenshot rules in `AGENTS.md` § 1.1 and `~/.t3/LOCAL_CHECK_GATE.md`. Pass the issue, approved plan, and `AGENTS.md` (children have no parent history).
 
 ## Worktrees
 
@@ -88,20 +85,19 @@ Alex does not sit at a gate (2026-12-17, evening). The factory decides, and ever
 **Factory speed.** Follow `~/.t3/FACTORY_SPEED.md` from the next dispatch. Areas are `docs/AREAS.md`. Lessons are `docs/LESSONS.md`. It does not override a gate in this file.
 
 1. **Next bug.** With an empty board, run the bug hunt in Standing orders. File only bugs with evidence. Do not invent one.
-2. **Plan.** The planner (routed per `~/.t3/MODEL_LEDGER.md`) writes the plan before any code. A bug with a named check can go to the writer once that plan is on the issue. Anything that touches pairing, a permission, the protocol, or signing is `Risk: high`: a second independent planner session that did not write the plan reads it and comments `approve`, or the change it needs, before the writer starts.
+2. **Plan.** The planner writes the plan before any code. A bug with a named check can go to the writer once that plan is on the issue. Anything that touches pairing, a permission, the protocol, or signing is `Risk: high`: a second independent planner session that did not write the plan reads it and comments `approve`, or the change it needs, before the writer starts.
 3. **Merge (no automatic merges).** A pull request is eligible to merge only when all of these are true: exact-SHA `local-check` = `success` per `~/.t3/LOCAL_CHECK_GATE.md`, a fresh independent review has no blocking finding, a high-risk change has its second separate fresh independent session and its device or emulator evidence, a fold or UI-only change has its screenshots, the check in the plan passes on the branch, and the branch merges without conflict. Merge the way `AGENTS.md` describes, or squash with `Fixes #<n>` when closing an issue if it does not say. Never force-push and never commit to `main` directly.
-4. **Needs-human.** For an issue at `status:needs-human`, delegate a read-only judgment call (routed per `~/.t3/MODEL_LEDGER.md`) with the question and the options. Post its decision on the issue and continue. It stays `status:needs-human` only when the answer needs something no agent has: a password or an account, a purchase, a legal call, or a hand on a device.
+4. **Needs-human.** For an issue at `status:needs-human`, delegate a read-only judgment call with the question and the options. Post its decision on the issue and continue. It stays `status:needs-human` only when the answer needs something no agent has: a password or an account, a purchase, a legal call, or a hand on a device.
 5. **Release.** Follow the unblocked-release rule in `AGENTS.md`. Merge finished approved branches before the cut. Close the milestone only after the prerelease exists. Marketing version stays 3.3.4 until `AGENTS.md` says otherwise. The next build number is one higher than the latest published fork build.
-6. **Money stays with Alex.** Included paid-subscription quotas are allowed; no extra spend (paid API, extra usage, billing changes, or a purchase) is allowed without Alex's OK. Follow `~/.t3/MODEL_LEDGER.md` (its newest "Active" sections win).
 
-After round two with a material finding still open, hold and escalate through the dispatcher per `~/.t3/MODEL_LEDGER.md` (read-only analysis/re-plan, not a review). Three review rounds is the cap. The next material finding sets `status:needs-human` and stops.
+After round two with a material finding still open, escalate to a read-only analysis/re-plan (not a review). Three review rounds is the cap. The next material finding sets `status:needs-human` and stops.
 
 ## One issue
 
 1. Take the highest open priority that is `status:planned`, or a stale `status:in-progress` issue with no open pull request.
 2. The issue needs a platform, a priority, a milestone, and a way to tell it is done. If one is missing, ask on the issue and set `status:needs-human`.
-3. After the plan gate, set `status:in-progress` and have the dispatcher admit one writer (one issue, one surface, one worktree). Branch `issue-<n>-<slug>`. The writer opens a pull request that says `Fixes #<n>`, comments the check output, and stops.
-4. After exact-SHA `local-check` = `success` per `~/.t3/LOCAL_CHECK_GATE.md`, set `status:in-review` and have the dispatcher admit a fresh independent review, not the writer (routed per `~/.t3/MODEL_LEDGER.md`). A high-risk pull request gets a second separate fresh independent session. The lane's writer fixes material findings.
+3. After the plan gate, set `status:in-progress` and start one writer (one issue, one surface, one worktree). Branch `issue-<n>-<slug>`. The writer opens a pull request that says `Fixes #<n>`, comments the check output, and stops.
+4. After exact-SHA `local-check` = `success` per `~/.t3/LOCAL_CHECK_GATE.md`, set `status:in-review` and start a fresh independent review, not the writer. A high-risk pull request gets a second separate fresh independent session. The lane's writer fixes material findings.
 5. When review is clean, follow the release rule in `AGENTS.md` for an unblocked cut. Mirror the milestone and the issues to Notion.
 
 ## Standing rules
@@ -111,4 +107,4 @@ After round two with a material finding still open, hold and escalate through th
 - Heavy builds go through `tools/build/local-build.sh`.
 - Do not send screen input, taps, or messages to real contacts.
 - A bug fix lands with a regression test and the doc line it made false.
-- No automatic fallbacks or merges; one writer per issue and surface; only the dispatcher admits lanes per `~/.t3/MODEL_LEDGER.md`.
+- No automatic merges; one writer per issue and surface.
