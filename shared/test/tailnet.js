@@ -7,8 +7,14 @@ const path = require('path');
 const T = require('../tailnet.js');
 
 for (const a of ['100.64.0.1', '100.101.102.103', '100.127.255.254', 'fd7a:115c:a1e0::1', 'FD7A:115C:A1E0:ab12::5']) assert.ok(T.isTailnet(a), a);
-for (const a of ['100.63.255.255', '100.128.0.1', '10.0.0.5', '192.168.1.2', '100.64.0', '100.64.0.1.2', '', null, 'fd7a:115c:a1e1::1', ' 100.64.0.1']) assert.ok(!T.isTailnet(a), String(a));
+for (const a of [
+  '100.63.255.255', '100.128.0.1', '10.0.0.5', '192.168.1.2', '100.64.0', '100.64.0.1.2',
+  '100.064.0.1', '100.64.00.1', '100.64.256.1', '', null, 'fd7a:115c:a1e1::1', ' 100.64.0.1',
+  'fd7a:115c:a1e0:not-an-ip', 'fd7a:115c:a1e0:', 'fd7a:115c:a1e0:::1', 'fd7a:115c:a1e0::1%en0',
+  'fd7a:115c:a1e0::1/48', '[fd7a:115c:a1e0::1]',
+]) assert.ok(!T.isTailnet(a), String(a));
 assert.deepStrictEqual(T.clean(['100.64.0.1', '192.168.1.2', '100.64.0.1', 'fd7a:115c:a1e0::1', '100.70.0.1']), ['100.64.0.1', 'fd7a:115c:a1e0::1']);
+assert.deepStrictEqual(T.clean(['fd7a:115c:a1e0:not-an-ip', 'fd7a:115c:a1e0::1%en0', 'fd7a:115c:a1e0::1']), ['fd7a:115c:a1e0::1']);
 assert.deepStrictEqual(T.clean('100.64.0.1'), []);
 
 const on = () => ['100.90.0.2'], off = () => [];

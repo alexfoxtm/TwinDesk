@@ -15,6 +15,9 @@ source = source.replace('import UIKit\n', '')
 start = source.index('    private static var receivedLocation: URL {')
 end = source.index('    static var receivedDir: URL {', start)
 source = source[:start] + '    private static var receivedLocation: URL { testRoot }\n\n' + source[end:]
+out_start = source.index('    private static var outboxLocation: URL {')
+out_end = source.index('    private static func isInside(', out_start)
+source = source[:out_start] + '    private static var outboxLocation: URL { testOutbox }\n\n' + source[out_end:]
 
 stubs = r'''import Foundation
 import Security
@@ -50,10 +53,11 @@ final class Link {
         frames.append(message)
         return authorize?({ true }) ?? true
     }
-    func fxRequest(_ id: String, method: String) -> URLRequest? { nil }
+    var fxRequestHandler: ((String, String) -> URLRequest?)?
+    func fxRequest(_ id: String, method: String) -> URLRequest? { fxRequestHandler?(id, method) }
     func fx2Target() -> Fx2.To? { nil }
     func queued() -> Int { 0 }
-    var urlSession: URLSession { URLSession.shared }
+    var urlSession: URLSession = .shared
 }
 final class Capture { func fileFinished(_ batch: String, ok: Bool) {} }
 final class Notifier {
@@ -79,10 +83,11 @@ final class Core {
 func tr(_ key: String, _ args: [String: String] = [:]) -> String { key }
 func trCount(_ n: Int, _ what: String) -> String { "\(n) \(what)" }
 var testRoot = URL(fileURLWithPath: "/")
+var testOutbox = URL(fileURLWithPath: "/")
 let testBase = URL(fileURLWithPath: CommandLine.arguments[1])
 '''
 
-scratch = Path(os.environ.get('TMPDIR') or Path.home() / 'orca/tmp')
+scratch = Path.home() / 'orca/tmp'
 scratch.mkdir(parents=True, exist_ok=True)
 with tempfile.TemporaryDirectory(prefix='td-ios-files-', dir=scratch) as folder:
     work = Path(folder)

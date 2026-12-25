@@ -701,16 +701,28 @@ class Core private constructor(val ctx: Context) : Link.Events {
         return next
     }
 
+    private fun canReconnectEmbedded(previous: Host, offer: EmbeddedOffer): Boolean =
+        previous.os == "mac" && previous.fp == offer.pin && !link.isNetemPeer(previous) &&
+            (previous.embeddedNode == null || previous.embeddedNode == offer.node) &&
+            !link.embeddedPairRejected(previous)
+
     @Synchronized
-    internal fun pairEmbedded(offer: EmbeddedOffer): Boolean {
+    internal fun canReconnectEmbedded(offer: EmbeddedOffer): Boolean =
+        store.hosts().find { it.id == offer.id }?.let { canReconnectEmbedded(it, offer) } == true
+
+    // mayPair: a Mac that isn't already paired and eligible for a plain reconnect may be paired now
+    // (scanned in TwinDesk, or confirmed in QrActivity's dialog). Checked here too, so an unapproved
+    // external link or a host forgotten meanwhile cannot start a new pairing.
+    @Synchronized
+    internal fun pairEmbedded(offer: EmbeddedOffer, mayPair: Boolean = false): Boolean {
         if (cableOnly) return false
         if (peer.connected || !embeddedNetwork.online(offer.node) || NetemRoute.configured?.peer == offer.id) return false
         val previous = store.hosts().find { it.id == offer.id }
         if (previous?.let { it.os != "mac" || it.fp != offer.pin || link.isNetemPeer(it) } == true) return false
-        if (previous != null && (previous.embeddedNode == null || previous.embeddedNode == offer.node) &&
-            !link.embeddedPairRejected(previous)) {
+        if (previous != null && canReconnectEmbedded(previous, offer)) {
             return connectSavedEmbedded(previous, listOf(offer.node), fromQr = true)
         }
+        if (!mayPair) return false
         stopReturn()
         resumeUntil = 0
         resumeHost = null

@@ -3,16 +3,28 @@
 // line does not stay behind.
 package com.twindesk.android
 
+import android.content.ContentProvider
+import android.content.ContentValues
+import android.content.pm.ProviderInfo
+import android.database.Cursor
 import android.net.Uri
+import android.os.ParcelFileDescriptor
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.IOException
 import java.util.concurrent.ExecutorService
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowContentResolver
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], manifest = Config.NONE)
@@ -81,6 +93,49 @@ class PeerOutgoingFileTest {
         assertNotNull(core.peer.busyLine)
         core.peer.onText(next, msg("f.done", "id" to offers(next).single(), "ok" to true).toString())
         assertNull(core.peer.busyLine)
+    }
+
+    // A source file that shrank below the announced Content-Length must throw so the HTTP socket is
+    // closed instead of left desynchronized on keep-alive.
+    @Test fun aShortSourceFileThrowsFromPumpFile() = withPeer { core, ws ->
+        val app = RuntimeEnvironment.getApplication()
+        val dir = File(app.cacheDir, "peer-outgoing-${System.nanoTime()}").apply { mkdirs() }
+        val shortFile = File(dir, "short.txt").apply { writeText("short") } // 5 bytes, offered as 12
+        val provider = object : ContentProvider() {
+            override fun onCreate() = true
+            override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor =
+                ParcelFileDescriptor.open(shortFile, ParcelFileDescriptor.MODE_READ_ONLY)
+            override fun query(uri: Uri, projection: Array<out String>?, selection: String?, selectionArgs: Array<out String>?, sortOrder: String?): Cursor? = null
+            override fun getType(uri: Uri): String? = null
+            override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+            override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
+            override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int = 0
+        }
+        provider.attachInfo(app, ProviderInfo().apply { authority = "fixture" })
+        ShadowContentResolver.registerProviderInternal("fixture", provider)
+        try {
+            core.peer.write("key", "session-key")
+            assertTrue(core.peer.sendFiles(listOf(item("short.txt"))))
+            val id = offers(ws).single()
+
+            try {
+                core.peer.onRequest(
+                    "GET",
+                    "/peer/f/$id",
+                    mapOf(Peer.HDR to "session-key"),
+                    ByteArrayInputStream(ByteArray(0)),
+                    ByteArrayOutputStream(),
+                    ws.sock,
+                )
+                fail("expected IOException when source file is shorter than declared size")
+            } catch (e: IOException) {
+                assertEquals("the file shrank", e.message)
+            }
+            assertNull("failed short send left busyLine behind", core.peer.busyLine)
+            assertTrue((core.peer.read("outFiles") as Map<*, *>).isEmpty())
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 
     // Three files; the event happens once, when the first has been offered and the second is next.

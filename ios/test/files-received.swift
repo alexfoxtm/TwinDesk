@@ -3,11 +3,90 @@
 import Foundation
 import CryptoKit
 
+final class LockedBox<T> {
+    private let lock = NSLock()
+    private var storage: T
+    init(_ value: T) { storage = value }
+    func get() -> T { lock.lock(); defer { lock.unlock() }; return storage }
+    func set(_ value: T) { lock.lock(); storage = value; lock.unlock() }
+    @discardableResult
+    func update<R>(_ body: (inout T) -> R) -> R {
+        lock.lock()
+        defer { lock.unlock() }
+        return body(&storage)
+    }
+}
+
+final class PullStubProtocol: URLProtocol {
+    private static let lock = NSLock()
+    private static var startHandlers: [String: (URLRequest, URLProtocolClient, URLProtocol) -> Void] = [:]
+    private static var stopHandlers: [String: () -> Void] = [:]
+
+    static func register(path: String,
+                         start: @escaping (URLRequest, URLProtocolClient, URLProtocol) -> Void,
+                         stop: (() -> Void)? = nil) {
+        lock.lock()
+        startHandlers[path] = start
+        if let stop { stopHandlers[path] = stop } else { stopHandlers.removeValue(forKey: path) }
+        lock.unlock()
+    }
+
+    static func clear() {
+        lock.lock()
+        startHandlers.removeAll()
+        stopHandlers.removeAll()
+        lock.unlock()
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let path = request.url?.path ?? ""
+        Self.lock.lock()
+        let handler = Self.startHandlers[path]
+        Self.lock.unlock()
+        guard let client, let handler else {
+            client?.urlProtocol(self, didFailWithError: URLError(.fileDoesNotExist))
+            return
+        }
+        handler(request, client, self)
+    }
+
+    override func stopLoading() {
+        let path = request.url?.path ?? ""
+        Self.lock.lock()
+        let handler = Self.stopHandlers[path]
+        Self.lock.unlock()
+        handler?()
+    }
+}
+
 @main
 struct FilesReceivedTests {
     static func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath: url.path) }
     static func read(_ url: URL) -> Data? { try? Data(contentsOf: url) }
     static func fileSize(_ url: URL) -> Int64? { ((try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize).map(Int64.init) }
+
+    static func spinMain(until ready: () -> Bool, timeout: TimeInterval = 5) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !ready() && Date() < deadline {
+            RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01))
+        }
+        return ready()
+    }
+
+    static func findFile(named name: String, under dir: URL) -> URL? {
+        guard let e = FileManager.default.enumerator(at: dir, includingPropertiesForKeys: [.isRegularFileKey]) else { return nil }
+        for case let url as URL in e {
+            if url.lastPathComponent == name { return url }
+        }
+        return nil
+    }
+
+    static func dirEntries(_ dir: URL) -> [URL] {
+        (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
+    }
 
     static func accept(_ core: Core, _ id: String) -> JSON? {
         core.sent.last { ($0["t"] as? String) == Proto.T.fileAccept && ($0["id"] as? String) == id }
@@ -182,9 +261,238 @@ struct FilesReceivedTests {
                      "earlier finished files stay")
     }
 
+    // adopt() moves only files inside Documents/Inbox/ or temporaryDirectory (with trailing '/'
+    // boundary checks). Files in Documents/, Documents/Received/, or Documents/Inbox2/ must be
+    // copied so opening a file in place from Files › On My iPhone › TwinDesk never deletes it.
+    static func adoptOwnership() {
+        let fm = FileManager.default
+        let docs = testRoot.deletingLastPathComponent()
+        let received = testRoot
+        let inbox = docs.appendingPathComponent("Inbox", isDirectory: true)
+        let inbox2 = docs.appendingPathComponent("Inbox2", isDirectory: true)
+        let tempSub = fm.temporaryDirectory.appendingPathComponent("adopt-test-" + UUID().uuidString, isDirectory: true)
+        let outbox = testBase.appendingPathComponent("AdoptOutbox", isDirectory: true)
+        testOutbox = outbox
+
+        let docsPath = docs.standardizedFileURL.resolvingSymlinksInPath().path
+        let tmpPath = fm.temporaryDirectory.standardizedFileURL.resolvingSymlinksInPath().path
+        let tmpPrefix = tmpPath.hasSuffix("/") ? tmpPath : tmpPath + "/"
+        precondition(!docsPath.hasPrefix(tmpPrefix), "test Documents directory must be disjoint from temporaryDirectory")
+
+        try! fm.createDirectory(at: received, withIntermediateDirectories: true)
+        try! fm.createDirectory(at: inbox, withIntermediateDirectories: true)
+        try! fm.createDirectory(at: inbox2, withIntermediateDirectories: true)
+        try! fm.createDirectory(at: tempSub, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempSub) }
+
+        let receivedFile = received.appendingPathComponent("received-orig.txt")
+        let docFile = docs.appendingPathComponent("doc-orig.txt")
+        let inbox2File = inbox2.appendingPathComponent("sibling.txt")
+        let inboxFile = inbox.appendingPathComponent("from-inbox.txt")
+        let tempFile = tempSub.appendingPathComponent("from-temp.txt")
+
+        try! Data("keep-received".utf8).write(to: receivedFile)
+        try! Data("keep-doc".utf8).write(to: docFile)
+        try! Data("keep-inbox2".utf8).write(to: inbox2File)
+        try! Data("move-inbox".utf8).write(to: inboxFile)
+        try! Data("move-temp".utf8).write(to: tempFile)
+
+        let core = Core()
+        let files = core.files
+
+        files.adopt(receivedFile)
+        precondition(exists(receivedFile), "adopt on Documents/Received/ keeps the original file")
+        precondition(read(receivedFile) == Data("keep-received".utf8), "adopt leaves original bytes intact")
+        let copiedReceived = findFile(named: "received-orig.txt", under: outbox)
+        precondition(copiedReceived != nil && read(copiedReceived!) == Data("keep-received".utf8), "adopt copies Documents/Received/ file to Outbox")
+
+        files.adopt(docFile)
+        precondition(exists(docFile), "adopt on Documents/ keeps the original file")
+        let copiedDoc = findFile(named: "doc-orig.txt", under: outbox)
+        precondition(copiedDoc != nil && read(copiedDoc!) == Data("keep-doc".utf8), "adopt copies Documents/ file to Outbox")
+
+        files.adopt(inbox2File)
+        precondition(exists(inbox2File), "adopt on Documents/Inbox2/ keeps the original file (trailing slash boundary)")
+        let copiedInbox2 = findFile(named: "sibling.txt", under: outbox)
+        precondition(copiedInbox2 != nil && read(copiedInbox2!) == Data("keep-inbox2".utf8), "adopt copies Documents/Inbox2/ file to Outbox")
+
+        files.adopt(inboxFile)
+        precondition(!exists(inboxFile), "adopt on Documents/Inbox/ moves the file out of Inbox")
+        let movedInbox = findFile(named: "from-inbox.txt", under: outbox)
+        precondition(movedInbox != nil && read(movedInbox!) == Data("move-inbox".utf8), "adopt moves Documents/Inbox/ file into Outbox")
+
+        files.adopt(tempFile)
+        precondition(!exists(tempFile), "adopt on temporaryDirectory moves the temporary file")
+        let movedTemp = findFile(named: "from-temp.txt", under: outbox)
+        precondition(movedTemp != nil && read(movedTemp!) == Data("move-temp".utf8), "adopt moves temporaryDirectory file into Outbox")
+
+        precondition(files.waitingShares == 5, "all five adopted files are queued")
+    }
+
+    // Files.copy must use throwing read/write APIs and return nil on a closed FileHandle
+    // instead of raising an uncatchable NSFileHandleOperationException.
+    static func copyClosedHandle() {
+        let fm = FileManager.default
+        let dir = testBase.appendingPathComponent("copy-test", isDirectory: true)
+        try! fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        let src = dir.appendingPathComponent("src.bin")
+        let payload = Data((0..<4096).map { UInt8($0 & 0xff) })
+        try! payload.write(to: src)
+
+        let closedDest = dir.appendingPathComponent("closed.bin")
+        precondition(fm.createFile(atPath: closedDest.path, contents: nil))
+        let closedHandle = try! FileHandle(forWritingTo: closedDest)
+        try! closedHandle.close()
+
+        let closedResult = Files.copy(src, into: closedHandle)
+        precondition(closedResult == nil, "Files.copy against a closed FileHandle returns nil cleanly")
+        precondition(fileSize(closedDest) == 0, "no bytes written to closed FileHandle")
+
+        let openDest = dir.appendingPathComponent("open.bin")
+        precondition(fm.createFile(atPath: openDest.path, contents: nil))
+        let openHandle = try! FileHandle(forWritingTo: openDest)
+        let openResult = Files.copy(src, into: openHandle)
+        try! openHandle.close()
+        guard let (hash, count) = openResult else { fatalError("Files.copy against an open FileHandle succeeds") }
+        precondition(count == Int64(payload.count))
+        precondition(Data(hash.finalize()).hex == Data(SHA256.hash(data: payload)).hex)
+        precondition(read(openDest) == payload)
+    }
+
+    // Cancelling or closing an in-flight pull() download or self.io copy must cancel the
+    // URLSessionDownloadTask, never crash or write after close, and always remove the fx-* temp file.
+    static func pullCancelSafety() {
+        let fm = FileManager.default
+        let pullTmp = testBase.appendingPathComponent("pull-tmp", isDirectory: true)
+        try! fm.createDirectory(at: pullTmp, withIntermediateDirectories: true)
+
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.protocolClasses = [PullStubProtocol.self]
+        let session = URLSession(configuration: cfg)
+        defer {
+            session.invalidateAndCancel()
+            PullStubProtocol.clear()
+        }
+
+        let core = Core()
+        core.link.urlSession = session
+        core.link.fxRequestHandler = { id, method in
+            var req = URLRequest(url: URL(string: "https://stub.local/fx/\(id)")!)
+            req.httpMethod = method
+            return req
+        }
+        let files = core.files
+        files.pullTempDir = { pullTmp }
+
+        // 1. Cancel while the download task is still in flight: pullTask is retained and cancelled.
+        let dlStarted = LockedBox(false)
+        let dlStopped = LockedBox(false)
+        PullStubProtocol.register(
+            path: "/fx/p-dl",
+            start: { req, client, proto in
+                let res = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)!
+                client.urlProtocol(proto, didReceive: res, cacheStoragePolicy: .notAllowed)
+                dlStarted.set(true)
+            },
+            stop: {
+                dlStopped.set(true)
+            }
+        )
+        precondition(files.onMessage(Proto.T.fileOffer,
+            ["id": "p-dl", "batch": "pb-dl", "rel": "dl.bin", "size": 2 << 20, "count": 1, "drop": "send"]))
+        precondition(files.onMessage(Proto.T.filePull, ["id": "p-dl"]))
+        precondition(spinMain(until: { dlStarted.get() }), "pull download task started")
+        precondition(files.onMessage(Proto.T.fileCancel, ["id": "p-dl", "batch": "pb-dl", "_filesRoute": core.link.route!]))
+        precondition(spinMain(until: { dlStopped.get() }), "cancelIncomingBatch cancels the retained URLSessionDownloadTask")
+        precondition(!exists(testRoot.appendingPathComponent("dl.bin")), "cancelled download target is removed")
+
+        // 2. Cancel via abort (file.cancel) while self.io is mid-copy across multiple 1 MB chunks.
+        let payload = Data((0..<(3 << 20)).map { UInt8(truncatingIfNeeded: $0 &* 17 &+ 3) })
+        func servePayload(path: String) {
+            PullStubProtocol.register(path: path, start: { req, client, proto in
+                let res = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)!
+                client.urlProtocol(proto, didReceive: res, cacheStoragePolicy: .notAllowed)
+                client.urlProtocol(proto, didLoad: payload)
+                client.urlProtocolDidFinishLoading(proto)
+            })
+        }
+
+        servePayload(path: "/fx/p-abort")
+        let abortChunks = LockedBox(0)
+        let abortSawTemp = LockedBox(false)
+        let abortClosed = LockedBox(false)
+        files.onPullCopyChunk = {
+            let n = abortChunks.update { $0 += 1; return $0 }
+            if n == 1 {
+                if !dirEntries(pullTmp).isEmpty { abortSawTemp.set(true) }
+                DispatchQueue.main.sync {
+                    _ = files.onMessage(Proto.T.fileCancel, ["id": "p-abort"])
+                }
+                abortClosed.set(true)
+            } else {
+                fatalError("pull copy wrote another chunk after abort closed the handle")
+            }
+        }
+        precondition(files.onMessage(Proto.T.fileOffer,
+            ["id": "p-abort", "batch": "pb-abort", "rel": "abort.bin", "size": payload.count, "count": 1, "drop": "send"]))
+        precondition(files.onMessage(Proto.T.filePull, ["id": "p-abort"]))
+        precondition(spinMain(until: { abortClosed.get() && dirEntries(pullTmp).isEmpty }), "abort mid-copy finishes and cleans temp file")
+        files.drainIO()
+        _ = spinMain(until: { !files.receiving }, timeout: 1)
+        precondition(abortSawTemp.get(), "fx-* temp file existed while copy was in flight")
+        precondition(abortChunks.get() == 1, "no chunks written after close")
+        precondition(!exists(testRoot.appendingPathComponent("abort.bin")), "aborted target file is removed and not recreated")
+        precondition(dirEntries(pullTmp).isEmpty, "fx-* temp file is cleaned up after abort")
+        precondition(!core.sent.contains { ($0["t"] as? String) == Proto.T.filePull && ($0["id"] as? String) == "p-abort" && ($0["failed"] as? Bool) == true },
+                     "aborted pull does not trigger fx fallback")
+
+        // 3. Close via onClosed() (keep()) while self.io is mid-copy: no crash, no write after close, temp cleaned.
+        servePayload(path: "/fx/p-close")
+        let closeChunks = LockedBox(0)
+        let closeSawTemp = LockedBox(false)
+        let closeDone = LockedBox(false)
+        files.onPullCopyChunk = {
+            let n = closeChunks.update { $0 += 1; return $0 }
+            if n == 1 {
+                if !dirEntries(pullTmp).isEmpty { closeSawTemp.set(true) }
+                DispatchQueue.main.sync {
+                    files.onClosed()
+                }
+                closeDone.set(true)
+            } else {
+                fatalError("pull copy wrote another chunk after onClosed closed the handle")
+            }
+        }
+        precondition(files.onMessage(Proto.T.fileOffer,
+            ["id": "p-close", "batch": "pb-close", "rel": "close.bin", "size": payload.count, "count": 1, "drop": "send"]))
+        precondition(files.onMessage(Proto.T.filePull, ["id": "p-close"]))
+        precondition(spinMain(until: { closeDone.get() && dirEntries(pullTmp).isEmpty }), "onClosed mid-copy finishes and cleans temp file")
+        files.drainIO()
+        _ = spinMain(until: { !files.receiving }, timeout: 1)
+        precondition(closeSawTemp.get(), "fx-* temp file existed while copy was in flight")
+        precondition(closeChunks.get() == 1, "no chunks written after onClosed")
+        precondition(!exists(testRoot.appendingPathComponent("close.bin")), "unkeepable pull target is removed on close")
+        precondition(dirEntries(pullTmp).isEmpty, "fx-* temp file is cleaned up after onClosed")
+
+        // 4. Normal pull() still completes cleanly, verifies checksum, and removes its temp file.
+        files.onPullCopyChunk = nil
+        servePayload(path: "/fx/p-ok")
+        let sha = Data(SHA256.hash(data: payload)).hex
+        precondition(files.onMessage(Proto.T.fileOffer,
+            ["id": "p-ok", "batch": "pb-ok", "rel": "ok.bin", "size": payload.count, "count": 1, "drop": "send"]))
+        precondition(files.onMessage(Proto.T.filePull, ["id": "p-ok"]))
+        precondition(files.onMessage(Proto.T.fileEnd, ["id": "p-ok", "sha256": sha]))
+        precondition(spinMain(until: { !files.receiving }), "normal pull finishes")
+        let okURL = testRoot.appendingPathComponent("ok.bin")
+        precondition(read(okURL) == payload, "normal pull writes exact bytes")
+        precondition(Files.partialRun(okURL) == nil, "normal pull unmarks partial on completion")
+        precondition(dirEntries(pullTmp).isEmpty, "normal pull cleans up fx-* temp file")
+    }
+
     static func main() {
-        let base = testBase.appendingPathComponent("Received")
+        let base = testBase.appendingPathComponent("Documents", isDirectory: true).appendingPathComponent("Received", isDirectory: true)
         testRoot = base
+        testOutbox = testBase.appendingPathComponent("Outbox", isDirectory: true)
         try! FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
         let core = Core()
         let files = core.files
@@ -207,6 +515,9 @@ struct FilesReceivedTests {
         precondition(read(base.appendingPathComponent("flat 2.txt")) == Data("two".utf8))
         keptPrefix()
         keptExpiry()
-        print("files received: a repeated relative path keeps both files, and a kept prefix survives a pause or a drop")
+        adoptOwnership()
+        copyClosedHandle()
+        pullCancelSafety()
+        print("files received: repeated names, kept prefixes, adopt ownership, closed handle copy, and pull cancellation all pass")
     }
 }

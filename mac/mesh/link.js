@@ -229,6 +229,7 @@ class Link extends EventEmitter {
     this.mode = mode;
     this.nw = this.nm = null;
     let target = mode === 'pair' ? this.pairState : this.pairing;
+    if (!target) return;
     if (mode === 'session' && this.dialAt) target = { ...target, address: this.dialAt, port: this.dialPort || target.port }; // this attempt only (Tailnet.pick, discovery)
     let fromSeen = mode === 'session' && !!this.fromSeen;
     if (mode === 'session' && this.given) { // Connect's own address goes first
@@ -238,11 +239,32 @@ class Link extends EventEmitter {
     this.dialAt = '';
     this.dialPort = 0;
     this.fromSeen = false;
-    const ws = new WebSocket(`wss://${target.address}:${target.port}`, {
-      rejectUnauthorized: false, // self-signed; the fingerprint is pinned instead
-      maxPayload: P.MAX_PAYLOAD,
-      handshakeTimeout: 5000,
-    });
+    const addr = typeof target.address === 'string' ? target.address : '';
+    const host = addr.includes(':') && !addr.startsWith('[') ? `[${addr}]` : addr;
+    let ws;
+    try {
+      ws = new WebSocket(`wss://${host}:${target.port}`, {
+        rejectUnauthorized: false, // self-signed; the fingerprint is pinned instead
+        maxPayload: P.MAX_PAYLOAD,
+        handshakeTimeout: 5000,
+      });
+    } catch (err) {
+      this.ws = null;
+      this.lastError = (err && (err.code || err.message)) || 'Invalid address';
+      if (mode === 'pair') {
+        this._pairFailed(`Couldn’t connect to ${target.address}${this.lastError ? ` (${this.lastError})` : ''}.`);
+        return;
+      }
+      if (this.pairing) {
+        if (this.given && target.address === this.given.address && target.port === (this.given.port || this.pairing.port)) this.given = null;
+        const stored = target.address === this.pairing.address && target.port === this.pairing.port;
+        if (fromSeen && !stored) this.silentSeen.add(target.address + ':' + target.port);
+        else if (!fromSeen && stored) this.silentSeen.clear();
+      }
+      if (this.stopped) return this._setStatus('stopped', this.stopped.message);
+      if (this.pairing && this.status.state !== 'identity_changed') this._scheduleReconnect();
+      return;
+    }
     Object.assign(ws, { address: target.address, port: target.port, fromSeen }); // fromSeen: discovery's address, saved once a session is up there
     this.ws = ws;
     let seenFp = '';

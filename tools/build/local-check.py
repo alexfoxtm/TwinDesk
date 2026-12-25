@@ -164,10 +164,16 @@ SWIFT = {
     'ios/test/transport-name.swift': {'sources': [_C + 'Transport.swift']},
     'ios/test/unlock-forget.swift': {'sources': [_C + 'PairRun.swift', _C + 'Unlock.swift']},
     'mac-helper/test/crossing-modifier.swift': _helper('CrossingModifier'),
+    'mac-helper/test/deck-concurrency.swift': _helper(
+        'Deck', flags=['-framework', 'ApplicationServices', '-framework', 'IOKit']),
     'mac-helper/test/emergency-input-gate.swift': _helper('EmergencyInputGate'),
     'mac-helper/test/emergency-shortcut.swift': _helper('EmergencyShortcut', 'KeyCodes'),
     'mac-helper/test/input-source-shortcut.swift': _helper('InputSourceShortcut',
                                                            generate='input-sources'),
+    'mac-helper/test/iosusb-annexb.swift': {
+        'sources': ['mac-helper/Sources/macshare-iosusb/AnnexB.swift'],
+        'flags': ['-framework', 'CoreMedia'],
+    },
     'mac-helper/test/key-flags.swift': _helper('KeyCodes'),
     'mac-helper/test/mission-control-key.swift': _helper('KeyCodes'),
     'mac-helper/test/mod-settle.swift': _helper('ModSettle'),

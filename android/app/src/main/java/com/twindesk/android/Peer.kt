@@ -47,6 +47,7 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 class Peer(val core: Core) : PeerServer.Handler, Link.Events {
     private val ctx = core.ctx
@@ -581,6 +582,9 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
         main.post { for (cb in waiting) runCatching { cb(JSONObject().put("error", tr("Disconnected"))) } }
         for (id in inFiles.keys.toList()) inFailed(id)
         for (id in outFiles.keys.toList()) outDone(id, false)
+        for (b in batches.values.toList()) {
+            if (batches.remove(b.id, b)) Notify.cancelFiles(ctx, b.key)
+        }
         PeerScreen.stopAll(this)
         hosting()
         core.changed()
@@ -783,7 +787,10 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
     // the one receiving. Into Download/TwinDesk.
 
     class OutFile(val id: String, val uri: Uri, val name: String, val size: Long, val batch: String)
-    class InFile(val id: String, val name: String, val size: Long, val batch: String, val uri: Uri, val out: OutputStream) { @Volatile var got = 0L }
+    class InFile(val id: String, val name: String, val size: Long, val batch: String, val uri: Uri, val out: OutputStream) {
+        @Volatile var got = 0L
+        val claimed = AtomicBoolean(false)
+    }
     class Batch(val id: String, val count: Int, val bytes: Long, val up: Boolean, val name: String) {
         var done = 0; var ok = true; var moved = 0L; var last = 0L
         val key = (id.hashCode() and 0x7fff) or (if (up) 0x8000 else 0)
@@ -851,6 +858,7 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
                 sent += n
                 moved(f.batch, n.toLong())
             }
+            if (sent != f.size) throw java.io.IOException("the file shrank")
         }
     }
 
@@ -921,7 +929,11 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
     }
 
     private fun inFinish(f: InFile) {
-        if (inFiles.remove(f.id) == null) return
+        if (!inFiles.remove(f.id, f)) return
+        completeInFile(f)
+    }
+
+    private fun completeInFile(f: InFile) {
         runCatching { f.out.close() }
         ctx.contentResolver.update(f.uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
         send(msg("f.done", "id" to f.id, "ok" to true))
@@ -930,6 +942,15 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
 
     private fun inFailed(id: String) {
         val f = inFiles.remove(id) ?: return
+        failInFile(f)
+    }
+
+    private fun inFailed(f: InFile) {
+        if (!inFiles.remove(f.id, f)) return
+        failInFile(f)
+    }
+
+    private fun failInFile(f: InFile) {
         runCatching { f.out.close() }
         runCatching { ctx.contentResolver.delete(f.uri, null, null) }
         finished(f.batch, false, null)
@@ -1111,8 +1132,19 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
                 val id = Uri.decode(p.removePrefix("/peer/f/"))
                 if (method == "PUT") {
                     val f = inFiles[id] ?: return PeerServer.respond(out, 404)
+                    if (!f.claimed.compareAndSet(false, true)) return PeerServer.respond(out, 409)
                     val ok = runCatching { receive(f, body) }.onFailure { Log.w("TwinDesk", "peer: receive ${f.name}: ${it.message}") }.isSuccess
-                    if (ok) { work.execute { inFinish(f) }; PeerServer.respond(out, 200) } else { inFailed(id); PeerServer.respond(out, 500) }
+                    if (ok) {
+                        if (inFiles.remove(id, f)) {
+                            work.execute { completeInFile(f) }
+                            PeerServer.respond(out, 200)
+                        } else {
+                            PeerServer.respond(out, 500)
+                        }
+                    } else {
+                        inFailed(f)
+                        PeerServer.respond(out, 500)
+                    }
                 } else if (method == "GET") {
                     val f = outFiles[id] ?: return PeerServer.respond(out, 404)
                     PeerServer.streamHead(out, f.size)

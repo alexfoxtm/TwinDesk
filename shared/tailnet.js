@@ -7,6 +7,7 @@
 // settings.net.tailscale on (on by default: without Tailscale nothing here ever runs a dial).
 // Nothing else changes: same port, same pinned certificate and token as on the local network.
 'use strict';
+const net = require('net');
 const os = require('os');
 
 const MAX = 2; // addresses kept per computer
@@ -16,8 +17,8 @@ function use(fn) { if (typeof fn === 'function') enabled = fn; }
 function isTailnet(a) {
   if (typeof a !== 'string') return false;
   const m = /^100\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(a);
-  if (m) return +m[1] >= 64 && +m[1] <= 127 && +m[2] <= 255 && +m[3] <= 255;
-  return /^fd7a:115c:a1e0:/i.test(a);
+  if (m) return net.isIPv4(a) && +m[1] >= 64 && +m[1] <= 127 && +m[2] <= 255 && +m[3] <= 255;
+  return /^fd7a:115c:a1e0:/i.test(a) && !a.includes('%') && net.isIPv6(a);
 }
 
 // This device's Tailscale addresses (IPv4 first); read again after a few seconds at most.

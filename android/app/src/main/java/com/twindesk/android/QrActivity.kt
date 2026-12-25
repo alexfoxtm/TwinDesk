@@ -51,13 +51,15 @@ class QrActivity : Activity() {
             return
         }
         if (u != null && ("ts" in u.queryParameterNames || u.getQueryParameter("ts") != null)) {
-            val offer = EmbeddedOffer.parse(u)
+            val offer = if (u.scheme == "twindesk" && u.host == "pair") EmbeddedOffer.parse(u) else null
+            if (offer == null) {
+                Toast.makeText(this, tr("That isn’t a TwinDesk pairing code"), Toast.LENGTH_SHORT).show()
+                finish()
+                return
+            }
             val core = Core.get(this)
-            if (offer == null || !core.pairEmbedded(offer)) {
-                Toast.makeText(this, if (offer == null) tr("That isn’t a TwinDesk pairing code")
-                    else tr("Can’t pair over TwinDesk Network. Check that both devices are signed in and scan a fresh code."), Toast.LENGTH_LONG).show()
-            } else runCatching { TwinService.start(this) }
-            showTwinDesk(connection = true)
+            val go = { pairEmbedded(offer) }
+            if (mayPair || core.canReconnectEmbedded(offer)) go() else ask(offer.name, listOf(offer.node), go)
             return
         }
         val id = u?.getQueryParameter("id").orEmpty().take(64)
@@ -98,6 +100,14 @@ class QrActivity : Activity() {
         dialog?.dismiss() // rebuilt (rotation): the new one asks again
         dialog = null
         super.onDestroy()
+    }
+
+    private fun pairEmbedded(offer: EmbeddedOffer) {
+        val core = Core.get(this)
+        if (!core.pairEmbedded(offer, mayPair = mayPair)) {
+            Toast.makeText(this, tr("Can’t pair over TwinDesk Network. Check that both devices are signed in and scan a fresh code."), Toast.LENGTH_LONG).show()
+        } else runCatching { TwinService.start(this) }
+        showTwinDesk(connection = true)
     }
 
     private fun connect(id: String, addrs: List<String>, port: Int, nonce: String, name: String) {
