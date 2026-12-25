@@ -21,6 +21,7 @@ const { createLocationRequest } = require('../location-permission');
 const { planConnect, settleConnect, sessionIsUp } = require('../connect-plan');
 
 const INVITE_WAIT_MS = 1500; // an invited Mac in Direct mode dials on the invite (older ones up to 800 ms); then we do
+const PRESS_MS = 15 * 1000; // matches mac/mesh/link.js: a Connect press expires by the wall clock across sleep
 const SETTINGS_URLS = {
   camera: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Camera',
   microphone: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone',
@@ -123,43 +124,56 @@ function setupIpc(ctx) {
   });
   // A host we dial, where discovery sees it now: if it is also connected to us (it dials us), that socket
   // goes first, then we dial. Any beacon can name an address: the link saves it once the host answered there.
-  const dial = (l, { id, address, port }) => {
-    const at = { address, port };
-    const inbound = ctx.server.server.clients.get(id);
-    if (inbound) {
-      ctx.server.server.release(inbound);
-      setTimeout(() => l.connect(true, at), 800);
-    } else l.connect(true, at);
-  };
-  // The dial of a two-way pair that follows an invite, if the invite brought nothing. A Mac in Direct mode
-  // answers one when idle (mac/main.js; older ones up to 800 ms later): dialling at once would meet that dial, and
-  // either could end the other's session. A Multi-device one only wakes a link paused on our sleep.
+  const pressLive = (at) => { const age = Date.now() - at; return age >= 0 && age < PRESS_MS; };
   const followUps = new Map(); // device id -> timer
+  let connectSeq = 0;
   const dropFollowUp = (id) => {
     if (!followUps.has(id)) return;
     clearTimeout(followUps.get(id));
     followUps.delete(id);
   };
+  const dial = (l, { id, address, port }, pressedAt = Date.now()) => {
+    if (!pressLive(pressedAt)) return;
+    const at = { address, port };
+    const inbound = ctx.server.server.clients.get(id);
+    if (inbound) {
+      ctx.server.server.release(inbound);
+      dropFollowUp(id);
+      const timer = setTimeout(() => {
+        if (followUps.get(id) !== timer) return;
+        followUps.delete(id);
+        if (!pressLive(pressedAt) || ctx.link.get(id) !== l || l.destroyed) return;
+        l.connect(true, at, pressedAt);
+      }, 800);
+      if (timer.unref) timer.unref();
+      followUps.set(id, timer);
+    } else l.connect(true, at, pressedAt);
+  };
+  // The dial of a two-way pair that follows an invite, if the invite brought nothing. A Mac in Direct mode
+  // answers one when idle (mac/main.js; older ones up to 800 ms later): dialling at once would meet that dial, and
+  // either could end the other's session. A Multi-device one only wakes a link paused on our sleep.
   // Its hello is taken, but the welcome still waits for our files engine (server.js authenticate, up to 1.5 s).
   const arriving = (id) => [...(ctx.server.server.sockets || [])].some((c) => !c.authed && !c.released && c.pendingId === id);
-  const dialAfterInvite = (l, target, waits = 2) => { // waits: how often a hello being answered puts the dial off
+  const dialAfterInvite = (l, target, pressedAt, waits = 2) => { // waits: how often a hello being answered puts the dial off
     const { id } = target;
     const { stopped } = l;
     dropFollowUp(id);
     const timer = setTimeout(() => {
+      if (followUps.get(id) !== timer) return;
       followUps.delete(id);
-      // Forgotten (and maybe paired anew), quitting, or stopped since: Disconnect sets a new `stopped`, the
-      // one from before this Connect is what we undo.
-      if (up(id) || ctx.link.get(id) !== l || l.destroyed || l.stopped !== stopped) return;
-      if (waits > 0 && arriving(id)) return dialAfterInvite(l, target, waits - 1);
-      dial(l, target);
+      // Forgotten (and maybe paired anew), quitting, slept past PRESS_MS, or stopped since: Disconnect sets a new
+      // `stopped`, the one from before this Connect is what we undo.
+      if (!pressLive(pressedAt) || up(id) || ctx.link.get(id) !== l || l.destroyed || l.stopped !== stopped) return;
+      if (waits > 0 && arriving(id)) return dialAfterInvite(l, target, pressedAt, waits - 1);
+      dial(l, target, pressedAt);
     }, INVITE_WAIT_MS);
     if (timer.unref) timer.unref();
     followUps.set(id, timer);
   };
-  async function connectTo(dev, address) {
+  async function connectTo(dev, address, pressedAt = Date.now()) {
     const { discovery, pairing } = ctx;
     const link = ctx.link; // the guest links (links.js): one per host
+    if (!pressLive(pressedAt)) return report('');
     const plan = planConnect({
       dev,
       address,
@@ -180,7 +194,7 @@ function setupIpc(ctx) {
       // brings nothing. A computer that only dials us has no link here: it needs no dial, and its own
       // Disconnect is not ours to undo (main.js, the 'invite' handler). Nor has one not paired yet (!expect).
       const own = plan.expect ? link.get(plan.id) : null;
-      if (own) dialAfterInvite(own, { id: plan.id, address: plan.address, port: dev.port });
+      if (own) dialAfterInvite(own, { id: plan.id, address: plan.address, port: dev.port }, pressedAt);
       if (plan.inviting) { // the popup says Pair has to be pressed on the phone, for a minute at most
         const inv = { id: plan.id, name: plan.name };
         connect.inviting = inv;
@@ -191,7 +205,7 @@ function setupIpc(ctx) {
     if (plan.action === 'dial') {
       const l = link.get(plan.id);
       if (l) {
-        dial(l, plan);
+        dial(l, plan, pressedAt);
         return report(plan.message, false, plan.pending, plan.messageKey, plan.messageVars);
       }
     }
@@ -205,10 +219,13 @@ function setupIpc(ctx) {
       const address = String(text || '').trim();
       if (!isIPv4(address)) return report('Type an address like 192.168.1.20.', true);
       if (ctx.state.addresses.includes(address)) return report('That’s this Mac.', true);
+      const seq = ++connectSeq;
+      const pressedAt = Date.now();
       Object.assign(connect, { busy: true, message: `Looking at ${address}…`, error: false, messageKey: 'Looking at {address}…', messageVars: { address } });
       pushState();
       const dev = await ctx.discovery.ask(address);
-      connectTo(dev, address); // no answer: try the WSS port directly (a Mac host answers there)
+      if (seq !== connectSeq) return;
+      connectTo(dev, address, pressedAt); // no answer: try the WSS port directly (a Mac host answers there)
     },
     connectPhone(deviceId) {
       ctx.proximityLock?.cancel();

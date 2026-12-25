@@ -238,19 +238,21 @@ class Pairing extends EventEmitter {
     if (msg.rc === 1) return this._reclaim(ctx, msg, e, phone);
     // Take over (the person asked for it there, or here: Connect on it in this computer's list):
     // whoever holds the session is let go. Else a computer waits while another device holds it.
-    const takeover = msg.takeover === true || (this.expected && this.expected.id === e.id && Date.now() < this.expected.until);
+    const now = Date.now();
+    const expected = !!(this.expected && this.expected.id === e.id && now >= this.expected.at && now < this.expected.until);
+    const takeover = msg.takeover === true || expected;
     const held = this.server.current && this.server.current.authed && this.server.current.deviceId !== e.id ? this.server.current : null;
-    if (ctx.embeddedPeer && !takeover && (held || this.busy() ||
+    if (ctx.embeddedPeer && !takeover && (held || this.busy(e.id) ||
         (this.server.phoneGrace && this.server.phoneGrace.id !== e.id))) {
       return this.server.fail(ctx, P.E.BUSY, 'The Mac is in use by another device');
     }
     if (phone || takeover) {
       this.expected = null;
-      if (this.busy()) this.yieldTo();
+      if (this.busy(e.id)) this.yieldTo();
       if (this.server.phoneGrace && this.server.phoneGrace.id !== e.id) this.server.endPhoneGrace();
     } else if (this.server.phoneHolds()) {
       return this.server.fail(ctx, P.E.BUSY, `In use by ${this._phoneName()}`);
-    } else if (this.busy()) return this.server.fail(ctx, P.E.BUSY, 'Connected to another device');
+    } else if (this.busy(e.id)) return this.server.fail(ctx, P.E.BUSY, 'Connected to another device');
     else if (held) return this.server.fail(ctx, P.E.BUSY, `In use by ${held.name || 'another device'}`);
     // A phone and an explicit Take over need no second look: they take the session from whoever has it.
     this._accept(ctx, msg, e, phone || takeover ? undefined : () => this._computerNow(e));
@@ -261,7 +263,7 @@ class Pairing extends EventEmitter {
   _computerNow(e) {
     const cur = this.server.current;
     if (this.server.phoneHolds()) return { ok: false, code: P.E.BUSY, message: `In use by ${this._phoneName()}` };
-    if (this.busy()) return { ok: false, code: P.E.BUSY, message: 'Connected to another device' };
+    if (this.busy(e.id)) return { ok: false, code: P.E.BUSY, message: 'Connected to another device' };
     if (cur && cur.authed && cur.deviceId !== e.id) return { ok: false, code: P.E.BUSY, message: `In use by ${cur.name || 'another device'}` };
     return { ok: true };
   }
@@ -349,8 +351,13 @@ class Pairing extends EventEmitter {
   }
 
   // Connect on a paired computer in this one's list: its next hello (it was invited) takes over.
-  expect(id) {
-    this.expected = { id, until: Date.now() + 60000 };
+  expect(id, until = Date.now() + 15000) {
+    const at = Date.now();
+    this.expected = { id, at, until };
+  }
+
+  clearExpect() {
+    this.expected = null;
   }
 
   _phoneName() {

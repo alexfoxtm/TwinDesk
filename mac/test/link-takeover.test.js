@@ -733,15 +733,27 @@ test('ipc.js: follow-up and 800 ms release delay cancel when superseded, when an
     Module._load = load;
   }
 
-  // Superseded during the 800 ms post-release delay: disconnect cancels the delayed connect(true, B).
+  // Superseded during a slow phone close: disconnect cancels the pending switch to B.
+  let holdPhone = true;
+  link.canConnect = () => !holdPhone;
+  server.server = {
+    current: { deviceId: PHONE, released: false },
+    release() { this.current.released = true; },
+  };
+  link.inbound = () => server.server.current;
   actions.pairWith(B);
-  await waitFor(() => released === 1, 'follow-up to release current session', 3000);
-  actions.disconnect(); // cancels during the 800 ms window
-  await sleep(1000);
-  assert.deepEqual(hellos, [], 'superseded 800 ms dial never fired');
+  await waitFor(() => server.server.current.released, 'follow-up to release current session', 3000);
+  actions.disconnect(); // cancels while phone socket is still closing
+  holdPhone = false;
+  server.server.current = null;
+  link.poke();
+  await sleep(450);
+  assert.deepEqual(hellos, [], 'superseded switch never fired after disconnect');
+  link.canConnect = () => true;
+  link.inbound = () => null;
 
   // Newly connected device C while idle: follow-up does not release C.
-  server.server.current = null;
+  server.server = { current: null, release() { released++; this.current = null; } };
   released = 0;
   actions.pairWith(B);
   const newPeer = { deviceId: A };
@@ -851,4 +863,241 @@ test('Direct: failing offline host A does not wipe stale discovery exclusion for
   await answered(link, hellos);
   assert.deepEqual(dials, [[B, b.port]], 'dial 4 must skip deadB and dial stored b.port directly');
   assert.deepEqual(hellos, [[B, false]]);
+});
+
+test('Direct: a reachable second host B is not excluded after its discovery address fails once with offline A first', async (t) => {
+  const b = await busyHost(t, B);
+  const deadA = await freePort();
+  const deadB = await freePort();
+  const { link, hellos } = direct(t, [entry(A, deadA), entry(B, b.port)], {
+    resolve: (id) => (id === B ? { address: '127.0.0.1', port: deadB } : null),
+  });
+  retry(link); // dial 1: B is in sight -> tries deadB -> fails, records deadB in silentSeen[B]
+  await failed(link);
+  assert.equal(link.host.id, B);
+  link.lastError = '';
+  retry(link); // dial 2: B is STILL in sight -> skips deadB -> dials B's stored b.port directly!
+  await answered(link, hellos);
+  assert.deepEqual(hellos, [[B, false]]);
+  assert.equal(link.host.id, B);
+});
+
+test('ipc.js: superseded connectAddress lookup does not disconnect a newer session, and sleep expires it', async (t) => {
+  const a = await busyHost(t, A);
+  const b = await busyHost(t, B);
+  const { link, hellos } = direct(t, [entry(A, a.port), entry(B, b.port)]);
+  const server = new EventEmitter();
+  let resolveAsk;
+  const ipcMain = new EventEmitter();
+  ipcMain.setMaxListeners(0);
+  ipcMain.handle = () => {};
+  const load = Module._load;
+  Module._load = function (name) { return name === 'electron' ? { ipcMain } : load.apply(this, arguments); };
+  let actions;
+  try {
+    const { setupIpc } = require('../ipc.js');
+    actions = setupIpc({
+      state: { connect: {}, permissions: {}, addresses: [] },
+      server,
+      link,
+      pairing: { list: () => [], expect() {}, clearExpect() {}, forget() {} },
+      discovery: { ask: () => new Promise((r) => { resolveAsk = r; }), get: () => null, invite() {} },
+      terminal: { forget() {} },
+      pushState() {},
+    });
+  } finally {
+    Module._load = load;
+  }
+
+  // Start connectAddress(B), then connect to A while ask() is still pending.
+  const p1 = actions.connectAddress('127.0.0.1');
+  link.connect(true, A);
+  await waitFor(() => link.authed && link.host.id === A, 'connected to A', 4000);
+  server.emit('client', link.ctx);
+  resolveAsk({ id: B, name: 'b', os: P.OS.MAC, address: '127.0.0.1', port: b.port });
+  await p1;
+  await sleep(100);
+  assert.equal(link.host.id, A, 'superseded connectAddress must not disconnect A');
+  assert.deepEqual(hellos, [[A, true]]);
+
+  // Sleep past PRESS_MS during discovery.ask: expired lookup must not send takeover.
+  const time = clock(t);
+  link.disconnect();
+  const p2 = actions.connectAddress('127.0.0.1');
+  time.pass(LATER);
+  resolveAsk({ id: B, name: 'b', os: P.OS.MAC, address: '127.0.0.1', port: b.port });
+  await p2;
+  await sleep(100);
+  assert.deepEqual(hellos, [[A, true]], 'slept-past connectAddress must not dial with takeover');
+});
+
+test('ipc.js + pairing.js: cancelling a pending invite revokes pairing.expected, and expected expires at PRESS_MS', async (t) => {
+  const time = clock(t);
+  store.write('paired.json', [
+    { id: A, name: 'a', os: P.OS.MAC, tokenHash: P.sha256Hex('tok-a') },
+    { id: B, name: 'b', os: P.OS.MAC, tokenHash: P.sha256Hex('tok-b') },
+  ]);
+  const tls = loadTestCert();
+  const srv = new Server(tls, { hold: true });
+  srv.https.listen(0, '127.0.0.1');
+  await once(srv.https, 'listening');
+  t.after(() => srv.close());
+  const pairing = new Pairing(srv, { macId: ME, macName: 'me', fp: tls.fp }, {});
+  const { link } = direct(t, [entry(B, 9)]);
+  const server = new EventEmitter();
+  server.server = srv;
+  server.disconnect = () => {};
+  const ipcMain = new EventEmitter();
+  ipcMain.setMaxListeners(0);
+  ipcMain.handle = () => {};
+  const load = Module._load;
+  Module._load = function (name) { return name === 'electron' ? { ipcMain } : load.apply(this, arguments); };
+  let actions;
+  try {
+    const { setupIpc } = require('../ipc.js');
+    actions = setupIpc({
+      state: { connect: {}, permissions: {} },
+      server,
+      link,
+      pairing,
+      discovery: { get: (id) => (id === B ? { id: B, name: 'b', os: P.OS.MAC, address: '127.0.0.1', port: 9 } : null), invite() {} },
+      terminal: { forget() {} },
+      pushState() {},
+    });
+  } finally {
+    Module._load = load;
+  }
+
+  // Request B, then A connects: pairing.expected must be cleared so B's plain hello gets BUSY.
+  actions.pairWith(B);
+  assert.ok(pairing.expected && pairing.expected.id === B);
+  const { client: cA } = await hello(srv.https.address().port, { id: A, name: 'a', os: P.OS.MAC, token: 'tok-a' });
+  t.after(() => cA.close());
+  server.emit('client', srv.current);
+  assert.equal(pairing.expected, null, 'client event revoked pairing.expected');
+
+  // Even without cancel, pairing.expected expires after PRESS_MS (15 s), not 60 s.
+  actions.pairWith(B);
+  assert.ok(pairing.expected && pairing.expected.id === B);
+  time.pass(20 * 1000);
+  const res = await hello(srv.https.address().port, { id: B, name: 'b', os: P.OS.MAC, token: 'tok-b' });
+  t.after(() => res.client.close());
+  assert.equal(res.reply.t, P.T.ERROR);
+  assert.equal(res.reply.code, P.E.BUSY);
+  assert.equal(srv.current.deviceId, A);
+  actions.disconnect();
+});
+
+test('ipc.js: switching from a phone to B reserves B immediately so poke() dials B, not discovery-first A', async (t) => {
+  const a = await busyHost(t, A);
+  const b = await busyHost(t, B);
+  let phone = { deviceId: PHONE, released: false };
+  const { link, hellos } = direct(t, [entry(A, a.port), entry(B, b.port)], {
+    canConnect: () => !phone,
+    inbound: () => phone,
+    resolve: (id) => (id === A ? { address: '127.0.0.1', port: a.port } : null),
+  });
+  const server = new EventEmitter();
+  server.server = {
+    get current() { return phone; },
+    release() {
+      phone.released = true;
+      setTimeout(() => { phone = null; link.poke(); }, 30); // phone closes before 800 ms and pokes
+    },
+  };
+  const ipcMain = new EventEmitter();
+  ipcMain.setMaxListeners(0);
+  ipcMain.handle = () => {};
+  const load = Module._load;
+  Module._load = function (name) { return name === 'electron' ? { ipcMain } : load.apply(this, arguments); };
+  let actions;
+  try {
+    const { setupIpc } = require('../ipc.js');
+    actions = setupIpc({
+      state: { connect: {}, permissions: {} },
+      server,
+      link,
+      pairing: { list: () => [], expect() {}, clearExpect() {}, forget() {} },
+      discovery: { get: (id) => (id === B ? { id: B, name: 'b', os: P.OS.MAC, address: '127.0.0.1', port: b.port } : null), invite() {} },
+      terminal: { forget() {} },
+      pushState() {},
+    });
+  } finally {
+    Module._load = load;
+  }
+
+  actions.pairWith(B);
+  await waitFor(() => link.authed && link.host.id === B, 'poke() to dial B, not A', 4000);
+  assert.deepEqual(hellos, [[B, true]]);
+  await waitFor(() => b.user() === ME, 'B to be ours');
+  assert.equal(a.user(), PHONE, 'A was never dialled or taken over');
+});
+
+test('Direct: switching from two-way Mac A to B refuses A\'s reverse poke while B\'s first address fails, and still allows B', async (t) => {
+  const a = await busyHost(t, A);
+  const b = await busyHost(t, B);
+  const deadB = await freePort();
+  store.write('paired.json', [
+    { id: A, name: 'a', os: P.OS.MAC, tokenHash: P.sha256Hex('tok-a') },
+    { id: B, name: 'b', os: P.OS.MAC, tokenHash: P.sha256Hex('tok-b') },
+  ]);
+  const tls = loadTestCert();
+  const srv = new Server(tls, { hold: true });
+  srv.https.listen(0, '127.0.0.1');
+  await once(srv.https, 'listening');
+  t.after(() => srv.close());
+  const { link, hellos } = direct(t, [entry(A, a.port), entry(B, b.port)], {
+    canConnect: () => !srv.current,
+    inbound: () => srv.current,
+    resolve: (id) => (id === B ? { address: '127.0.0.1', port: deadB } : null),
+  });
+  new Pairing(srv, { macId: ME, macName: 'me', fp: tls.fp }, {
+    busy: (peerId) => !!link.ctx || (!!peerId && link.switchingFrom(peerId)),
+    yieldTo: () => link.stop(),
+  });
+  link.connect(true, A);
+  await waitFor(() => link.authed && link.host.id === A, 'connected to A', 4000);
+
+  // Switch to B while B's discovery address deadB fails: A's reverse poke must get BUSY so B's stored address succeeds.
+  link.connect(true, { id: B, address: '127.0.0.1', port: deadB });
+  const res = await hello(srv.https.address().port, { id: A, name: 'a', os: P.OS.MAC, token: 'tok-a' });
+  t.after(() => res.client.close());
+  assert.equal(res.reply.t, P.T.ERROR);
+  assert.equal(res.reply.code, P.E.BUSY);
+  assert.equal(srv.current, null, 'A reverse poke was refused while switching to B');
+  assert.equal(link.switchingFrom(B), false, 'B itself is not blocked from dialling us');
+  await waitFor(() => link.authed && link.host.id === B, 'B stored address to succeed', 5000);
+  assert.deepEqual(hellos, [[A, true], [B, true]]);
+  await waitFor(() => b.user() === ME, 'B to be ours');
+});
+
+test('Multi-device ipc.js: sleep past PRESS_MS during dialAfterInvite expires instead of sending takeover', async (t) => {
+  const time = clock(t);
+  const b = await busyHost(t, B);
+  const { link, hellos } = mesh(t, entry(B, b.port));
+  const ipcMain = new EventEmitter();
+  ipcMain.setMaxListeners(0);
+  ipcMain.handle = () => {};
+  const load = Module._load;
+  Module._load = function (name) { return name === 'electron' ? { ipcMain } : load.apply(this, arguments); };
+  let actions;
+  try {
+    const { setupIpc } = require('../mesh/ipc.js');
+    actions = setupIpc({
+      state: { connect: {}, permissions: {}, addresses: [] },
+      server: { server: { clients: new Map(), sockets: [] } },
+      link: { hosts: [entry(B, b.port)], list: () => [link], get: (id) => (id === B ? link : null) },
+      pairing: { list: () => [{ id: B, name: 'b', os: P.OS.MAC }] },
+      discovery: { get: (id) => (id === B ? { id: B, name: 'b', os: P.OS.MAC, address: '127.0.0.1', port: b.port } : null), invite() {} },
+      hub: { bus: { onPeer() {} } },
+      pushState() {},
+    });
+  } finally {
+    Module._load = load;
+  }
+  actions.pairWith(B);
+  time.pass(LATER);
+  await sleep(1700);
+  assert.deepEqual(hellos, [], 'expired Mesh follow-up must not dial with takeover');
+  assert.equal(link.authed, false);
 });

@@ -153,13 +153,14 @@ class Link extends EventEmitter {
 
   // Connect again, or Take over (takeover: the host's session with another device ends).
   // at: {address, port} where the host was just found; saved once a session is up there.
-  connect(takeover = false, at = null) {
+  // pressedAt: when the user initiated Connect (preserved across delayed follow-ups so sleep cannot refresh PRESS_MS).
+  connect(takeover = false, at = null, pressedAt = Date.now()) {
     if (!this.pairing || this.pairState) return;
     this.stopped = null;
     this.asleep = false;
     this.busyBy = ''; // what it said before this press: its slow retry would outlast the press
     this.takeover = !!takeover;
-    this.pressedAt = Date.now();
+    this.pressedAt = typeof pressedAt === 'number' ? pressedAt : Date.now();
     this.given = at && at.address ? at : null;
     this.silentSeen.clear();
     this.attempt = 0;

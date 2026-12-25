@@ -118,11 +118,14 @@ function setupIpc(ctx) {
     guest: ctx.link && ctx.link.ctx,
   });
   // The pending "Asked … / Connecting …" hint ends when that device's session is up.
-  // One tracked timer covers both the invite wait and the 800 ms post-release delay, preserving the
-  // original press timestamp so a superseded, interrupted, or slept-past Connect never fires late.
+  // One tracked timer and sequence number cover both discovery lookup and the invite follow-up,
+  // preserving pressedAt so a superseded, interrupted, or slept-past Connect never fires late.
   let pendingConnect = null; // { id, timer }
+  let connectSeq = 0;
   const pressLive = (at) => { const age = Date.now() - at; return age >= 0 && age < PRESS_MS; };
   const dropPending = (id) => {
+    connectSeq++;
+    if (!id || (ctx.pairing && ctx.pairing.expected && ctx.pairing.expected.id === id)) ctx.pairing?.clearExpect?.();
     if (!pendingConnect || (id && pendingConnect.id !== id)) return;
     clearTimeout(pendingConnect.timer);
     pendingConnect = null;
@@ -130,27 +133,19 @@ function setupIpc(ctx) {
   const dialHost = (prefer, pressedAt = Date.now(), expectedCurrent = undefined) => {
     dropPending();
     if (!pressLive(pressedAt)) return;
-    // Switching from a device connected to us: it goes first (this Mac stands by while it hosts).
+    // Switching from a device connected to us: release it and reserve the chosen host on link at once,
+    // so link.poke() on the close dials that host rather than whichever discovery sees first.
     const srv = ctx.server && ctx.server.server;
     const cur = (srv && srv.current) || null;
     if (expectedCurrent !== undefined && cur && cur !== expectedCurrent) return;
-    if (cur) {
-      srv.release();
-      const timer = setTimeout(() => {
-        if (!pendingConnect || pendingConnect.timer !== timer) return;
-        pendingConnect = null;
-        if (!pressLive(pressedAt) || ctx.link.pairState || !ctx.link.hosts.some((h) => h.id === prefer.id)) return;
-        ctx.link.connect(true, prefer, pressedAt);
-      }, 800);
-      if (timer.unref) timer.unref();
-      pendingConnect = { id: prefer.id, timer };
-    } else ctx.link.connect(true, prefer, pressedAt);
+    if (cur) srv.release();
+    ctx.link.connect(true, prefer, pressedAt);
   };
   // Its hello is taken, but the welcome still waits for our files engine (server.js authenticate, up to 1.5 s).
   const arriving = (id) => [...(ctx.server.server?.sockets || [])].some((c) => !c.authed && !c.released && c.pendingId === id);
   const dialAfterInvite = (target, pressedAt, hadCurrent, waits = 2) => {
     const { id } = target;
-    dropPending();
+    if (pendingConnect) { clearTimeout(pendingConnect.timer); pendingConnect = null; }
     const timer = setTimeout(() => {
       if (!pendingConnect || pendingConnect.timer !== timer) return;
       pendingConnect = null;
@@ -173,14 +168,14 @@ function setupIpc(ctx) {
     pushState();
   });
   if (ctx.link && typeof ctx.link.on === 'function') ctx.link.on('welcome', () => dropPending());
-  async function connectTo(dev, address) {
+  async function connectTo(dev, address, pressedAt = Date.now()) {
     const { link, discovery, pairing } = ctx;
-    const pressedAt = Date.now();
     const hadCurrent = {
       server: (ctx.server && ctx.server.server && ctx.server.server.current) || null,
       guest: (link && link.ctx) || null,
     };
     dropPending();
+    if (!pressLive(pressedAt)) return report('');
     const plan = planConnect({
       dev,
       address,
@@ -194,7 +189,7 @@ function setupIpc(ctx) {
       return ctx.phone.connect(plan.id);
     }
     if (plan.action === 'invite') {
-      if (plan.expect) pairing.expect(plan.id);
+      if (plan.expect) pairing.expect(plan.id, pressedAt + PRESS_MS);
       discovery.invite(plan.address);
       // A two-way pair: if the peer is hosting a phone or locally disconnected, it ignores the
       // unauthenticated invite (mac/main.js), so follow up with an authenticated dial.
@@ -231,10 +226,14 @@ function setupIpc(ctx) {
       const address = String(text || '').trim();
       if (!isIPv4(address)) return report('Type an address like 192.168.1.20.', true);
       if (ctx.state.addresses.includes(address)) return report('That’s this Mac.', true);
+      dropPending();
+      const seq = connectSeq;
+      const pressedAt = Date.now();
       Object.assign(connect, { busy: true, message: `Looking at ${address}…`, error: false, messageKey: 'Looking at {address}…', messageVars: { address } });
       pushState();
       const dev = await ctx.discovery.ask(address);
-      connectTo(dev, address); // no answer: try the WSS port directly (a Mac host answers there)
+      if (seq !== connectSeq) return; // superseded by another connect, disconnect, or a session taking ownership
+      connectTo(dev, address, pressedAt); // no answer: try the WSS port directly (a Mac host answers there)
     },
     connectPhone(deviceId) {
       dropPending();
@@ -250,6 +249,8 @@ function setupIpc(ctx) {
     disconnect() {
       dropPending();
       ctx.proximityLock?.cancel();
+      // Cancel a reserved switch waiting for a released session to finish closing so poke() does not dial.
+      if (ctx.link && ctx.link.takeover && !ctx.link.authed) ctx.link.disconnect();
       if (ctx.server.current && P.isPhoneOs(ctx.server.current.os)) return ctx.phone.disconnect();
       ctx.server.disconnect();
     },

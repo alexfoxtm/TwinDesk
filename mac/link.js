@@ -65,6 +65,7 @@ class Link extends EventEmitter {
     this.takeover = false;
     this.pressedAt = 0; // when Connect was pressed
     this.pressedId = null; // the host it was for: the one named, else the first one dialled for it
+    this.retired = null; // { id } of an active guest host just retired to switch to another host
     this.given = null; // {address, port} Connect named for that host, not yet believed (as dialSeen)
     this.silent = new Set(); // 'address:port' dialled since that press where nothing answered
     this.dialled = ''; // the 'address:port' of the latest dial, and whether anything answered
@@ -136,6 +137,7 @@ class Link extends EventEmitter {
       this.busyBy = '';
       this.lastError = '';
       this.takeover = false;
+      if (this.retired && this.retired.id === hostId) this.retired = null;
       if (this.stopped && this.stopped.why !== 'local') this.stopped = null;
       if (!this.stopped && this.status.state === 'stopped') this._setStatus('reconnecting', '');
     }
@@ -154,6 +156,7 @@ class Link extends EventEmitter {
   // Disconnect: stays away until Connect.
   disconnect() {
     this.stopped = { why: 'local', message: '' };
+    this.retired = null;
     clearTimeout(this.timers.reconnect);
     if (this.authed) this._raw({ t: T.BYE }); // on purpose: the host doesn't wait for us
     this._closeSocket();
@@ -166,10 +169,14 @@ class Link extends EventEmitter {
   connect(takeover = false, prefer = null, pressedAt = Date.now()) {
     if (!this.hosts.length || this.pairState) return;
     const named = prefer && typeof prefer === 'object' ? prefer : { id: prefer };
-    // Switching from an active guest session to another saved host: retire the old guest session first.
+    // Switching from an active guest session to another saved host: retire the old guest session first,
+    // and remember its id during this press window so its reverse poke() gets BUSY while the switch dials.
     if (this.ws && this.authed && named.id && this.host && this.host.id !== named.id) {
+      this.retired = { id: this.host.id };
       this._raw({ t: T.BYE });
       this._closeSocket();
+    } else if (!named.id || (this.retired && this.retired.id === named.id)) {
+      this.retired = null;
     }
     this.stopped = null;
     this.asleep = false;
@@ -182,6 +189,12 @@ class Link extends EventEmitter {
     this.silentSeen.clear();
     this.attempt = 0;
     this._scheduleReconnect(0);
+  }
+
+  // True while a manual switch away from `id` is still inside its press window (so a two-way peer
+  // that pokes back after our BYE gets BUSY instead of hijacking this Mac before the new host answers).
+  switchingFrom(id) {
+    return !!this.retired && this.retired.id === id && this._pressed() && this.pressedId !== id;
   }
 
   // The last Connect was pressed a moment ago. A clock set back since then ends it too.
@@ -248,7 +261,7 @@ class Link extends EventEmitter {
         return this._scheduleReconnect();
       }
       // The pressed host is out of sight and something else has its address: that does not hold back one in sight.
-      if (this.host.id === this.pressedId && !this._seen(this.host) && this.hosts.some((h) => this._seen(h))) {
+      if (this.host.id === this.pressedId && !this._inSight(this.host) && this.hosts.some((h) => this._inSight(h))) {
         this.silent.add(this.dialled);
         this.lastError = 'Another device answered at ' + address;
         return this._scheduleReconnect();
@@ -410,6 +423,7 @@ class Link extends EventEmitter {
     if (!this.unquiet) this.unquiet = Quiet.onChange(() => { if (this.authed && this._beat) this._beat(); }); // a hold reaches the other end at once
     this.timers.ping = setInterval(beat, P.PING_MS);
     this.takeover = false;
+    this.retired = null;
     this.given = null;
     this.busyBy = '';
     this.badAt.clear();
@@ -506,6 +520,13 @@ class Link extends EventEmitter {
     if (g && this.host && this.host.id === this.pressedId && this.dialled === g.address + ':' + (g.port || this.host.port)) this.given = null;
   }
 
+  // Whether discovery currently sees a host (ignoring silentSeen so a failed discovery address still
+  // lets that host be picked and fall back to its stored address).
+  _inSight(host) {
+    const at = this.resolve(host.id);
+    return !!(at && !this.badAt.has(at.address + ':' + at.port));
+  }
+
   // Where discovery sees a host, unless something else answered there or it just failed to answer.
   _seen(host) {
     const at = this.resolve(host.id);
@@ -551,24 +572,25 @@ class Link extends EventEmitter {
       const pressed = this._pressed();
       if (!pressed) { // over for good, whatever the clock does next
         this.takeover = false;
+        this.retired = null;
         this.given = null;
       }
       const preferred = pressed && this.hosts.find((h) => h.id === this.pressedId);
       if (this.pairState || this.ws) return;
       if (!this.canConnect()) {
         // As in _onWelcome: the dial after this is an automatic one. Not while the session we let go for this
-        // very Connect is still closing (ipc.js releases it and calls connect() 800 ms later, an older app's
-        // socket takes up to 1 s): its close pokes, and that dial is the one the person asked for.
+        // very Connect is still closing (ipc.js releases it and reserves the chosen host): its close pokes,
+        // and that dial is the one the person asked for.
         const held = this.inbound();
         if (!held || !held.released) this.takeover = false;
         return this._setStatus('standby', '');
       }
-      const inSight = this.hosts.find((h) => this._seen(h));
+      const inSight = this.hosts.find((h) => this._inSight(h));
       let host = preferred || inSight || this.hosts[0];
       if (pressed && !this.pressedId) this.pressedId = host.id;
       let way = this._way(host, preferred && this.given);
       const to = way.moved || { address: way.at, port: host.port };
-      if (preferred && inSight && !this._seen(host) && this.silent.has(to.address + ':' + to.port)) {
+      if (preferred && inSight && !this._inSight(host) && this.silent.has(to.address + ':' + to.port)) {
         host = inSight;
         way = this._way(host, null);
       }

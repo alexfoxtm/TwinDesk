@@ -992,7 +992,7 @@ app.whenReady().then(() => {
     if (server.current || !link.canConnect() || link.ws || (link.stopped && link.stopped.why === 'local') || (link.takeover && link._pressed())) return;
     link.connect(false, d.id);
   });
-  pairing = new Pairing(server, id, { busy: () => !!link.ctx, yieldTo: () => link.stop() });
+  pairing = new Pairing(server, id, { busy: (peerId) => !!link.ctx || (!!peerId && link.switchingFrom(peerId)), yieldTo: () => link.stop() });
   proximityLock = installProximityLock({ server, pairing, settings, i18n, getHelper: () => svc && svc.helper,
     occupied: () => !!(server.current || link.ctx) || svc?.net?.state === 'joining',
   });
