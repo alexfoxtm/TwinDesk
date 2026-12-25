@@ -129,9 +129,28 @@ for (const rel of FILES) {
   }
 }
 
+const stylesheet = (rel) => fs.readFileSync(path.join(root, rel), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+const forcedCss = (css) => (css.match(FORCED) || []).join('\n');
+
+// Both windows load the shell after control-pages.css. Its forced-colors rules must replace
+// the Files shadow and use the system foreground inside a Highlight-filled sidebar row.
+const shell = rules(forcedCss(stylesheet('shared/aurora-shell.css')));
+for (const [selector, color] of [
+  ['#page-files :focus-visible', 'Highlight'],
+  ['.au-shell #nav .nav-item.active:focus-visible', 'HighlightText'],
+  ['.au-shell #sidebar .phone-tile.active:focus-visible', 'HighlightText'],
+]) {
+  const rule = shell.findLast((r) => r.parts.includes(selector));
+  if (!rule || lastOutline(rule) !== `2px solid ${color}`) {
+    problems.push(`shared/aurora-shell.css: ${selector} needs a 2px solid ${color} outline under forced-colors: active`);
+  } else if (color === 'HighlightText' && !(outlineOffset(rule) < -2)) {
+    problems.push(`shared/aurora-shell.css: ${selector} must leave Highlight outside the inset ring`);
+  }
+}
+
 for (const [rel, base] of SETTINGS_RINGS) {
-  const css = fs.readFileSync(path.join(root, rel), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
-  const forced = (css.match(FORCED) || []).map((block) => block.slice(block.indexOf('{') + 1)).join('\n');
+  const css = stylesheet(rel);
+  const forced = forcedCss(css);
   const ring = (text) => rules(text).filter((rule) => rule.parts.includes(`${base}:focus-visible`));
   if (!ring(css.replace(FORCED, '')).some((rule) => /^2px solid var\(--accent(, AccentColor)?\)$/.test(lastOutline(rule)))) {
     problems.push(`${rel}: ${base}:focus-visible has no 2px solid accent outline`);
