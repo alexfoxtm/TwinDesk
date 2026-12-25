@@ -38,6 +38,7 @@
 .dv-actions { gap: var(--space-6); margin-top: var(--space-8); }
 .dv-tile.small { padding: var(--space-8); }
 .dv-tile-label { white-space: normal; overflow-wrap: anywhere; }
+.dv-tile.small .dv-tile-state { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
 .dv-facts { gap: var(--space-4) var(--space-12); min-width: 168px; }
 .hero { padding: var(--space-12); }
 .hero-status { margin-top: var(--space-12); padding-top: var(--space-8); }
