@@ -386,7 +386,7 @@ private struct Covers: ViewModifier {
     }
 }
 
-// Pairing (the code to compare) and an invite from a computer.
+// Pairing (the code to compare), external pairing link confirmation, and an invite from a computer.
 private struct PairPrompts: ViewModifier {
     @EnvironmentObject var core: Core
 
@@ -395,8 +395,24 @@ private struct PairPrompts: ViewModifier {
             .sheet(isPresented: Binding(get: { core.pair != nil }, set: { if !$0 { core.cancelPairing() } })) {
                 PairSheet().environmentObject(core).presentationDetents([.medium])
             }
+            .alert(tr("Pair a computer"),
+                   isPresented: Binding(get: { core.pendingPairURL != nil && core.pair == nil },
+                                        set: { shown in
+                                            if !shown, let id = core.pendingPairURL?.id {
+                                                DispatchQueue.main.async { core.cancelPendingPairURL(id) }
+                                            }
+                                        }),
+                   presenting: core.pendingPairURL) { pending in
+                Button(tr("Pair")) { core.confirmPendingPairURL(pending.id) }
+                Button(tr("Cancel"), role: .cancel) { core.cancelPendingPairURL(pending.id) }
+            } message: { pending in
+                Text(tr("Pair with {name} at {address}?", [
+                    "name": pending.displayName.isEmpty ? tr("the computer") : pending.displayName,
+                    "address": pending.addressSummary,
+                ]))
+            }
             .alert(core.invite.map { tr("{name} wants to connect", ["name": $0.name]) } ?? "",
-                   isPresented: Binding(get: { core.invite != nil && core.pair == nil }, set: { if !$0 { core.dismissInvite() } })) {
+                   isPresented: Binding(get: { core.invite != nil && core.pair == nil && core.pendingPairURL == nil }, set: { if !$0 { core.dismissInvite() } })) {
                 Button(tr("Pair")) { if let f = core.invite { core.pair(f) } }
                 Button(tr("Not Now"), role: .cancel) { core.dismissInvite() }
             } message: {
@@ -413,7 +429,7 @@ private struct PairPrompts: ViewModifier {
             }
             // A computer found this iPhone on its USB cable (Usb.swift): link the cable to this app?
             .alert(core.usb.linkAsk.map { tr("{name} found this {device} on its USB cable", ["name": $0.name, "device": Device.word]) } ?? "",
-                   isPresented: Binding(get: { _ = core.tick; return core.usb.linkAsk != nil && core.pair == nil },
+                   isPresented: Binding(get: { _ = core.tick; return core.usb.linkAsk != nil && core.pair == nil && core.pendingPairURL == nil },
                                         set: { if !$0, core.usb.linkAsk != nil { core.usb.answerLink(false) } })) {
                 Button(tr("Link")) { core.usb.answerLink(true) }
                 Button(tr("Not Now"), role: .cancel) { core.usb.answerLink(false) }
@@ -421,7 +437,7 @@ private struct PairPrompts: ViewModifier {
                 Text(tr("Link it so every computer of your mesh knows it on its cable: its screen comes through the cable, faster than over Wi-Fi."))
             }
             .alert(core.peer.asked.map { tr("{name} wants to connect", ["name": $0.name]) } ?? "",
-                   isPresented: Binding(get: { _ = core.tick; return core.peer.asked != nil && core.peer.hostPairing == nil && core.pair == nil },
+                   isPresented: Binding(get: { _ = core.tick; return core.peer.asked != nil && core.peer.hostPairing == nil && core.pair == nil && core.pendingPairURL == nil },
                                         set: { if !$0, core.peer.asked != nil { core.peer.answerAsk(false) } })) {
                 Button(tr("Allow")) { core.peer.answerAsk(true) }
                 Button(tr("Not Now"), role: .cancel) { core.peer.answerAsk(false) }

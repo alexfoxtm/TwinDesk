@@ -15,6 +15,7 @@ struct PairState: Equatable {
     var code = ""
     var error = ""
     var qr = false
+    var expectedId = ""
 }
 
 protocol LinkEvents: AnyObject {
@@ -334,7 +335,8 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
         q.async {
             guard self.list == "hosts", NetemRoute.configured?.peer != id,
                   self.mode != "pair" || self.pair?.phase == "failed" || self.pair == nil else { return }
-            if let saved = self.store.host(id), saved.fp != fp || saved.os != "mac" {
+            let saved = self.store.host(id).map { SavedPairHost(id: $0.id, os: $0.os, fp: $0.fp, tailnetNode: $0.tailnetNode) }
+            if !PairLink.tailnetPairAllowed(saved: saved, fp: fp, node: node) {
                 self.pair = PairState(phase: "failed", address: name, port: Proto.port, name: name,
                                       error: tr("The QR code does not match the paired Mac."))
                 self.changed()
@@ -348,7 +350,7 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
             self.pairNonce = nonce
             // A pairing commits its own new record at onPairOk; nothing was saved for it to undo.
             self.startedPair = nil
-            self.pair = PairState(phase: "connecting", address: name, port: Proto.port, name: name, qr: true)
+            self.pair = PairState(phase: "connecting", address: name, port: Proto.port, name: name, qr: true, expectedId: id)
             self.openEmbedded("pair", node: node, appID: id, fp: fp)
             self.changed()
         }
@@ -496,7 +498,8 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
 
     // nonce: from the computer's QR code: no code to compare, only Allow there.
     // ble: through a Bluetooth pipe on 127.0.0.1 (the longer timeout).
-    func startPairing(address: String, port: UInt16, name: String, nonce: String = "", ble: Bool = false) {
+    // expectedId: the computer id a pairing link named; only that id may be saved in onPairOk.
+    func startPairing(address: String, port: UInt16, name: String, nonce: String = "", ble: Bool = false, expectedId: String = "") {
         q.async {
             self.closeSocket()
             self.viaBle = ble
@@ -504,7 +507,7 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
             // A pairing commits its own new record at onPairOk; nothing was saved for it to undo.
             self.startedPair = nil
             self.pairNonce = nonce
-            self.pair = PairState(phase: "connecting", address: address, port: port, name: name, qr: !nonce.isEmpty)
+            self.pair = PairState(phase: "connecting", address: address, port: port, name: name, qr: !nonce.isEmpty, expectedId: expectedId)
             self.open("pair", address, port, nil)
             self.changed()
         }
@@ -953,14 +956,15 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
 
     private func onPairOk(_ m: JSON) {
         guard let p = pair, mode == "pair", p.phase == "waiting" else { return }
-        // A new pairing is a new trust relationship: no earlier close is shown for it.
-        lastDoctorEvent = nil
         let token = m.str("token")
         let id = m.str("macId", max: 128)
         guard !token.isEmpty, !id.isEmpty else { return pairFailed(tr("The computer sent a bad pairing message.")) }
-        if let target = embeddedTarget, id != target.appID || m.str("os") != "mac" {
+        guard PairLink.acceptsPairOk(expectedId: p.expectedId, embeddedAppId: embeddedTarget?.appID,
+                                     macId: id, os: m.str("os")) else {
             return pairFailed(tr("The Mac does not match the QR code."))
         }
+        // A new pairing is a new trust relationship: no earlier close is shown for it.
+        lastDoctorEvent = nil
         let name = m.str("macName", max: 64)
         var h = Computer(id: id, name: name.isEmpty ? p.name : name, os: m.str("os").isEmpty ? "mac" : m.str("os"),
                      address: viaTailnet ? "" : p.address, port: viaTailnet ? Proto.port : p.port,

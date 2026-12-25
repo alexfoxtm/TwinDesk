@@ -617,7 +617,7 @@ struct ConnectionView: View {
     }
 }
 
-// The in-app scanner uses the same pairing handler as links opened by Camera.
+// The in-app scanner passes scanned pairing links directly without repeating the external-link prompt.
 private struct PairScanButton: View {
     @EnvironmentObject var core: Core
     @State private var showing = false
@@ -630,7 +630,7 @@ private struct PairScanButton: View {
         .sheet(isPresented: $showing) {
             NavigationStack {
                 PairScanner { url in
-                    guard showing, core.openURL(url) else { return false }
+                    guard showing, core.openScannedURL(url) else { return false }
                     showing = false
                     return true
                 }

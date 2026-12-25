@@ -299,7 +299,7 @@ if (require.main === module) {
   assert.ok(read('ios/TwinDesk/App/TwinDeskApp.swift').includes('.onOpenURL { core.openURL($0) }'));
   assert.ok(read('ios/TwinDesk/Core/Core.swift').includes('guard url.scheme == "twindesk", url.host == "pair"'));
   const home = read('ios/TwinDesk/UI/HomeView.swift');
-  assert.match(home, /guard showing, core\.openURL\(url\) else/);
+  assert.match(home, /guard showing, core\.openScannedURL\(url\) else/);
   assert.match(home, /url\.scheme == "twindesk", url\.host == "pair" else \{ continue \}/);
   assert.ok(home.includes('core.pairAddress(trimmedAddress)'));
 

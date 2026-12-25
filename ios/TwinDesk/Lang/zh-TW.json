@@ -482,6 +482,7 @@
   "Pair this {device} with it to share the clipboard, files and screens.": "將此 {device} 與其配對，以共用剪貼簿、檔案和螢幕。",
   "Pair through the cable, whatever network each is on. Compare the code on both.": "透過資料線配對，無論各自在哪個網路。請在兩邊核對配對碼。",
   "Pair with {name}": "與 {name} 配對",
+  "Pair with {name} at {address}?": "要與位於 {address} 的 {name} 配對嗎？",
   "Pair with {name}?": "要與 {name} 配對嗎？",
   "Paired": "已配對",
   "Paired phones connect without asking first": "已配對的手機無需先詢問即可連線",

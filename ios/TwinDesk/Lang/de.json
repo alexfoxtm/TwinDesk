@@ -534,6 +534,7 @@
   "Pair this {device} with it to share the clipboard, files and screens.": "Kopple dieses {device} damit, um Zwischenablage, Dateien und Bildschirme zu teilen.",
   "Pair through the cable, whatever network each is on. Compare the code on both.": "Über das Kabel koppeln, egal in welchem Netzwerk jedes ist. Vergleiche den Code auf beiden.",
   "Pair with {name}": "Mit {name} koppeln",
+  "Pair with {name} at {address}?": "Mit {name} unter {address} koppeln?",
   "Pair with {name}?": "Mit {name} koppeln?",
   "Paired": "Gekoppelt",
   "Paired over Tailscale": "Über Tailscale gekoppelt",
