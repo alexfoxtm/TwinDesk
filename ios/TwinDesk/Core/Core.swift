@@ -68,6 +68,7 @@ final class Core: ObservableObject, LinkEvents {
     @Published private(set) var nearby: [Found] = []
     @Published private(set) var hosts: [Computer] = []
     @Published var invite: Found?
+    @Published private(set) var pendingPairURL: PendingPairLink?
     @Published private(set) var tick = 0 // features changed something: views redraw
 
     private var resumeUntil = Date.distantPast
@@ -523,6 +524,7 @@ final class Core: ObservableObject, LinkEvents {
     }
 
     // twindesk://pair?id=…&n=<name>&a=<address,address>&p=<port>&k=<nonce> (the computer's QR code).
+    // External links ask for confirmation before pairing an unpaired or non-matching computer.
     @discardableResult
     func openURL(_ url: URL) -> Bool {
         if url.isFileURL {
@@ -531,61 +533,121 @@ final class Core: ObservableObject, LinkEvents {
             if !connected { wake() }
             return true
         }
-        guard url.scheme == "twindesk", url.host == "pair",
-              let c = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return false }
-        let qv = { (k: String) in c.queryItems?.first { $0.name == k }?.value ?? "" }
-        let id = String(qv("id").prefix(64))
-        let port = UInt16(qv("p")) ?? 0
-        let nonce = String(qv("k").prefix(64))
-        let name = String(qv("n").prefix(64))
-        if c.queryItems?.contains(where: { $0.name == "ts" }) == true {
-            let node = qv("ts")
-            let fingerprint = qv("fp").lowercased()
-            let counts = Dictionary(grouping: c.queryItems ?? [], by: \.name)
-            guard ["ts", "fp", "id", "k", "p"].allSatisfy({ counts[$0]?.count == 1 }),
-                  port == Proto.port, counts["a"] == nil,
-                  node.range(of: #"^[A-Za-z0-9_-]{1,128}\z"#, options: .regularExpression) != nil,
-                  qv("id").range(of: #"^[A-Za-z0-9_-]{1,64}\z"#, options: .regularExpression) != nil,
-                  fingerprint.range(of: #"^[0-9a-f]{64}\z"#, options: .regularExpression) != nil,
-                  qv("k").range(of: #"^[0-9a-fA-F]{16,64}\z"#, options: .regularExpression) != nil else {
-                link.rejectTailnetOffer(tr("This Tailscale pairing QR code is invalid."))
+        guard url.scheme == "twindesk", url.host == "pair" else { return false }
+        return openPairURL(url, fromScanner: false)
+    }
+
+    // Only called by the in-app QR scanner (HomeView.PairScanButton): skips the external-link prompt
+    // once for that scanned pairing code and never imports file URLs.
+    @discardableResult
+    func openScannedURL(_ url: URL) -> Bool {
+        guard url.scheme == "twindesk", url.host == "pair" else { return false }
+        let accepted = openPairURL(url, fromScanner: true)
+        if accepted { setPendingPairURL(nil) }
+        return accepted
+    }
+
+    func confirmPendingPairURL(_ id: UUID) {
+        guard let pending = pendingPairURL, pending.id == id else { return }
+        pendingPairURL = nil
+        executePairDecision(PairLink.confirmedDecision(for: pending))
+    }
+
+    func cancelPendingPairURL(_ id: UUID? = nil) {
+        guard let pending = pendingPairURL, id == nil || pending.id == id else { return }
+        pendingPairURL = nil
+    }
+
+    private func setPendingPairURL(_ pending: PendingPairLink?) {
+        if Thread.isMainThread { pendingPairURL = pending }
+        else { DispatchQueue.main.async { self.pendingPairURL = pending } }
+    }
+
+    private func openPairURL(_ url: URL, fromScanner: Bool) -> Bool {
+        switch PairLink.parse(url, expectedPort: Proto.port) {
+        case .notPairLink, .invalidLan:
+            return false
+        case .invalidTailnet:
+            link.rejectTailnetOffer(tr("This Tailscale pairing QR code is invalid."))
+            return true
+        case .valid(let offer):
+            if !fromScanner, let active = link.pair, active.phase != "failed" { return false }
+            let saved = store.host(offer.hostId).map {
+                SavedPairHost(id: $0.id, os: $0.os, fp: $0.fp, tailnetNode: $0.tailnetNode)
+            }
+            let decision = PairLink.decide(offer: offer, savedHost: saved, fromScanner: fromScanner)
+            if case .confirm(let pending) = decision {
+                setPendingPairURL(pending)
                 return true
             }
+            executePairDecision(decision)
+            return true
+        }
+    }
+
+    private func executePairDecision(_ decision: PairLinkDecision) {
+        switch decision {
+        case .confirm(let pending):
+            setPendingPairURL(pending)
+        case .reconnectLan(let id, let addresses, let port, let displayName):
+            runLanOffer(id: id, addresses: addresses, port: port, displayName: displayName, nonce: "", mayPair: false)
+        case .pairLan(let id, let name, let addresses, let port, let nonce):
+            runLanOffer(id: id, addresses: addresses, port: port, displayName: name, nonce: nonce, mayPair: true)
+        case .reconnectTailnet(let id, let node, let fp):
             guard NetemRoute.configured?.peer != id, embeddedNetwork.isOnline(node) else {
                 link.rejectTailnetOffer(tr("Enable Tailscale and make sure the Mac is online, then scan the QR code again."))
-                return true
+                return
+            }
+            guard let saved = store.host(id),
+                  PairLink.tailnetHostMatches(SavedPairHost(id: saved.id, os: saved.os, fp: saved.fp, tailnetNode: saved.tailnetNode),
+                                              fp: fp, node: node) else { return }
+            routeRevision += 1
+            resumeUntil = .distantPast
+            resumeHost = nil
+            resumeLater = nil
+            let dial = TailnetDial(saved, nodes: [node], automatic: false, until: Date().addingTimeInterval(Proto.phoneGrace))
+            tailnetDial = dial
+            link.connectTailnet(dial)
+        case .pairTailnet(let id, let name, let node, let fp, let nonce):
+            guard NetemRoute.configured?.peer != id, embeddedNetwork.isOnline(node) else {
+                link.rejectTailnetOffer(tr("Enable Tailscale and make sure the Mac is online, then scan the QR code again."))
+                return
             }
             routeRevision += 1
             resumeUntil = .distantPast
             resumeHost = nil
             resumeLater = nil
-            let label = name.components(separatedBy: .controlCharacters).joined().trimmingCharacters(in: .whitespaces)
-            link.pairTailnet(node: node, fp: fingerprint, id: id, name: label.isEmpty ? tr("Mac") : label, nonce: nonce)
-            return true
+            link.pairTailnet(node: node, fp: fp, id: id, name: name.isEmpty ? tr("Mac") : name, nonce: nonce)
         }
-        let addrs = qv("a").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { $0.range(of: "^[0-9a-fA-F.:]{3,45}$", options: .regularExpression) != nil }.prefix(6)
-        guard !id.isEmpty, port > 0, !addrs.isEmpty else { return false }
+    }
+
+    private func runLanOffer(id: String, addresses: [String], port: UInt16, displayName: String, nonce: String, mayPair: Bool) {
         routeRevision += 1
         let revision = routeRevision
         DispatchQueue.global().async {
-            guard let address = addrs.first(where: { Self.reachable($0, port) }) else {
+            guard let address = addresses.first(where: { Self.reachable($0, port) }) else {
                 DispatchQueue.main.async {
                     guard self.routeRevision == revision else { return }
-                    self.message = tr("Can’t reach {name}. Is the {device} on the same network?", ["name": name.isEmpty ? tr("the computer") : name, "device": Device.word]) }
+                    self.message = tr("Can’t reach {name}. Is the {device} on the same network?",
+                                      ["name": displayName.isEmpty ? tr("the computer") : displayName, "device": Device.word])
+                }
                 return
             }
             DispatchQueue.main.async {
                 guard self.routeRevision == revision else { return }
                 self.resumeUntil = .distantPast
                 if let h = self.store.host(id) {
-                    if let fresh = self.store.updateHostAddress(h, address, port) { self.link.connect(fresh) }
-                } else {
-                    self.link.startPairing(address: address, port: port, name: name.isEmpty ? "Computer" : name, nonce: nonce)
+                    var fresh = h
+                    fresh.address = address
+                    fresh.port = port
+                    self.link.connect(fresh)
+                } else if mayPair {
+                    self.link.startPairing(address: address, port: port,
+                                           name: displayName.isEmpty ? "Computer" : displayName,
+                                           nonce: nonce, expectedId: id)
                 }
             }
         }
-        return true
     }
 
     // A TCP connect within 800 ms.

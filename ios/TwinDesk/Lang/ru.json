@@ -495,6 +495,7 @@
   "Pair this {device} with it to share the clipboard, files and screens.": "Создайте пару этого {device} с ним, чтобы делиться буфером обмена, файлами и экранами.",
   "Pair through the cable, whatever network each is on. Compare the code on both.": "Сопряжение через кабель, в какой бы сети ни был каждый. Сверьте код на обоих.",
   "Pair with {name}": "Создать пару с {name}",
+  "Pair with {name} at {address}?": "Создать пару с {name} по адресу {address}?",
   "Pair with {name}?": "Создать пару с {name}?",
   "Paired": "Сопряжено",
   "Paired phones connect without asking first": "Сопряжённые телефоны подключаются без вопроса",

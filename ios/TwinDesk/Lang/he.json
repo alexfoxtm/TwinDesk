@@ -569,6 +569,7 @@
   "Pair this {device} with it to share the clipboard, files and screens.": "קשר את {device} זה אליו כדי לשתף את לוח ההעתקה, קבצים ומסכים.",
   "Pair through the cable, whatever network each is on. Compare the code on both.": "קשר דרך הכבל, ללא תלות ברשת שכל מכשיר מחובר אליה. השווה את הקוד בשניהם.",
   "Pair with {name}": "קשר עם {name}",
+  "Pair with {name} at {address}?": "לקשר עם {name} בכתובת {address}?",
   "Pair with {name}?": "לקשר עם {name}?",
   "Paired": "מקושר",
   "Paired computers": "Paired computers",

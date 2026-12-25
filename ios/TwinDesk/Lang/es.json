@@ -534,6 +534,7 @@
   "Pair this {device} with it to share the clipboard, files and screens.": "Vincula este {device} con él para compartir el portapapeles, archivos y pantallas.",
   "Pair through the cable, whatever network each is on. Compare the code on both.": "Vincula por el cable, esté cada uno en la red que esté. Compara el código en ambos.",
   "Pair with {name}": "Vincular con {name}",
+  "Pair with {name} at {address}?": "¿Vincular con {name} en {address}?",
   "Pair with {name}?": "¿Vincular con {name}?",
   "Paired": "Vinculado",
   "Paired over Tailscale": "Vinculado a través de Tailscale",

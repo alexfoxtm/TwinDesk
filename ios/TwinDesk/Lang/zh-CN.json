@@ -495,6 +495,7 @@
   "Pair this {device} with it to share the clipboard, files and screens.": "将此 {device} 与其配对，以共享剪贴板、文件和屏幕。",
   "Pair through the cable, whatever network each is on. Compare the code on both.": "通过数据线配对，无论各自在哪个网络。请在两边核对代码。",
   "Pair with {name}": "与 {name} 配对",
+  "Pair with {name} at {address}?": "要与位于 {address} 的 {name} 配对吗？",
   "Pair with {name}?": "要与 {name} 配对吗？",
   "Paired": "已配对",
   "Paired phones connect without asking first": "已配对的手机无需先询问即可连接",

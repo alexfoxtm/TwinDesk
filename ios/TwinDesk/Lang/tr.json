@@ -495,6 +495,7 @@
   "Pair this {device} with it to share the clipboard, files and screens.": "Pano, dosya ve ekran paylaşmak için bu {device} cihazını onunla eşleştirin.",
   "Pair through the cable, whatever network each is on. Compare the code on both.": "Her biri hangi ağda olursa olsun kabloyla eşleştirin. Kodu ikisinde de karşılaştırın.",
   "Pair with {name}": "{name} ile eşleştir",
+  "Pair with {name} at {address}?": "{address} adresindeki {name} ile eşleştirilsin mi?",
   "Pair with {name}?": "{name} ile eşleştirilsin mi?",
   "Paired": "Eşlendi",
   "Paired phones connect without asking first": "Eşleştirilmiş telefonlar önce sormadan bağlanır",
