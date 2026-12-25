@@ -198,12 +198,18 @@ enum Deck {
     return ids
   }
 
-  static func bright() -> [String: Any] {
+  static func bright(readDisplays: (() -> [CGDirectDisplayID])? = nil) -> [String: Any] {
+    let names: [CGDirectDisplayID: String] = onMain {
+      Dictionary(NSScreen.screens.compactMap { screen -> (CGDirectDisplayID, String)? in
+        guard let id = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value else { return nil }
+        return (id, screen.localizedName)
+      }, uniquingKeysWith: { first, _ in first })
+    }
     var out: [[String: Any]] = []
-    for id in onlineDisplays() where CGDisplayIsInMirrorSet(id) == 0 || CGDisplayIsMain(id) != 0 {
+    for id in (readDisplays ?? onlineDisplays)() where CGDisplayIsInMirrorSet(id) == 0 || CGDisplayIsMain(id) != 0 {
       var b: Float = -1
       guard let g = getB, g(id, &b) == 0, b >= 0 else { continue } // not one macOS dims (most third-party monitors)
-      let name = NSScreen.screens.first { ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == id }?.localizedName
+      let name = names[id]
       out.append(["id": String(id), "name": name ?? (CGDisplayIsBuiltin(id) != 0 ? "Built-in display" : "Display"), "level": Double(b), "internal": CGDisplayIsBuiltin(id) != 0])
     }
     return ["displays": out]
@@ -275,8 +281,13 @@ enum Deck {
 
   // A window by its id among every regular app's Accessibility windows (a minimized one isn't on screen).
   private static func axByWid(_ wid: Int) -> AXUIElement? {
-    for a in NSWorkspace.shared.runningApplications where a.activationPolicy == .regular {
-      for w in axAll(a.processIdentifier) {
+    let pids = onMain {
+      NSWorkspace.shared.runningApplications
+        .filter { $0.activationPolicy == .regular }
+        .map(\.processIdentifier)
+    }
+    for pid in pids {
+      for w in axAll(pid) {
         var id: CGWindowID = 0
         if _AXUIElementGetWindow(w, &id) == .success, Int(id) == wid { return w }
       }
@@ -307,7 +318,8 @@ enum Deck {
       throw HelperError(message: "Allow TwinDesk in Privacy & Security › Accessibility to move windows")
     }
     if wid == 0 { if let f = front() { return f.1 }; throw HelperError(message: "No window in front") }
-    let all = Apps.windows(pids: Set(NSWorkspace.shared.runningApplications.map { Int($0.processIdentifier) }))
+    let pids = onMain { Set(NSWorkspace.shared.runningApplications.map { Int($0.processIdentifier) }) }
+    let all = Apps.windows(pids: pids)
     guard let w = all.first(where: { ($0["wid"] as? Int) == wid }), let pid = w["pid"] as? Int else {
       if let m = axByWid(wid) { return m } // minimized
       throw HelperError(message: "That window is gone")

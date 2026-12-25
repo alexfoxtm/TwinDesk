@@ -4,6 +4,8 @@
 //      so micLevelBeforeMute and hid are never raced.
 //   2. Deck.wins() snapshots NSWorkspace on the main thread when called off-main (while keeping
 //      window/AX enumeration off-main), and does not deadlock when called directly on main.
+//   3. Deck.bright() snapshots NSScreen on the main thread when called off-main (while keeping
+//      display/DisplayServices reads off-main), and does not deadlock when called directly on main.
 // Run from mac-helper/:
 //   xcrun swiftc -framework ApplicationServices -framework IOKit -o /tmp/deck-concurrency \
 //     Sources/macshare-helper/Deck.swift test/deck-concurrency.swift && /tmp/deck-concurrency
@@ -189,6 +191,57 @@ struct DeckConcurrencyTest {
       stateLock.unlock()
       expect(payload?["windows"] != nil && payload?["minimized"] != nil && payload?["front"] != nil,
              "Deck.handle(deckWins) replies with windows, minimized, and front")
+    }
+
+    // 6. Deck.bright() called off-main waits for main thread to snapshot NSScreen, then queries displays off-main.
+    do {
+      let displaysEntered = DispatchSemaphore(value: 0)
+      var displaysOnMain: Bool?
+      let done = DispatchSemaphore(value: 0)
+      var result: [String: Any]?
+      DispatchQueue.global(qos: .userInitiated).async {
+        result = Deck.bright(readDisplays: {
+          stateLock.lock()
+          displaysOnMain = Thread.isMainThread
+          stateLock.unlock()
+          displaysEntered.signal()
+          return []
+        })
+        done.signal()
+      }
+
+      // While main is NOT pumping its run loop, Deck.bright() must block on DispatchQueue.main.sync
+      // before querying displays (if NSScreen were read off-main, this wait would succeed).
+      let enteredWhileMainBlocked = displaysEntered.wait(timeout: .now() + 0.15) == .success
+      expect(!enteredWhileMainBlocked, "Deck.bright() must snapshot NSScreen on the main thread before querying displays")
+
+      let finished = pumpMainUntil(done, timeout: 5.0)
+      expect(finished, "Deck.bright() completes once the main run loop runs")
+      stateLock.lock()
+      let onMain = displaysOnMain
+      stateLock.unlock()
+      expect(onMain == false, "display/DisplayServices lookup stays off the main thread after the NSScreen snapshot")
+      expect(result?["displays"] is [[String: Any]], "Deck.bright() returns displays")
+    }
+
+    // 7. Deck.bright() called directly on the main thread does not deadlock.
+    do {
+      let result = Deck.bright()
+      expect(result["displays"] is [[String: Any]],
+             "Deck.bright() on main thread returns without deadlocking")
+    }
+
+    // 8. Deck.handle("deckBright") runs end-to-end while main pumps its run loop.
+    do {
+      let done = resetReplies(delay: 0, expected: 1)
+      Deck.handle("deckBright", [:], 98)
+      let finished = pumpMainUntil(done, timeout: 5.0)
+      expect(finished, "Deck.handle(deckBright) finishes when main run loop runs")
+      stateLock.lock()
+      let payload = replyPayloads[98]
+      stateLock.unlock()
+      expect(payload?["displays"] is [[String: Any]],
+             "Deck.handle(deckBright) replies with displays")
     }
 
     if failures > 0 { exit(1) }
