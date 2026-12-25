@@ -305,6 +305,7 @@ class Updates {
     this.file = '';
     this.readyIdentity = '';
     this.operation = null;
+    this.browserAttempt = null;
     this.pendingAutomatic = false;
     this.timer = null;
     this.first = null;
@@ -492,10 +493,25 @@ class Updates {
   }
 
   // Open the matching release asset in the browser without starting the in-app installer.
-  openDownload() {
+  async openDownload() {
     const prefix = this.releasesPage + '/';
     const url = this.url;
-    this.openUrl(typeof url === 'string' && url.startsWith(prefix) ? url : this.releasesPage);
+    // The IPC callers don't await us. Only the latest click can report an error, and
+    // retrying clears just that error, leaving any installer result intact.
+    const retry = this.browserAttempt?.error;
+    const attempt = {};
+    this.browserAttempt = attempt;
+    if (retry) this.onChange();
+    try {
+      await this.openUrl(typeof url === 'string' && url.startsWith(prefix) ? url : this.releasesPage);
+    } catch {
+      // Electron's error can include the URL and local details.
+      const message = 'Couldn’t open the browser. Check your default browser and try again.';
+      this.log('update failed:', message);
+      if (this.browserAttempt !== attempt || this.operation || this.status.stage === 'installing') return;
+      attempt.error = message;
+      this.onChange();
+    }
   }
 
   // Update: installed in place where this copy can be, else the download (or release page) opened.
@@ -504,8 +520,8 @@ class Updates {
     if (this._installable()) return this.install();
     // Nothing to install for this release: say why, and keep the dialog's button usable.
     if (this.strictMacFork && this.status.available && !this.status.download) return this._fail('This release has no Mac download yet');
-    this.log(`opening ${this.url}`);
-    this.openUrl(this.url);
+    this.log('opening update in browser');
+    return this.openDownload();
   }
 
   // A failure the person can see: the dialog and About show the text, and the log keeps it.
@@ -661,6 +677,8 @@ class Updates {
   }
 
   _set(fields) {
+    // A release check or installer stage change supersedes any outstanding browser launch.
+    if ('checking' in fields || 'stage' in fields) this.browserAttempt = null;
     Object.assign(this.status, fields);
     this.onChange();
   }
@@ -672,6 +690,7 @@ class Updates {
       install: this.cfg.install === true,
       skippedVersion: this.cfg.skipped || '',
       ...this.status,
+      installError: this.browserAttempt?.error || this.status.installError,
     };
   }
 }

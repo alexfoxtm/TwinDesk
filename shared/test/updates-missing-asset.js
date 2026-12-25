@@ -49,18 +49,42 @@ function updater(assets, { current = '3.3.4-202', logs = [], opened = [] } = {})
   assert(logs.some((l) => /no Mac download/.test(l)), 'the skip is logged');
   assert.strictEqual(empty.cfg.notified, '', 'nothing is announced');
   // Download is not a dead end: the release page is opened.
-  empty.open();
+  await empty.open();
   assert.deepStrictEqual(opened, ['https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-203']);
 
   // The same release with its dmg is offered, and the install path is reachable.
-  const ok = updater([DMG(TAG)]);
+  const ok = updater([DMG(TAG)], { logs, opened });
   await ok.check(true);
   assert.strictEqual(ok.status.available, true);
   assert.strictEqual(ok.status.error, '');
   assert(ok.status.download, 'the dmg is the download');
   assert.strictEqual(ok._installable(), true);
 
-  console.log('updates-missing-asset: a release with no Mac file is not offered, and says why');
+  // A rejected browser launch reaches the same view as About. Retrying succeeds,
+  // and a late rejection from the fallback can't undo that success.
+  ok.self.fits = () => false;
+  let rejectFirst;
+  ok.openUrl = () => new Promise((_, reject) => { rejectFirst = reject; });
+  const first = ok.open();
+  const changes = [];
+  ok.onChange = () => changes.push(ok.view.installError);
+  ok.openUrl = async () => { throw new Error('private launch details'); };
+  await ok.openDownload();
+  const failure = ok.view.installError;
+  assert.match(failure, /open the browser/i);
+  assert.strictEqual(ok.view.stage, '');
+  assert(logs.some((line) => line.includes(failure)));
+  assert(![...logs, ...changes].some((line) => line.includes('private launch details')));
+
+  ok.openUrl = async (url) => { opened.push(url); };
+  await ok.open();
+  assert.strictEqual(opened.at(-1), DMG(TAG).browser_download_url);
+  rejectFirst(new Error('late failure'));
+  await first;
+  assert.strictEqual(ok.view.installError, '');
+  assert.deepStrictEqual(changes, [failure, ''], 'only the failure and retry publish state');
+
+  console.log('updates-missing-asset: missing Mac files and browser failures are reported, retry works');
 })().catch((e) => {
   console.error(e);
   process.exit(1);
