@@ -693,10 +693,14 @@ class Gate(unittest.TestCase):
     def test_plan_check_gradle_must_not_reuse_an_earlier_build(self):
         for command in ('cd android && ./gradlew test',
                         'cd android && ./gradlew --no-build-cache test',
-                        'cd android && ./gradlew --rerun-tasks test'):
+                        'cd android && ./gradlew --rerun-tasks test',
+                        './gradlew --no-build-cache --rerun-tasks a && ./gradlew b'):
             code, out = self.gate('--plan-check', command)
             self.assertNotEqual(code, 0, out)
-            self.assertIn('--no-build-cache --rerun-tasks', out)
+            self.assertIn('must pass --no-build-cache --rerun-tasks', out)
+        fresh = '(: ./gradlew test --no-build-cache --rerun-tasks); : "gradlew --rerun-tasks --no-build-cache"'
+        code, out = self.gate('--plan-check', fresh)
+        self.assertEqual(code, 0, out)
 
     def test_plan_check_holds_both_locks_and_the_slot(self):
         command = 'test -d "$TWINDESK_COMPILE_SLOT"'

@@ -1074,8 +1074,10 @@ def parse_args(argv):
     if args.post_status and args.pr is None and args.mode == 'fast':
         parser.error('--post-status in fast mode needs --pr')
     for command in args.plan_check:
-        if 'gradlew' in command and not all(flag in command.split() for flag in GRADLE_FRESH):
-            parser.error('a --plan-check that runs gradlew must pass %s: %s'
+        calls = command.count('gradlew')  # every call needs its own pair of flags
+        if any(len(re.findall(r'(?<![\w-])%s(?![\w-])' % flag, command)) < calls
+               for flag in GRADLE_FRESH):
+            parser.error('a --plan-check must pass %s to every gradlew call: %s'
                          % (' '.join(GRADLE_FRESH), command))
     return args
 
