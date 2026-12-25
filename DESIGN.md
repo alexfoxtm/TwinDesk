@@ -146,7 +146,7 @@ Use the variables in `mac/control.css` (`--text`, `--muted`, `--faint`, `--card`
 ### Mac
 
 - Minimum 760×520 (`mac/window-bounds.js`), first size 960×650. The Settings window is 760×600 and does not resize. Every page must work at the minimum size with nothing cut, in English and in German.
-- Use one narrow breakpoint: 900 px. Below it, side-by-side cards stack and a row's controls may wrap under its text. The 820 and 860 breakpoints in the code move to it. A `max-width` under 760 never applies in a main window.
+- Use one narrow breakpoint: 900 px. Below it, side-by-side cards stack and a row's controls may wrap under its text. A `max-width` under 760 never applies in a main window.
 - The sidebar is 220 wide, can be dragged, and hides with ⌃⌘S. [Apple suggests hiding it when the window gets small](https://developer.apple.com/design/human-interface-guidelines/sidebars); we do not do that today, and adding it is a behaviour change.
 - [Keep at most three groups in the toolbar](https://developer.apple.com/design/human-interface-guidelines/toolbars). Put nothing important at the bottom of the sidebar or window.
 - *Bigger text* zooms the page by 1.15 and leaves the media queries alone, so check it at the minimum size.
