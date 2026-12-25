@@ -3,6 +3,7 @@
 // a segmented control and a button that are wider than the card in some languages. The real page, in
 // both Mac windows, beside an Android phone, at the first and the smallest window size, in English
 // and German. The toolbar is measured too: the title, the status and the search field are not cut.
+// So are the buttons of the update dialog: Update Now is the one it is there for.
 // Run with: node shared/test/mac-row-controls.js (needs Chrome and a Node with WebSocket)
 'use strict';
 
@@ -61,6 +62,14 @@ const MEASURE = `(() => {
     if (n.scrollWidth > n.clientWidth) out.push('toolbar: "' + n.textContent + '" is cut in the middle of a word');
   }
   if (bar.scrollWidth > bar.clientWidth) out.push('toolbar: wider than the window');
+  UpdaterModal.show({ available: true, latest: '3.4.0', current: '3.3.4', canInstall: true, releaseUrl: 'https://example.com', releaseNotes: 'One change' });
+  const pop = document.querySelector('.updater-pop');
+  const inside = pop.getBoundingClientRect();
+  for (const b of pop.querySelectorAll('.updater-actions button')) {
+    const r = b.getBoundingClientRect();
+    if (shown(b) && (r.right > inside.right || r.left < inside.left)) out.push('update dialog: "' + b.textContent + '" is cut');
+  }
+  UpdaterModal.hide();
   return { rows: rows.length, out };
 })()`;
 
@@ -93,7 +102,7 @@ async function main() {
     await cdp.close(inst);
   }
   assert.deepEqual(found, []);
-  console.log('mac-row-controls: ok (the phone control row and the toolbar fit, Direct and Multi-device, en and de, 960 and 760)');
+  console.log('mac-row-controls: ok (the phone control row, the toolbar and the buttons of the update dialog fit, Direct and Multi-device, en and de, 960 and 760)');
 }
 
 main().catch((e) => {

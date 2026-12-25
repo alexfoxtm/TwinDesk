@@ -27,10 +27,10 @@
   border: 1px solid var(--line);
   border-radius: var(--r-sheet);
   box-shadow: 0 20px 60px rgba(0, 0, 0, 0.32), 0 0 0 1px rgba(255, 255, 255, 0.06);
-  padding: 22px 24px 20px;
+  padding: var(--space-24) var(--space-24) var(--space-20);
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--space-12);
   box-sizing: border-box;
   animation: updater-pop-in 0.25s cubic-bezier(0.34, 1.4, 0.64, 1) both;
   overflow: hidden;
@@ -56,7 +56,7 @@
 .updater-head {
   display: flex;
   align-items: flex-start;
-  gap: 16px;
+  gap: var(--space-16);
 }
 
 .updater-icon {
@@ -78,7 +78,7 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: var(--space-4);
 }
 
 .updater-title {
@@ -101,14 +101,14 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 4px;
+  gap: var(--space-6);
+  margin-top: var(--space-4);
 }
 
 .updater-pill {
   display: inline-flex;
   align-items: center;
-  padding: 2px 8px;
+  padding: var(--space-2) var(--space-8);
   border-radius: var(--r-pill);
   font-size: var(--text-subheadline);
   font-weight: 600;
@@ -120,7 +120,7 @@
 .updater-pill-subtle {
   display: inline-flex;
   align-items: center;
-  padding: 2px 8px;
+  padding: var(--space-2) var(--space-8);
   border-radius: var(--r-pill);
   font-size: var(--text-subheadline);
   font-weight: 500;
@@ -131,7 +131,7 @@
 .updater-pill-current {
   display: inline-flex;
   align-items: center;
-  padding: 2px 8px;
+  padding: var(--space-2) var(--space-8);
   border-radius: var(--r-pill);
   font-size: var(--text-subheadline);
   font-weight: 500;
@@ -144,7 +144,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 7px 12px;
+  padding: var(--space-6) var(--space-12);
   border-radius: var(--r-row);
   background: var(--accent-soft);
   border: 1px solid color-mix(in srgb, var(--accent) 25%, transparent);
@@ -155,7 +155,7 @@
 .updater-asset-name {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-6);
   font-family: ui-monospace, "SF Mono", Menlo, monospace;
   font-size: var(--text-callout);
   overflow: hidden;
@@ -166,14 +166,14 @@
 .updater-asset-size {
   color: var(--muted);
   font-size: var(--text-subheadline);
-  margin-left: 10px;
+  margin-left: var(--space-8);
   white-space: nowrap;
 }
 
 /* Why the update can't go on: no file for this computer, a failed download or install. */
 .updater-error {
   margin: 0;
-  padding: 9px 12px;
+  padding: var(--space-8) var(--space-12);
   border-radius: var(--r-card);
   border: 1px solid rgba(255, 69, 58, 0.35);
   background: rgba(255, 69, 58, 0.12);
@@ -196,7 +196,7 @@
 .updater-notes-wrap {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--space-6);
   flex: 1;
   min-height: 0;
 }
@@ -217,7 +217,7 @@
   background: var(--content);
   border: 1px solid var(--row-line);
   border-radius: var(--r-card);
-  padding: 12px 14px;
+  padding: var(--space-12) var(--space-12);
   font-size: var(--text-body);
   line-height: 1.5;
   color: var(--text);
@@ -235,7 +235,7 @@
 .updater-notes .updater-heading {
   font-size: var(--text-headline);
   font-weight: 600;
-  margin: 10px 0 4px;
+  margin: var(--space-12) 0 var(--space-4);
   color: var(--text);
 }
 
@@ -244,27 +244,27 @@
 }
 
 .updater-notes .updater-list {
-  margin: 4px 0 8px 18px;
+  margin: var(--space-4) 0 var(--space-8) var(--space-20);
   padding: 0;
   list-style-type: disc;
 }
 
 .updater-notes .updater-list li {
-  margin: 3px 0;
+  margin: var(--space-2) 0;
 }
 
 .updater-notes .updater-p {
-  margin: 4px 0 8px;
+  margin: var(--space-4) 0 var(--space-8);
 }
 
 .updater-notes .updater-empty-notes {
   color: var(--muted);
   font-style: italic;
-  margin: 8px 0;
+  margin: var(--space-8) 0;
 }
 
 .updater-notes code {
-  padding: 1px 5px;
+  padding: 1px var(--space-4);
   border-radius: var(--r-mark);
   background: var(--card);
   border: 1px solid var(--row-line);
@@ -294,18 +294,23 @@
 /* ---------- Footer Actions ---------- */
 .updater-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding-top: 4px;
+  gap: var(--space-12);
+  padding-top: var(--space-4);
 }
 
 .updater-actions-left,
 .updater-actions-right {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-8);
 }
+
+/* Alone on the second line, Remind Me Later and Update Now keep to the end of the dialog. */
+.updater-actions-right { margin-inline-start: auto; }
 
 .btn.updater-btn-skip {
   font-size: var(--text-callout);
@@ -313,7 +318,7 @@
   background: none;
   border-color: transparent;
   box-shadow: none;
-  padding: 4px 8px;
+  padding: var(--space-4) var(--space-8);
 }
 
 .btn.updater-btn-skip:hover {
@@ -327,7 +332,7 @@
   background: none;
   border-color: transparent;
   box-shadow: none;
-  padding: 4px 8px;
+  padding: var(--space-4) var(--space-8);
 }
 
 .btn.updater-btn-link:hover {
@@ -337,13 +342,13 @@
 
 .btn.updater-btn-later {
   font-size: var(--text-body);
-  padding: 5px 14px;
+  padding: var(--space-4) var(--space-12);
 }
 
 .btn.updater-btn-update {
   font-size: var(--text-headline);
   font-weight: 600;
-  padding: 5px 18px;
+  padding: var(--space-4) var(--space-16);
 }
 
 /* ---------- In-App Banner (Top of Content) ---------- */
@@ -351,8 +356,8 @@
   position: sticky;
   top: 10px;
   z-index: 20;
-  margin: 0 28px 10px;
-  padding: 10px 14px;
+  margin: 0 var(--space-24) var(--space-8);
+  padding: var(--space-8) var(--space-12);
   border-radius: var(--r-card);
   background: linear-gradient(145deg, color-mix(in srgb, var(--accent) 14%, var(--card)), var(--card) 85%);
   border: 1px solid color-mix(in srgb, var(--accent) 38%, transparent);
@@ -360,7 +365,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--space-12);
   animation: updater-pop-in 0.25s cubic-bezier(0.34, 1.4, 0.64, 1) both;
 }
 
@@ -371,7 +376,7 @@
 .updater-banner-text {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-8);
   font-size: var(--text-body);
   color: var(--text);
   min-width: 0;
@@ -394,7 +399,7 @@
 .updater-banner-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-8);
   flex: none;
 }
 
