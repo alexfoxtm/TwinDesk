@@ -17,7 +17,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -45,7 +46,6 @@ import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
 import kotlin.math.roundToInt
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.zIndex
@@ -89,7 +89,7 @@ internal fun ObserveViewerLogin(core: Core, login: Boolean, openLogin: () -> Uni
 
 @Composable
 internal fun ViewerLoginSurface(lockPage: LockPage, fast: Boolean, bar: Boolean, keyboard: Boolean) {
-    Box(Modifier.fillMaxSize().zIndex(if (fast) -1f else 0f).padding(top = if (bar && !keyboard) 92.dp else 8.dp)) {
+    Box(Modifier.fillMaxSize().zIndex(if (fast) -1f else 0f).padding(top = if (bar && !keyboard) 92.dp else Space.s8)) {
         AndroidView(factory = { lockPage.view.also { (it.parent as? android.view.ViewGroup)?.removeView(it) } }, modifier = Modifier.fillMaxSize())
     }
 }
@@ -108,7 +108,7 @@ internal fun ViewerLoginEditor(editor: android.view.View, bar: Boolean, keyboard
         bounds = (it.positionInWindow().y.roundToInt() + height) to height
     }) {
         val overlap = paneImeOverlap(bounds.first, bounds.second, decor.height, ime.getBottom(density))
-        Box(Modifier.fillMaxSize().padding(top = if (bar && !keyboard) 92.dp else 8.dp,
+        Box(Modifier.fillMaxSize().padding(top = if (bar && !keyboard) 92.dp else Space.s8,
             bottom = with(density) { overlap.toDp() })) {
             AndroidView(
                 factory = { editor.also { (it.parent as? android.view.ViewGroup)?.removeView(it) } },
@@ -164,28 +164,28 @@ internal fun ViewerWithLogin(
                 1f,
             ) == 0f
             if (!keyboard) Box(
-                Modifier.align(Alignment.TopCenter).padding(top = 4.dp).width(72.dp).height(18.dp)
-                    .clip(RoundedCornerShape(9.dp)).background(Color(0x55FFFFFF))
+                Modifier.align(Alignment.TopCenter).padding(top = Space.s4).width(72.dp).height(18.dp)
+                    .clip(CircleShape).background(Color(0x55FFFFFF))
                     .clickable { bar.value = !bar.value },
             )
             AnimatedVisibility(
                 bar.value && !keyboard,
                 enter = if (reduceMotion) EnterTransition.None else fadeIn(),
                 exit = if (reduceMotion) ExitTransition.None else fadeOut(),
-                modifier = Modifier.align(Alignment.TopCenter).padding(top = 28.dp, start = 8.dp, end = 8.dp),
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = 28.dp, start = Space.s8, end = Space.s8),
             ) {
                 Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color(0xE6202124))
-                        .horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).background(Color(0xE6202124))
+                        .horizontalScroll(rememberScrollState()).padding(horizontal = Space.s8, vertical = Space.s4),
+                    horizontalArrangement = Arrangement.spacedBy(Space.s4),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(core.host?.name ?: "Mac", color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(start = 8.dp).widthIn(max = 160.dp))
-                    Text(doctorTransport(core), color = Color.White, fontSize = 11.sp,
-                        modifier = Modifier.padding(end = 4.dp).clip(RoundedCornerShape(6.dp))
+                        modifier = Modifier.padding(start = Space.s8).widthIn(max = 160.dp))
+                    Text(doctorTransport(core), color = Color.White, fontSize = TypeSize.s11,
+                        modifier = Modifier.padding(end = Space.s4).clip(MaterialTheme.shapes.small)
                             .background(if (core.link.wired) Color(0xFF30D158).copy(alpha = 0.35f) else Color(0x33FFFFFF))
-                            .padding(horizontal = 6.dp, vertical = 2.dp))
+                            .padding(horizontal = Space.s8, vertical = Space.s2))
                     TextButton(onClick = { stop(); bar.value = true }) { Text(tr("Stop"), color = Color.White) }
                     TextButton(onClick = { closeLogin(); bar.value = true }) { Text(tr("Back"), color = Color.White) }
                     TextButton(onClick = { lockPage.keyboard(!keyboard); bar.value = true }) {

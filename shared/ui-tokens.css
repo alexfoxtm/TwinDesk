@@ -1,0 +1,11 @@
+/* TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE. */
+/* The Mac design tokens (DESIGN.md, sections 2 and 3). Every Mac window with a stylesheet loads this
+   file first; shared/test/design-tokens.js checks that, and that the values are on the scale. */
+:root {
+  --space-2: 2px; --space-4: 4px; --space-6: 6px; --space-8: 8px; --space-12: 12px; --space-16: 16px;
+  --space-20: 20px; --space-24: 24px; --space-32: 32px; --space-40: 40px; --space-48: 48px; --space-64: 64px;
+  /* The macOS text styles: 13 for body, nothing under 11 that a person must read. */
+  --text-large-title: 26px; --text-title-1: 22px; --text-title-2: 17px; --text-title-3: 15px;
+  --text-headline: 13px; --text-body: 13px; --text-callout: 12px; --text-subheadline: 11px; --text-footnote: 10px;
+  --r-bar: 2px; --r-mark: 4px; --r-control: 6px; --r-row: 8px; --r-card: 12px; --r-sheet: 16px; --r-pill: 999px;
+}

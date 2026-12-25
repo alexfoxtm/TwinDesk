@@ -12,6 +12,7 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.material3.MaterialTheme
 import androidx.core.content.ContextCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -27,7 +28,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -261,15 +261,15 @@ private fun DeskModeScreen(core: Core, battery: Int?, plugged: Boolean, close: (
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 650.dp
         Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(24.dp),
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(Space.s24),
+            verticalArrangement = Arrangement.spacedBy(Space.s24),
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(tr("Desk mode"), color = pal.text, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                 TextButton(onClick = close) { Text(tr("Close")) }
             }
             val clockFace: @Composable () -> Unit = {
-                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Space.s8)) {
                     Text(android.text.format.DateFormat.getTimeFormat(context).format(Date(clock)), color = pal.text,
                         fontSize = if (wide) 76.sp else 52.sp, fontWeight = FontWeight.Light, textAlign = TextAlign.Center)
                     Text(DateFormat.getDateInstance(DateFormat.FULL).format(Date(clock)), color = pal.muted, textAlign = TextAlign.Center)
@@ -280,14 +280,14 @@ private fun DeskModeScreen(core: Core, battery: Int?, plugged: Boolean, close: (
                 }
             }
             val controls: @Composable () -> Unit = {
-                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Space.s12)) {
                     Text(host?.name ?: tr("Open TwinDesk to connect to a computer"), color = pal.muted)
                     if (shown.mediaReady && host != null) {
                         // As on the Media page: the transport stays usable with no track, and only
                         // the title is missing (Nothing playing), never the controls.
-                        Text(DeskActions.mediaTitle(track), color = pal.text, fontWeight = FontWeight.SemiBold, fontSize = 22.sp)
+                        Text(DeskActions.mediaTitle(track), color = pal.text, fontWeight = FontWeight.SemiBold, fontSize = TypeSize.s22)
                         Text(DeskActions.mediaSubtitle(track, host.name), color = pal.muted)
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.s8)) {
                             val canMedia = DeskActions.mediaAllowed(host.id, core.host?.id, core.link.connected, core.moduleOn("media"))
                             // The route captured with this snapshot, not whatever is connected when
                             // the tap runs: a replaced session refuses the command instead of
@@ -304,7 +304,7 @@ private fun DeskModeScreen(core: Core, battery: Int?, plugged: Boolean, close: (
                             DeskMediaButton(Ico.next, tr("Next track"), canMedia, Modifier.weight(1f)) { command("next") }
                         }
                     }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.s12)) {
                         Button(
                             onClick = {
                                 if (core.host?.id == host?.id && core.link.connected && core.moduleOn("remote") && core.remote.allowed != false)
@@ -327,12 +327,12 @@ private fun DeskModeScreen(core: Core, battery: Int?, plugged: Boolean, close: (
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Icon(Ico.deck, null, modifier = Modifier.size(18.dp))
-                            Text(tr("Open Deck"), modifier = Modifier.padding(start = 8.dp))
+                            Text(tr("Open Deck"), modifier = Modifier.padding(start = Space.s8))
                         }
                     }
                 }
             }
-            if (wide) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(32.dp)) {
+            if (wide) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s32)) {
                 Column(Modifier.weight(1f)) { clockFace() }
                 Column(Modifier.weight(1f)) { controls() }
             } else {
@@ -348,7 +348,7 @@ private fun DeskModeScreen(core: Core, battery: Int?, plugged: Boolean, close: (
 @Composable
 private fun DeskMediaButton(icon: ImageVector, label: String, enabled: Boolean, modifier: Modifier = Modifier, accent: Boolean = false, onClick: () -> Unit) {
     Box(
-        modifier.height(56.dp).clip(RoundedCornerShape(16.dp))
+        modifier.height(56.dp).clip(MaterialTheme.shapes.large)
             .background(if (accent) pal.accent.copy(alpha = if (enabled) 1f else 0.35f) else pal.chip)
             .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,

@@ -26,10 +26,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.State
 import androidx.compose.runtime.Composable
@@ -43,7 +43,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 
 internal data class SetupPermissionInputs(
     val resumes: Int,
@@ -144,24 +143,24 @@ fun SetupScreen(core: Core, ctx: Context, items: List<SetupCheck.Item>, permissi
     val ready = items.none { it.required && !it.done }
     Box(Modifier.fillMaxSize().background(pal.content).safeDrawingPadding(), contentAlignment = Alignment.TopCenter) {
         Column(
-            Modifier.widthIn(max = 620.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 28.dp),
+            Modifier.widthIn(max = 620.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = Space.s16, vertical = Space.s24),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Logo(84)
-            Text(tr("Set up TwinDesk"), fontSize = 26.sp, fontWeight = FontWeight.Bold, color = pal.text, modifier = Modifier.padding(top = 12.dp))
+            Text(tr("Set up TwinDesk"), style = MaterialTheme.typography.headlineMedium, color = pal.text, modifier = Modifier.padding(top = Space.s12))
             Text(
                 tr("Allow these permissions so this {device} and your computer work together. You can change them at any time in General.", "device" to "phone"),
-                color = pal.muted, fontSize = 14.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp, bottom = 22.dp),
+                color = pal.muted, fontSize = TypeSize.s14, textAlign = TextAlign.Center, modifier = Modifier.padding(top = Space.s8, bottom = Space.s24),
             )
             MacCard {
                 items.forEachIndexed { i, it ->
                     Column {
-                        if (i > 0) Box(Modifier.padding(start = 58.dp).fillMaxWidth().height(1.dp).background(pal.line))
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (i > 0) Box(Modifier.padding(start = Space.s16).fillMaxWidth().height(1.dp).background(pal.line))
+                        Row(Modifier.fillMaxWidth().padding(horizontal = Space.s16, vertical = Space.s12), verticalAlignment = Alignment.CenterVertically) {
                             Tile(it.icon, it.colors, 30)
-                            Column(Modifier.weight(1f).padding(start = 12.dp, end = 10.dp)) {
-                                Text(it.title + if (it.required) "" else tr(" (optional)"), color = pal.text, fontSize = 15.sp)
-                                Text(it.hint, color = pal.muted, fontSize = 12.5.sp)
+                            Column(Modifier.weight(1f).padding(start = Space.s12, end = Space.s8)) {
+                                Text(it.title + if (it.required) "" else tr(" (optional)"), color = pal.text, style = MaterialTheme.typography.bodyLarge)
+                                Text(it.hint, color = pal.muted, style = MaterialTheme.typography.bodyMedium)
                             }
                             if (it.done) Pill(tr("Allowed"), "good")
                             else Button(
@@ -172,7 +171,7 @@ fun SetupScreen(core: Core, ctx: Context, items: List<SetupCheck.Item>, permissi
                                         else -> SetupCheck.open(ctx, core, it.id)
                                     }
                                 },
-                                colors = ButtonDefaults.buttonColors(containerColor = pal.accent, contentColor = Color.White), shape = RoundedCornerShape(8.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = pal.accent, contentColor = Color.White),
                             ) { Text(when (it.id) {
                                 "adb" -> tr("Turn on")
                                 "notify" -> notify.first
@@ -183,13 +182,13 @@ fun SetupScreen(core: Core, ctx: Context, items: List<SetupCheck.Item>, permissi
                     }
                 }
             }
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(Space.s8))
             Button(
                 onClick = { if (ready) done() else { SetupCheck.skip(ctx, core); permissionResult() } },
-                modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.fillMaxWidth(),
                 colors = ButtonDefaults.buttonColors(containerColor = pal.accent, contentColor = Color.White),
-            ) { Text(if (ready) tr("Continue") else tr("Skip for now"), modifier = Modifier.padding(vertical = 4.dp)) }
-            if (!ready) Text(tr("These are optional. Without them, some features are unavailable."), color = pal.faint, fontSize = 12.5.sp, modifier = Modifier.padding(top = 8.dp))
+            ) { Text(if (ready) tr("Continue") else tr("Skip for now"), modifier = Modifier.padding(vertical = Space.s4)) }
+            if (!ready) Text(tr("These are optional. Without them, some features are unavailable."), color = pal.faint, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = Space.s8))
         }
     }
 }

@@ -30,7 +30,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -66,7 +65,6 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import java.text.DateFormat
 import java.util.Date
 
@@ -123,7 +121,7 @@ fun ColumnScope.DropPage(core: Core, v: Int) {
 
     OutlinedCard(Modifier.fillMaxWidth().weight(1f)) {
         // Head: To, and the gear.
-        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(start = Space.s16, end = Space.s4, top = Space.s4, bottom = Space.s4), verticalAlignment = Alignment.CenterVertically) {
             if (settings) {
                 Text(tr("Devices"), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
                 TextButton(onClick = { settings = false }) { Text(tr("Done")) }
@@ -161,11 +159,11 @@ fun ColumnScope.DropPage(core: Core, v: Int) {
         if (settings) DropSettings(core, drop) else DropThread(core, drop, items, Modifier.weight(1f))
         if (!settings) {
             HorizontalDivider()
-            Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().padding(Space.s8), verticalAlignment = Alignment.CenterVertically) {
                 IconBtn(Ico.plus, tr("Attach files"), enabled = destinationReady) { pickedTo = to; pick.launch("*/*") }
                 OutlinedTextField(
                     text, { text = it }, placeholder = { Text(tr("Message")) }, maxLines = 5,
-                    modifier = Modifier.weight(1f).padding(horizontal = 6.dp),
+                    modifier = Modifier.weight(1f).padding(horizontal = Space.s8),
                 )
                 IconBtn(DropIco.send, tr("Send"), enabled = text.isNotBlank() && destinationReady) {
                     if (drop.post(to, text)) text = ""
@@ -182,14 +180,14 @@ private fun DropThread(core: Core, drop: Drop, items: List<Drop.Item>, modifier:
     LaunchedEffect(items.size) { if (items.isNotEmpty()) list.scrollToItem(items.size - 1) }
     var open by rememberSaveable { mutableStateOf<String?>(null) } // a message's actions stay open across a fold
     if (items.isEmpty()) {
-        Box(modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-            Text(tr("No messages yet. Choose who can see your message."), color = pal.muted, fontSize = 14.sp)
+        Box(modifier.fillMaxWidth().padding(Space.s24), contentAlignment = Alignment.Center) {
+            Text(tr("No messages yet. Choose who can see your message."), color = pal.muted, fontSize = TypeSize.s14)
         }
         return
     }
     val clip = LocalClipboardManager.current
-    LazyColumn(modifier.fillMaxWidth().padding(horizontal = 10.dp), state = list, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        item { Spacer(Modifier.size(6.dp)) }
+    LazyColumn(modifier.fillMaxWidth().padding(horizontal = Space.s12), state = list, verticalArrangement = Arrangement.spacedBy(Space.s8)) {
+        item { Spacer(Modifier.size(Space.s8)) }
         items(items, key = { it.id }) { x ->
             val out = x.from == core.store.deviceId
             Row(Modifier.fillMaxWidth(), horizontalArrangement = if (out) Arrangement.End else Arrangement.Start) {
@@ -199,7 +197,7 @@ private fun DropThread(core: Core, drop: Drop, items: List<Drop.Item>, modifier:
                     color = if (out) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
                     modifier = Modifier.widthIn(max = 300.dp),
                 ) {
-                    Column(Modifier.padding(horizontal = 11.dp, vertical = 7.dp)) {
+                    Column(Modifier.padding(horizontal = Space.s12, vertical = Space.s8)) {
                         val fg = if (out) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
                         val head = when {
                             !out && x.to == "*" -> x.name
@@ -207,27 +205,27 @@ private fun DropThread(core: Core, drop: Drop, items: List<Drop.Item>, modifier:
                             x.to != "*" -> tr("To {name}", "name" to (drop.members.firstOrNull { it.id == x.to }?.name ?: tr("one device")))
                             else -> ""
                         }
-                        if (head.isNotEmpty()) Text(head, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = fg.copy(alpha = 0.7f))
+                        if (head.isNotEmpty()) Text(head, fontSize = TypeSize.s11, fontWeight = FontWeight.SemiBold, color = fg.copy(alpha = 0.7f))
                         x.file?.let { f ->
                             if (f.image) drop.thumb(x)?.let { b ->
-                                Image(b.asImageBitmap(), f.name, contentScale = ContentScale.Fit, modifier = Modifier.padding(top = 4.dp).widthIn(max = 260.dp).heightIn(max = 260.dp).clip(RoundedCornerShape(10.dp)))
+                                Image(b.asImageBitmap(), f.name, contentScale = ContentScale.Fit, modifier = Modifier.padding(top = Space.s4).widthIn(max = 260.dp).heightIn(max = 260.dp).clip(MaterialTheme.shapes.medium))
                             }
-                            Row(Modifier.padding(top = 4.dp).dragFileOut(core) { drop.uriOf(x) }, verticalAlignment = Alignment.CenterVertically) {
+                            Row(Modifier.padding(top = Space.s4).dragFileOut(core) { drop.uriOf(x) }, verticalAlignment = Alignment.CenterVertically) {
                                 Icon(DropIco.file, null, tint = fg, modifier = Modifier.size(22.dp))
-                                Column(Modifier.padding(start = 8.dp)) {
-                                    Text(f.name, color = fg, fontWeight = FontWeight.Medium, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                    Text(bytes(f.size), color = fg.copy(alpha = 0.75f), fontSize = 11.sp)
+                                Column(Modifier.padding(start = Space.s8)) {
+                                    Text(f.name, color = fg, fontWeight = FontWeight.Medium, fontSize = TypeSize.s14, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    Text(bytes(f.size), color = fg.copy(alpha = 0.75f), fontSize = TypeSize.s11)
                                 }
                             }
                         }
-                        if (x.text.isNotEmpty()) SelectionContainer { Text(x.text, color = fg, fontSize = 15.sp) }
+                        if (x.text.isNotEmpty()) SelectionContainer { Text(x.text, color = fg, style = MaterialTheme.typography.bodyLarge) }
                         if (out && x.to != "*") Text(
                             if (x.delivered) tr("Delivered") else tr("Awaiting receipt"),
-                            color = fg.copy(alpha = 0.8f), fontSize = 11.sp,
-                            modifier = Modifier.padding(top = 4.dp),
+                            color = fg.copy(alpha = 0.8f), fontSize = TypeSize.s11,
+                            modifier = Modifier.padding(top = Space.s4),
                         )
-                        if (open == x.id) FlowRow(Modifier.padding(top = 4.dp)) {
-                            Text(DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(x.at)), fontSize = 11.sp, color = fg.copy(alpha = 0.75f), modifier = Modifier.padding(end = 4.dp))
+                        if (open == x.id) FlowRow(Modifier.padding(top = Space.s4)) {
+                            Text(DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(x.at)), fontSize = TypeSize.s11, color = fg.copy(alpha = 0.75f), modifier = Modifier.padding(end = Space.s4))
                             if (x.file != null) {
                                 IconBtn(DropIco.open, tr("Open"), fg) { drop.open(x) }
                                 IconBtn(DropIco.save, tr("Save to Downloads"), fg) { drop.save(x) }
@@ -244,13 +242,13 @@ private fun DropThread(core: Core, drop: Drop, items: List<Drop.Item>, modifier:
                 }
             }
         }
-        item { Spacer(Modifier.size(6.dp)) }
+        item { Spacer(Modifier.size(Space.s8)) }
     }
 }
 
 @Composable
 private fun ColumnScope.DropSettings(core: Core, drop: Drop) {
-    Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 4.dp)) {
+    Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = Space.s4)) {
         val blocked = drop.blockedList().toMap()
         val seen = HashSet<String>()
         var first = true

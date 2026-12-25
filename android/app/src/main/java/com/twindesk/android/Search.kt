@@ -20,12 +20,12 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -49,7 +49,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import java.text.Normalizer
 
 object Search {
@@ -138,7 +137,7 @@ fun SearchScreen(pages: List<Pair<String, String>>, unlockAvailable: Boolean, go
     val back = rememberBackPreview(close)
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     Column(Modifier.fillMaxSize().then(back).background(pal.content).auroraCanvas(pal.text.luminance() > 0.5f).safeDrawingPadding()) {
-        Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 4.dp), horizontalArrangement = Arrangement.End) {
+        Row(Modifier.fillMaxWidth().padding(start = Space.s8, end = Space.s8, top = Space.s4), horizontalArrangement = Arrangement.End) {
             TextButton(onClick = close, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text(tr("Cancel"), color = pal.accent)
             }
@@ -146,30 +145,30 @@ fun SearchScreen(pages: List<Pair<String, String>>, unlockAvailable: Boolean, go
         if (found.isEmpty()) {
             Text(
                 if (q.isBlank()) tr("Try “share pc audio to phone”, “dark mode” or “send a file”") else tr("Nothing found"),
-                color = pal.muted, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+                color = pal.muted, fontSize = TypeSize.s14, modifier = Modifier.padding(horizontal = Space.s24, vertical = Space.s8),
             )
         }
-        LazyColumn(Modifier.fillMaxWidth().weight(1f).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(0.dp)) {
+        LazyColumn(Modifier.fillMaxWidth().weight(1f).padding(horizontal = Space.s16), verticalArrangement = Arrangement.spacedBy(0.dp)) {
             itemsIndexed(found) { i, it ->
                 Column {
-                    if (i > 0) Box(Modifier.padding(start = 4.dp).fillMaxWidth().height(1.dp).background(pal.line))
+                    if (i > 0) Box(Modifier.padding(start = Space.s8).fillMaxWidth().height(1.dp).background(pal.line))
                     Row(
-                        Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(10.dp)).clickable { close(); go(it.page) }.padding(horizontal = 6.dp, vertical = 10.dp),
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(MaterialTheme.shapes.medium).clickable { close(); go(it.page) }.padding(horizontal = Space.s8, vertical = Space.s12),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(it.title, color = pal.text, fontSize = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                        Text(if (it.isPage) tr("Page") else it.where, color = pal.muted, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 10.dp))
+                        Text(it.title, color = pal.text, fontSize = TypeSize.s16, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        Text(if (it.isPage) tr("Page") else it.where, color = pal.muted, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = Space.s12))
                     }
                 }
             }
         }
-        AuroraCommandBar(Modifier.padding(horizontal = 16.dp, vertical = 12.dp).fillMaxWidth()) {
+        AuroraCommandBar(Modifier.padding(horizontal = Space.s16, vertical = Space.s12).fillMaxWidth()) {
             Icon(Ico.search, null, tint = pal.text, modifier = Modifier.size(17.dp))
             Box(Modifier.weight(1f)) {
-                if (q.isEmpty()) Text(searchLabel, color = pal.muted, fontSize = 16.sp, maxLines = 1)
+                if (q.isEmpty()) Text(searchLabel, color = pal.muted, fontSize = TypeSize.s16, maxLines = 1)
                 BasicTextField(
                     q, { q = it }, singleLine = true,
-                    textStyle = TextStyle(color = pal.text, fontSize = 16.sp),
+                    textStyle = TextStyle(color = pal.text, fontSize = TypeSize.s16),
                     cursorBrush = SolidColor(pal.accent),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { found.firstOrNull()?.let { close(); go(it.page) } }),
@@ -186,10 +185,10 @@ fun SearchScreen(pages: List<Pair<String, String>>, unlockAvailable: Boolean, go
 // More's search field: a tap opens Search.
 @Composable
 fun SearchField() {
-    AuroraCommandBar(Modifier.fillMaxWidth().padding(bottom = 14.dp), onClick = { Search.open.value = true }) {
+    AuroraCommandBar(Modifier.fillMaxWidth().padding(bottom = Space.s16), onClick = { Search.open.value = true }) {
         Icon(Ico.search, null, tint = pal.text, modifier = Modifier.size(17.dp))
         Text(
-            tr("Search settings and features"), color = pal.text, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            tr("Search settings and features"), color = pal.text, fontSize = TypeSize.s16, maxLines = 1, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
     }

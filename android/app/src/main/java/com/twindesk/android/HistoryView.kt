@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -36,7 +37,6 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import java.text.DateFormat
 import java.util.Date
 
@@ -61,42 +61,42 @@ fun HistoryScreen(core: Core, v: Int, what: String) {
     val all = if (clip) core.history.clip() else core.history.notifs()
     val list = if (q.isBlank()) all else all.filter { e -> listOf(e.text, e.title, e.app).any { it.contains(q.trim(), ignoreCase = true) } }
     Column(Modifier.fillMaxSize().then(back).background(pal.content).safeDrawingPadding()) {
-        Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 12.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("‹ " + tr("Back"), color = pal.accent, fontSize = 16.sp, modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { close() }.padding(10.dp))
+        Row(Modifier.fillMaxWidth().padding(start = Space.s4, end = Space.s4, top = Space.s8), verticalAlignment = Alignment.CenterVertically) {
+            Text("‹ " + tr("Back"), color = pal.accent, fontSize = TypeSize.s16, modifier = Modifier.clip(MaterialTheme.shapes.small).clickable { close() }.padding(Space.s12))
             Box(Modifier.weight(1f))
-            if (all.isNotEmpty()) Text(tr("Clear"), color = pal.bad, fontSize = 16.sp, modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { core.history.clear(what) }.padding(10.dp))
+            if (all.isNotEmpty()) Text(tr("Clear"), color = pal.bad, fontSize = TypeSize.s16, modifier = Modifier.clip(MaterialTheme.shapes.small).clickable { core.history.clear(what) }.padding(Space.s12))
         }
-        Text(if (clip) tr("Clipboard history") else tr("Notification history"), color = pal.text, fontSize = 28.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 20.dp))
+        Text(if (clip) tr("Clipboard history") else tr("Notification history"), color = pal.text, style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(horizontal = Space.s16))
         Text(
             if (core.history.save) tr("Kept encrypted on this {device} for {count} days", "count" to core.history.days, "device" to "phone") else tr("Since TwinDesk opened. Keep history on its page to keep it longer"),
-            color = pal.muted, fontSize = 13.sp, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 2.dp, bottom = 10.dp),
+            color = pal.muted, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(start = Space.s16, end = Space.s16, top = Space.s2, bottom = Space.s12),
         )
         Row(
-            Modifier.padding(horizontal = 16.dp).fillMaxWidth().height(44.dp).clip(RoundedCornerShape(50)).background(pal.card).padding(horizontal = 14.dp),
+            Modifier.padding(horizontal = Space.s16).fillMaxWidth().height(48.dp).clip(RoundedCornerShape(50)).background(pal.card).padding(horizontal = Space.s16),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(Ico.search, null, tint = pal.muted, modifier = Modifier.size(18.dp))
-            Box(Modifier.padding(start = 8.dp).weight(1f)) {
-                if (q.isEmpty()) Text(tr("Filter"), color = pal.faint, fontSize = 15.sp)
-                BasicTextField(q, { q = it }, singleLine = true, textStyle = TextStyle(color = pal.text, fontSize = 15.sp), cursorBrush = SolidColor(pal.accent), modifier = Modifier.fillMaxWidth())
+            Box(Modifier.padding(start = Space.s8).weight(1f)) {
+                if (q.isEmpty()) Text(tr("Filter"), color = pal.faint, style = MaterialTheme.typography.bodyLarge)
+                BasicTextField(q, { q = it }, singleLine = true, textStyle = TextStyle(color = pal.text, fontSize = TypeSize.s15), cursorBrush = SolidColor(pal.accent), modifier = Modifier.fillMaxWidth())
             }
         }
-        if (list.isEmpty()) Text(if (all.isEmpty()) tr("Nothing yet") else tr("Nothing found"), color = pal.muted, fontSize = 14.sp, modifier = Modifier.padding(24.dp))
-        LazyColumn(Modifier.fillMaxWidth().weight(1f).padding(horizontal = 16.dp, vertical = 8.dp)) {
+        if (list.isEmpty()) Text(if (all.isEmpty()) tr("Nothing yet") else tr("Nothing found"), color = pal.muted, fontSize = TypeSize.s14, modifier = Modifier.padding(Space.s24))
+        LazyColumn(Modifier.fillMaxWidth().weight(1f).padding(horizontal = Space.s16, vertical = Space.s8)) {
             itemsIndexed(list, key = { i, e -> "$i:${e.at}" }) { i, e ->
                 val copyable = clip && e.clipCopyable
                 Column {
-                    if (i > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(pal.line))
+                    if (i > 0) Box(Modifier.padding(start = Space.s8).fillMaxWidth().height(1.dp).background(pal.line))
                     Column(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                        Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium)
                             .then(if (copyable) Modifier.clickable { core.clip.copyAgain(Clip.Item(e.dir, e.text)) } else Modifier)
-                            .padding(horizontal = 6.dp, vertical = 11.dp),
+                            .padding(horizontal = Space.s8, vertical = Space.s12),
                     ) {
-                        if (!clip) Text(listOf(e.app, e.title).filter { it.isNotEmpty() }.joinToString(" · "), color = pal.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (e.text.isNotEmpty()) Text(e.text.replace('\n', ' '), color = if (clip) pal.text else pal.muted, fontSize = if (clip) 15.sp else 14.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                        if (!clip) Text(listOf(e.app, e.title).filter { it.isNotEmpty() }.joinToString(" · "), color = pal.text, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (e.text.isNotEmpty()) Text(e.text.replace('\n', ' '), color = if (clip) pal.text else pal.muted, fontSize = if (clip) TypeSize.s15 else TypeSize.s14, maxLines = 3, overflow = TextOverflow.Ellipsis)
                         Text(
                             (if (clip) (if (e.dir == "in") tr("From {name}", "name" to name) else tr("To {name}", "name" to name)) + " · " else "") + ago(e.at) + (if (copyable) tr(" · tap to copy") else ""),
-                            color = pal.faint, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp),
+                            color = pal.faint, fontSize = TypeSize.s12, modifier = Modifier.padding(top = Space.s2),
                         )
                     }
                 }
@@ -123,7 +123,7 @@ fun HistoryCard(core: Core, what: String) {
         if (h.save) {
             SettingsRow(tr("Keep for"), tr("Older items are deleted"))
             val opts = listOf(1 to tr("A day"), 7 to tr("A week"), 30 to tr("30 days"), 365 to tr("A year"))
-            Segments(opts.map { it.first.toString() to it.second }, h.days.toString(), Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
+            Segments(opts.map { it.first.toString() to it.second }, h.days.toString(), Modifier.fillMaxWidth().padding(start = Space.s16, end = Space.s16, bottom = Space.s12)) {
                 h.setDays(it.toInt())
             }
         }

@@ -20,7 +20,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.dp
 
 @Composable
 internal fun AboutPage(core: Core, v: Int) {
@@ -28,7 +27,7 @@ internal fun AboutPage(core: Core, v: Int) {
     val scheme = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         Logo(110)
-        Text("TwinDesk", style = MaterialTheme.typography.headlineMedium, color = scheme.onSurface, modifier = Modifier.padding(top = 10.dp))
+        Text("TwinDesk", style = MaterialTheme.typography.headlineMedium, color = scheme.onSurface, modifier = Modifier.padding(top = Space.s12))
         val build = BuildConfig.FORK_BUILD.toString().padStart(3, '0')
         Text(tr("Version {version}", "version" to "${BuildConfig.VERSION_NAME} ($build)"), style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
         Text(
@@ -36,7 +35,7 @@ internal fun AboutPage(core: Core, v: Int) {
             style = MaterialTheme.typography.bodyMedium,
             color = scheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
-            modifier = Modifier.padding(top = 6.dp, bottom = 20.dp),
+            modifier = Modifier.padding(top = Space.s8, bottom = Space.s20),
         )
     }
     val ctx = LocalContext.current
@@ -59,7 +58,7 @@ internal fun AboutPage(core: Core, v: Int) {
             first = true,
         ) {
             @Suppress("UNUSED_EXPRESSION") v
-            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(Space.s2)) {
                 if (u.available && u.download != null) {
                     // In place, over this TwinDesk: no reinstall.
                     val busy = u.stage == "downloading" || u.stage == "installing"
@@ -112,7 +111,7 @@ internal fun AboutPage(core: Core, v: Int) {
         style = MaterialTheme.typography.bodyMedium,
         color = scheme.onSurfaceVariant,
         textAlign = TextAlign.Center,
-        modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 24.dp),
+        modifier = Modifier.fillMaxWidth().padding(top = Space.s8, bottom = Space.s24),
     )
 }
 

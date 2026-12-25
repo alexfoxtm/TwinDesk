@@ -63,6 +63,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
@@ -116,7 +117,6 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import kotlinx.coroutines.delay
 
@@ -207,7 +207,7 @@ internal fun BoxScope.MacDock(
         enter = if (reduceMotion) EnterTransition.None else fadeIn() + slideInVertically { it / 2 },
         exit = if (reduceMotion) ExitTransition.None else fadeOut() + slideOutVertically { it / 2 },
         modifier = Modifier.align(Alignment.BottomCenter).zIndex(4f)
-            .padding(start = 12.dp, end = 12.dp, bottom = 10.dp)
+            .padding(start = Space.s12, end = Space.s12, bottom = Space.s8)
             .windowInsetsPadding(WindowInsets.safeDrawing.only(DockHandleInsets)),
     ) {
         // A reversed entrance can still draw tiles even when both transition states are false.
@@ -218,9 +218,9 @@ internal fun BoxScope.MacDock(
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             if (note.isNotEmpty()) Text(
-                note, color = Ink, fontSize = 12.sp,
-                modifier = Modifier.padding(bottom = 6.dp).clip(RoundedCornerShape(12.dp)).background(DockBar)
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                note, color = Ink, fontSize = TypeSize.s12,
+                modifier = Modifier.padding(bottom = Space.s8).clip(MaterialTheme.shapes.medium).background(DockBar)
+                    .padding(horizontal = Space.s12, vertical = Space.s4),
             )
             BoxWithConstraints {
                 DockSurface(
@@ -271,9 +271,9 @@ private fun DockSurface(
             // The surface keeps the pane's width whether or not the apps have arrived, so the two
             // switch groups never move sideways when the app row appears.
             .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
+            .clip(RoundedCornerShape(Radius.r20))
             .background(DockBar)
-            .border(1.dp, DockLine, RoundedCornerShape(22.dp))
+            .border(1.dp, DockLine, RoundedCornerShape(Radius.r20))
             // Every touch on the Dock counts as the last touch (observed, not consumed).
             .pointerInput(Unit) {
                 awaitPointerEventScope {
@@ -283,7 +283,7 @@ private fun DockSurface(
                     }
                 }
             }
-            .padding(horizontal = 8.dp, vertical = 8.dp),
+            .padding(horizontal = Space.s8, vertical = Space.s8),
     ) {
         DockSurfaceContent(groups, apps, reduceMotion, onDisplay, onDesktop, onApp, onAppsFit)
     }
@@ -309,7 +309,7 @@ private fun DockSurfaceContent(
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 SelectorGroups(groups, onDisplay, onDesktop)
                 if (groups.windows.isNotEmpty()) {
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(Space.s8))
                     WindowGroup(groups.windows, Modifier.fillMaxWidth())
                 }
             }
@@ -386,7 +386,7 @@ private fun SelectorGroups(
                 }
             }
         } else Column(
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(Space.s8),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             if (showDisplays) DisplayGroup(groups.displays, Modifier, onDisplay)
@@ -432,12 +432,12 @@ private fun DockGroup(
     val density = LocalDensity.current
     Column(modifier) {
         Row(
-            Modifier.padding(start = 6.dp, bottom = 4.dp).semantics { heading() },
+            Modifier.padding(start = Space.s8, bottom = Space.s4).semantics { heading() },
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(icon, null, tint = Muted, modifier = Modifier.size(13.dp))
-            Text(caption, color = Muted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
-                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 5.dp))
+            Text(caption, color = Muted, fontSize = TypeSize.s11, fontWeight = FontWeight.SemiBold,
+                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = Space.s4))
         }
         BoxWithConstraints {
             // Whole cells only, in pixels: the row is sized to a whole number of cells with equal
@@ -521,7 +521,7 @@ private fun BoxScope.EdgeCue(forward: Boolean, fadeWidth: Float) {
             contentAlignment = if (physicalRight) Alignment.CenterEnd else Alignment.CenterStart,
         ) {
             // Decide in the same rounded pixels the gutter reserved, never in dp from a pixel width.
-            if (DockModel.cueArrow(fadeWidth, cue)) Icon(arrow, null, tint = Muted, modifier = Modifier.padding(horizontal = 2.dp).size(12.dp))
+            if (DockModel.cueArrow(fadeWidth, cue)) Icon(arrow, null, tint = Muted, modifier = Modifier.padding(horizontal = Space.s2).size(12.dp))
         }
     }
 }
@@ -612,7 +612,7 @@ private fun AppTile(app: ViewerDockApp, reduceMotion: Boolean, onTap: () -> Bool
                 }
                 .focusable()
                 // Keyboard focus is drawn as a ring, not only implied: Tab and the D-pad reach every cell.
-                .then(if (focused) Modifier.border(2.dp, Ink, RoundedCornerShape(12.dp)) else Modifier)
+                .then(if (focused) Modifier.border(2.dp, Ink, MaterialTheme.shapes.medium) else Modifier)
                 .pointerInput(app) {
                     detectTapGestures(onPress = { offset ->
                         val press = PressInteraction.Press(offset)
@@ -632,15 +632,15 @@ private fun AppTile(app: ViewerDockApp, reduceMotion: Boolean, onTap: () -> Bool
             val icon = app.icon?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 }
             if (icon != null) {
                 // The art is the tile: no generic square behind a real icon.
-                Image(icon.asImageBitmap(), null, Modifier.size(AppIcon).clip(RoundedCornerShape(9.dp)))
+                Image(icon.asImageBitmap(), null, Modifier.size(AppIcon).clip(MaterialTheme.shapes.small))
             } else {
                 Box(
-                    Modifier.size(AppIcon).clip(RoundedCornerShape(9.dp)).background(TileFill),
+                    Modifier.size(AppIcon).clip(MaterialTheme.shapes.small).background(TileFill),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         appInitial(app.name),
-                        color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1,
+                        color = Ink, fontSize = TypeSize.s16, fontWeight = FontWeight.Medium, maxLines = 1,
                     )
                 }
             }
@@ -648,7 +648,7 @@ private fun AppTile(app: ViewerDockApp, reduceMotion: Boolean, onTap: () -> Bool
         Box(Modifier.height(7.dp), contentAlignment = Alignment.Center) {
             when {
                 // A shape, not only a colour: a bar is the front app, a dot another running one.
-                app.front -> Box(Modifier.width(12.dp).height(3.dp).clip(RoundedCornerShape(1.5.dp)).background(Dot))
+                app.front -> Box(Modifier.width(12.dp).height(3.dp).clip(CircleShape).background(Dot))
                 app.running -> Box(Modifier.size(4.dp).clip(CircleShape).background(Dot))
             }
         }
@@ -693,11 +693,11 @@ private fun DockHandle(modifier: Modifier, onOpen: () -> Unit) {
         contentAlignment = Alignment.BottomCenter,
     ) {
         Box(
-            Modifier.padding(bottom = 6.dp).width(64.dp).height(24.dp)
-                .clip(RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp)).background(Color(0xCC2A2B2F)),
+            Modifier.padding(bottom = Space.s8).width(64.dp).height(24.dp)
+                .clip(RoundedCornerShape(topStart = Radius.r12, topEnd = Radius.r12)).background(Color(0xCC2A2B2F)),
             contentAlignment = Alignment.Center,
         ) {
-            Box(Modifier.width(34.dp).height(4.dp).clip(RoundedCornerShape(2.dp)).background(Color(0xCCFFFFFF)))
+            Box(Modifier.width(34.dp).height(4.dp).clip(CircleShape).background(Color(0xCCFFFFFF)))
         }
     }
 }
@@ -732,7 +732,7 @@ private fun Tile(
             contentAlignment = Alignment.Center,
         ) {
             Box(
-                Modifier.size(Pill).clip(RoundedCornerShape(11.dp))
+                Modifier.size(Pill).clip(MaterialTheme.shapes.medium)
                     .background(if (current) TileOn else if (enabled) TileFill else TileOff),
                 contentAlignment = Alignment.Center,
             ) {
@@ -772,7 +772,7 @@ private fun DisplayTile(item: DockModel.Item.Display, onClick: () -> Unit) {
     Tile(item.current, item.enabled, item.switching, description, onClick) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             DockMonitor(virtual = item.virtual, tint = Ink)
-            Text(item.number.toString(), color = Ink, fontSize = 10.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+            Text(item.number.toString(), color = Ink, fontSize = TypeSize.s11, fontWeight = FontWeight.Medium, maxLines = 1)
         }
     }
 }
@@ -782,7 +782,7 @@ private fun DesktopTile(item: DockModel.Item.Desktop, onClick: () -> Unit) {
     val label = tr("Desktop {n}", "n" to item.number)
     val description = if (item.current) label + ", " + tr("Current") else label
     Tile(item.current, item.enabled, false, description, onClick) {
-        Text(item.number.toString(), color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+        Text(item.number.toString(), color = Ink, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, maxLines = 1)
     }
 }
 
@@ -796,7 +796,7 @@ private fun MoreTile() {
 @Composable
 private fun WindowTile(item: DockModel.Item.Window) {
     Tile(item.current, false, false, item.title, {}) {
-        Text(item.title.take(2), color = Ink, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Clip)
+        Text(item.title.take(2), color = Ink, fontSize = TypeSize.s14, maxLines = 1, overflow = TextOverflow.Clip)
     }
 }
 
@@ -807,7 +807,7 @@ private fun DockMonitor(virtual: Boolean, tint: Color) {
         drawRoundRect(
             color = tint, topLeft = Offset(stroke, stroke),
             size = Size(size.width - stroke * 2, size.height * 0.66f),
-            cornerRadius = CornerRadius(2.5.dp.toPx(), 2.5.dp.toPx()), style = Stroke(stroke),
+            cornerRadius = CornerRadius(2.5.dp.toPx(), 2.5.dp.toPx()) /* optical: the drawn screen */, style = Stroke(stroke),
         )
         drawLine(tint, Offset(size.width / 2, size.height * 0.7f), Offset(size.width / 2, size.height * 0.88f), stroke)
         drawLine(tint, Offset(size.width * 0.34f, size.height * 0.88f), Offset(size.width * 0.66f, size.height * 0.88f), stroke)

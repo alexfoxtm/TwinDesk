@@ -35,7 +35,7 @@
 .dot.good { animation: none; position: relative; isolation: isolate; }
 .dot.good::before { content: ""; position: absolute; inset: 0; border-radius: inherit; background: inherit; pointer-events: none; }
 .dot.good::after {
-  content: ""; position: absolute; left: 50%; top: 50%; width: 13px; height: 13px; margin: -6.5px 0 0 -6.5px;
+  content: ""; position: absolute; left: 50%; top: 50%; width: 13px; height: 13px; margin: -6.5px 0 0 -6.5px; /* optical: half of 13 px, to centre the ring on the dot */
   border-radius: 50%; background: rgba(48, 185, 77, 0.45); z-index: -1; pointer-events: none;
   animation: td-breathe 2.8s ease-in-out infinite;
 }

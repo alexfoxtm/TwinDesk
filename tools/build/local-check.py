@@ -100,6 +100,8 @@ GATED = {
     'shared/test/deck-browser-focus.js': 'needs headless Chrome',
     'shared/test/mac-window-a11y.js': 'needs headless Chrome',
     'shared/test/mac-sidebar-hidden.js': 'needs headless Chrome',
+    'shared/test/mac-row-controls.js': 'needs headless Chrome',
+    'shared/test/web-narrow.js': 'needs headless Chrome',
     'shared/test/tdfast-interop.js': 'needs the native/tdfast example peer',
     'shared/test/inputlane-mesh-native.js': 'needs the native/tdfast example peer',
     'shared/test/localsend-android.js': 'needs the Kotlin compiler from the Gradle cache',

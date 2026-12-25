@@ -563,12 +563,12 @@ struct RemoteScreen: View {
     }
 }
 
-// remote.css, in points. Voice: toolbar 48, padding 12 and 14, card 140, gap 12, keys 50.
-// Touchpad: toolbar 48, padding 10 and 14, keys 40, two gaps of 10, pad 120, clicks 64.
+// remote.css, in points. Voice: toolbar 48, padding 12 and 16, card 140, gap 12, keys 48.
+// Touchpad: toolbar 48, padding 12 and 16, keys 40, two gaps of 8, pad 120, clicks 64.
 private func remoteControlsMinimum(_ mode: String) -> CGFloat? {
     switch mode {
-    case "voice": return 48 + 12 + 140 + 12 + 50 + 14
-    case "pad": return 48 + 10 + 40 + 10 + 120 + 10 + 64 + 14
+    case "voice": return 48 + 12 + 140 + 12 + 48 + 16
+    case "pad": return 48 + 12 + 40 + 8 + 120 + 8 + 64 + 16
     default: return nil
     }
 }

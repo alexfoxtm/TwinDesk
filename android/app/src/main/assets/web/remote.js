@@ -191,6 +191,11 @@
 
   $('b-close').onclick = () => { releaseAll(); TD.event('close'); };
   // The computer's Remote switch, turned on from here: our out is its in (pair.sync, its pairsync.js).
+  // The note floats over the page: what is under it starts below it instead (remote.css, --note-room).
+  if (typeof ResizeObserver === 'function') new ResizeObserver(() => {
+    const h = $('note').offsetHeight;
+    document.body.style.setProperty('--note-room', `${h ? h + 4 : 0}px`);
+  }).observe($('note'));
   $('note-on').onclick = () => send(opts.mode === 'voice' && voiceOk !== null ? { t: 'pair.sync', key: 'keyboard', value: true } // Share Keyboard: one switch for both sides
     : { t: 'pair.sync', feature: 'remote', dir: 'out', on: true });
   // The touchpad held sideways (or upright again): the activity turns, the page follows.

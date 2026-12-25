@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -42,7 +43,6 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -124,24 +124,24 @@ fun ArrangeDialog(store: Store, items: List<ArrangeItem>, barNow: Int, onClose: 
         title = { Text(tr("Arrange the pages"), color = pal.text) },
         text = {
             Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState())) {
-                Text(tr("The first ones are in the bottom bar, the rest under More."), color = pal.muted, fontSize = 13.sp)
-                Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(tr("In the bar"), color = pal.text, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                Text(tr("The first ones are in the bottom bar, the rest under More."), color = pal.muted, style = MaterialTheme.typography.bodyMedium)
+                Row(Modifier.fillMaxWidth().padding(vertical = Space.s8), verticalAlignment = Alignment.CenterVertically) {
+                    Text(tr("In the bar"), color = pal.text, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
                     Step("−", bar > NavOrder.MIN_BAR) { bar-- }
-                    Text("$bar", color = pal.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 10.dp))
+                    Text("$bar", color = pal.text, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = Space.s8))
                     Step("+", bar < NavOrder.MAX_BAR) { bar++ }
                 }
-                Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(tr("Search button"), color = pal.text, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                Row(Modifier.fillMaxWidth().padding(bottom = Space.s8), verticalAlignment = Alignment.CenterVertically) {
+                    Text(tr("Search button"), color = pal.text, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
                     MacSwitch(search, { search = it }, label = tr("Search button"))
                 }
                 list.forEachIndexed { i, it ->
-                    if (i == bar) Text(tr("Under More"), color = pal.muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 10.dp, bottom = 4.dp))
-                    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (i == bar) Text(tr("Under More"), color = pal.muted, fontSize = TypeSize.s12, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = Space.s12, bottom = Space.s4))
+                    Row(Modifier.fillMaxWidth().padding(vertical = Space.s4), verticalAlignment = Alignment.CenterVertically) {
                         Tile(it.icon, it.colors, 26)
-                        Text(it.title, color = pal.text, fontSize = 15.sp, maxLines = 1, modifier = Modifier.padding(start = 10.dp).weight(1f))
+                        Text(it.title, color = pal.text, style = MaterialTheme.typography.bodyLarge, maxLines = 1, modifier = Modifier.padding(start = Space.s8).weight(1f))
                         Step("↑", i > 0) { list.add(i - 1, list.removeAt(i)) }
-                        Spacer(Modifier.size(6.dp))
+                        Spacer(Modifier.size(Space.s4))
                         Step("↓", i < list.lastIndex) { list.add(i + 1, list.removeAt(i)) }
                     }
                 }
@@ -149,7 +149,7 @@ fun ArrangeDialog(store: Store, items: List<ArrangeItem>, barNow: Int, onClose: 
         },
         confirmButton = { TextButton(onClick = { NavOrder.save(store, list.map { it.id }, bar); NavOrder.setSearchButton(store, search); onClose() }) { Text(tr("Done"), color = pal.accent) } },
         dismissButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(Space.s4)) {
                 TextButton(onClick = { NavOrder.reset(store); onClose() }) { Text(tr("Reset"), color = pal.muted) }
                 TextButton(onClick = onClose) { Text(tr("Cancel"), color = pal.muted) }
             }
@@ -167,6 +167,6 @@ internal fun Step(label: String, enabled: Boolean, onClick: () -> Unit) {
         Box(
             Modifier.size(32.dp).clip(RoundedCornerShape(50)).background(pal.chip),
             contentAlignment = Alignment.Center,
-        ) { Text(label, color = if (enabled) pal.text else pal.faint, fontSize = 16.sp) }
+        ) { Text(label, color = if (enabled) pal.text else pal.faint, fontSize = TypeSize.s16) }
     }
 }

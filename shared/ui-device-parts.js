@@ -515,7 +515,7 @@
       const update = () => {
         const both = !a.el.hidden && !b.el.hidden;
         const na = a.need(), nb = b.need();
-        const two = both && el.clientWidth >= na + nb + 14 && !a.editing() && !b.editing();
+        const two = both && el.clientWidth >= na + nb + 12 && !a.editing() && !b.editing();
         el.classList.toggle('two', two);
         // each as wide as its tiles want, the room left shared alike: a card of few tiles isn't stretched
         el.style.gridTemplateColumns = two ? `minmax(0, ${na}fr) minmax(0, ${nb}fr)` : '';
@@ -581,7 +581,7 @@
       // The cards that are on fill the two columns with no gaps: notifications first on the left, then each
       // card in whichever column is shorter (a tie: the left). One card, or a narrow window: one column.
       // Nodes move only when a card's column changes (moving one mid-drag would drop the drag).
-      const narrow = window.matchMedia('(max-width: 860px)');
+      const narrow = window.matchMedia('(max-width: 900px)');
       const flow = () => {
         const shown = cards.filter((c) => !c.hidden);
         setHidden(lower, !shown.length);

@@ -96,6 +96,8 @@ Each line is what the code does now.
 | Doc | What it holds |
 |---|---|
 | [permissions.md](permissions.md) | Who may do what, URL schemes, where each check runs |
+| [DESIGN.md](../DESIGN.md) | Design system per screen, spacing, type and radius tokens, layout and window-size rules |
+| [twindesk-design skill](../.agents/skills/twindesk-design/SKILL.md) | Steps for a UI change: tokens, then a rendered check |
 | [tests.md](tests.md) | Coverage map: existing tests, proposed tests, gaps, the gate |
 | [mac-identity-startup.md](mac-identity-startup.md) | Mac identity startup without a Keychain entitlement: one in-flight load, denial rules, verified publish, limits |
 | [protocol.md](protocol.md) | tdv1, tdv2, fx, fx2, the TLS session |

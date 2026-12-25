@@ -49,6 +49,7 @@ const COMMON_SCRIPTS = [
 ];
 
 const COMMON_STYLES = [
+  '../shared/ui-tokens.css',
   'control.css',
   'control-pages.css',
   'control-layout.css',

@@ -193,11 +193,11 @@ class Remote(core: Core) : Feature(core) {
 }
 
 // remote.css, in CSS pixels (one dp in the WebView). Voice: #top 48, #voice-view
-// padding 12 and 14, #voice-card min-height 140, the 12px gap, #voice-keys 50.
-// Touchpad: #top 48, #pad-view padding 10 and 14, #keys 40, two 10px gaps, #pad
+// padding 12 and 16, #voice-card min-height 140, the 12px gap, #voice-keys 48.
+// Touchpad: #top 48, #pad-view padding 12 and 16, #keys 40, two 8px gaps, #pad
 // min-height 120, #clicks 64. Gamepad, air, and present are not this stack.
-internal val RemoteVoicePaneMin = (48 + 12 + 140 + 12 + 50 + 14).dp
-internal val RemotePadPaneMin = (48 + 10 + 40 + 10 + 120 + 10 + 64 + 14).dp
+internal val RemoteVoicePaneMin = (48 + 12 + 140 + 12 + 48 + 16).dp
+internal val RemotePadPaneMin = (48 + 12 + 40 + 8 + 120 + 8 + 64 + 16).dp
 
 // Full screen: the touchpad and keyboard (any way up), the gamepad (held sideways), or voice typing.
 class MacWidgetTouchpadActivity : RemoteActivity()

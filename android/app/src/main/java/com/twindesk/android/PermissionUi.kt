@@ -19,7 +19,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 
 // What the permissions are for, in the feature's own words. Files goes straight to Settings
 // (PermActivity), so it has no explanation screen.
@@ -43,11 +42,11 @@ internal fun PermissionRationale(what: String, asker: String, onAllow: () -> Uni
     // Back is Not now: an activity's Not now cleanup (clearing a sound request, closing) runs too.
     BackHandler { onNotNow() }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
-        Column(Modifier.safeDrawingPadding().padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Column(Modifier.safeDrawingPadding().padding(Space.s24), verticalArrangement = Arrangement.spacedBy(Space.s16)) {
             Text(tr("Allow {feature}?", "feature" to Hub.label(what)), style = MaterialTheme.typography.headlineSmall)
             Text(permissionPurpose(what), style = MaterialTheme.typography.bodyLarge)
             Text(permissionWho(asker), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(Space.s8)) {
                 Button(onClick = onAllow) { Text(tr("Allow")) }
                 TextButton(onClick = onNotNow) { Text(tr("Not now")) }
             }
