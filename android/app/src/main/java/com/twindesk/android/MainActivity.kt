@@ -1713,7 +1713,7 @@ private fun ScreenPage(core: Core, v: Int) {
             first = true,
         ) {
             if (viewed) Secondary(tr("Close")) { adb.showOnComputer(false) }
-            Button(onClick = { adb.showOnComputer(true) }, enabled = canShow, colors = ButtonDefaults.buttonColors(containerColor = pal.accent, contentColor = Color.White)) { Text(tr("Show")) }
+            Button(onClick = { adb.showOnComputer(true) }, enabled = canShow) { Text(tr("Show")) }
         }
     }
     Note(

@@ -258,9 +258,8 @@ fun Theme(content: @Composable () -> Unit) {
     }
     // Material 3 colour: the phone's own scheme on Android 12+, else one generated from the accent
     // seed. A picked accent seeds the same generator; "System" with no pick follows the wallpaper.
-    // Only Material components read this scheme: the app's own drawing keeps pal.accent, the
-    // accent the person picked, because many call sites still draw white on it (the components
-    // issue moves those to onPrimary).
+    // Use primary and onPrimary together for filled controls. pal.accent keeps the picked
+    // swatch, which can be lighter or darker than the scheme's primary.
     val baseScheme = if (Look.accent == 0L && android.os.Build.VERSION.SDK_INT >= 31) {
         if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
     } else seedScheme(if (Look.accent != 0L) Color(Look.accent) else Color(Look.FALLBACK), dark)
@@ -685,16 +684,16 @@ fun LayoutPicker(me: String, other: String, side: String, onPick: (String) -> Un
                 .then(if (on) Modifier else Modifier.semantics { contentDescription = arrow })
                 .clickable(role = Role.Button) { onPick(s) },
             contentAlignment = Alignment.Center,
-        ) { if (on) Text(other, color = pal.accent, fontSize = TypeSize.s12, fontWeight = FontWeight.SemiBold, maxLines = 2, textAlign = TextAlign.Center, modifier = Modifier.padding(Space.s4)) }
+        ) { if (on) Text(other, color = pal.text, fontSize = TypeSize.s12, fontWeight = FontWeight.SemiBold, maxLines = 2, textAlign = TextAlign.Center, modifier = Modifier.padding(Space.s4)) }
     }
     Column(Modifier.fillMaxWidth().padding(Space.s16), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Space.s8)) {
         Slot("top", Modifier.width(150.dp).height(44.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(Space.s8), verticalAlignment = Alignment.CenterVertically) {
             Slot("left", Modifier.width(90.dp).height(100.dp))
             Box(
-                Modifier.width(150.dp).height(100.dp).clip(MaterialTheme.shapes.small).background(pal.accent),
+                Modifier.width(150.dp).height(100.dp).clip(MaterialTheme.shapes.small).background(MaterialTheme.colorScheme.primary),
                 contentAlignment = Alignment.Center,
-            ) { Text(me, color = Color.White, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, modifier = Modifier.padding(Space.s8)) }
+            ) { Text(me, color = MaterialTheme.colorScheme.onPrimary, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, modifier = Modifier.padding(Space.s8)) }
             Slot("right", Modifier.width(90.dp).height(100.dp))
         }
         Slot("bottom", Modifier.width(150.dp).height(44.dp))

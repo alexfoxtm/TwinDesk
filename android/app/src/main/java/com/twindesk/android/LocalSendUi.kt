@@ -39,7 +39,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -52,7 +51,7 @@ private val PAD = PaddingValues(horizontal = Space.s12, vertical = 0.dp)
 
 // The page's two buttons (MainActivity's Primary and Secondary are its own).
 @Composable
-private fun Strong(label: String, onClick: () -> Unit) = Button(onClick = onClick, colors = ButtonDefaults.buttonColors(containerColor = pal.accent, contentColor = Color.White),
+private fun Strong(label: String, onClick: () -> Unit) = Button(onClick = onClick,
     shape = if (Modern.on) RoundedCornerShape(50) else MaterialTheme.shapes.small, contentPadding = PAD, modifier = Modifier.height(if (Modern.on) 40.dp else 36.dp)) {
     Text(label, fontSize = TypeSize.s14, maxLines = 1, fontWeight = if (Modern.on) FontWeight.SemiBold else null)
 }

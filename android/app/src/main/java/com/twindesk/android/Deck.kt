@@ -396,7 +396,6 @@ fun DeckPage(core: Core, v: Int) {
     }
     androidx.compose.material3.Button(
         onClick = { DeckActivity.open(ctx) }, shape = MaterialTheme.shapes.large,
-        colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = pal.accent, contentColor = Color.White),
         modifier = Modifier.fillMaxWidth().padding(bottom = Space.s16).height(52.dp),
     ) {
         Icon(Ico.deck, null, modifier = Modifier.size(18.dp))
