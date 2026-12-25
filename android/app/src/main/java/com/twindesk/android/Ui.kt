@@ -570,20 +570,20 @@ internal fun TextAndControls(modifier: Modifier = Modifier, room: Dp = Space.s12
         val lbl = ms[0].measure(Constraints(maxWidth = w - ctl.width - gap))
         val h = maxOf(lbl.height, ctl.height)
         layout(w, h) {
-            lbl.place(0, (h - lbl.height) / 2)
-            ctl.place(w - ctl.width, (h - ctl.height) / 2)
+            lbl.placeRelative(0, (h - lbl.height) / 2)
+            ctl.placeRelative(w - ctl.width, (h - ctl.height) / 2)
         }
     } else {
         val lbl = ms[0].measure(Constraints(maxWidth = w))
         val v = Space.s8.roundToPx()
         layout(w, lbl.height + v + ctl.height) {
-            lbl.place(0, 0)
-            ctl.place(w - ctl.width, lbl.height + v)
+            lbl.placeRelative(0, 0)
+            ctl.placeRelative(w - ctl.width, lbl.height + v)
         }
     }
 }
 
-// A row: label and hint on the left, controls on the right; a hairline between rows.
+// A row: label and hint at the start, controls at the end; a hairline between rows.
 @Composable
 fun MacRow(label: String, hint: String = "", first: Boolean = false, onClick: (() -> Unit)? = null, modifier: Modifier = Modifier, controls: @Composable RowScope.() -> Unit = {}) {
     Column {

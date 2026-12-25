@@ -23,4 +23,10 @@ class FlowRowTest {
         assertEquals(listOf(0, 1), lineStarts(listOf(700, 100), 600))
         assertEquals(listOf(0, 1, 2), lineStarts(listOf(100, 700, 100), 600))
     }
+
+    @Test
+    fun aLineStartsOnTheRightInARightToLeftLanguage() {
+        assertEquals(listOf(0, 300), listOf(lineX(0, 300, 600, false), lineX(300, 200, 600, false)))
+        assertEquals(listOf(300, 100), listOf(lineX(0, 300, 600, true), lineX(300, 200, 600, true)))
+    }
 }

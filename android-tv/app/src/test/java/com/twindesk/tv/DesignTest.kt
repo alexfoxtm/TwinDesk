@@ -48,7 +48,7 @@ class DesignTest {
         assertTrue("OK goes into the page", "else (firstInBody() ?: scroller).requestFocus()" in main)
         assertTrue("the page takes the focus", "if (firstInBody() == null) scroller.isFocusable = true" in main)
         assertTrue("and gives it back", "scroller.isFocusable = false }" in main)
-        assertTrue("Left goes to its tab", "scroller.nextFocusLeftId = rail.getValue(tab).id" in main)
+        assertTrue("the way back goes to its tab, on either side", "scroller.nextFocusRightId = own else scroller.nextFocusLeftId = own" in main)
         assertTrue("the focus shows", "setBackgroundResource(R.drawable.page_focus)" in main)
     }
 }

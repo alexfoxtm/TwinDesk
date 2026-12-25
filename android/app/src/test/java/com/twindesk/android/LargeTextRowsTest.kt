@@ -18,12 +18,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -81,6 +83,21 @@ class LargeTextRowsTest {
                 val l = t(label).layout
                 for (i in 1 until l.lineCount) assertEquals("$label breaks inside a word at $scale", ' ', label[l.getLineStart(i) - 1])
             }
+        }
+    }
+
+    // Hebrew: the text starts on the right and the button is on the left, beside it or under it.
+    @Test
+    fun aRowIsMirroredInARightToLeftLanguage() {
+        val row: @Composable () -> Unit = {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                MacRow("Verbindungsdiagnose", first = true) { Button(onClick = {}) { Text("Anzeigen", maxLines = 1) } }
+            }
+        }
+        texts(1f, row) { t -> assertTrue("beside", t("Anzeigen").box.right < t("Verbindungsdiagnose").box.left) }
+        texts(2f, row) { t ->
+            assertTrue("under", t("Anzeigen").box.top >= t("Verbindungsdiagnose").box.bottom)
+            assertTrue("at the end, on the left", t("Anzeigen").box.center.x < t("Verbindungsdiagnose").box.center.x)
         }
     }
 

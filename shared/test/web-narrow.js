@@ -158,6 +158,22 @@ const NOTE = (mode, state) => `(async () => {
   return { up: note.height > 0, covered, cut, back: first.getBoundingClientRect().top === before };
 })()`;
 
+// The viewer's display sheet: Mirror and Extend stand right on the list and leave the first display all its touches.
+const SHEET = `(() => {
+  const d = document.createElement('dialog');
+  d.className = 'viewer-displays';
+  d.innerHTML = '<div class="viewer-display-modes"><button class="btn small">Mirror</button><button class="btn small">Extend</button></div><div class="viewer-display-list"><section class="viewer-display-group"><button>Display 1</button></section></div>';
+  document.body.append(d);
+  d.showModal();
+  const mode = d.querySelector('.btn').getBoundingClientRect();
+  const first = d.querySelector('.viewer-display-group button');
+  const r = first.getBoundingClientRect();
+  let lost = 0;
+  for (let y = r.top + 0.5; y < r.bottom; y++) if (document.elementFromPoint(mode.left + mode.width / 2, y) !== first) lost++;
+  d.remove();
+  return lost;
+})()`;
+
 // The touchpad's key strip: each key is touched 48 high, and the strip still counts as 40 in the stack that
 // Remote.kt and Pages.swift add up, so the pad under it starts at 48 + 12 + 40 + 8.
 const KEYS = `(async () => {
@@ -215,6 +231,7 @@ async function main() {
         assert.ok(ready, `${lang} at ${width}: the paired page drew`);
         assert.equal(await cdp.evaluate(inst.conn, sid, "matchMedia('(pointer: coarse)').matches"), width < 600, 'a phone has a touch screen');
         assert.equal(await cdp.evaluate(inst.conn, sid, 'document.documentElement.lang'), lang, 'the page is in the language asked for');
+        if (width < 600) assert.equal(await cdp.evaluate(inst.conn, sid, SHEET), 0, `${lang} at ${width}: Mirror takes touches of the first display`);
         let n = 0;
         for (; await cdp.evaluate(inst.conn, sid, OPEN(n)); n++) {
           const list = await cdp.evaluate(inst.conn, sid, `new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))).then(() => (${wrong})().map((w) => (document.querySelector('.page h1, .page h2') || {}).textContent + ': ' + w))`);

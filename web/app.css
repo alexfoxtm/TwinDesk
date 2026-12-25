@@ -330,6 +330,7 @@ html.wide .composer { padding: var(--space-12) var(--space-24) var(--space-16); 
 .viewer-displays h2 { margin: 0; font-size: var(--text-title); line-height: 28px; }
 .viewer-display-modes:not(:empty) { display: flex; gap: var(--space-8); padding: var(--space-12) var(--space-16) 0; }
 .viewer-display-modes .btn { min-height: 44px; }
+.viewer-display-modes .btn::after { content: none; } /* 44 high as drawn, with the list of displays right under it */
 .viewer-display-modes .btn[aria-pressed="true"] { background: var(--accent); color: #fff; }
 .viewer-display-list { padding: 0 var(--space-16) var(--space-12); }
 .viewer-display-group + .viewer-display-group { border-top: 1px solid var(--line); }

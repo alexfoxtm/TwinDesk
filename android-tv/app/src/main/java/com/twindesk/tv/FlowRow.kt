@@ -19,6 +19,9 @@ internal fun lineStarts(widths: List<Int>, room: Int): List<Int> {
     return starts
 }
 
+/** Where a button [wide] starts, [used] into a line of [room]: from the right in a right-to-left language. */
+internal fun lineX(used: Int, wide: Int, room: Int, rtl: Boolean) = if (rtl) room - used - wide else used
+
 internal class FlowRow(context: Context) : ViewGroup(context) {
     private var lines = emptyList<List<View>>()
 
@@ -39,15 +42,17 @@ internal class FlowRow(context: Context) : ViewGroup(context) {
     }
 
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        val rtl = layoutDirection == LAYOUT_DIRECTION_RTL
         var y = 0
         for (line in lines) {
             val tall = line.maxOf(::high)
-            var x = 0
+            var used = 0
             for (v in line) {
                 val m = margins(v)
+                val x = lineX(used, wide(v), right - left, rtl) + m.leftMargin
                 val at = y + (tall - high(v)) / 2 + m.topMargin
-                v.layout(x + m.leftMargin, at, x + m.leftMargin + v.measuredWidth, at + v.measuredHeight)
-                x += wide(v)
+                v.layout(x, at, x + v.measuredWidth, at + v.measuredHeight)
+                used += wide(v)
             }
             y += tall
         }

@@ -238,8 +238,10 @@ class MainActivity : Activity() {
             tab == "about" -> about()
             else -> overview()
         }
-        // Left from a page without buttons goes back to its own tab, and not to the one level with it.
-        scroller.nextFocusLeftId = rail.getValue(tab).id
+        // From a page without buttons, the way to the tabs (right in a right-to-left language) goes back to
+        // its own tab, and not to the one level with it.
+        val own = rail.getValue(tab).id
+        if (resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL) scroller.nextFocusRightId = own else scroller.nextFocusLeftId = own
         if (firstInBody() == null) scroller.isFocusable = true
         else { if (scroller.isFocused) firstInBody()?.requestFocus(); scroller.isFocusable = false }
         if (link.connected && pendingShare.isNotEmpty()) { tv.files.send(pendingShare); pendingShare = emptyList() }
