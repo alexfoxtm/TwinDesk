@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -60,10 +61,10 @@ internal data class BottomDest(
 // The floating bar and, when [search] is set, the round button beside it (the same insets as the phone).
 @Composable
 internal fun PhoneBottomChrome(dests: List<BottomDest>, search: (@Composable () -> Unit)? = null) {
-    Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 10.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(start = Space.s12, end = Space.s12, bottom = Space.s8, top = Space.s4), verticalAlignment = Alignment.CenterVertically) {
         PhoneBottomBar(dests)
         if (search != null) {
-            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.width(Space.s8))
             search()
         }
     }
@@ -139,14 +140,14 @@ private fun RowScope.PhoneBottomBar(dests: List<BottomDest>) {
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
     // LabelMedium is 12sp with 0.5sp tracking. SemiBold is the selected weight, and the wider one.
-    val style = TextStyle(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.5.sp)
+    val style = TextStyle(fontSize = TypeSize.s12, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.5.sp)
     val textWidths = dests.map { d ->
         with(density) { measurer.measure(d.label, style = style, maxLines = 1, softWrap = false).size.width.toDp() }
     }
     BoxWithConstraints(
         Modifier.weight(1f).heightIn(min = 48.dp)
-            .shadow(14.dp, RoundedCornerShape(28.dp), ambientColor = Color.Black.copy(alpha = 0.12f), spotColor = Color.Black.copy(alpha = 0.12f))
-            .clip(RoundedCornerShape(28.dp)).background(pal.card)
+            .shadow(14.dp, MaterialTheme.shapes.extraLarge, ambientColor = Color.Black.copy(alpha = 0.12f), spotColor = Color.Black.copy(alpha = 0.12f))
+            .clip(MaterialTheme.shapes.extraLarge).background(pal.card)
             .onHold { NavOrder.open.value = true },
     ) {
         val slots = bottomSlots(textWidths, maxWidth)
@@ -183,7 +184,7 @@ private fun BottomDestItem(dest: BottomDest, width: Dp) {
         Modifier.width(width).heightIn(min = 48.dp)
             .clickable(role = Role.Tab, onClick = dest.onClick)
             .semantics { selected = dest.selected }
-            .padding(top = 12.dp, bottom = 20.dp),
+            .padding(top = Space.s12, bottom = Space.s20),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         // 12dp above and 20dp below keep the icon and the label inside the 28dp corner.
@@ -194,11 +195,11 @@ private fun BottomDestItem(dest: BottomDest, width: Dp) {
                 if (dest.dot) Box(Modifier.align(Alignment.TopEnd).offset(x = 4.dp, y = (-2).dp)) { Dot(pal.good, 7) }
             }
         }
-        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.height(Space.s4))
         Text(
             dest.label,
             color = if (dest.selected) pal.text else pal.muted,
-            fontSize = 12.sp, lineHeight = 16.sp, letterSpacing = 0.5.sp,
+            fontSize = TypeSize.s12, lineHeight = 16.sp, letterSpacing = 0.5.sp,
             fontWeight = if (dest.selected) FontWeight.SemiBold else FontWeight.Medium,
             maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
             modifier = Modifier.width(width),

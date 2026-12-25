@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
@@ -42,7 +43,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -52,15 +52,15 @@ private const val FIRST = 40 // rows shown before "Show all"
 @Composable
 private fun AppRow(core: Core, pkg: String, label: String, hint: String, on: Boolean, first: Boolean, onChange: (Boolean) -> Unit) {
     Column {
-        if (!first) Box(Modifier.padding(horizontal = 20.dp).fillMaxWidth().height(0.5.dp).background(pal.line))
-        Row(Modifier.fillMaxWidth().clickable { onChange(!on) }.padding(horizontal = 20.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (!first) Box(Modifier.padding(start = Space.s16).fillMaxWidth().height(0.5.dp).background(pal.line))
+        Row(Modifier.fillMaxWidth().clickable { onChange(!on) }.padding(horizontal = Space.s16, vertical = Space.s8), verticalAlignment = Alignment.CenterVertically) {
             val icon by produceState<android.graphics.Bitmap?>(null, pkg) { value = withContext(Dispatchers.IO) { core.appList.icon(pkg) } }
-            Box(Modifier.size(34.dp).clip(RoundedCornerShape(9.dp)).background(pal.chip)) {
+            Box(Modifier.size(34.dp).clip(MaterialTheme.shapes.small).background(pal.chip)) {
                 icon?.let { Image(it.asImageBitmap(), null, Modifier.size(34.dp)) }
             }
-            Column(Modifier.weight(1f).padding(start = 12.dp, end = 8.dp)) {
-                Text(label, color = pal.text, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (hint.isNotEmpty()) Text(hint, color = pal.muted, fontSize = 12.sp, maxLines = 1)
+            Column(Modifier.weight(1f).padding(start = Space.s12, end = Space.s8)) {
+                Text(label, color = pal.text, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (hint.isNotEmpty()) Text(hint, color = pal.muted, fontSize = TypeSize.s12, maxLines = 1)
             }
             MacSwitch(on, onChange, label = label)
         }
@@ -71,13 +71,13 @@ private fun AppRow(core: Core, pkg: String, label: String, hint: String, on: Boo
 private fun Search(q: String, onQ: (String) -> Unit) = OutlinedTextField(
     q, onQ, singleLine = true, placeholder = { Text(tr("Search apps"), color = pal.muted) }, shape = RoundedCornerShape(50),
     colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = pal.accent, unfocusedBorderColor = pal.line, focusedTextColor = pal.text, unfocusedTextColor = pal.text),
-    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+    modifier = Modifier.fillMaxWidth().padding(horizontal = Space.s16, vertical = Space.s8),
 )
 
 // Two choices in a pill, the selected one filled.
 @Composable
 private fun Choice(items: List<Pair<String, String>>, selected: String, onPick: (String) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp).clip(RoundedCornerShape(50)).background(pal.chip).padding(4.dp)) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = Space.s16, vertical = Space.s12).clip(RoundedCornerShape(50)).background(pal.chip).padding(Space.s4)) {
         for ((id, label) in items) {
             val on = id == selected
             Box(
@@ -85,7 +85,7 @@ private fun Choice(items: List<Pair<String, String>>, selected: String, onPick: 
                     .selectable(selected = on, role = Role.Tab) { onPick(id) },
                 contentAlignment = Alignment.Center,
             ) {
-                Text(label, color = if (on) Color.White else pal.muted, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium, fontSize = 14.sp, modifier = Modifier.padding(vertical = 6.dp))
+                Text(label, color = if (on) Color.White else pal.muted, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium, fontSize = TypeSize.s14, modifier = Modifier.padding(vertical = Space.s8))
             }
         }
     }
@@ -110,9 +110,9 @@ fun NotifAppsCard(core: Core, name: String) {
     val allow = n.allowMode
     val shown = if (all || q.isNotBlank()) list else list.take(FIRST)
     MacCard(tr("Apps"), action = {
-        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            TextButton(onClick = { n.setAll(list.map { it.pkg }, true) }) { Text(tr("All"), color = pal.accent, fontSize = 13.sp) }
-            TextButton(onClick = { n.setAll(list.map { it.pkg }, false) }) { Text(tr("None"), color = pal.accent, fontSize = 13.sp) }
+        Row(horizontalArrangement = Arrangement.spacedBy(Space.s2)) {
+            TextButton(onClick = { n.setAll(list.map { it.pkg }, true) }) { Text(tr("All"), color = pal.accent, fontSize = TypeSize.s14) }
+            TextButton(onClick = { n.setAll(list.map { it.pkg }, false) }) { Text(tr("None"), color = pal.accent, fontSize = TypeSize.s14) }
         }
     }) {
         @Suppress("UNUSED_EXPRESSION") v // capture the revision in this remembered content
@@ -120,12 +120,12 @@ fun NotifAppsCard(core: Core, name: String) {
         Text(
             if (allow) tr("Only the apps switched on send notifications to {name}. New apps stay off.", "name" to name)
             else tr("Every app sends notifications to {name} except the ones switched off. New apps are on.", "name" to name),
-            color = pal.muted, fontSize = 12.5.sp, modifier = Modifier.padding(horizontal = 20.dp),
+            color = pal.muted, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = Space.s16),
         )
         Search(q) { q = it }
         if (apps.isEmpty()) MacRow(tr("Loading apps…"), first = true)
         else if (list.isEmpty()) MacRow(tr("No apps match “{q}”", "q" to q.trim()), first = true)
-        else Text(tr("{on} of {count} send", "on" to on, "count" to list.size), color = pal.muted, fontSize = 12.sp, modifier = Modifier.padding(start = 20.dp, bottom = 4.dp))
+        else Text(tr("{on} of {count} send", "on" to on, "count" to list.size), color = pal.muted, fontSize = TypeSize.s12, modifier = Modifier.padding(start = Space.s16, bottom = Space.s4))
         shown.forEachIndexed { i, a ->
             AppRow(core, a.pkg, a.label, if (a.pkg in seen) tr("Has sent notifications") else "", n.sends(a.pkg), i == 0) { n.setSends(a.pkg, it) }
         }
@@ -165,7 +165,7 @@ fun BankCard(core: Core, v: Int) {
                 tr("Banking apps"),
                 if (banks.isEmpty()) tr("None selected") else banks.take(4).joinToString(", ") { it.label } + if (banks.size > 4) tr(" and {count} more", "count" to banks.size - 4) else "",
                 onClick = { open = !open },
-            ) { Text(if (open) tr("Done") else tr("Choose"), color = pal.accent, fontSize = 14.sp) }
+            ) { Text(if (open) tr("Done") else tr("Choose"), color = pal.accent, fontSize = TypeSize.s14) }
             if (open) {
                 Search(q) { q = it }
                 val apps = core.appList.get().filter { q.isBlank() || it.label.contains(q.trim(), true) || it.pkg.contains(q.trim(), true) }
@@ -174,7 +174,7 @@ fun BankCard(core: Core, v: Int) {
                 list.forEachIndexed { i, a ->
                     AppRow(core, a.pkg, a.label, if (b.auto(a.pkg)) tr("Detected as a banking app") else "", b.isBank(a.pkg), i == 0) { b.setBank(a.pkg, it) }
                 }
-                if (q.isBlank() && list.size < apps.size) Text(tr("Search to find more apps"), color = pal.muted, fontSize = 12.5.sp, modifier = Modifier.padding(20.dp))
+                if (q.isBlank() && list.size < apps.size) Text(tr("Search to find more apps"), color = pal.muted, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(Space.s20))
             }
         }
     }
@@ -190,7 +190,7 @@ fun NotifButtonsCard(core: Core) {
     MacCard(tr("Notification buttons")) {
         Text(
             tr("Shown on TwinDesk’s notification while connected · {count} of {max} selected", "count" to chosen.size, "max" to QuickActions.MAX),
-            color = pal.muted, fontSize = 12.5.sp, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 4.dp),
+            color = pal.muted, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(start = Space.s16, end = Space.s16, top = Space.s16, bottom = Space.s4),
         )
         QuickActions.ALL.forEach { btn ->
             SwitchRow(btn.label, btn.hint, btn.id in chosen) { on ->

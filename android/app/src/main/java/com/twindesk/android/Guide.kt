@@ -25,11 +25,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -71,22 +71,22 @@ fun WirelessGuide(core: Core, ctx: Context, v: Int) {
     val name = core.host?.name ?: core.hosts().firstOrNull()?.name ?: tr("your computer")
 
     Box(Modifier.fillMaxSize().background(pal.content).safeDrawingPadding(), contentAlignment = Alignment.TopCenter) {
-        Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 24.dp)) {
+        Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = Space.s16, vertical = Space.s24)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Tile(Ico.display, listOf(Color(0xFF5AC8FA), Color(0xFF0A84FF)), 44)
-                Column(Modifier.padding(start = 14.dp)) {
-                    Text(tr("Wireless debugging"), fontSize = 24.sp, fontWeight = FontWeight.Bold, color = pal.text)
-                    Text(tr("A one-time setup so {name} can show this screen and control it with a mouse and keyboard", "name" to name), color = pal.muted, fontSize = 13.5.sp)
+                Column(Modifier.padding(start = Space.s16)) {
+                    Text(tr("Wireless debugging"), fontSize = TypeSize.s24, fontWeight = FontWeight.Bold, color = pal.text)
+                    Text(tr("A one-time setup so {name} can show this screen and control it with a mouse and keyboard", "name" to name), color = pal.muted, fontSize = TypeSize.s14)
                 }
             }
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(Space.s20))
             if (a.paired) Note(tr("Done. {name} is paired with this {device}’s wireless debugging.", "name" to name, "device" to "phone"), "info")
             WirelessSteps(core, ctx, "")
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(Space.s8))
             Button(
-                onClick = { Guide.close(core) }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp),
+                onClick = { Guide.close(core) }, modifier = Modifier.fillMaxWidth(),
                 colors = ButtonDefaults.buttonColors(containerColor = pal.accent, contentColor = Color.White),
-            ) { Text(tr("Done"), modifier = Modifier.padding(vertical = 4.dp)) }
+            ) { Text(tr("Done"), modifier = Modifier.padding(vertical = Space.s4)) }
         }
     }
 }
@@ -123,11 +123,11 @@ private fun WirelessSteps(core: Core, ctx: Context, title: String, foot: @Compos
     val current = steps.indexOfFirst { !it.done && !it.optional }
     MacCard(title) {
         val done = steps.filter { it.done }
-        if (done.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (done.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(horizontal = Space.s16, vertical = Space.s12), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(22.dp).clip(CircleShape).background(pal.good), contentAlignment = Alignment.Center) {
-                Text("✓", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                Text("✓", color = Color.White, fontWeight = FontWeight.Bold, fontSize = TypeSize.s12)
             }
-            Text(done.joinToString(" · ") { it.short }, color = pal.muted, fontSize = 13.sp, modifier = Modifier.padding(start = 10.dp))
+            Text(done.joinToString(" · ") { it.short }, color = pal.muted, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(start = Space.s12))
         }
         var first = done.isEmpty()
         steps.forEachIndexed { i, st ->
@@ -138,17 +138,17 @@ private fun WirelessSteps(core: Core, ctx: Context, title: String, foot: @Compos
             first = false
         }
         if (!a.paired && a.bridgeMessage.isNotEmpty() && a.bridge != "ready") Text(
-            a.bridgeMessage, color = pal.muted, fontSize = 12.sp, maxLines = 2, modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+            a.bridgeMessage, color = pal.muted, fontSize = TypeSize.s12, maxLines = 2, modifier = Modifier.padding(start = Space.s16, end = Space.s16, bottom = Space.s8),
         )
         // Settings side by side (tablets, split screen): type the code here instead.
         if (!a.paired && connected) {
             var code by rememberSaveable { mutableStateOf("") } // a half-typed pairing code survives a fold
             Box(Modifier.fillMaxWidth().height(1.dp).background(pal.line))
-            Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.padding(horizontal = Space.s16, vertical = Space.s8), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s8)) {
                 OutlinedTextField(
-                    code, { code = it.filter { c -> c.isDigit() }.take(6) }, placeholder = { Text(tr("Or enter the code"), color = pal.faint, fontSize = 14.sp) }, singleLine = true,
-                    modifier = Modifier.weight(1f), shape = RoundedCornerShape(8.dp),
-                    textStyle = androidx.compose.ui.text.TextStyle(fontSize = 16.sp, color = pal.text, letterSpacing = 3.sp),
+                    code, { code = it.filter { c -> c.isDigit() }.take(6) }, placeholder = { Text(tr("Or enter the code"), color = pal.faint, fontSize = TypeSize.s14) }, singleLine = true,
+                    modifier = Modifier.weight(1f), shape = MaterialTheme.shapes.small,
+                    textStyle = androidx.compose.ui.text.TextStyle(fontSize = TypeSize.s16, color = pal.text, letterSpacing = 3.sp),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                 )
                 Primary(tr("Pair")) { a.askForCode(); a.sendPairCode(code) }
@@ -162,15 +162,15 @@ private fun WirelessSteps(core: Core, ctx: Context, title: String, foot: @Compos
 @Composable
 private fun Step(n: Int, title: String, hint: String, done: Boolean, first: Boolean = false, optional: Boolean = false, compact: Boolean = false, action: @Composable () -> Unit) {
     Column {
-        if (!first) Box(Modifier.padding(start = 50.dp).fillMaxWidth().height(1.dp).background(pal.line))
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = if (compact) 6.dp else 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (!first) Box(Modifier.padding(start = Space.s16).fillMaxWidth().height(1.dp).background(pal.line))
+        Row(Modifier.fillMaxWidth().padding(horizontal = Space.s16, vertical = if (compact) Space.s8 else Space.s12), verticalAlignment = Alignment.CenterVertically) {
             Box(
                 Modifier.size(if (compact) 22.dp else 26.dp).clip(CircleShape).background(if (done) pal.good else if (optional || compact) pal.trackOff else pal.accentSoft),
                 contentAlignment = Alignment.Center,
-            ) { Text(if (done) "✓" else "$n", color = if (done) Color.White else if (compact) pal.muted else pal.accent, fontWeight = FontWeight.Bold, fontSize = if (compact) 12.sp else 14.sp) }
-            Column(Modifier.weight(1f).padding(start = 12.dp, end = 10.dp)) {
-                Text(title, color = if (compact && !optional) pal.muted else pal.text, fontSize = if (compact) 13.5.sp else 15.sp)
-                if (hint.isNotEmpty()) Text(hint, color = pal.muted, fontSize = 12.5.sp)
+            ) { Text(if (done) "✓" else "$n", color = if (done) Color.White else if (compact) pal.muted else pal.accent, fontWeight = FontWeight.Bold, fontSize = if (compact) TypeSize.s12 else TypeSize.s14) }
+            Column(Modifier.weight(1f).padding(start = Space.s12, end = Space.s8)) {
+                Text(title, color = if (compact && !optional) pal.muted else pal.text, fontSize = if (compact) TypeSize.s14 else TypeSize.s15)
+                if (hint.isNotEmpty()) Text(hint, color = pal.muted, style = MaterialTheme.typography.bodyMedium)
             }
             if (!done) action()
         }
@@ -178,7 +178,7 @@ private fun Step(n: Int, title: String, hint: String, done: Boolean, first: Bool
 }
 
 @Composable
-private fun Primary(label: String, onClick: () -> Unit) = Button(onClick = onClick, colors = ButtonDefaults.buttonColors(containerColor = pal.accent, contentColor = Color.White), shape = RoundedCornerShape(8.dp)) { Text(label) }
+private fun Primary(label: String, onClick: () -> Unit) = Button(onClick = onClick, colors = ButtonDefaults.buttonColors(containerColor = pal.accent, contentColor = Color.White)) { Text(label) }
 
 @Composable
-private fun Secondary(label: String, onClick: () -> Unit) = OutlinedButton(onClick = onClick, shape = RoundedCornerShape(8.dp)) { Text(label, color = pal.text) }
+private fun Secondary(label: String, onClick: () -> Unit) = OutlinedButton(onClick = onClick) { Text(label, color = pal.text) }

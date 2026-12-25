@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -526,8 +527,9 @@ fun MacSwitch(on: Boolean, onChange: ((Boolean) -> Unit)?, enabled: Boolean = tr
 @Composable
 fun MacCard(title: String = "", modifier: Modifier = Modifier, action: (@Composable () -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
     Column(modifier.padding(bottom = Space.s16)) {
-        if (action != null) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(title, style = MaterialTheme.typography.titleSmall, color = pal.text, modifier = Modifier.weight(1f).padding(start = Space.s16, bottom = Space.s8))
+        // The action goes under the title when both do not fit on one line (large text, German).
+        if (action != null) FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, itemVerticalAlignment = Alignment.CenterVertically) {
+            Text(title, style = MaterialTheme.typography.titleSmall, color = pal.text, modifier = Modifier.padding(start = Space.s16, bottom = Space.s8))
             Box(Modifier.padding(end = Space.s4, bottom = Space.s8)) { action() }
         } else if (title.isNotEmpty()) Text(title, style = MaterialTheme.typography.titleSmall, color = pal.text, modifier = Modifier.padding(start = Space.s16, bottom = Space.s8))
         Column(
