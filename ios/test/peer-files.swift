@@ -441,6 +441,34 @@ struct PeerFilesTests {
         let content = readText(threadFile)
         precondition(content == "AAAAAAAA" || content == "BBBBBBBB", "winning PUT must write clean, uncorrupted payload")
 
+        // 4F: Stale cancelled PUT finishing after same offer id is reused must NOT delete or fail the new offer
+        sendHostOffer(peer, ws, id: "p-reuse", rel: "old-offer.bin", size: 5, batch: "br1", count: 1)
+        let oldFile = dir.appendingPathComponent("old-offer.bin")
+        precondition(isRegularFile(oldFile))
+        let stalePaused = DispatchSemaphore(value: 0)
+        // One chunk of 5 bytes, paused right before EOF so f.cancel + new offer happen before stale EOF runs
+        let reqStale = PeerServer.Request(method: "PUT", path: "/peer/f/p-reuse", headers: [Peer.header: key],
+                                          chunks: [Data("OLD11".utf8)], pauseAfterChunk: 1)
+        reqStale.onPause = { stalePaused.signal() }
+        peer.request(reqStale)
+        precondition(stalePaused.wait(timeout: .now() + 5) == .success)
+        peer.wsText(ws, encodeJSON(msg("f.cancel", ["id": "p-reuse"]))!)
+        drainMain()
+        precondition(!FileManager.default.fileExists(atPath: oldFile.path))
+        sendHostOffer(peer, ws, id: "p-reuse", rel: "new-offer.bin", size: 6, batch: "br2", count: 1)
+        let newFile = dir.appendingPathComponent("new-offer.bin")
+        precondition(isRegularFile(newFile))
+        reqStale.resume()
+        precondition(reqStale.waitStatus() == 409, "stale PUT reaching EOF after cancel must return 409")
+        drainMain()
+        precondition(isRegularFile(newFile), "stale PUT EOF must not delete newer offer reusing the same id")
+        let reqNew = PeerServer.Request(method: "PUT", path: "/peer/f/p-reuse", headers: [Peer.header: key],
+                                        chunks: [Data("NEW222".utf8)])
+        peer.request(reqNew)
+        precondition(reqNew.waitStatus() == 200, "newer offer reusing id must still accept its PUT")
+        precondition(waitUntil { ws.messages.contains { ($0["t"] as? String) == "f.done" && ($0["id"] as? String) == "p-reuse" } })
+        precondition(readText(newFile) == "NEW222", "newer offer file must have exact payload")
+
         peer.disconnect()
         print("ok: concurrent and duplicate PUTs return 409 without clobbering file")
     }

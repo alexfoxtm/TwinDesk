@@ -708,7 +708,7 @@ final class Peer: NSObject, LinkEvents, PeerServerHandler {
         }
         let f = InFile(id, rel.last!, size, bid, reserved.url, dev: reserved.dev, ino: reserved.ino)
         inFiles[id] = f
-        finishedInFiles.remove(id)
+        if finishedInFiles.remove(id) != nil { finishedInFileOrder.removeAll { $0 == id } }
         fileLock.unlock()
         send(msg("f.accept", ["id": id]))
         if role == "host" { // the guest PUTs it
@@ -743,7 +743,7 @@ final class Peer: NSObject, LinkEvents, PeerServerHandler {
                     self.finished(bid, true)
                 } else {
                     self.send(msg("f.cancel", ["id": id]))
-                    self.inFailed(id)
+                    self.inFailed(id, matching: f)
                 }
             }
         }
@@ -764,9 +764,10 @@ final class Peer: NSObject, LinkEvents, PeerServerHandler {
         finished(f.batch, true)
     }
 
-    private func inFailed(_ id: String) {
+    private func inFailed(_ id: String, matching expected: InFile? = nil) {
         fileLock.lock()
-        guard let f = inFiles.removeValue(forKey: id) else { fileLock.unlock(); return }
+        guard let cur = inFiles[id], expected == nil || cur === expected else { fileLock.unlock(); return }
+        let f = inFiles.removeValue(forKey: id)!
         f.active = false
         Self.removeOwnedPlaceholderLocked(f)
         fileLock.unlock()
@@ -1122,6 +1123,7 @@ extension Peer {
     private func putIn(_ id: String, _ r: PeerServer.Request) {
         let claim: (InFile, FileHandle)?
         let status: Int
+        var failedFile: InFile? = nil
         fileLock.lock()
         if let f = inFiles[id] {
             if !f.active || f.putStarted || f.putFinished || !f.ownsPlaceholder {
@@ -1134,6 +1136,7 @@ extension Peer {
                     status = 200
                 } else {
                     f.putFinished = true
+                    failedFile = f
                     claim = nil
                     status = 500
                 }
@@ -1148,7 +1151,7 @@ extension Peer {
         fileLock.unlock()
         guard let (f, h) = claim else {
             r.respond(status)
-            if status == 500 { DispatchQueue.main.async { self.inFailed(id) } }
+            if let failed = failedFile { DispatchQueue.main.async { self.inFailed(id, matching: failed) } }
             return
         }
         var got: Int64 = 0
@@ -1172,7 +1175,7 @@ extension Peer {
                         f.putFinished = true
                         self.fileLock.unlock()
                         r.respond(400)
-                        return DispatchQueue.main.async { self.inFailed(id) }
+                        return DispatchQueue.main.async { self.inFailed(id, matching: f) }
                     }
                     do { try h.write(contentsOf: d) } catch {
                         try? h.close()
@@ -1180,7 +1183,7 @@ extension Peer {
                         f.putFinished = true
                         self.fileLock.unlock()
                         r.respond(500)
-                        return DispatchQueue.main.async { self.inFailed(id) }
+                        return DispatchQueue.main.async { self.inFailed(id, matching: f) }
                     }
                     got += Int64(d.count)
                     pending += Int64(d.count)
@@ -1194,7 +1197,8 @@ extension Peer {
                 let ok = !err && got == f.size
                 self.fileLock.lock()
                 f.putFinished = true
-                let accepted = ok && f.active
+                let wasActive = f.active
+                let accepted = ok && wasActive
                 if accepted {
                     f.active = false
                     f.ownsPlaceholder = false
@@ -1209,9 +1213,11 @@ extension Peer {
                     }
                 } else {
                     r.respond(ok ? 409 : 500)
-                    DispatchQueue.main.async {
-                        if n > 0 { self.moved(f.batch, n) }
-                        self.inFailed(id)
+                    if wasActive {
+                        DispatchQueue.main.async {
+                            if n > 0 { self.moved(f.batch, n) }
+                            self.inFailed(id, matching: f)
+                        }
                     }
                 }
             }
