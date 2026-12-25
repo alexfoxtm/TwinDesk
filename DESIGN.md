@@ -50,7 +50,7 @@ Use the name, not the number. "Exists" is in the code now. "Planned" arrives wit
 
 ### Space: `--space-<px>` (planned, Mac and web)
 
-Android has the same steps in Kotlin (exists, `Ui.kt`): `Space.s8`, `Radius.r20` and `TypeSize.s14`. `ThemeTokensTest` compares them with the block above.
+Android has the same steps in Kotlin (exists, `Ui.kt`): `Space.s8`, `Radius.r20` and `TypeSize.s14`. `ThemeTokensTest` compares them with the block above. Android TV has them for plain Views in `Design.kt` (`px(Space.s8)`, `TypeSize.s16`, exists); `DesignTest` compares those.
 
 | Token | Use it for |
 |---|---|
@@ -171,7 +171,7 @@ Use the variables in `mac/control.css` (`--text`, `--muted`, `--faint`, `--card`
 
 ### TV
 
-Design at 960×540 dp. [Keep everything that matters 48 dp from the sides and 27 dp from the top and bottom](https://developer.android.com/design/ui/tv/guides/styles/layouts). Backgrounds go to the edge. Type is 15 sp at the least (**ours**).
+Design at 960×540 dp. [Keep everything that matters 48 dp from the sides and 27 dp from the top and bottom](https://developer.android.com/design/ui/tv/guides/styles/layouts). Backgrounds go to the edge. Type is 15 sp at the least (**ours**). In the code the margins are `SafeArea.SIDES` (48) and `SafeArea.TOP_BOTTOM` (32), and buttons take `@dimen/button_radius` (12).
 
 ## 6. Optical exceptions
 

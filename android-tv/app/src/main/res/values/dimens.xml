@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The radius of a button and a tab: r12 of DESIGN.md (material). DesignTest checks it. -->
+    <dimen name="button_radius">12dp</dimen>
+</resources>
