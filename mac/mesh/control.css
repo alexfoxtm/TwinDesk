@@ -24,34 +24,34 @@
 html, body { height: 100%; }
 body {
   margin: 0; display: flex; overflow: hidden; background: transparent; color: var(--text);
-  font: 13px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+  font: var(--text-body)/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
   -webkit-font-smoothing: antialiased; user-select: none;
 }
 button, input, select { font: inherit; color: inherit; -webkit-app-region: no-drag; }
 
 /* ---------- sidebar ---------- */
-#sidebar { width: 220px; flex: none; padding: 46px 10px 0; overflow: hidden; display: flex; flex-direction: column; height: 100%; min-height: 0; -webkit-app-region: drag; }
+#sidebar { width: 220px; flex: none; padding: var(--space-48) var(--space-8) 0; overflow: hidden; display: flex; flex-direction: column; height: 100%; min-height: 0; -webkit-app-region: drag; }
 /* ⌃⌘S (mac/app-menu.js): the hidden attribute wins over the display above. */
 #sidebar[hidden] { display: none; }
 /* The header stays put; the device tiles and the sections below it are ONE scroll area (flex: 1 with
    min-height: 0 so it can shrink below its content; no ancestor clips it: #sidebar itself does not scroll).
    The scroll area reaches the sidebar's edges (negative margin) so its thin scrollbar sits at the edge. */
 #side-scroll {
-  flex: 1 1 0; min-height: 0; margin: 0 -10px; padding: 0 10px 12px; overflow-x: hidden; overflow-y: auto;
+  flex: 1 1 0; min-height: 0; margin: 0 -8px; padding: 0 var(--space-8) var(--space-12); overflow-x: hidden; overflow-y: auto;
   overscroll-behavior: contain; -webkit-app-region: no-drag; scrollbar-width: thin; scrollbar-color: transparent transparent;
 }
 #side-scroll:hover { scrollbar-color: var(--idle) transparent; }
-.peer { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.peer { display: flex; align-items: center; gap: var(--space-6); color: var(--muted); font-size: var(--text-callout); font-variant-numeric: tabular-nums; }
 /* one line whatever the ping says: wrapping would move the icon beside it each time it changes */
 .peer { max-width: 100%; min-width: 0; }
 #peer-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--idle); flex: none; }
 .dot.good { background: var(--good); } .dot.warn { background: var(--warn); } .dot.bad { background: var(--bad); }
 
-#phones { display: flex; flex-direction: column; gap: 6px; margin: 0 0 12px; }
+#phones { display: flex; flex-direction: column; gap: var(--space-6); margin: 0 0 var(--space-12); }
 #phones:empty { display: none; }
 .phone-tile {
-  display: flex; align-items: center; gap: 10px; width: 100%; padding: 6px 8px; border: 0; border-radius: 9px;
+  display: flex; align-items: center; gap: var(--space-8); width: 100%; padding: var(--space-6) var(--space-8); border: 0; border-radius: var(--r-row);
   background: var(--nav-hover); text-align: left; cursor: default; outline: none;
 }
 .phone-tile:hover { background: var(--accent-soft); }
@@ -63,29 +63,29 @@ button, input, select { font: inherit; color: inherit; -webkit-app-region: no-dr
    ring that contrasts, matching the tile's white text, still 2 px inside (#292). */
 .phone-tile.active:focus-visible { outline: 2px solid #fff; outline-offset: -2px; }
 .phone-wall {
-  width: 26px; height: 46px; border-radius: 6px; flex: none; display: grid; place-items: center;
+  width: 26px; height: 46px; border-radius: var(--r-control); flex: none; display: grid; place-items: center;
   background: linear-gradient(160deg, #8e8e93, #48484a) center / cover; box-shadow: inset 0 0 0 1.5px rgba(0, 0, 0, 0.35);
 }
 .phone-tile.connected .phone-wall svg { display: none; }
 .phone-wall svg { width: 16px; height: 16px; stroke: #fff; fill: none; stroke-width: 1.6; }
 .phone-text { display: flex; flex-direction: column; min-width: 0; flex: 1; }
 .phone-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.phone-sub { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.phone-sub { font-size: var(--text-subheadline); color: var(--muted); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .phone-tile.active .phone-sub { color: rgba(255, 255, 255, 0.8); }
 
 #nav { list-style: none; margin: 0; padding: 0; }
-#nav li.sep { height: 1px; background: var(--line); margin: 8px 8px; }
+#nav li.sep { height: 1px; background: var(--line); margin: var(--space-8) var(--space-8); }
 #nav li.gap { height: 10px; } /* between groups: a space (the line is above General and About) */
 #nav li.gap.rule { height: 15px; position: relative; } /* a separator put in with Arrange */
-#nav li.gap.rule::after { content: ''; position: absolute; left: 14px; right: 14px; top: 7px; border-top: 1px solid var(--line); opacity: .7; }
+#nav li.gap.rule::after { content: ''; position: absolute; left: 8px; right: 8px; top: 7px; border-top: 1px solid var(--line); opacity: .7; }
 .mesh-rest-heading {
-  border-top: 1px solid var(--line); margin: 8px 8px 0; padding: 6px 0 4px;
-  color: var(--muted); font-size: 11px; font-weight: 600;
+  border-top: 1px solid var(--line); margin: var(--space-8) var(--space-8) 0; padding: var(--space-6) 0 var(--space-4);
+  color: var(--muted); font-size: var(--text-subheadline); font-weight: 600;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .nav-item {
-  display: flex; align-items: center; gap: 8px; width: 100%; height: 30px; padding: 0 8px;
-  border: 0; border-radius: 7px; background: none; text-align: left; cursor: default; outline: none;
+  display: flex; align-items: center; gap: var(--space-8); width: 100%; height: 30px; padding: 0 var(--space-8);
+  border: 0; border-radius: var(--r-row); background: none; text-align: left; cursor: default; outline: none;
 }
 .nav-item:hover { background: var(--nav-hover); }
 .nav-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
@@ -95,11 +95,11 @@ button, input, select { font: inherit; color: inherit; -webkit-app-region: no-dr
 .nav-item.active:focus-visible { outline: 2px solid #fff; outline-offset: -2px; }
 .nav-item .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tile {
-  width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center; flex: none;
+  width: 22px; height: 22px; border-radius: var(--r-control); display: grid; place-items: center; flex: none;
   box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.25);
 }
 .tile svg { width: 14px; height: 14px; stroke: #fff; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.nav-item .state { font-size: 11px; color: var(--faint); font-variant-numeric: tabular-nums; }
+.nav-item .state { font-size: var(--text-subheadline); color: var(--faint); font-variant-numeric: tabular-nums; }
 .nav-item.active .state { color: rgba(255, 255, 255, 0.8); }
 .nav-item .state.on::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--good); }
 .nav-item.active .state.on::before { background: #fff; }
@@ -107,43 +107,43 @@ button, input, select { font: inherit; color: inherit; -webkit-app-region: no-dr
 /* ---------- content ---------- */
 #content { flex: 1; min-width: 0; background: var(--content); overflow-y: auto; position: relative; }
 .drag-strip { position: sticky; top: 0; height: 12px; -webkit-app-region: drag; z-index: 3; }
-#pages { padding: 0 28px 28px; max-width: 980px; }
+#pages { padding: 0 var(--space-24) var(--space-24); max-width: 980px; }
 .page[hidden] { display: none; }
-.page-head { display: flex; align-items: flex-start; gap: 16px; padding: 18px 0 16px; -webkit-app-region: drag; }
+.page-head { display: flex; align-items: flex-start; gap: var(--space-16); padding: var(--space-16) 0; -webkit-app-region: drag; }
 .page-head .titles { flex: 1; }
-.page-head h1 { font-size: 22px; font-weight: 700; margin: 0 0 2px; letter-spacing: -0.2px; }
+.page-head h1 { font-size: var(--text-title-1); font-weight: 700; margin: 0 0 var(--space-2); letter-spacing: -0.2px; }
 .page-head p { margin: 0; color: var(--muted); max-width: 520px; }
 .page.off .card:not(.keep-on) { opacity: 0.5; }
 .pill {
-  display: inline-block; padding: 1px 8px; border-radius: 99px; font-size: 11px; font-weight: 600;
-  background: var(--accent-soft); color: var(--accent); vertical-align: 2px; margin-left: 6px;
+  display: inline-block; padding: 1px var(--space-8); border-radius: var(--r-pill); font-size: var(--text-subheadline); font-weight: 600;
+  background: var(--accent-soft); color: var(--accent); vertical-align: 2px; margin-left: var(--space-6);
 }
 .pill.good { background: rgba(48, 185, 77, 0.15); color: var(--good); }
 .pill.bad { background: rgba(229, 55, 58, 0.14); color: var(--bad); }
 .pill.muted { background: var(--track-off); color: var(--muted); }
 .pill.beta { background: linear-gradient(#5e5ce6, #3634a3); color: #fff; } /* Multi-device: Mesh mode is in beta */
 
-.card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); margin-bottom: 16px; overflow: hidden; }
-.card-title { display: flex; align-items: center; justify-content: space-between; font-weight: 600; font-size: 13px; margin: 0 2px 6px; color: var(--text); }
-.card-title .actions { font-weight: 400; }
-.row { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 8px 14px; position: relative; }
-.row + .row::before { content: ""; position: absolute; top: 0; left: 14px; right: 0; height: 1px; background: var(--row-line); }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: var(--r-card); box-shadow: var(--shadow); margin-bottom: var(--space-12); overflow: hidden; }
+.card-title { display: flex; align-items: center; justify-content: space-between; font-weight: 600; font-size: var(--text-headline); margin: 0 calc(var(--space-12) + 1px) var(--space-8); color: var(--text); }
+.card-title .actions { display: flex; align-items: center; gap: var(--space-8); font-weight: 400; }
+.row { display: flex; align-items: center; gap: var(--space-12); min-height: 44px; padding: var(--space-8) var(--space-12); position: relative; }
+.row + .row::before { content: ""; position: absolute; top: 0; left: 12px; right: 12px; height: 1px; background: var(--row-line); }
 .row .text { flex: 1; min-width: 0; }
 .row .label { display: block; }
-.row .hint { display: block; color: var(--muted); font-size: 12px; margin-top: 1px; }
+.row .hint { display: block; color: var(--muted); font-size: var(--text-callout); margin-top: 1px; }
 .row .value { color: var(--muted); font-variant-numeric: tabular-nums; text-align: right; }
-.row .controls { display: flex; align-items: center; gap: 8px; flex: none; }
+.row .controls { display: flex; align-items: center; gap: var(--space-8); flex: none; }
 .row.clickable { cursor: default; } .row.clickable:hover { background: var(--nav-hover); }
-.chev { color: var(--faint); font-size: 16px; }
-.note { padding: 10px 14px; border-radius: 10px; margin-bottom: 16px; display: flex; gap: 10px; align-items: flex-start; }
+.chev { color: var(--faint); font-size: var(--text-title-3); }
+.note { padding: var(--space-8) var(--space-12); border-radius: var(--r-card); margin-bottom: var(--space-12); display: flex; gap: var(--space-8); align-items: flex-start; border: 1px solid transparent; } /* the border a card has, so their text lines up */
 .note.info { background: var(--accent-soft); }
 .note.warn { background: rgba(232, 161, 12, 0.15); }
 .note.bad { background: rgba(229, 55, 58, 0.12); }
-.mono { font: 12px ui-monospace, "SF Mono", Menlo, monospace; user-select: text; }
+.mono { font: var(--text-callout) ui-monospace, "SF Mono", Menlo, monospace; user-select: text; }
 .selectable { user-select: text; }
 
 /* ---------- controls ---------- */
-.switch { appearance: none; width: 38px; height: 22px; border-radius: 11px; background: var(--track-off); position: relative; margin: 0; transition: background 0.15s; flex: none; }
+.switch { appearance: none; width: 38px; height: 22px; border-radius: var(--r-pill); background: var(--track-off); position: relative; margin: 0; transition: background 0.15s; flex: none; }
 .switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3); transition: transform 0.15s; }
 .switch:checked { background: var(--accent); }
 .switch:checked::after { transform: translateX(16px); }
@@ -153,33 +153,33 @@ button, input, select { font: inherit; color: inherit; -webkit-app-region: no-dr
   .switch:focus-visible, .btn:focus-visible, select:focus-visible,
   .nav-item:focus-visible, .phone-tile:focus-visible, .tile-forget:focus-visible { outline: 2px solid Highlight; }
 }
-.btn { padding: 4px 12px; border-radius: 6px; border: 1px solid var(--control-line); background: var(--control); box-shadow: var(--shadow); cursor: default; white-space: nowrap; }
+.btn { padding: var(--space-4) var(--space-12); border-radius: var(--r-control); border: 1px solid var(--control-line); background: var(--control); box-shadow: var(--shadow); cursor: default; white-space: nowrap; }
 .btn:active { filter: brightness(0.94); }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 .btn.danger { color: var(--bad); }
-.btn.small { padding: 2px 9px; font-size: 12px; }
+.btn.small { padding: var(--space-2) var(--space-8); font-size: var(--text-callout); }
 .btn:disabled { opacity: 0.45; }
-select { padding: 3px 24px 3px 8px; border-radius: 6px; border: 1px solid var(--control-line); background: var(--control); box-shadow: var(--shadow); max-width: 280px; }
-.seg { display: inline-flex; padding: 2px; border-radius: 8px; background: var(--track-off); gap: 2px; }
-.seg button { border: 0; background: none; padding: 3px 12px; border-radius: 6px; cursor: default; }
+select { padding: var(--space-4) var(--space-24) var(--space-4) var(--space-8); border-radius: var(--r-control); border: 1px solid var(--control-line); background: var(--control); box-shadow: var(--shadow); max-width: 280px; }
+.seg { display: inline-flex; padding: var(--space-2); border-radius: var(--r-row); background: var(--track-off); gap: var(--space-2); }
+.seg button { border: 0; background: none; padding: var(--space-4) var(--space-12); border-radius: var(--r-control); cursor: default; }
 .seg button.on { background: var(--control); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18); font-weight: 500; }
 /* The checked segment's fill and shadow (Glass's too, shared/ui-glass.css) would hide a
    box-shadow ring, so the segment's focus indicator is an outline: it draws over both. */
 .seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.slider { display: flex; align-items: center; gap: 10px; }
+.slider { display: flex; align-items: center; gap: var(--space-8); }
 .slider input { width: 180px; accent-color: var(--accent); }
 .slider output { min-width: 52px; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
 
 /* ---------- banner (pairing) ---------- */
-.banner { position: sticky; top: 12px; z-index: 4; margin: 0 28px 4px; padding: 14px 16px; border-radius: 12px; display: flex; align-items: center; gap: 16px; background: var(--card); border: 1px solid var(--warn); box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18); }
-.banner-text { flex: 1; font-size: 14px; }
-.code-label { color: var(--muted); margin-left: 8px; }
-.code { font-size: 22px; font-weight: 700; letter-spacing: 2px; font-variant-numeric: tabular-nums; }
-.banner .hint { color: var(--muted); font-size: 12px; }
-.net-form { display: flex; gap: 8px; margin-top: 8px; }
+.banner { position: sticky; top: 12px; z-index: 4; margin: 0 var(--space-24) var(--space-4); padding: var(--space-12) var(--space-16); border-radius: var(--r-card); display: flex; align-items: center; gap: var(--space-16); background: var(--card); border: 1px solid var(--warn); box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18); }
+.banner-text { flex: 1; font-size: var(--text-body); }
+.code-label { color: var(--muted); margin-left: var(--space-8); }
+.code { font-size: var(--text-title-1); font-weight: 700; letter-spacing: 2px; font-variant-numeric: tabular-nums; }
+.banner .hint { color: var(--muted); font-size: var(--text-callout); }
+.net-form { display: flex; gap: var(--space-8); margin-top: var(--space-8); }
 .net-form[hidden] { display: none; }
 .net-form input { flex: 1; min-width: 0; }
-.banner-actions { display: flex; gap: 8px; }
+.banner-actions { display: flex; gap: var(--space-8); }
 
 /* ---------- motion ---------- */
 :root { --ease: cubic-bezier(0.2, 0.8, 0.2, 1); --spring: cubic-bezier(0.34, 1.4, 0.64, 1); }
@@ -226,20 +226,20 @@ select { padding: 3px 24px 3px 8px; border-radius: 6px; border: 1px solid var(--
 }
 
 /* The popup over the window while the banner waits for an answer here (shared/pairpop.js). */
-.pair-pop { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 50; width: min(440px, calc(100vw - 32px)); box-sizing: border-box; padding: 20px; border-radius: 14px; display: flex; flex-direction: column; gap: 16px; background: var(--card); border: 1px solid var(--warn); box-shadow: 0 0 0 100vmax rgba(0, 0, 0, 0.35), 0 12px 40px rgba(0, 0, 0, 0.3); font-size: 14px; }
+.pair-pop { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 50; width: min(440px, calc(100vw - 32px)); box-sizing: border-box; padding: var(--space-20); border-radius: var(--r-sheet); display: flex; flex-direction: column; gap: var(--space-16); background: var(--card); border: 1px solid var(--warn); box-shadow: 0 0 0 100vmax rgba(0, 0, 0, 0.35), 0 12px 40px rgba(0, 0, 0, 0.3); font-size: var(--text-body); }
 .pair-pop[hidden] { display: none; }
 /* shared/mesh-intro.js shows the question as a native <dialog>: the browser paints the backdrop,
    so the pop's own spread shadow (its stand-in scrim) would darken it twice. */
 dialog.pair-pop:modal { box-shadow: 0 12px 40px rgba(0, 0, 0, 0.3); }
 dialog.pair-pop::backdrop { background: rgba(0, 0, 0, 0.35); }
-.pair-pop strong { font-size: 16px; }
-.pair-pop .hint { color: var(--muted); font-size: 12px; }
+.pair-pop strong { font-size: var(--text-title-2); }
+.pair-pop .hint { color: var(--muted); font-size: var(--text-callout); }
 .pair-pop .banner-actions { justify-content: flex-end; }
 .pair-pop:not([hidden]) { animation: pop-in 0.3s var(--spring) both; }
 /* A yes/no popup before a switch that needs one (shared/mesh-intro.js ask: Cursor › Mouse and keyboard over Bluetooth). */
 .mesh-pop { border-color: #5e5ce6; }
-.mesh-pop .pill { margin-left: 4px; vertical-align: 2px; }
-.mesh-pop p { margin: 8px 0; }
+.mesh-pop .pill { margin-left: var(--space-4); vertical-align: 2px; }
+.mesh-pop p { margin: var(--space-8) 0; }
 @keyframes pop-in { from { opacity: 0; transform: translate(-50%, -48%) scale(0.97); } to { opacity: 1; transform: translate(-50%, -50%); } }
 
 /* Wireless debugging over Bluetooth (UI.adbBle): greyed out, it says why. */
@@ -257,14 +257,14 @@ dialog.pair-pop::backdrop { background: rgba(0, 0, 0, 0.35); }
 .phone-tile.via .pill { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .phone-tile[aria-disabled="true"] { cursor: default; }
 .phone-tile[aria-disabled="true"]:hover { background: var(--nav-hover); }
-.dev-tag { margin-left: 10px; font-size: 12px; font-weight: 500; vertical-align: middle; }
+.dev-tag { margin-left: var(--space-8); font-size: var(--text-callout); font-weight: 500; vertical-align: middle; }
 
 /* A device that is only paired (offline): a small × beside the tile forgets it (and its twin pairings),
    after a question. A real button, never inside the tile's button; hidden by opacity so it stays a tab stop. */
 .phone-item { position: relative; }
 .tile-forget {
   position: absolute; top: 4px; right: 4px; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 50%;
-  display: grid; place-items: center; font-size: 13px; line-height: 1; background: rgba(0, 0, 0, 0.12); color: inherit; cursor: default;
+  display: grid; place-items: center; font-size: var(--text-body); line-height: 1; background: rgba(0, 0, 0, 0.12); color: inherit; cursor: default;
   opacity: 0; pointer-events: none;
 }
 .phone-item:hover .tile-forget, .phone-item:focus-within .tile-forget,
@@ -273,21 +273,21 @@ dialog.pair-pop::backdrop { background: rgba(0, 0, 0, 0.35); }
 .tile-forget:hover { background: var(--bad); color: #fff; }
 @media (hover: none) { .tile-forget { opacity: 1; pointer-events: auto; } }
 
-.mesh-pill { display: inline-block; margin-left: 6px; padding: 2px 7px; border-radius: 999px; vertical-align: 3px; font-size: 10px; font-weight: 700; letter-spacing: 0.5px; line-height: 1.3;
+.mesh-pill { display: inline-block; margin-left: var(--space-6); padding: var(--space-2) var(--space-8); border-radius: var(--r-pill); vertical-align: 3px; font-size: var(--text-footnote); font-weight: 700; letter-spacing: 0.5px; line-height: 1.3;
   color: #fff; background: linear-gradient(#5e5ce6, #3634a3); white-space: nowrap; } /* TwinDesk [MESH beta]: Multi-device is on */
 .mesh-pill span { font-weight: 500; opacity: 0.85; }
 
 /* A feature's introduction, in place of its settings until it's turned on (shared/feature-art.js);
    --fa1 / --fa2 are the two colours of its sidebar icon */
 .feature-art { --fa1: var(--accent); --fa2: var(--accent); --fa-dev: color-mix(in srgb, var(--text) 74%, var(--content)); --fa-scr: color-mix(in srgb, var(--fa1) 24%, var(--card));
-  display: flex; align-items: center; justify-content: center; min-height: calc(100vh - 190px); padding: 4px 0 28px; }
-.feature-art.fa-inline { display: block; min-height: 0; max-width: 520px; margin: 4px auto 0; padding: 0 0 8px; } /* a scene as part of a page (FeatureArt.picture): Full KVM */
-.feature-art .fa-hero { width: 100%; max-width: 580px; padding: 20px 22px 24px; text-align: center; border-radius: 20px; border: 1px solid var(--line); box-shadow: var(--shadow);
+  display: flex; align-items: center; justify-content: center; min-height: calc(100vh - 190px); padding: var(--space-4) 0 var(--space-24); }
+.feature-art.fa-inline { display: block; min-height: 0; max-width: 520px; margin: var(--space-4) auto 0; padding: 0 0 var(--space-8); } /* a scene as part of a page (FeatureArt.picture): Full KVM */
+.feature-art .fa-hero { width: 100%; max-width: 580px; padding: var(--space-20) var(--space-24) var(--space-24); text-align: center; border-radius: var(--r-sheet); border: 1px solid var(--line); box-shadow: var(--shadow);
   background: linear-gradient(165deg, color-mix(in srgb, var(--fa1) 20%, var(--card)), var(--card) 70%); }
 .feature-art svg { display: block; width: 100%; height: auto; }
-.feature-art h2 { margin: 10px 0 6px; font-size: 21px; font-weight: 700; letter-spacing: -0.01em; color: var(--text); }
-.feature-art p { max-width: 430px; margin: 0 auto 18px; font-size: 14px; line-height: 1.45; color: var(--muted); }
-.feature-art .btn { padding: 5px 20px; }
+.feature-art h2 { margin: var(--space-8) 0 var(--space-6); font-size: var(--text-title-1); font-weight: 700; letter-spacing: -0.01em; color: var(--text); }
+.feature-art p { max-width: 430px; margin: 0 auto var(--space-16); font-size: var(--text-body); line-height: 1.45; color: var(--muted); }
+.feature-art .btn { padding: var(--space-4) var(--space-20); }
 .feature-art .fa-s1 { stop-color: var(--fa1); }
 .feature-art .fa-s2 { stop-color: var(--fa2); }
 .feature-art .fa-bg { fill: var(--fa1); opacity: 0.18; }
@@ -311,9 +311,9 @@ dialog.pair-pop::backdrop { background: rgba(0, 0, 0, 0.35); }
 .feature-art .fa-orbit { fill: none; stroke: var(--fa2); stroke-width: 1.5; stroke-dasharray: 2 6; opacity: 0.6; }
 .feature-art .fa-ptr { fill: #fff; stroke: #1d1d1f; stroke-width: 1.2; stroke-linejoin: round; }
 .feature-art .fa-key { fill: var(--fa1); opacity: 0.45; }
-.feature-art .fa-type { fill: var(--text); font: 700 26px ui-monospace, Menlo, Consolas, monospace; }
-.feature-art .fa-pill { fill: var(--fa2); font: 600 12px -apple-system, "Segoe UI", system-ui, sans-serif; text-anchor: middle; }
-.feature-art .fa-note { fill: var(--fa2); font-size: 24px; text-anchor: middle; }
+.feature-art .fa-type { fill: var(--text); font: 700 var(--text-large-title) ui-monospace, Menlo, Consolas, monospace; }
+.feature-art .fa-pill { fill: var(--fa2); font: 600 var(--text-callout) -apple-system, "Segoe UI", system-ui, sans-serif; text-anchor: middle; }
+.feature-art .fa-note { fill: var(--fa2); font-size: 24px; text-anchor: middle; } /* optical: a word inside the drawing */
 .feature-art .fa-sky { fill: var(--fa1); opacity: 0.4; }
 .feature-art .fa-sun { fill: #fff; opacity: 0.9; }
 .feature-art .fa-cable { fill: none; stroke: var(--fa-dev); stroke-width: 5; stroke-linecap: round; }
@@ -322,7 +322,7 @@ dialog.pair-pop::backdrop { background: rgba(0, 0, 0, 0.35); }
 .feature-art .fa-termwin { stroke: #48484a; stroke-width: 1; }
 .feature-art .fa-termbar { fill: #48484a; }
 .feature-art .fa-termdot { fill: #8e8e93; }
-.feature-art .fa-mono { fill: #f5f5f7; font: 500 14px ui-monospace, Menlo, Consolas, monospace; }
+.feature-art .fa-mono { fill: #f5f5f7; font: 500 14px ui-monospace, Menlo, Consolas, monospace; } /* optical: a word inside the drawing */
 .feature-art .fa-mono.dim { fill: #a1a1a6; }
 .feature-art .fa-termcur { fill: #f5f5f7; }
 .feature-art .sk1 { fill: #f6cfb0; } .feature-art .sk2 { fill: #e0a477; } .feature-art .sk3 { fill: #b07548; } .feature-art .sk4 { fill: #7a4b2f; }
@@ -349,10 +349,10 @@ dialog.pair-pop::backdrop { background: rgba(0, 0, 0, 0.35); }
 .no-peer #page-files .switch:not(.local-setting) { transition: none; }
 
 /* The sidebar's Show more: offline devices folded away (shared/sidebar-model.js fold) */
-.phones-more { display: block; width: 100%; margin: 2px 0 6px; padding: 6px 10px; border: 0; border-radius: 8px; background: transparent; color: var(--accent); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
+.phones-more { display: block; width: 100%; margin: var(--space-2) 0 var(--space-6); padding: var(--space-6) var(--space-8); border: 0; border-radius: var(--r-row); background: transparent; color: var(--accent); font: inherit; font-size: var(--text-callout); text-align: left; cursor: pointer; }
 .phones-more:hover { background: rgba(127, 127, 127, 0.12); }
 /* Mesh managers (shared/ui-meshmgr.js) and TwinDesk Professional's pill (shared/ui-fullkvm.js) */
 .mgr-gray .text { opacity: 0.55; }
-.mgr-sub-row { padding-left: 32px; }
-.mgr-sub { padding: 12px 16px 4px; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; opacity: 0.6; }
-.pro-pill { display: inline-block; margin-left: 6px; padding: 2px 7px; border-radius: 999px; vertical-align: 3px; font-size: 10px; font-weight: 700; letter-spacing: 0.5px; line-height: 1.3; color: #fff; background: linear-gradient(#ff9f0a, #d2691e); white-space: nowrap; }
+.mgr-sub-row { padding-left: var(--space-32); }
+.mgr-sub { padding: var(--space-12) var(--space-16) var(--space-4); font-size: var(--text-callout); font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; opacity: 0.6; }
+.pro-pill { display: inline-block; margin-left: var(--space-6); padding: var(--space-2) var(--space-8); border-radius: var(--r-pill); vertical-align: 3px; font-size: var(--text-footnote); font-weight: 700; letter-spacing: 0.5px; line-height: 1.3; color: #fff; background: linear-gradient(#ff9f0a, #d2691e); white-space: nowrap; }

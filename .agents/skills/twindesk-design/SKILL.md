@@ -18,7 +18,7 @@ DESIGN.md at the repository root holds the rules and the values. This is how to 
    - Alignment: one leading edge for the page and one in each card. Titles, rows, notes and dividers sit on them.
    - Spacing: the same gap for the same pattern, and less space inside a group than around it.
    - Hierarchy: one title and one prominent button. The most important thing is first.
-   - Small window: nothing cut, covered or squeezed into a narrow column. For the Mac repeat with `--lang de`.
+   - Small window: nothing cut, covered or squeezed into a narrow column. For the Mac repeat with `--lang de`, and with `--peer android` for what is there only beside a phone.
    - Dark: text, dividers and focus rings are still visible.
 7. **Fix what you see and render again** until a look finds nothing.
 8. **Run the tests**: `node shared/test/design-tokens.js` (after a clean-up add `--update`, and never raise the baseline by hand), then the tests that name the files you changed: `rg -l <file name> shared/test mac/test mac/mesh/test`.

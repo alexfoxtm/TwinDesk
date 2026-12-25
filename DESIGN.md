@@ -46,9 +46,9 @@ Where the numbers come from:
 
 ## 3. Tokens
 
-Use the name, not the number. "Exists" is in the code now. "Planned" arrives with the token commits; until then write the plain value from the scale, and do not invent another name.
+Use the name, not the number. "Exists" is in the code now: on the Mac in `shared/ui-tokens.css`, which every Mac window with a stylesheet loads first. "Planned" arrives with the token commits; until then write the plain value from the scale, and do not invent another name.
 
-### Space: `--space-<px>` (exists on the web, planned on the Mac)
+### Space: `--space-<px>` (exists on the Mac and the web)
 
 | Token | Use it for |
 |---|---|
@@ -80,7 +80,7 @@ On the web they are declared in `web/app.css`. The remote (`android/app/src/main
 | `--text-subheadline` | 11/14 | Sidebar group headings, badges, table headers |
 | `--text-footnote` | 10/13 | A detail nobody needs in order to act |
 
-These nine are declared in `mac/control-layout.css` and no stylesheet uses them yet. The Settings window, the File Shelf, the HUD and the phone window do not load that file. Running text that wraps keeps the window's 1.4 line height (**ours**).
+Running text that wraps keeps the window's 1.4 line height (**ours**).
 
 | Material role | Size/line | Web token | Android |
 |---|---|---|---|
@@ -102,13 +102,13 @@ Weights are regular, medium, semibold and bold only ([Apple asks to avoid the li
 
 | Part | Mac | Web | Android |
 |---|---|---|---|
-| Thin bar, progress track | 2 (planned `--r-bar`) | `--r-bar` 4 | 4 dp |
-| Badge, key cap, tag | 4 (planned `--r-mark`) | `--r-mark` 8 | `shapes.small` (8) |
-| Button, field, menu item | 6 (planned `--r-control`) | `--r-btn` 999, `--r-field` 12 | Material defaults |
-| Sidebar row, tile, thumbnail | 8 (planned `--r-row`) | `--r-row` 12, a large tile or a message `--r-tile` 20 | `shapes.medium` (12) |
-| Card, note, banner | 12 (planned `--r-card`) | `--r-card` 16 | `shapes.large` (16), as `SettingsGroup` in `M3Ui.kt` |
-| Sheet, popover, hero | 16 (planned `--r-sheet`) | hero and tab bar `--r-hero` 28, page sheet `--r-sheet` 32 | `shapes.extraLarge` (28) |
-| Pill, switch, dot | 999 or 50% | `--r-btn` 999 or 50% | `CircleShape` |
+| Thin bar, progress track | 2 (`--r-bar`) | `--r-bar` 4 | 4 dp |
+| Badge, key cap, tag | 4 (`--r-mark`) | `--r-mark` 8 | `shapes.small` (8) |
+| Button, field, menu item | 6 (`--r-control`) | `--r-btn` 999, `--r-field` 12 | Material defaults |
+| Sidebar row, tile, thumbnail | 8 (`--r-row`) | `--r-row` 12, a large tile or a message `--r-tile` 20 | `shapes.medium` (12) |
+| Card, note, banner | 12 (`--r-card`) | `--r-card` 16 | `shapes.large` (16), as `SettingsGroup` in `M3Ui.kt` |
+| Sheet, popover, hero | 16 (`--r-sheet`) | hero and tab bar `--r-hero` 28, page sheet `--r-sheet` 32 | `shapes.extraLarge` (28) |
+| Pill, switch, dot | 999 (`--r-pill`) or 50% | `--r-btn` 999 or 50% | `CircleShape` |
 
 A part inside a padded container uses the next smaller step, so the corners look concentric (**ours**).
 
@@ -150,7 +150,7 @@ Use the variables in `mac/control.css` (`--text`, `--muted`, `--faint`, `--card`
 ### Mac
 
 - Minimum 760×520 (`mac/window-bounds.js`), first size 960×650. The Settings window is 760×600 and does not resize. Every page must work at the minimum size with nothing cut, in English and in German.
-- Use one narrow breakpoint: 900 px. Below it, side-by-side cards stack and a row's controls may wrap under its text. The 820 and 860 breakpoints in the code move to it. A `max-width` under 760 never applies in a main window.
+- Use one narrow breakpoint: 900 px. Below it, side-by-side cards stack and a row's controls may wrap under its text. A `max-width` under 760 never applies in a main window.
 - The sidebar is 220 wide, can be dragged, and hides with ⌃⌘S. [Apple suggests hiding it when the window gets small](https://developer.apple.com/design/human-interface-guidelines/sidebars); we do not do that today, and adding it is a behaviour change.
 - [Keep at most three groups in the toolbar](https://developer.apple.com/design/human-interface-guidelines/toolbars). Put nothing important at the bottom of the sidebar or window.
 - *Bigger text* zooms the page by 1.15 and leaves the media queries alone, so check it at the minimum size.
