@@ -170,13 +170,89 @@ const wait = (cond, ms = 5000) => new Promise((res, rej) => {
   const pk = new R.Packets((x) => seen.push(x.length));
   const one = R.udpPacket(PHONE, 1, '1.1.1.1', 2, Buffer.alloc(100));
   const two = R.udpPacket(PHONE, 1, '1.1.1.1', 2, Buffer.alloc(300));
+  const three = R.udpPacket(PHONE, 1, '1.1.1.1', 2, Buffer.alloc(200));
   const both = Buffer.concat([one, two]);
   assert.ok(pk.push(both.subarray(0, 50)));
   assert.ok(pk.push(both.subarray(50, 200)));
   assert.ok(pk.push(both.subarray(200)));
   assert.deepStrictEqual(seen, [one.length, two.length]);
   assert.strictEqual(new R.Packets(() => {}).push(Buffer.alloc(40, 0x60)), false, 'IPv6 or junk breaks the stream');
+
+  // Packets.push advances past a packet even when onPacket throws synchronously.
+  const afterSingleThrow = [];
+  let threwSingle = false;
+  const pkSingleThrow = new R.Packets((x) => {
+    if (!threwSingle) { threwSingle = true; throw new Error('boom-single'); }
+    afterSingleThrow.push(x.length);
+  });
+  assert.throws(() => pkSingleThrow.push(one), /boom-single/);
+  assert.strictEqual(pkSingleThrow.buf.length, 0, 'buffer advanced before throwing');
+  assert.ok(pkSingleThrow.push(two));
+  assert.deepStrictEqual(afterSingleThrow, [two.length]);
+
+  const afterChunkThrow = [];
+  let threwChunk = false;
+  const pkChunkThrow = new R.Packets((x) => {
+    if (!threwChunk) { threwChunk = true; throw new Error('boom-chunk'); }
+    afterChunkThrow.push(x.length);
+  });
+  assert.throws(() => pkChunkThrow.push(Buffer.concat([one, two])), /boom-chunk/);
+  assert.strictEqual(pkChunkThrow.buf.length, two.length, 'remaining packet stays queued without wedging on the first');
+  assert.ok(pkChunkThrow.push(three));
+  assert.deepStrictEqual(afterChunkThrow, [two.length, three.length]);
+  assert.strictEqual(pkChunkThrow.buf.length, 0);
   console.log('ok: packet splitter');
+
+  // 7. Invalid UDP and TCP packets through Packets -> Relay do not throw, leak sockets, or wedge the stream.
+  const udpIn2 = [];
+  const tcpOut2 = [];
+  const relay2 = new R.Relay((pkt) => {
+    checkPacket(pkt);
+    if (pkt[9] === 17) udpIn2.push(pkt);
+    else if (pkt[9] === 6) tcpOut2.push(pkt);
+  }, { dnsServer: '127.0.0.1' });
+  const pk2 = new R.Packets((pkt) => relay2.feed(pkt));
+
+  const badUdpDport = R.udpPacket(PHONE, 5557, '127.0.0.1', 0, Buffer.from('zero-dport'));
+  const badUdpSport = R.udpPacket(PHONE, 0, '127.0.0.1', ep, Buffer.from('zero-sport'));
+  const shortUdpHdr = Buffer.alloc(8);
+  shortUdpHdr.writeUInt16BE(5558, 0);
+  shortUdpHdr.writeUInt16BE(ep, 2);
+  shortUdpHdr.writeUInt16BE(4, 4); // udpLen < 8
+  const badUdpShort = R.ipPacket(17, PHONE, '127.0.0.1', shortUdpHdr, 6);
+  const truncUdpHdr = Buffer.alloc(8);
+  truncUdpHdr.writeUInt16BE(5559, 0);
+  truncUdpHdr.writeUInt16BE(ep, 2);
+  truncUdpHdr.writeUInt16BE(32, 4); // off + udpLen > end
+  const badUdpTrunc = R.ipPacket(17, PHONE, '127.0.0.1', truncUdpHdr, 6);
+
+  assert.strictEqual(pk2.push(Buffer.concat([badUdpDport, badUdpSport, badUdpShort, badUdpTrunc])), true);
+  assert.strictEqual(relay2.udp.size, 0, 'invalid UDP packets open no sockets');
+  assert.strictEqual(udpIn2.length, 0);
+
+  // Synchronous sock.send error cleans up the UDP flow instead of throwing or leaking.
+  relay2.dnsPort = 70000;
+  assert.strictEqual(pk2.push(R.udpPacket(PHONE, 5560, R.DNS_IP, 53, Buffer.from('bad-send-port'))), true);
+  assert.strictEqual(relay2.udp.size, 0, 'sync send error cleans up UDP socket');
+
+  // A valid UDP echo packet pushed right after still echoes cleanly.
+  assert.strictEqual(pk2.push(R.udpPacket(PHONE, 5561, '127.0.0.1', ep, Buffer.from('after-bad'))), true);
+  await wait(() => udpIn2.length === 1);
+  assert.strictEqual(udpIn2[0].subarray(28).toString(), 're:after-bad');
+  assert.strictEqual(relay2.udp.size, 1);
+
+  // TCP SYN packets with dport === 0 or sport === 0 are dropped cleanly without creating a flow.
+  const badTcpDport = R.tcpPacket({ src: '127.0.0.1', sport: 0, dst: PHONE, dport: 45001 }, R.SYN, 1000, 0, 8192, null, mss);
+  const badTcpSport = R.tcpPacket({ src: '127.0.0.1', sport: port, dst: PHONE, dport: 0 }, R.SYN, 1000, 0, 8192, null, mss);
+  assert.strictEqual(badTcpDport.readUInt16BE(20), 45001);
+  assert.strictEqual(badTcpDport.readUInt16BE(22), 0);
+  assert.strictEqual(badTcpSport.readUInt16BE(20), 0);
+  assert.strictEqual(badTcpSport.readUInt16BE(22), port);
+  assert.strictEqual(pk2.push(Buffer.concat([badTcpDport, badTcpSport])), true);
+  assert.strictEqual(relay2.tcp.size, 0, 'port-0 TCP SYNs open no flows');
+  assert.strictEqual(tcpOut2.length, 0);
+  relay2.close();
+  console.log('ok: invalid UDP/TCP ports and lengths do not throw or wedge');
 
   relay.close();
   echo.close();

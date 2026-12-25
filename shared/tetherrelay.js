@@ -153,7 +153,9 @@ class Relay {
   _udp(p, off, end, src, dst) {
     if (end - off < 8) return;
     const sport = p.readUInt16BE(off), dport = p.readUInt16BE(off + 2);
-    const payload = Buffer.from(p.subarray(off + 8, Math.min(end, off + p.readUInt16BE(off + 4))));
+    const udpLen = p.readUInt16BE(off + 4);
+    if (!dport || !sport || udpLen < 8 || off + udpLen > end) return;
+    const payload = Buffer.from(p.subarray(off + 8, off + udpLen));
     const key = `${src}:${sport}>${dst}:${dport}`;
     let f = this.udp.get(key);
     if (!f) {
@@ -170,7 +172,7 @@ class Relay {
     f.last = Date.now();
     let to = dst, port = dport;
     if (dst === DNS_IP && dport === 53) { to = this._dns(); port = this.dnsPort; }
-    f.sock.send(payload, port, to, () => {});
+    try { f.sock.send(payload, port, to, () => {}); } catch (_) { this._udpEnd(key); }
   }
 
   _dns() {
@@ -197,6 +199,7 @@ class Relay {
   _tcp(p, off, end, src, dst) {
     if (end - off < 20) return;
     const sport = p.readUInt16BE(off), dport = p.readUInt16BE(off + 2);
+    if (!dport || !sport) return;
     const seq = p.readUInt32BE(off + 4), ack = p.readUInt32BE(off + 8);
     const doff = (p[off + 12] >> 4) * 4;
     const flags = p[off + 13];
@@ -400,8 +403,9 @@ class Packets {
       const n = this.buf.readUInt16BE(2);
       if (n < 20 || n > MTU) return false;
       if (this.buf.length < n) break;
-      this.on(this.buf.subarray(0, n));
+      const pkt = this.buf.subarray(0, n);
       this.buf = this.buf.subarray(n);
+      this.on(pkt);
     }
     return true;
   }
