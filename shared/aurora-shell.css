@@ -98,7 +98,7 @@
 }
 .au-group-label {
   display: block;
-  font-size: 11px;
+  font-size: var(--text-subheadline);
   font-weight: 700;
   letter-spacing: 0;
   text-transform: none;
@@ -136,7 +136,7 @@
   overflow: hidden;
 }
 .au-dev strong { font-weight: 600; }
-.au-dev small { color: var(--muted); font-size: 11px; }
+.au-dev small { color: var(--muted); font-size: var(--text-subheadline); }
 .au-dev small:empty { display: none; }
 .au-me svg, .au-dev svg, .au-command svg {
   flex: none;
@@ -190,8 +190,8 @@
 .au-shell #sidebar .phone-tile.active .os-ico::after { border-color: #fff; }
 .au-shell #sidebar .phone-tile.active .os-ico.mac::after,
 .au-shell #sidebar .phone-tile.active .os-ico.phone::after { background: #fff; }
-.au-shell #sidebar .phone-name { font-size: 13px; line-height: 1.15; }
-.au-shell #sidebar .phone-sub { font-size: 11px; line-height: 1.15; }
+.au-shell #sidebar .phone-name { font-size: var(--text-body); line-height: 1.15; }
+.au-shell #sidebar .phone-sub { font-size: var(--text-subheadline); line-height: 1.15; }
 .au-shell #sidebar .tile-forget { top: 50%; transform: translateY(-50%); }
 .au-dev .au-dot {
   width: 6px;
@@ -246,7 +246,7 @@ button.au-dev:focus-visible, .au-command:focus-visible, .au-grip:focus-visible, 
   flex: none;
   max-width: 33%;
   margin-inline-end: auto;
-  font-size: 13px;
+  font-size: var(--text-headline);
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -261,8 +261,8 @@ button.au-dev:focus-visible, .au-command:focus-visible, .au-grip:focus-visible, 
   border: 1px solid var(--au-edge);
   -webkit-app-region: no-drag;
 }
-.au-topbar #peer-text { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
-.au-topbar .mesh-pill { flex: none; margin-left: 4px; font-size: 9px; }
+.au-topbar #peer-text { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-subheadline); }
+.au-topbar .mesh-pill { flex: none; margin-left: 4px; font-size: var(--text-footnote); }
 
 /* Search: a toolbar field at the trailing end (#236 1.12), not a floating dock over the page. It is as
    wide as its words; in a narrow window it shrinks and they end at a whole word (line-clamp). */
@@ -288,7 +288,7 @@ button.au-dev:focus-visible, .au-command:focus-visible, .au-grip:focus-visible, 
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 1;
   overflow: hidden;
-  font-size: 12px;
+  font-size: var(--text-callout);
 }
 .au-command kbd {
   flex: none;
@@ -296,7 +296,7 @@ button.au-dev:focus-visible, .au-command:focus-visible, .au-grip:focus-visible, 
   border: 1px solid var(--au-edge);
   border-radius: 4px;
   font: inherit;
-  font-size: 10px;
+  font-size: var(--text-footnote);
   color: var(--muted);
 }
 .au-shell .search-overlay {
@@ -314,7 +314,7 @@ button.au-dev:focus-visible, .au-command:focus-visible, .au-grip:focus-visible, 
 .au-shell .search-bar .search-input { border-radius: 5px; }
 
 .au-home { margin: 8px 0 14px; }
-.au-home h2 { font-size: 13px; font-weight: 600; color: var(--muted); margin: 0 0 6px 9px; }
+.au-home h2 { font-size: var(--text-headline); font-weight: 600; color: var(--muted); margin: 0 0 6px 9px; }
 .au-devs { display: flex; flex-direction: column; gap: 2px; }
 
 /* The unified toolbar repeats no page title (#236 1.2): the h1's text is in the toolbar, its

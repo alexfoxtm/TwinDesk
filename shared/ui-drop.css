@@ -11,7 +11,7 @@
 .drop-note[hidden] { display: none; }
 .drop-acts { display: flex; align-items: center; gap: 2px; max-height: 0; overflow: hidden; opacity: 0; transition: opacity .15s; margin: 0 -4px -2px; }
 .hub-bubble:hover .drop-acts, .hub-bubble:focus-within .drop-acts { max-height: 40px; opacity: 1; }
-.drop-time { font-size: 11px; opacity: .75; margin: 0 6px 0 4px; }
+.drop-time { font-size: var(--text-subheadline); opacity: .75; margin: 0 6px 0 4px; }
 .drop-act { width: 26px; height: 26px; border: 0; padding: 4px; border-radius: 7px; background: none; color: inherit; cursor: pointer; opacity: .8; }
 .drop-act:hover { opacity: 1; background: rgba(127, 127, 127, .22); }
 .drop-act svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }

@@ -17,4 +17,4 @@
 .shelf-demo .sh-edge-body { fill: var(--card, #fff); stroke: var(--control-line, rgba(127,127,127,.3)); }
 .shelf-demo .sh-edge-sheet { fill: none; stroke: var(--accent, AccentColor); stroke-width: 1.4; }
 .shelf-demo .sh-edge-line { fill: var(--muted, #8a8a90); }
-.shelf-steps { margin: 0 0 8px; padding-left: 18px; color: var(--muted, #8a8a90); font-size: 12px; line-height: 1.6; }
+.shelf-steps { margin: 0 0 8px; padding-left: 18px; color: var(--muted, #8a8a90); font-size: var(--text-callout); line-height: 1.6; }

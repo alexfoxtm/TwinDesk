@@ -17,7 +17,7 @@
 #pages { padding: 0 var(--page-gutter) 18px; }
 .banner { margin-inline: var(--page-gutter); }
 .page-head { gap: 12px; padding-block: 12px 10px; }
-.page-head h1 { font-size: 22px; }
+.page-head h1 { font-size: var(--text-title-1); }
 .card, .note { margin-bottom: 12px; }
 .card-title { margin-bottom: 5px; }
 .card > .row { gap: 10px; min-height: 36px; padding: 5px 12px; }

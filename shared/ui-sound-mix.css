@@ -11,7 +11,7 @@
 .smx-line { display: flex; align-items: center; gap: 10px; min-width: 0; cursor: default; }
 .smx-name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .smx-sub { color: var(--muted, #888); white-space: nowrap; }
-.smx-status { color: var(--muted, #888); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.smx-status { color: var(--muted, #888); font-size: var(--text-callout); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .smx-status.good { color: var(--good, #30b94d); }
 .smx-dev.off .smx-name { font-weight: 500; }
 .smx-outs { display: flex; flex-direction: column; gap: 6px; padding-left: 30px; }
@@ -21,7 +21,7 @@
 .smx-oname { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .smx-vol { display: flex; align-items: center; gap: 10px; min-width: 160px; }
 .smx-vol[hidden] { display: none; }
-.smx-pct { width: 40px; text-align: right; color: var(--muted, #888); font-variant-numeric: tabular-nums; font-size: 12px; }
+.smx-pct { width: 40px; text-align: right; color: var(--muted, #888); font-variant-numeric: tabular-nums; font-size: var(--text-callout); }
 .smx-check { width: 16px; height: 16px; margin: 0; flex: none; accent-color: var(--accent, AccentColor); }
 .smx-range {
   flex: 1; min-width: 0; height: 4px; margin: 0; appearance: none; -webkit-appearance: none; border-radius: 2px;
@@ -38,7 +38,7 @@
 .smx-sections { display: flex; flex-direction: column; gap: 12px; }
 .smx-section { padding: 6px 0; }
 .smx-sec-head { display: flex; align-items: baseline; gap: 8px; padding: 8px 16px 4px; }
-.smx-sec-head .smx-sub { opacity: .6; font-size: 12px; }
+.smx-sec-head .smx-sub { opacity: .6; font-size: var(--text-callout); }
 .smx-empty { padding: 12px 4px; }
 /* A speaker's sync: the gear beside its volume opens a delay slider under it */
 .smx-gear { flex: none; width: 26px; height: 26px; padding: 3px; border: 0; border-radius: 7px; background: transparent; color: var(--muted, #888); cursor: pointer; }
@@ -47,7 +47,7 @@
 .smx-sync { display: grid; grid-template-columns: minmax(120px, 1fr) minmax(160px, 1.6fr) 56px; align-items: center; gap: 12px; padding: 2px 0 6px 26px; }
 .smx-sync[hidden] { display: none; }
 .smx-sync .smx-range { grid-column: 2; }
-.smx-sync-label { color: var(--muted, #888); font-size: 12px; text-align: right; }
+.smx-sync-label { color: var(--muted, #888); font-size: var(--text-callout); text-align: right; }
 .smx-sync .smx-pct { width: auto; }
 .smx-note { padding-top: 2px; }
 .smx-note[hidden] { display: none; }

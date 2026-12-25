@@ -31,7 +31,7 @@ body.settings { flex-direction: column; }
   border-radius: 7px;
   background: none;
   color: var(--text);
-  font-size: 12.5px;
+  font-size: var(--text-callout);
   cursor: default;
   outline: none;
   white-space: nowrap;
@@ -47,7 +47,7 @@ body.settings #pages { padding: 8px 28px 28px; max-width: none; }
 .settings-pane { max-width: 620px; margin: 0 auto; }
 .settings-pane .sec-body { display: flex; flex-direction: column; }
 .settings-pane .card-wrap { margin-bottom: 18px; }
-.settings-pane .card-title { font-size: 12px; text-transform: none; }
+.settings-pane .card-title { font-size: var(--text-callout); text-transform: none; }
 
 /* A turn-on or turn-off of Multi-device asks first: the app restarts. */
 .settings-confirm {
@@ -60,6 +60,6 @@ body.settings #pages { padding: 8px 28px 28px; max-width: none; }
   box-shadow: 0 20px 50px rgba(0, 0, 0, 0.3);
 }
 .settings-confirm::backdrop { background: rgba(0, 0, 0, 0.25); }
-.settings-confirm h2 { margin: 0 0 6px; font-size: 14px; }
+.settings-confirm h2 { margin: 0 0 6px; font-size: var(--text-title-3); }
 .settings-confirm p { margin: 0 0 16px; color: var(--muted); }
 .settings-confirm .actions { display: flex; justify-content: flex-end; gap: 8px; }

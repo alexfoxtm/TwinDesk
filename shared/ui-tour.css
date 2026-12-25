@@ -20,7 +20,7 @@
 
 .tour-skip {
   position: absolute; top: 12px; left: 50%; transform: translateX(-50%); z-index: 2; /* clear of the page titles */
-  font: inherit; font-size: 13px; font-weight: 600; color: #fff; cursor: pointer;
+  font: inherit; font-size: var(--text-headline); font-weight: 600; color: #fff; cursor: pointer;
   background: rgba(0, 0, 0, 0.55); border: 1px solid rgba(255, 255, 255, 0.35); border-radius: 999px; padding: 6px 14px;
 }
 .tour-skip:hover { background: rgba(0, 0, 0, 0.8); }
@@ -36,9 +36,9 @@
 .tour-card.wide { width: min(560px, calc(100vw - 32px)); }
 .tour-card.beside { transform: none; width: min(340px, calc(100vw - 32px)); }
 @keyframes tour-in { from { opacity: 0; } }
-.tour-card h2 { margin: 0 0 8px; font-size: 19px; line-height: 1.25; }
-.tour-card p { margin: 0 0 14px; color: var(--muted); font-size: 13.5px; line-height: 1.5; }
-.tour-kicker { font-size: 11.5px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--accent); margin-bottom: 6px; }
+.tour-card h2 { margin: 0 0 8px; font-size: var(--text-title-1); line-height: 1.25; }
+.tour-card p { margin: 0 0 14px; color: var(--muted); font-size: var(--text-body); line-height: 1.5; }
+.tour-kicker { font-size: var(--text-subheadline); font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--accent); margin-bottom: 6px; }
 .tour-dots { display: flex; gap: 5px; margin-bottom: 10px; }
 .tour-dots span { width: 6px; height: 6px; border-radius: 3px; background: var(--track-off); transition: width 0.2s; }
 .tour-dots span.done { background: var(--accent-soft); }
@@ -49,7 +49,7 @@
 .tour-actions.stack { flex-direction: column; align-items: stretch; }
 .tour-actions.stack .tour-gap { display: none; }
 .tour-actions.stack .tour-back { order: 9; align-self: flex-start; }
-.tour-actions .btn.wide { justify-content: flex-start; text-align: left; padding: 10px 14px; font-size: 14px; }
+.tour-actions .btn.wide { justify-content: flex-start; text-align: left; padding: 10px 14px; font-size: var(--text-body); }
 
 .tour-hero { display: flex; justify-content: center; padding: 6px 0 4px; }
 .tour-hero .tour-icon { width: 72px; height: 72px; animation: tour-float 3s ease-in-out infinite; }
@@ -70,24 +70,24 @@
 @keyframes tour-fill { 0% { width: 0; } 35%, 100% { width: 100%; } }
 .tour-screen .tour-icon { width: 30px; height: 30px; opacity: 0; transform: scale(0.4); animation: tour-pop 4s ease-out infinite; }
 @keyframes tour-pop { 0%, 38% { opacity: 0; transform: scale(0.4); } 48%, 92% { opacity: 1; transform: scale(1); } 100% { opacity: 0; } }
-.tour-tick { position: absolute; right: 8%; top: 8%; width: 16px; height: 16px; border-radius: 8px; background: #30b94d; color: #fff; font-size: 10px; font-weight: 700;
+.tour-tick { position: absolute; right: 8%; top: 8%; width: 16px; height: 16px; border-radius: 8px; background: #30b94d; color: #fff; font-size: var(--text-footnote); font-weight: 700;
   display: flex; align-items: center; justify-content: center; opacity: 0; animation: tour-tick 4s ease-out infinite; }
 @keyframes tour-tick { 0%, 55% { opacity: 0; transform: scale(0.3); } 62%, 92% { opacity: 1; transform: scale(1); } 100% { opacity: 0; } }
-.tour-steps { margin: 0; padding-left: 20px; font-size: 13px; line-height: 1.45; color: var(--text); }
+.tour-steps { margin: 0; padding-left: 20px; font-size: var(--text-body); line-height: 1.45; color: var(--text); }
 .tour-steps li { margin: 0 0 7px; opacity: 0; animation: tour-step 0.4s ease-out forwards; }
 .tour-steps li:nth-child(2) { animation-delay: 0.35s; }
 .tour-steps li:nth-child(3) { animation-delay: 0.7s; }
 @keyframes tour-step { from { opacity: 0; transform: translateX(-6px); } to { opacity: 1; transform: none; } }
 
 .tour-extra { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-top: 6px; }
-.tour-qr { display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--muted); max-width: 300px; }
+.tour-qr { display: flex; align-items: center; gap: 10px; font-size: var(--text-callout); color: var(--muted); max-width: 300px; }
 .tour-qr-code { width: 96px; height: 96px; flex: none; background: #fff; padding: 6px; border-radius: 8px; image-rendering: pixelated; }
 
 /* Connect: two devices, dots running between them, the same code on both. */
 .tour-art.connect { justify-content: center; gap: 10px; }
 .tour-art.connect .tour-device.laptop { width: 112px; height: 72px; }
 .tour-art.connect .tour-device.phone { width: 52px; height: 96px; }
-.tour-code { font: 600 12px ui-monospace, SFMono-Regular, Menlo, monospace; color: #fff; letter-spacing: 0.05em; animation: tour-code 3s ease-in-out infinite; }
+.tour-code { font: 600 var(--text-callout) ui-monospace, SFMono-Regular, Menlo, monospace; color: #fff; letter-spacing: 0.05em; animation: tour-code 3s ease-in-out infinite; }
 @keyframes tour-code { 0%, 45% { opacity: 0; } 55%, 100% { opacity: 1; } }
 .tour-link { display: flex; gap: 6px; }
 .tour-link span { width: 6px; height: 6px; border-radius: 3px; background: var(--accent); opacity: 0.2; animation: tour-dot 1.2s ease-in-out infinite; }
@@ -98,15 +98,15 @@
 /* The demo device in the sidebar. */
 .tour-demo { cursor: default; animation: tour-in 0.4s ease-out; }
 .tour-demo-wall { background: linear-gradient(160deg, #5e5ce6, #bf5af2); }
-.tour-demo-sub { display: block; font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tour-demo-sub { display: block; font-size: var(--text-subheadline); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* What's new: a list, no pictures. */
 .tour-news-wrap { margin: 4px 0 0; max-height: min(52vh, 420px); overflow: auto; }
 .tour-news { list-style: none; margin: 0; padding: 0; }
-.tour-news-head { margin: 14px 0 2px; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
-.tour-news li { padding: 9px 0; border-top: 1px solid var(--row-line); font-size: 13px; line-height: 1.45; }
+.tour-news-head { margin: 14px 0 2px; font-size: var(--text-callout); font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+.tour-news li { padding: 9px 0; border-top: 1px solid var(--row-line); font-size: var(--text-body); line-height: 1.45; }
 .tour-news li:first-child { border-top: 0; }
-.tour-news strong { display: block; font-size: 13.5px; margin-bottom: 2px; }
+.tour-news strong { display: block; font-size: var(--text-body); margin-bottom: 2px; }
 .tour-news span { color: var(--muted); }
 
 @media (prefers-reduced-motion: reduce) {

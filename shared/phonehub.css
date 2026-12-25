@@ -10,11 +10,11 @@
 /* ---------- shared ---------- */
 .hub-top { align-items: center; }
 .hub-top-body { flex: 1; min-width: 0; }
-.hub-top-body .hint { margin-top: 4px; color: var(--muted); font-size: 12px; }
+.hub-top-body .hint { margin-top: 4px; color: var(--muted); font-size: var(--text-callout); }
 .hub-top-actions { display: flex; gap: 8px; flex: none; }
 .hub-avatar {
   width: 32px; height: 32px; border-radius: 50%; flex: none; display: grid; place-items: center;
-  background: var(--track-off) center / cover no-repeat; color: var(--muted); font-weight: 600; font-size: 13px;
+  background: var(--track-off) center / cover no-repeat; color: var(--muted); font-weight: 600; font-size: var(--text-headline);
 }
 .hub-input {
   padding: 5px 9px; border-radius: 6px; border: 1px solid var(--control-line); background: var(--control); color: var(--text);
@@ -28,28 +28,28 @@
 .hub-grow { flex: 1; min-width: 0; }
 
 /* ---------- Calls ---------- */
-.hub-call .hub-avatar { width: 40px; height: 40px; font-size: 16px; }
-.hub-call .label { font-weight: 600; font-size: 15px; }
+.hub-call .hub-avatar { width: 40px; height: 40px; font-size: var(--text-title-3); }
+.hub-call .label { font-weight: 600; font-size: var(--text-title-3); }
 .hub-call .hint { font-variant-numeric: tabular-nums; }
 .hub-dial .hub-input { flex: 1; }
-.hub-number { font-size: 15px; letter-spacing: 0.5px; font-variant-numeric: tabular-nums; }
+.hub-number { font-size: var(--text-title-3); letter-spacing: 0.5px; font-variant-numeric: tabular-nums; }
 .hub-dial .btn.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
 .hub-keypad { display: grid; grid-template-columns: repeat(3, 64px); gap: 10px 18px; justify-content: center; padding: 8px 0 14px; }
 .hub-keypad[hidden] { display: none; }
 .hub-key {
   height: 48px; width: 64px; border-radius: 24px; border: 0; padding: 0; background: var(--track-off); color: var(--text);
-  font: inherit; font-size: 20px; line-height: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; cursor: default;
+  font: inherit; font-size: var(--text-title-1); line-height: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; cursor: default;
 }
-.hub-key small { font-size: 9px; letter-spacing: 1.5px; color: var(--muted); min-height: 9px; }
+.hub-key small { font-size: var(--text-footnote); letter-spacing: 1.5px; color: var(--muted); min-height: 10px; }
 .hub-key:hover { filter: brightness(0.94); }
 .hub-key:active { filter: brightness(0.86); }
 .hub-key-call { background: var(--good); color: #fff; }
 .hub-key-call svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; }
-.hub-key-del { background: none; font-size: 18px; color: var(--muted); }
+.hub-key-del { background: none; font-size: var(--text-title-2); color: var(--muted); }
 .hub-scroll { max-height: 380px; overflow-y: auto; }
 .hub-more { display: flex; justify-content: center; padding: 6px; }
 .hub-more:has(> [hidden]) { display: none; }
-.hub-starred::after { content: " ★"; color: var(--warn); font-size: 11px; }
+.hub-starred::after { content: " ★"; color: var(--warn); font-size: var(--text-subheadline); }
 .hub-list .row select { max-width: 250px; }
 
 /* ---------- Messages ---------- */
@@ -68,8 +68,8 @@
 .hub-thread-top { display: flex; gap: 6px; align-items: baseline; }
 .hub-thread-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hub-thread.unread .hub-thread-name { font-weight: 700; }
-.hub-thread-time { font-size: 11px; color: var(--faint); flex: none; }
-.hub-thread-snippet { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hub-thread-time { font-size: var(--text-subheadline); color: var(--faint); flex: none; }
+.hub-thread-snippet { font-size: var(--text-callout); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hub-conv { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
 .hub-conv[hidden], .hub-conv-empty[hidden] { display: none; }
 .hub-conv-empty { flex: 1; align-self: center; }
@@ -119,12 +119,12 @@
 .hub-bubble.text:not(.failed) .hub-from { color: inherit; opacity: 1; }
 /* The legend has its own row under the search box, so it never narrows it. */
 .hub-side-head { flex-wrap: wrap; }
-.hub-transport-legend { order: 1; flex: 0 0 100%; display: flex; align-items: center; gap: 8px; font-size: 11px; line-height: 1; color: var(--text); }
+.hub-transport-legend { order: 1; flex: 0 0 100%; display: flex; align-items: center; gap: 8px; font-size: var(--text-subheadline); line-height: 1; color: var(--text); }
 .hub-transport-legend[hidden] { display: none; }
 .hub-transport-key { display: inline-flex; align-items: center; gap: 4px; }
 .hub-swatch { width: 10px; height: 10px; border-radius: 3px; flex: none; }
-.hub-from { font-size: 11px; font-weight: 600; color: var(--muted); }
-.hub-status { font-size: 11px; opacity: 0.8; }
+.hub-from { font-size: var(--text-subheadline); font-weight: 600; color: var(--muted); }
+.hub-status { font-size: var(--text-subheadline); opacity: 0.8; }
 .hub-pic { max-width: 260px; max-height: 260px; border-radius: 10px; background: rgba(0, 0, 0, 0.08); min-width: 60px; min-height: 60px; }
 .hub-group-note { padding: 10px 14px; border-top: 1px solid var(--line); text-align: center; }
 .hub-group-note[hidden], .hub-compose-row[hidden] { display: none; }
@@ -140,9 +140,9 @@
 .hub-attach-img { display: block; max-width: 120px; max-height: 90px; border-radius: 8px; border: 1px solid var(--line); }
 .hub-attach-x {
   position: absolute; top: -7px; right: -7px; width: 20px; height: 20px; border-radius: 50%; border: none; padding: 0;
-  background: var(--text); color: var(--bg, #fff); font-size: 14px; line-height: 20px; cursor: pointer;
+  background: var(--text); color: var(--bg, #fff); font-size: var(--text-body); line-height: 20px; cursor: pointer;
 }
-.hub-attach-btn { font-size: 18px; line-height: 1; min-width: 32px; }
+.hub-attach-btn { font-size: var(--text-title-2); line-height: 1; min-width: 32px; }
 .hub-conv.hub-drop { box-shadow: inset 0 0 0 2px var(--accent); }
 .hub-compose:focus { outline: none; box-shadow: 0 0 0 3px var(--accent-soft); border-color: var(--accent); }
 @media (max-width: 760px) { .hub-side { width: 200px; } }
@@ -163,7 +163,7 @@
 .hub-media-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
 .hub-media-day { display: inline-flex; align-items: center; gap: 6px; }
 .hub-media-day[hidden] { display: none; }
-.hub-media-day-select { font-size: 12px; padding: 2px 22px 2px 8px; max-width: 190px; }
+.hub-media-day-select { font-size: var(--text-callout); padding: 2px 22px 2px 8px; max-width: 190px; }
 .hub-media-limit { color: var(--bad); }
 .hub-media-limit:empty { display: none; }
 .hub-grid { position: relative; display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 3px; border-radius: 10px; overflow: hidden; }
@@ -175,7 +175,7 @@
   grid-column: 1 / -1; min-width: 0; min-height: 18px; margin: 12px 0 5px; padding: 0 2px;
   box-sizing: border-box;
   display: flex; align-items: center; color: var(--muted);
-  font-size: 13px; font-weight: 600; letter-spacing: 0.01em;
+  font-size: var(--text-headline); font-weight: 600; letter-spacing: 0.01em;
   pointer-events: none;
 }
 .hub-grid > .hub-day:first-child { margin-top: 0; }
@@ -193,7 +193,7 @@
 .hub-tile img:not([src]) { visibility: hidden; }
 .hub-tile:hover img { filter: brightness(0.92); }
 .hub-dur {
-  position: absolute; right: 5px; bottom: 5px; padding: 1px 5px; border-radius: 4px; font-size: 11px;
+  position: absolute; right: 5px; bottom: 5px; padding: 1px 5px; border-radius: 4px; font-size: var(--text-subheadline);
   background: rgba(0, 0, 0, 0.55); color: #fff; font-variant-numeric: tabular-nums;
 }
 .hub-check { display: none; position: absolute; top: 6px; right: 6px; width: 20px; height: 20px; border-radius: 50%; border: 2px solid #fff; background: rgba(0, 0, 0, 0.25); }
@@ -211,7 +211,7 @@
 .hub-big { position: relative; z-index: 1; max-width: calc(100% - 120px); max-height: 100%; object-fit: contain; border-radius: 4px; transform-origin: center center; user-select: none; -webkit-user-drag: none; touch-action: none; }
 .hub-viewer-stage.zoomed .hub-big { cursor: grab; }
 .hub-viewer-stage.panning .hub-big { cursor: grabbing; }
-.hub-viewer-stage .btn { position: relative; z-index: 2; font-size: 20px; padding: 6px 14px; }
+.hub-viewer-stage .btn { position: relative; z-index: 2; font-size: var(--text-title-1); padding: 6px 14px; }
 .hub-viewer-bar { position: relative; z-index: 2; display: flex; align-items: center; gap: 10px; padding: 12px 16px; color: #fff; background: rgba(0, 0, 0, 0.4); }
 .hub-viewer-bar .hint { color: rgba(255, 255, 255, 0.7); }
 /* The Photos viewer's right-click menu lives on the page body, outside the fixed viewer
@@ -233,7 +233,7 @@
 /* ---------- Phone Files ---------- */
 .hub-fs[hidden], .hub-fs-sel[hidden], .hub-fs-new[hidden] { display: none; }
 /* The table's header row, over the list: the same columns as a file row (HIG › Lists and tables). */
-.hub-fs-head { display: flex; align-items: center; gap: 10px; padding: 4px 14px 6px; font-size: 11px; font-weight: 600; color: var(--muted);
+.hub-fs-head { display: flex; align-items: center; gap: 10px; padding: 4px 14px 6px; font-size: var(--text-subheadline); font-weight: 600; color: var(--muted);
   border-bottom: 1px solid var(--row-line); position: sticky; top: 0; z-index: 1; background: var(--card); }
 .hub-fs-col-name { flex: 1; min-width: 0; }
 .hub-fs-col-actions { flex: none; }
@@ -258,7 +258,7 @@
    pointer target of at least 24px without growing the row. */
 .hub-fs-open {
   min-width: 24px; min-height: 24px; padding: 0; border: 0; border-radius: 5px; background: none;
-  display: inline-grid; place-items: center; color: var(--faint); font: inherit; font-size: 16px;
+  display: inline-grid; place-items: center; color: var(--faint); font: inherit; font-size: var(--text-title-3);
   line-height: 1; cursor: pointer;
 }
 .hub-fs-open:hover { color: var(--muted); }
@@ -276,7 +276,7 @@ body.callpop {
   --text: #1d1d1f; --muted: #6e6e73; --card: #ffffff; --line: rgba(0, 0, 0, 0.08); --track-off: rgba(0, 0, 0, 0.1);
   --good: #30b94d; --bad: #e5373a; --accent: AccentColor; --control: #f2f2f5;
   margin: 0; height: 100vh; overflow: hidden; background: var(--card); color: var(--text);
-  font: 13px -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, Ubuntu, sans-serif;
+  font: var(--text-body) -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, Ubuntu, sans-serif;
   -webkit-user-select: none; user-select: none; -webkit-app-region: drag;
 }
 @media (prefers-color-scheme: dark) {
@@ -285,10 +285,10 @@ body.callpop {
 .cp { position: relative; height: 100%; box-sizing: border-box; display: flex; align-items: center; gap: 12px; padding: 14px 16px; border: 1px solid var(--line); }
 .cp-avatar {
   width: 48px; height: 48px; border-radius: 50%; flex: none; display: grid; place-items: center;
-  background: var(--track-off) center / cover no-repeat; color: var(--muted); font-size: 20px; font-weight: 600;
+  background: var(--track-off) center / cover no-repeat; color: var(--muted); font-size: var(--text-title-1); font-weight: 600;
 }
 .cp-text { flex: 1; min-width: 0; -webkit-app-region: no-drag; cursor: default; }
-.cp-who { font-weight: 600; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cp-who { font-weight: 600; font-size: var(--text-title-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cp-sub { color: var(--muted); margin-top: 2px; font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The sound's side is the one line allowed to wrap: it must stay whole in the narrow
    column, with longer words when the text is larger or the language longer. */
@@ -306,7 +306,7 @@ body.callpop {
 .cp-btn:active { filter: brightness(0.9); }
 .cp-btn:disabled { opacity: 0.45; }
 .cp-x {
-  position: absolute; top: 3px; right: 6px; border: 0; background: none; color: var(--muted); font-size: 15px; line-height: 1;
+  position: absolute; top: 3px; right: 6px; border: 0; background: none; color: var(--muted); font-size: var(--text-title-3); line-height: 1;
   padding: 2px 4px; cursor: default; -webkit-app-region: no-drag; opacity: 0; transition: opacity 0.15s;
 }
 .cp:hover .cp-x { opacity: 1; }
@@ -325,7 +325,7 @@ body.callpop.missed .cp-sub { color: var(--bad); }
 .np-art.none { background-image: linear-gradient(135deg, #bf5af2, #ff375f) !important; }
 .np-main { flex: 1; min-width: 0; }
 .np-title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.np-sub { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
+.np-sub { color: var(--muted); font-size: var(--text-callout); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
 .np-pos { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
 .np-pos[hidden], .np-volbox[hidden] { display: none; }
 /* Seek and volume: the old thin bar, now a range: filled to --np-k, a thumb that shows on hover. */
@@ -336,7 +336,7 @@ body.callpop.missed .cp-sub { color: var(--bad); }
 .np-range:hover::-webkit-slider-thumb, .np-range:focus-visible::-webkit-slider-thumb, .np-range:active::-webkit-slider-thumb { transform: scale(1); }
 .np-range:disabled::-webkit-slider-thumb { transform: scale(0) !important; }
 .np-range:focus-visible { outline: none; }
-.np-time { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; flex: none; }
+.np-time { color: var(--muted); font-size: var(--text-subheadline); font-variant-numeric: tabular-nums; flex: none; }
 .np-ctl { display: flex; align-items: center; gap: 2px; flex: none; }
 .np-btn { width: 34px; height: 34px; border: 0; border-radius: 50%; background: none; display: grid; place-items: center; cursor: pointer; padding: 0; color: var(--text); }
 .np-btn:hover:not(:disabled) { background: var(--track-off); }
@@ -374,7 +374,7 @@ body.notifpop {
   --text: #1d1d1f; --muted: #6e6e73; --card: #ffffff; --line: rgba(0, 0, 0, 0.08); --track-off: rgba(0, 0, 0, 0.1);
   --accent: AccentColor; --control: #f2f2f5;
   margin: 0; overflow: hidden; background: var(--card); color: var(--text);
-  font: 13px -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, Ubuntu, sans-serif;
+  font: var(--text-body) -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, Ubuntu, sans-serif;
   -webkit-user-select: none; user-select: none;
 }
 @media (prefers-color-scheme: dark) {
@@ -384,12 +384,12 @@ body.notifpop {
 @keyframes npop-in { from { opacity: 0; transform: translateY(6px); } }
 @media (prefers-reduced-motion: reduce) { .npop { animation: none; } }
 .npop [hidden] { display: none !important; }
-.npop-head { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
+.npop-head { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: var(--text-callout); }
 .npop-icon { width: 16px; height: 16px; border-radius: 4px; flex: none; background: center / cover no-repeat; }
 .npop-icon.none { background-image: linear-gradient(135deg, #64d2ff, var(--accent)); }
 .npop-app { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .npop-time { flex: none; font-variant-numeric: tabular-nums; }
-.npop-x { border: 0; background: none; color: var(--muted); font-size: 16px; line-height: 1; padding: 0 2px; cursor: default; opacity: 0.6; }
+.npop-x { border: 0; background: none; color: var(--muted); font-size: var(--text-title-3); line-height: 1; padding: 0 2px; cursor: default; opacity: 0.6; }
 .npop-x:hover { opacity: 1; }
 .npop-main { display: flex; gap: 10px; align-items: flex-start; cursor: default; outline: none; }
 .npop-avatar { width: 38px; height: 38px; border-radius: 50%; flex: none; background: var(--track-off) center / cover no-repeat; }
@@ -402,7 +402,7 @@ body.notifpop {
 .npop-fill { height: 100%; width: 0; border-radius: 2px; background: var(--accent); transition: width 0.4s ease; }
 .npop-live.ind .npop-fill { width: 35%; position: absolute; animation: npop-ind 1.2s ease-in-out infinite; }
 @keyframes npop-ind { from { left: -35%; } to { left: 100%; } }
-.npop-pct { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; flex: none; min-width: 30px; text-align: right; }
+.npop-pct { color: var(--muted); font-size: var(--text-subheadline); font-variant-numeric: tabular-nums; flex: none; min-width: 30px; text-align: right; }
 .npop-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
 .npop-btn { border: 0; border-radius: 7px; padding: 5px 11px; background: var(--control); color: var(--text); font: inherit; cursor: default; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .npop-btn:hover { filter: brightness(0.96); }
@@ -435,7 +435,7 @@ body.notifpop.capsule { background: transparent; padding: 4px; }
 .notif-time { font: inherit; color: var(--text); background: var(--control); border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; }
 .notif-apps-head { padding: 10px 14px 2px; text-transform: none; }
 .notif-apps-head[hidden] { display: none; }
-.row > .notif-app-ico { width: 24px; height: 24px; border-radius: 6px; flex: none; font-size: 11px; }
+.row > .notif-app-ico { width: 24px; height: 24px; border-radius: 6px; flex: none; font-size: var(--text-subheadline); }
 
 /* Messages: search over each list, a chat's app on its picture, Delete, and which apps show. */
 .hub-side-head { gap: 6px; align-items: center; }
@@ -482,7 +482,7 @@ body.notifpop.capsule { background: transparent; padding: 4px; }
 .hub-album-pic.all { background-image: linear-gradient(135deg, #ffd60a, #ff9f0a); }
 .hub-album-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .hub-album-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
-.hub-album-n { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.hub-album-n { color: var(--muted); font-size: var(--text-callout); font-variant-numeric: tabular-nums; }
 @media (max-width: 760px) { .hub-media.with-albums { grid-template-columns: 1fr; } .hub-albums { position: static; flex-direction: row; overflow-x: auto; max-height: none; } .hub-album { flex: none; } }
 /* Messages and Calls: the pills (Messages) and the gear on one line, the gear at its end even with no pills. */
 .msg-bar { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; }

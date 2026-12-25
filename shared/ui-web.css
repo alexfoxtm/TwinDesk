@@ -4,7 +4,7 @@
 .web-qr { background: #fff; padding: 10px; border-radius: 12px; line-height: 0; flex: none; }
 .web-qr canvas { width: 176px; height: 176px; image-rendering: pixelated; }
 .web-pair-text { display: flex; flex-direction: column; gap: 6px; min-width: 200px; flex: 1; }
-.web-code { font-size: 34px; font-weight: 600; letter-spacing: 3px; color: var(--text); }
+.web-code { font-size: 34px; font-weight: 600; letter-spacing: 3px; color: var(--text); } /* optical: a pairing code read across the room */
 .web-pair-btns { margin-top: 6px; }
 .web-pad { padding: 12px 16px; }
 .web-steps { margin: 0; padding-left: 20px; color: var(--text); line-height: 1.6; }
@@ -20,7 +20,7 @@
 .web-file { display: flex; gap: 10px; align-items: center; white-space: normal; }
 .web-file svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.4; flex: none; }
 .web-file-name { font-weight: 500; }
-.web-del { position: absolute; top: -6px; width: 18px; height: 18px; border-radius: 50%; border: 0; padding: 0; line-height: 18px; font-size: 13px;
+.web-del { position: absolute; top: -6px; width: 18px; height: 18px; border-radius: 50%; border: 0; padding: 0; line-height: 18px; font-size: var(--text-body);
   background: var(--text); color: var(--card); cursor: pointer; opacity: 0; transition: opacity .15s; }
 .hub-bubble.in .web-del { right: -6px; }
 .hub-bubble.out .web-del { left: -6px; }
@@ -36,11 +36,11 @@
 .web-feat { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line);
   background: transparent; color: var(--text); font: inherit; text-align: left; cursor: default; }
 .web-feat:hover { background: var(--nav-hover); }
-.web-feat-state { font-size: 12px; color: var(--muted); }
+.web-feat-state { font-size: var(--text-callout); color: var(--muted); }
 .web-feat-state.on { color: var(--good); }
 
 /* Drop: Save on a file bubble */
-.web-save { margin-left: 8px; border: 0; border-radius: 6px; padding: 3px 9px; font: inherit; font-size: 12px; cursor: pointer;
+.web-save { margin-left: 8px; border: 0; border-radius: 6px; padding: 3px 9px; font: inherit; font-size: var(--text-callout); cursor: pointer;
   background: rgba(127, 127, 127, 0.22); color: inherit; align-self: center; flex: none; }
 .web-save:hover { background: rgba(127, 127, 127, 0.34); }
 
@@ -61,7 +61,7 @@
 /* The web device's Overview */
 .dv-hero .device.phone.big.tablet { width: 112px; height: 140px; border-radius: 14px; }
 .dv-hero .device.phone.big.tablet::after { left: 44px; right: 44px; }
-.web-ov-clip { padding: 12px 16px; font-size: 13px; line-height: 1.45; white-space: pre-wrap; word-break: break-word; max-height: 7.5em; overflow: hidden; }
+.web-ov-clip { padding: 12px 16px; font-size: var(--text-body); line-height: 1.45; white-space: pre-wrap; word-break: break-word; max-height: 7.5em; overflow: hidden; }
 .web-ov-none { padding: 12px 16px; }
 .dropzone.dv-drop.off { opacity: 0.55; }
 .web-files-zone { cursor: pointer; }
@@ -80,9 +80,9 @@
 /* Visit twindesk.local: an address bar typing it out (UI.typingBar) */
 .wt { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 18px 16px 16px; text-align: center; }
 .wt .hint { max-width: 460px; }
-.wt .hint, .mg-note { color: var(--muted); font-size: 12px; line-height: 1.4; }
+.wt .hint, .mg-note { color: var(--muted); font-size: var(--text-callout); line-height: 1.4; }
 .wt-bar { display: flex; align-items: center; gap: 8px; width: min(340px, 100%); height: 40px; padding: 0 14px; border-radius: 12px;
-  background: var(--control); border: 1px solid var(--control-line); box-shadow: var(--shadow); font-size: 17px; font-weight: 500; color: var(--text); }
+  background: var(--control); border: 1px solid var(--control-line); box-shadow: var(--shadow); font-size: var(--text-title-2); font-weight: 500; color: var(--text); }
 .wt-lock { width: 14px; height: 14px; flex: none; border-radius: 50%; background: radial-gradient(circle, transparent 3.5px, var(--muted) 4px, var(--muted) 5px, transparent 5.5px);
   opacity: 0.8; }
 .wt-typed { white-space: nowrap; letter-spacing: 0.01em; }
@@ -103,12 +103,12 @@
 .mg-tile { display: block; flex: 1; height: 22px; border-radius: 7px; background: rgba(255, 255, 255, 0.18); }
 .mg-tile.blue { background: var(--accent, AccentColor); } .mg-tile.green { background: #30d158; } .mg-tile.orange { background: #ff9f0a; }
 .mg-tile.wide { height: 34px; }
-.mg-mirror { display: flex; align-items: center; gap: 5px; height: 26px; padding: 0 7px; color: #fff; font-size: 8.5px; font-weight: 600; transition: background .2s; }
+.mg-mirror { display: flex; align-items: center; gap: 5px; height: 26px; padding: 0 7px; color: #fff; font-size: 8.5px; font-weight: 600; transition: background .2s; } /* optical: a word on the drawn phone */
 .mg-mirror-ic { width: 12px; height: 9px; flex: none; border: 1.5px solid #fff; border-radius: 2px; }
 .mg-phone[data-step="1"] .mg-mirror { background: rgba(255, 255, 255, 0.42); animation: mg-pulse 1.2s ease-in-out infinite; }
 @keyframes mg-pulse { 50% { box-shadow: 0 0 0 3px rgba(10, 132, 255, 0.7); } }
 .mg-list { position: absolute; left: 12px; right: 12px; top: 74px; padding: 8px; border-radius: 12px; background: rgba(60, 60, 64, 0.96); color: #fff;
-  font-size: 9px; opacity: 0; transform: scale(0.9); transition: opacity .3s, transform .3s; }
+  font-size: 9px; opacity: 0; transform: scale(0.9); transition: opacity .3s, transform .3s; } /* optical: a word on the drawn phone */
 .mg-list b { display: block; text-align: center; margin-bottom: 6px; }
 .mg-item { display: flex; align-items: center; gap: 6px; padding: 6px; border-radius: 7px; background: rgba(10, 132, 255, 0.85);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -124,7 +124,7 @@
 .mg-head { font-weight: 600; color: var(--text); }
 .mg-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .mg-steps li { display: flex; align-items: center; gap: 9px; color: var(--muted); transition: color .25s; }
-.mg-steps li b { width: 20px; height: 20px; flex: none; border-radius: 50%; display: grid; place-items: center; font-size: 11px; color: #fff;
+.mg-steps li b { width: 20px; height: 20px; flex: none; border-radius: 50%; display: grid; place-items: center; font-size: var(--text-subheadline); color: #fff;
   background: var(--faint); transition: background .25s; }
 .mg-steps li.on { color: var(--text); font-weight: 500; }
 .mg-steps li.on b { background: var(--accent); }
