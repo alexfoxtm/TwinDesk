@@ -222,9 +222,12 @@ class MainActivity : Activity() {
             ph.connected, ph.name, pp?.name, pp?.code, pp?.allowed, ph.paired().joinToString()).joinToString("|")
         if (key == drawn) return
         drawn = key
-        val focus = currentFocus?.takeIf { isInBody(it) }?.tag
+        val focus = body.findFocus()?.tag
         if (title.tag != tab) scroller.scrollTo(0, 0)
         title.tag = tab
+        // Removing a focused button can focus Overview and open it mid-render. Park focus on
+        // this page's tab until the replacement button is ready.
+        if (body.hasFocus()) rail.getValue(tab).requestFocus()
         body.removeAllViews()
         title.text = if (p != null || pp != null) "Pairing" else tabs.first { it.first == tab }.second
         when {
@@ -257,12 +260,6 @@ class MainActivity : Activity() {
     }
 
     private fun firstInBody() = all().firstOrNull { it.isFocusable }
-
-    private fun isInBody(v: View): Boolean {
-        var x: View? = v
-        while (x != null) { if (x === body) return true; x = x.parent as? View }
-        return false
-    }
 
     private fun needsComputer(what: String): Boolean {
         if (tv.link.connected) return false
