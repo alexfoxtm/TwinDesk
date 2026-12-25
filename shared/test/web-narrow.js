@@ -1,0 +1,151 @@
+// TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
+// TwinDesk Web on a phone (DESIGN.md, section 5): every page at 390 and 320 px, in every language of
+// web/lang, drawn by the real web/ in headless Chrome with a stub computer. No control is cut by its
+// card or the window, no control covers its row's words, a segmented control, the accent swatches and
+// a text field sit under their label, and the tab bar's labels stay apart and inside the bar. At
+// 768 px, where the sidebar leaves a narrow column, nothing is cut or covered either.
+// Run with: node shared/test/web-narrow.js (needs Chrome and a Node with WebSocket)
+'use strict';
+
+const assert = require('assert');
+const fs = require('fs');
+const http = require('http');
+const os = require('os');
+const path = require('path');
+
+const CHROME = process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+if (typeof WebSocket !== 'function' || !fs.existsSync(CHROME)) {
+  console.log(`web-narrow: skipped (needs Chrome at ${CHROME} and a Node with WebSocket; a skipped run proves nothing)`);
+  process.exit(0);
+}
+
+const WEB = path.resolve(__dirname, '../../web');
+const cdp = require('./deck-browser/cdp.js');
+const LANGS = ['en', ...fs.readdirSync(path.join(WEB, 'lang')).filter((f) => f.endsWith('.js') && f !== 'pick.js').map((f) => f.slice(0, -3))];
+const WIDTHS = [390, 320, 768];
+
+const TYPES = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.png': 'image/png', '.woff2': 'font/woff2' };
+const server = http.createServer((req, res) => {
+  const file = path.join(WEB, decodeURIComponent(new URL(req.url, 'http://localhost').pathname).replace(/^\/+/, '') || 'index.html');
+  if (!file.startsWith(WEB + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) { res.writeHead(404); return res.end(); }
+  res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream' });
+  return fs.createReadStream(file).pipe(res);
+});
+
+// The computer: it welcomes this paired browser and has a long link in its clipboard history.
+const stub = (lang) => `
+localStorage.setItem('twindesk.web.lang', ${JSON.stringify(lang)});
+localStorage.setItem('twindesk.web', JSON.stringify({ creds: { id: 'web-1', key: 'stub', token: 'stub' } }));
+window.WebSocket = class extends EventTarget {
+  constructor() {
+    super();
+    this.readyState = 0;
+    const at = Date.now();
+    setTimeout(() => {
+      this.readyState = 1;
+      if (this.onopen) this.onopen({});
+      for (const m of [
+        { t: 'welcome', token: 'stub', link: 'Wi-Fi', pc: { id: 'pc-1', name: 'Work Mac', os: 'mac', version: '3.3.4', host: 'work-mac.local', port: 47870, ips: ['192.0.2.10'], control: true, extend: true, media: null, mount: null, devices: [] } },
+        { t: 'clip', text: 'A line', at, from: 'pc', history: [{ text: 'A line', at, from: 'pc' }, { text: 'https://example.com/a/long/address/that/has/to/fit/on/a/phone', at, from: 'me' }] },
+      ]) if (this.onmessage) this.onmessage({ data: JSON.stringify(m) });
+    }, 0);
+  }
+  send() {}
+  close() { this.readyState = 3; }
+};
+window.fetch = () => Promise.reject(new Error('no network'));`;
+
+// Runs in the page, on the page that is open now: what is wrong, as text.
+function wrong() {
+  const out = [];
+  const box = (n) => n.getBoundingClientRect();
+  // Not by opacity: a page fades in, so on its first frames that would hide everything from the check.
+  const shown = (n) => n.checkVisibility({ visibilityProperty: true }) && box(n).width > 1;
+  const name = (n) => `${n.tagName.toLowerCase()} "${(n.getAttribute('aria-label') || n.placeholder || n.textContent || '').trim().slice(0, 40)}"`;
+  const lines = (n) => { const r = document.createRange(); r.selectNodeContents(n); return [...r.getClientRects()].filter((x) => x.width > 1 && x.height > 1); };
+  const CONTROLS = 'button, input, select, textarea, a[href]';
+  for (const n of document.querySelectorAll(`#root :is(${CONTROLS})`)) {
+    if (!shown(n)) continue;
+    const r = box(n);
+    let left = 0;
+    let right = innerWidth;
+    for (let p = n.parentElement; p; p = p.parentElement) {
+      const x = getComputedStyle(p).overflowX;
+      if (/auto|scroll/.test(x) && p.scrollWidth > p.clientWidth + 1) { left = -1e6; right = 1e6; break; } // reached by scrolling
+      if (x !== 'visible') { left = Math.max(left, box(p).left); right = Math.min(right, box(p).right); }
+    }
+    if (r.right > right + 1 || r.left < left - 1) out.push(`${name(n)} is cut`);
+    else if (n.matches('.btn') && r.right > box(n.parentElement).right + 1) out.push(`${name(n)} sticks out of its line`);
+    else if (n.matches('.btn, .seg button') && lines(n).some((l) => l.right > r.right + 1 || l.left < r.left - 1)) out.push(`${name(n)} is narrower than its label`);
+  }
+  for (const row of document.querySelectorAll('.row')) {
+    const text = row.querySelector(':scope > .text');
+    if (!text || !shown(text)) continue;
+    const words = lines(text);
+    if (words.some((l) => l.right > box(row).right + 1)) out.push(`the row "${text.textContent.slice(0, 40)}" is cut`);
+    for (const c of row.querySelectorAll(':scope > .ctl > *')) {
+      if (!shown(c)) continue;
+      const r = box(c);
+      if (words.some((l) => l.top < r.bottom - 1 && l.bottom > r.top + 1 && l.right > r.left + 1 && l.left < r.right - 1)) out.push(`${name(c)} covers "${text.textContent.slice(0, 40)}"`);
+      if (innerWidth < 600 && c.matches('.seg, .swatches, .field') && r.top < Math.max(...words.map((l) => l.bottom)) - 1) out.push(`${name(c)} is beside its label`);
+    }
+  }
+  const nav = document.querySelector('.nav');
+  if (nav) {
+    const labels = [...nav.querySelectorAll('button > span:last-child')].map((n) => box(n)).sort((a, b) => a.left - b.left);
+    if (labels[0].left < box(nav).left + 4 || labels.at(-1).right > box(nav).right - 4) out.push('a tab bar label touches the edge of the bar');
+    labels.slice(1).forEach((l, i) => { if (l.left < labels[i].right + 2) out.push('two tab bar labels touch'); });
+  }
+  return out;
+}
+
+// Opens page n of web/app.js as a person does: the tab bar and its More list, or the sidebar.
+const OPEN = (n) => `(() => {
+  const side = document.querySelectorAll('.side .nav-item');
+  const tabs = document.querySelectorAll('.nav button');
+  if (side.length) { if (${n} >= side.length) return false; side[${n}].click(); return true; }
+  if (${n} < tabs.length) { tabs[${n}].click(); return true; }
+  tabs[tabs.length - 1].click();
+  const row = document.querySelectorAll('.more-row')[${n} - tabs.length];
+  if (row) row.click();
+  return !!row;
+})()`;
+
+async function main() {
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const inst = await cdp.launch({ profile: path.join(os.tmpdir(), 'twindesk-web-narrow') });
+  const found = new Map(); // what is wrong -> where
+  let drawn = 0;
+  try {
+    for (const lang of LANGS) {
+      const { targetId, sessionId: sid } = await cdp.newPage(inst.conn, 'about:blank');
+      await inst.conn.send('Page.addScriptToEvaluateOnNewDocument', { source: stub(lang) }, sid);
+      await inst.conn.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] }, sid);
+      for (const width of WIDTHS) {
+        await inst.conn.send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: width < 600 }, sid);
+        const loaded = cdp.waitEvent(inst.conn, 'Page.loadEventFired', sid, 15000);
+        await inst.conn.send('Page.navigate', { url: `http://127.0.0.1:${server.address().port}/` }, sid);
+        await loaded;
+        const ready = await cdp.evaluate(inst.conn, sid, `(async () => { for (let i = 0; i < 100; i++) { if (document.querySelector('.identity .dot.good')) return true; await new Promise((r) => setTimeout(r, 50)); } return false; })()`);
+        assert.ok(ready, `${lang} at ${width}: the paired page drew`);
+        assert.equal(await cdp.evaluate(inst.conn, sid, 'document.documentElement.lang'), lang, 'the page is in the language asked for');
+        let n = 0;
+        for (; await cdp.evaluate(inst.conn, sid, OPEN(n)); n++) {
+          const list = await cdp.evaluate(inst.conn, sid, `new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))).then(() => (${wrong})().map((w) => (document.querySelector('.page h1, .page h2') || {}).textContent + ': ' + w))`);
+          for (const w of list) found.set(w, [...(found.get(w) || []), `${lang} ${width}`]);
+          drawn += 1;
+        }
+        assert.ok(n >= 16, `${lang} at ${width}: opened all pages (${n})`);
+      }
+      await inst.conn.send('Target.closeTarget', { targetId }).catch(() => {});
+    }
+  } finally {
+    await cdp.close(inst);
+    server.closeAllConnections();
+    server.close();
+  }
+  assert.equal(found.size, 0, `${found.size} faults on narrow pages:\n  ${[...found].map(([w, at]) => `${w} (${at.join(', ')})`).join('\n  ')}`);
+  console.log(`web-narrow: ok (${drawn} pages, ${LANGS.length} languages, ${WIDTHS.join(', ')} px)`);
+}
+
+main().catch((e) => { console.log(`FAIL ${e && e.message ? e.message : e}`); process.exitCode = 1; });

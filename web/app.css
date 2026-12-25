@@ -73,10 +73,10 @@ svg.ico { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-wi
 /* the floating tab bar */
 .nav {
   flex: none; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; height: 72px; background: var(--card);
-  margin: 4px 14px calc(10px + var(--bottom)); border-radius: 28px; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.12); overflow: hidden;
+  margin: 4px 14px calc(10px + var(--bottom)); padding: 0 8px; border-radius: 28px; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.12); overflow: hidden;
 }
-.nav button { appearance: none; border: 0; background: none; display: grid; justify-items: center; align-content: center; gap: 4px; color: var(--muted); font-size: 12px; font-weight: 500; cursor: pointer; padding: 0; }
-.nav .pill { width: 56px; height: 30px; border-radius: 15px; display: grid; place-items: center; position: relative; transition: background 0.2s; }
+.nav button { appearance: none; border: 0; background: none; display: grid; justify-items: center; align-content: center; gap: 4px; color: var(--muted); font-size: 12px; font-weight: 500; cursor: pointer; padding: 0 2px; }
+.nav .pill { width: min(56px, 100%); height: 30px; border-radius: 15px; display: grid; place-items: center; position: relative; transition: background 0.2s; }
 .nav button.on { color: var(--text); font-weight: 600; }
 .nav button.on .pill { background: var(--accent-soft); color: var(--accent); }
 .nav .pill .dot { position: absolute; top: 3px; right: 12px; background: var(--good); }
@@ -121,12 +121,18 @@ h1.head { font-size: var(--head-size); font-weight: 700; margin: 0; letter-spaci
 .row + .row::before { content: ""; position: absolute; top: 0; left: 20px; right: 20px; height: 0.5px; background: var(--line); }
 .row.click { cursor: pointer; }
 .row.click:hover { background: var(--hover); }
-.row .text { flex: 1; min-width: 0; display: grid; gap: 1px; }
+.row .text { flex: 1; min-width: 0; display: grid; gap: 1px; overflow-wrap: anywhere; }
 .row .label { font-size: var(--base); }
 .row .hint { color: var(--muted); font-size: 12.5px; }
 .row .value { color: var(--muted); font-variant-numeric: tabular-nums; text-align: right; overflow-wrap: anywhere; }
 .row .ctl { display: flex; align-items: center; gap: 8px; flex: none; flex-wrap: wrap; justify-content: flex-end; }
 .row .chev { color: var(--faint); font-size: 20px; }
+/* A control that needs room goes under its label when the two do not fit side by side, and always on a
+   phone (DESIGN.md, section 5): it never covers the text. */
+.row:has(> .ctl > :is(.seg, .swatches, .field):not([hidden])), .row:has(> .ctl > input[type=range]) { flex-wrap: wrap; }
+.row:has(> .ctl > :is(.seg, .swatches, .field):not([hidden])) > .text { flex-basis: 200px; }
+.row:has(> .ctl > input[type=range]) > .text { flex-basis: auto; }
+.row .field { width: 200px; text-align: end; padding: 8px 12px; font-size: 15px; }
 .note { border-radius: 14px; padding: 10px 14px; font-size: 13.5px; margin-bottom: 14px; background: var(--chip); color: var(--text); }
 .note.info { background: var(--accent-soft); }
 .note.warn { background: color-mix(in srgb, var(--warn) 15%, transparent); }
@@ -151,7 +157,9 @@ h1.head { font-size: var(--head-size); font-weight: 700; margin: 0; letter-spaci
 .btn.small { height: 32px; padding: 0 14px; font-size: 13px; }
 .btn svg.ico { width: 20px; height: 20px; }
 .stack { display: grid; gap: 8px; }
-.two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+/* Equal halves; a label too long for its half takes the room it needs, then a line of its own. */
+.two { display: flex; flex-wrap: wrap; gap: 8px; }
+.two > * { flex: 1 1 0; }
 .three { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
 
 .sw { appearance: none; width: var(--sw-w); height: var(--sw-h); border-radius: 99px; background: var(--track-off); position: relative; flex: none; cursor: pointer; transition: background 0.2s; margin: 0; }
@@ -318,7 +326,7 @@ html.wide .composer { padding: 10px 28px 18px; }
 
 /* ---- Clipboard ---- */
 .clip-text { margin: 0; font: 14.5px/1.4 -apple-system, system-ui; white-space: pre-wrap; word-break: break-word; max-height: 200px; overflow: auto; background: var(--chip); border-radius: 14px; padding: 12px 14px; min-height: 46px; user-select: text; -webkit-user-select: text; }
-.pad16 { padding: 16px; display: grid; gap: 12px; }
+.pad16 { padding: 16px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 
 /* ---- Notifications ---- */
 .alert { background: var(--card); border-radius: 20px; padding: 12px 14px; margin-bottom: 8px; box-shadow: var(--shadow); border: var(--border); display: grid; grid-template-columns: 36px 1fr; gap: 12px; animation: pop 0.2s ease-out; }
@@ -330,6 +338,7 @@ html.wide .composer { padding: 10px 28px 18px; }
 
 /* ---- steps and recipes (Mount, Shortcuts, the secure connection) ---- */
 .steps { margin: 0; padding: 14px 20px 16px 40px; display: grid; gap: 10px; font-size: 14px; }
+.steps .btn { max-width: 100%; height: auto; min-height: 32px; white-space: normal; }
 .steps li::marker { color: var(--muted); font-weight: 600; }
 .copybox { display: flex; align-items: center; gap: 8px; background: var(--chip); border-radius: 12px; padding: 8px 8px 8px 12px; margin-top: 6px; }
 .copybox .mono { flex: 1; min-width: 0; }
@@ -396,13 +405,30 @@ html.dark .dv-hero { background: color-mix(in srgb, var(--card) 96%, var(--accen
   .dv-hero { flex-direction: column; text-align: center; padding: 26px 18px 18px; gap: 16px; }
   .dv-main { justify-items: center; width: 100%; }
   .dv-main h2 { white-space: normal; }
-  .dv-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(64px, 1fr)); width: 100%; }
-  .dv-actions .btn { height: 64px; flex-direction: column; gap: 4px; border-radius: 18px; font-size: 12px; padding: 0 4px; }
-  .dv-actions .btn.primary { grid-column: 1 / -1; height: 48px; flex-direction: row; border-radius: 999px; font-size: 15px; }
+  .dv-actions { width: 100%; }
+  .dv-actions .btn { flex: 1 1 64px; height: 64px; flex-direction: column; gap: 4px; border-radius: 18px; font-size: 12px; padding: 0 4px; }
+  .dv-actions .btn.primary { flex-basis: 100%; height: 48px; flex-direction: row; border-radius: 999px; font-size: 15px; }
   .dv-facts { display: none; }
-  .ov-grid { grid-template-columns: 1fr; }
 }
 @media (min-width: 761px) and (max-width: 1100px) { .dv-facts { display: none; } }
+/* Compact: a phone held upright. */
+@media (max-width: 599.98px) {
+  .row:has(> .ctl > :is(.seg, .swatches, .field):not([hidden])) > :is(.text, .ctl) { flex: 1 1 100%; justify-content: flex-start; }
+  .row .field { width: 100%; text-align: start; font-size: 16px; }
+  .row .seg { width: 100%; }
+  .row .seg button { padding: 0 8px; }
+  /* A label longer than the whole line wraps inside its button. */
+  .two > .btn { flex: 1 1 auto; width: auto; min-width: 0; height: auto; min-height: var(--btn-h); white-space: normal; }
+  .two > .btn.big { min-height: var(--big-h); }
+}
+/* Medium too: beside the sidebar a card is hardly wider than on a phone. */
+@media (max-width: 839.98px) {
+  /* Every choice stays in view: what does not fit on one line goes to a second one. */
+  .row .ctl:has(> .seg) { flex-shrink: 1; }
+  .row .seg { display: flex; flex-wrap: wrap; border-radius: 20px; }
+  .row .seg button { flex: 1 1 auto; }
+  .ov-grid { grid-template-columns: 1fr; }
+}
 
 /* ---- Shortcuts: one card per shortcut, with its Add button ---- */
 .sc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; margin-bottom: 18px; }
