@@ -5,12 +5,13 @@
 'use strict';
 
 const assert = require('assert');
+const { EventEmitter } = require('events');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const https = require('https');
 const { execFileSync } = require('child_process');
-const { LiveShare, volumeOf, MAX_SIDECAR_BYTES } = require('../rzlive.js');
+const { LiveShare, volumeOf, MAX_SIDECAR_BYTES, MAX_SIDECARS } = require('../rzlive.js');
 
 const SP = fs.mkdtempSync(path.join(os.tmpdir(), 'rzlive-'));
 try {
@@ -108,6 +109,66 @@ const opts = { key: fs.readFileSync(path.join(SP, 'k.pem')), cert: fs.readFileSy
  });
  assert.strictEqual(chunkedCode, 413, 'oversized chunked sidecar returns 413');
  assert.strictEqual((await req('GET', base + '/.DS_Store')).d, 'x', 'previous valid sidecar preserved after 413');
+
+ // Disk COPY/MOVE onto a previously PUT sidecar name (.DS_Store) must never overwrite an unowned disk .DS_Store
+ fs.writeFileSync(path.join(dir, '.DS_Store'), 'real-disk-ds-store');
+ assert.strictEqual((await req('COPY', base + '/Report.docx', null, { destination: base + '/.DS_Store' })).code, 403, 'COPY from disk onto sidecar name returns 403');
+ assert.strictEqual(fs.readFileSync(path.join(dir, '.DS_Store'), 'utf8'), 'real-disk-ds-store', 'disk COPY onto sidecar name must not overwrite unowned disk .DS_Store');
+ assert.strictEqual((await req('GET', base + '/.DS_Store')).d, 'x', 'in-memory sidecar preserved after rejected disk COPY');
+ assert.strictEqual((await req('MOVE', base + '/Report.docx', null, { destination: base + '/.DS_Store' })).code, 403, 'MOVE from disk onto sidecar name returns 403');
+ assert.strictEqual(fs.readFileSync(path.join(dir, '.DS_Store'), 'utf8'), 'real-disk-ds-store', 'disk MOVE onto sidecar name must not overwrite unowned disk .DS_Store');
+ assert.strictEqual(fs.readFileSync(path.join(dir, 'Report.docx'), 'utf8'), 'v2', 'source file intact after rejected disk MOVE');
+ assert.strictEqual((await req('COPY', base + '/Report.docx', null, { destination: base + '/._fresh' })).code, 403, 'COPY from disk onto new sidecar name returns 403');
+ assert.strictEqual(fs.existsSync(path.join(dir, '._fresh')), false, 'disk COPY must not create sidecar file on disk');
+ fs.unlinkSync(path.join(dir, '.DS_Store'));
+
+ // Sidecar entry-count cap returns 413 for new keys while still allowing updates to existing keys
+ const share = ls.shares.get(info.token);
+ for (let i = 0; share.sidecars.size < MAX_SIDECARS; i++) {
+  assert.strictEqual((await req('PUT', base + `/._cap_${i}`, 'v')).code, 201, `sidecar #${i} within cap succeeds`);
+ }
+ assert.strictEqual((await req('PUT', base + '/._cap_overflow', 'v')).code, 413, 'new sidecar past MAX_SIDECARS returns 413');
+ assert.strictEqual(share.sidecars.size, MAX_SIDECARS, 'sidecar count stays capped at MAX_SIDECARS');
+ assert.strictEqual((await req('COPY', base + '/.DS_Store', null, { destination: base + '/._cap_copy_overflow' })).code, 413, 'sidecar COPY to new key past MAX_SIDECARS returns 413');
+ assert.strictEqual((await req('PUT', base + '/.DS_Store', 'updated')).code, 201, 'updating existing sidecar key succeeds at cap');
+ assert.strictEqual((await req('GET', base + '/.DS_Store')).d, 'updated', 'existing sidecar content updated at cap');
+
+ // tooLarge settles promptly when socket is already destroyed/aborted or closes mid-drain
+ const raceTimeout = (p, label) => Promise.race([
+  p,
+  new Promise((_, rej) => setTimeout(() => rej(new Error(label + ' did not settle')), 500)),
+ ]);
+ const mkFake = (props) => {
+  const r = Object.assign(new EventEmitter(), {
+   method: 'PUT',
+   url: base + '/.DS_Store',
+   headers: { 'content-length': String(MAX_SIDECAR_BYTES + 1) },
+   complete: false,
+   readableEnded: false,
+   aborted: false,
+   destroyed: false,
+   resume() {},
+   destroy() { this.destroyed = true; },
+   ...props,
+  });
+  const w = { headersSent: false, destroyed: false, writeHead() { this.headersSent = true; }, end() {} };
+  return { r, w };
+ };
+ {
+  const { r, w } = mkFake({ destroyed: true });
+  await raceTimeout(ls._handle(r, w), 'tooLarge on pre-destroyed socket');
+ }
+ {
+  const { r, w } = mkFake({ aborted: true });
+  await raceTimeout(ls._handle(r, w), 'tooLarge on pre-aborted socket');
+ }
+ {
+  const { r, w } = mkFake({});
+  const p = ls._handle(r, w);
+  r.destroyed = true;
+  r.emit('close');
+  await raceTimeout(p, 'tooLarge on close event during drain');
+ }
 
  // LiveShare.mount() rejects loopback, unspecified, and link-local IPv4 by default
  let mounterCalls = 0;
