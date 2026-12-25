@@ -677,8 +677,13 @@ class Updates {
   }
 
   _set(fields) {
-    // A release check or installer stage change supersedes any outstanding browser launch.
-    if ('checking' in fields || 'stage' in fields) this.browserAttempt = null;
+    // Refreshing the same offer must not swallow the result of a concurrent Download click.
+    const changedOffer = 'latest' in fields && (
+      fields.releaseUrl !== this.status.releaseUrl ||
+      assetIdentity(fields.download || {}, fields.latest) !== assetIdentity(this.status.download || {}, this.status.latest)
+    );
+    if (changedOffer) this.status.installError = '';
+    if (changedOffer || 'stage' in fields) this.browserAttempt = null;
     Object.assign(this.status, fields);
     this.onChange();
   }

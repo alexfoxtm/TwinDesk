@@ -66,10 +66,15 @@ function updater(assets, { current = '3.3.4-202', logs = [], opened = [] } = {})
   let rejectFirst;
   ok.openUrl = () => new Promise((_, reject) => { rejectFirst = reject; });
   const first = ok.open();
+  const refresh = ok.check(true);
+  let rejectCurrent;
+  ok.openUrl = () => new Promise((_, reject) => { rejectCurrent = reject; });
+  const current = ok.openDownload();
+  await refresh;
   const changes = [];
   ok.onChange = () => changes.push(ok.view.installError);
-  ok.openUrl = async () => { throw new Error('private launch details'); };
-  await ok.openDownload();
+  rejectCurrent(new Error('private launch details'));
+  await current;
   const failure = ok.view.installError;
   assert.match(failure, /open the browser/i);
   assert.strictEqual(ok.view.stage, '');
@@ -83,6 +88,13 @@ function updater(assets, { current = '3.3.4-202', logs = [], opened = [] } = {})
   await first;
   assert.strictEqual(ok.view.installError, '');
   assert.deepStrictEqual(changes, [failure, ''], 'only the failure and retry publish state');
+
+  ok._fail('Previous installer error');
+  const next = 'v3.3.4-204';
+  ok.fetch = async () => ({ ok: true, json: async () => [{ tag_name: next, assets: [DMG(next)] }] });
+  await ok.check(true);
+  assert.equal(ok.view.latest, '3.3.4-204');
+  assert.equal(ok.view.installError, '', 'a different release starts without the old error');
 
   console.log('updates-missing-asset: missing Mac files and browser failures are reported, retry works');
 })().catch((e) => {
