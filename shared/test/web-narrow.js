@@ -3,7 +3,9 @@
 // web/lang, drawn by the real web/ in headless Chrome with a stub computer. No control is cut by its
 // card or the window, no control covers its row's words, a segmented control, the accent swatches and
 // a text field sit under their label, and the tab bar's labels stay apart and inside the bar. At
-// 768 px, where the sidebar leaves a narrow column, nothing is cut or covered either.
+// 768 px, where the sidebar leaves a narrow column, nothing is cut or covered either. The remote's note
+// (remote.html, which the phone apps show too) never lies over a button of the touchpad or the
+// presentation remote, and the page goes back when the note does.
 // Run with: node shared/test/web-narrow.js (needs Chrome and a Node with WebSocket)
 'use strict';
 
@@ -112,12 +114,55 @@ const OPEN = (n) => `(() => {
   return !!row;
 })()`;
 
+// The remote with its note up, then without: the buttons the note covers, and where the first one starts.
+const REMOTE = 'file://' + path.resolve(__dirname, '../../android/app/src/main/assets/web/remote.html');
+const APP = `window.TD = new Proxy({}, { get: (_, k) => (k === 'lang' || k === 'tr' || k === 'move' || k === 'motion' ? undefined : () => {}) });`;
+const NOTE = (mode, state) => `(async () => {
+  const drawn = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 0))));
+  tdRecv({ t: 'opts', mode: ${JSON.stringify(mode)}, name: 'Work Mac', connected: true });
+  tdRecv({ t: 'remote.state', allowed: true });
+  await drawn();
+  const first = document.querySelector(${JSON.stringify(mode)} === 'pad' ? '#keys' : '#p-row');
+  const before = first.getBoundingClientRect().top;
+  tdRecv(${JSON.stringify(state)});
+  await drawn();
+  const note = document.getElementById('note').getBoundingClientRect();
+  const covered = [...document.querySelectorAll('#pad-view button, #present-view button')].filter((b) => b.checkVisibility()).filter((b) => {
+    const r = b.getBoundingClientRect();
+    return r.top < note.bottom && r.bottom > note.top && r.left < note.right && r.right > note.left;
+  }).map((b) => b.textContent.trim());
+  const cut = first.parentElement.lastElementChild.getBoundingClientRect().bottom > innerHeight;
+  tdRecv({ t: 'remote.state', allowed: true });
+  await drawn();
+  return { up: note.height > 0, covered, cut, back: first.getBoundingClientRect().top === before };
+})()`;
+
+async function remoteNote(inst) {
+  const { targetId, sessionId: sid } = await cdp.newPage(inst.conn, 'about:blank');
+  await inst.conn.send('Page.addScriptToEvaluateOnNewDocument', { source: APP }, sid);
+  for (const [width, height] of [[360, 640], [320, 568], [720, 360]]) {
+    await inst.conn.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: true }, sid);
+    const loaded = cdp.waitEvent(inst.conn, 'Page.loadEventFired', sid, 15000);
+    await inst.conn.send('Page.navigate', { url: REMOTE }, sid);
+    await loaded;
+    // A low window keeps the touchpad's keys in place: the pane heights in Remote.kt count on it.
+    for (const mode of height < 480 ? ['present'] : ['present', 'pad']) {
+      for (const state of [{ t: 'remote.state', allowed: false, off: true }, { t: 'remote.state', allowed: false, why: 'A longer reason, which takes more than one line on a phone that is held upright.' }]) {
+        const r = await cdp.evaluate(inst.conn, sid, NOTE(mode, state));
+        assert.deepEqual(r, { up: true, covered: [], cut: false, back: true }, `remote ${mode} at ${width}x${height}: the note covers no button`);
+      }
+    }
+  }
+  await inst.conn.send('Target.closeTarget', { targetId }).catch(() => {});
+}
+
 async function main() {
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const inst = await cdp.launch({ profile: path.join(os.tmpdir(), 'twindesk-web-narrow') });
   const found = new Map(); // what is wrong -> where
   let drawn = 0;
   try {
+    await remoteNote(inst);
     for (const lang of LANGS) {
       const { targetId, sessionId: sid } = await cdp.newPage(inst.conn, 'about:blank');
       await inst.conn.send('Page.addScriptToEvaluateOnNewDocument', { source: stub(lang) }, sid);
@@ -146,7 +191,7 @@ async function main() {
     server.close();
   }
   assert.equal(found.size, 0, `${found.size} faults on narrow pages:\n  ${[...found].map(([w, at]) => `${w} (${at.join(', ')})`).join('\n  ')}`);
-  console.log(`web-narrow: ok (${drawn} pages, ${LANGS.length} languages, ${WIDTHS.join(', ')} px)`);
+  console.log(`web-narrow: ok (${drawn} pages, ${LANGS.length} languages, ${WIDTHS.join(', ')} px; the remote's note covers no button)`);
 }
 
 main().catch((e) => { console.log(`FAIL ${e && e.message ? e.message : e}`); process.exitCode = 1; });

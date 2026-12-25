@@ -140,7 +140,7 @@ h1.head { font-size: var(--head-size); line-height: 32px; font-weight: 700; marg
 .row:has(> .ctl > :is(.seg, .swatches, .field):not([hidden])), .row:has(> .ctl > input[type=range]) { flex-wrap: wrap; }
 .row:has(> .ctl > :is(.seg, .swatches, .field):not([hidden])) > .text { flex-basis: 200px; }
 .row:has(> .ctl > input[type=range]) > .text { flex-basis: auto; }
-.row .field { width: 200px; text-align: end; padding: var(--space-8) var(--space-12); font-size: var(--base); }
+.row .field { width: 200px; text-align: end; padding: var(--space-8) var(--space-12); font-size: 16px; }
 .note { border-radius: var(--r-card); padding: var(--space-12) var(--space-16); font-size: 14px; margin-bottom: var(--space-16); background: var(--chip); color: var(--text); }
 .note.info { background: var(--accent-soft); }
 .note.warn { background: color-mix(in srgb, var(--warn) 15%, transparent); }
@@ -424,7 +424,7 @@ html.dark .dv-hero { background: color-mix(in srgb, var(--card) 96%, var(--accen
 /* Compact: a phone held upright. */
 @media (max-width: 599.98px) {
   .row:has(> .ctl > :is(.seg, .swatches, .field):not([hidden])) > :is(.text, .ctl) { flex: 1 1 100%; justify-content: flex-start; }
-  .row .field { width: 100%; text-align: start; font-size: 16px; }
+  .row .field { width: 100%; text-align: start; }
   .row .seg { width: 100%; }
   .row .seg button { padding: 0 var(--space-8); }
   /* A label longer than the whole line wraps inside its button. */

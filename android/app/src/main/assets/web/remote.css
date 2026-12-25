@@ -21,12 +21,15 @@ body:not(.pad):not(.air) .kbd-only, body:not(.pad) .pad-only, body:not(.gamepad)
 #top button::after { content: ""; position: absolute; inset: -8px -4px; }
 #b-close { width: 40px; padding: 0; }
 #note { position: fixed; top: calc(56px + var(--st)); left: 12px; right: 12px; padding: var(--space-12); border-radius: var(--r-field); background: #3a2a10; font-size: 14px; line-height: 1.4; z-index: 3; pointer-events: none; }
+/* --note-room (remote.js): what the note takes, so the buttons start below it. A small pane keeps its keys
+   where they are: Remote.kt and Pages.swift count on that height. */
 /* Remote off on the computer: turned on from here (pair.sync, like every two-way switch). */
 #note-on { display: block; margin-top: var(--space-8); height: 34px; padding: 0 var(--space-16); font-size: var(--text-button); background: var(--accent); border-color: var(--accent); pointer-events: auto; }
 #note-on[hidden] { display: none; }
 
 /* ---- touchpad ---- (Remote.kt and Pages.swift add up this stack and the voice one: keep the three together) */
 #pad-view { position: fixed; top: calc(48px + var(--st)); left: 0; right: 0; bottom: 0; display: flex; flex-direction: column; gap: var(--space-8); padding: var(--space-12) calc(var(--space-12) + var(--sr)) calc(var(--space-16) + var(--sb)) calc(var(--space-12) + var(--sl)); box-sizing: border-box; }
+@media (min-height: 480px) { #pad-view { padding-top: calc(var(--space-12) + var(--note-room, 0px)); } }
 #keys { flex: none; display: flex; gap: var(--space-4); overflow-x: auto; touch-action: pan-x; scrollbar-width: none; }
 #keys::-webkit-scrollbar { display: none; }
 #keys button { flex: none; min-width: 48px; height: 40px; padding: 0 var(--space-8); font-size: var(--text-button); }
@@ -150,7 +153,7 @@ body.voice { touch-action: auto; }
 @media (orientation: landscape) { #air-view { grid-template: 1fr 64px / 1fr 80px; } }
 
 /* ---- presentation remote: Next big under the thumb, Previous above it, the pointer at the bottom ---- */
-#present-view { position: fixed; top: calc(48px + var(--st)); left: 0; right: 0; bottom: 0; display: grid; gap: var(--space-8); padding: var(--space-12) calc(var(--space-12) + var(--sr)) calc(var(--space-16) + var(--sb)) calc(var(--space-12) + var(--sl)); box-sizing: border-box;
+#present-view { position: fixed; top: calc(48px + var(--st)); left: 0; right: 0; bottom: 0; display: grid; gap: var(--space-8); padding: calc(var(--space-12) + var(--note-room, 0px)) calc(var(--space-12) + var(--sr)) calc(var(--space-16) + var(--sb)) calc(var(--space-12) + var(--sl)); box-sizing: border-box;
   grid-template: "row row" 48px "timer timer" 64px "prev prev" 1fr "next next" 2fr "point point" 72px / 1fr 1fr; }
 #p-row { grid-area: row; display: flex; gap: var(--space-8); }
 #p-row button { flex: 1 1 auto; padding: 0 var(--space-4); font-size: var(--text-button); touch-action: manipulation; }
