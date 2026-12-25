@@ -107,9 +107,6 @@ internal object DeskActions {
     // accents are about 2:1), then the dark ink, so a meaningful icon stays readable.
     fun onAccent(fill: Color): Color = if (contrast(Color.White, fill) >= 3f) Color.White else Color(0xFF101014)
 
-    // The same white-or-ink choice for small text, which needs 4.5:1 rather than the icon's 3:1.
-    fun onAccentText(fill: Color): Color = if (contrast(Color.White, fill) >= 4.5f) Color.White else Color(0xFF101014)
-
     private fun contrast(a: Color, b: Color): Float {
         val x = a.luminance()
         val y = b.luminance()
@@ -246,7 +243,7 @@ class DeskModeActivity : ComponentActivity() {
 }
 
 @Composable
-private fun DeskModeScreen(core: Core, battery: Int?, plugged: Boolean, close: () -> Unit, files: () -> Unit) {
+internal fun DeskModeScreen(core: Core, battery: Int?, plugged: Boolean, close: () -> Unit, files: () -> Unit) {
     var clock by androidx.compose.runtime.remember { mutableStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
         while (true) {
@@ -321,9 +318,6 @@ private fun DeskModeScreen(core: Core, battery: Int?, plugged: Boolean, close: (
                                 if (DeskActions.deckAllowed(host?.id, core.host?.id, core.link.connected, core.deck.offered, core.moduleOn("deck")))
                                     context.startActivity(deckIntent(context))
                             },
-                            // The default white label is only about 2:1 on the green, orange and
-                            // teal accents; small text needs 4.5:1.
-                            colors = androidx.compose.material3.ButtonDefaults.buttonColors(contentColor = DeskActions.onAccentText(pal.accent)),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Icon(Ico.deck, null, modifier = Modifier.size(18.dp))
