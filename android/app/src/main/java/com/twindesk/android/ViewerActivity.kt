@@ -41,8 +41,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -74,7 +75,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.zIndex
 import androidx.core.view.WindowCompat
@@ -242,10 +242,10 @@ class ViewerActivity : ComponentActivity() {
                 Text(
                     "${tr("Volume")} $percent%",
                     color = Color.White,
-                    fontSize = 13.sp,
-                    modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp)
-                        .background(Color(0xE6202124), RoundedCornerShape(16.dp))
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(Space.s12)
+                        .background(Color(0xE6202124), MaterialTheme.shapes.large)
+                        .padding(horizontal = Space.s12, vertical = Space.s8),
                 )
             }
         }, close = close)
@@ -363,8 +363,8 @@ internal fun BoxScope.ViewerBarOverlay(
     AnimatedVisibility(visible,
         enter = if (reduceMotion) EnterTransition.None else fadeIn(),
         exit = if (reduceMotion) ExitTransition.None else fadeOut(),
-        modifier = Modifier.align(Alignment.TopCenter).padding(top = if (macViewer) 40.dp else 28.dp,
-            start = if (macViewer) 10.dp else 0.dp, end = if (macViewer) 10.dp else 0.dp)) {
+        modifier = Modifier.align(Alignment.TopCenter).padding(top = if (macViewer) Space.s40 else 28.dp,
+            start = if (macViewer) Space.s8 else 0.dp, end = if (macViewer) Space.s8 else 0.dp)) {
         val density = LocalDensity.current
         var barWidth by remember { mutableStateOf(Dp.Unspecified) }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -372,9 +372,9 @@ internal fun BoxScope.ViewerBarOverlay(
             if (note.isNotEmpty()) Text(
                 note,
                 color = Color.White,
-                fontSize = 12.sp,
-                modifier = Modifier.padding(top = 6.dp).widthIn(max = if (macViewer) barWidth else Dp.Unspecified).fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp)).background(Color(0xE6202124)).padding(horizontal = 12.dp, vertical = 8.dp),
+                fontSize = TypeSize.s12,
+                modifier = Modifier.padding(top = Space.s8).widthIn(max = if (macViewer) barWidth else Dp.Unspecified).fillMaxWidth()
+                    .clip(MaterialTheme.shapes.large).background(Color(0xE6202124)).padding(horizontal = Space.s12, vertical = Space.s8),
             )
         }
     }
@@ -490,15 +490,15 @@ internal fun BoxScope.ViewerChrome(
     if (macViewer && !dockOpen && (!bar || !keyboard)) {
         val label = if (bar) tr("Hide viewer controls") else tr("Show viewer controls")
         Box(Modifier.align(Alignment.TopCenter).width(64.dp).height(48.dp)
-            .clip(RoundedCornerShape(16.dp)).semantics { contentDescription = label }
+            .clip(MaterialTheme.shapes.large).semantics { contentDescription = label }
             .clickable(role = Role.Button) { bar = !bar; menu = "" }, contentAlignment = Alignment.TopCenter) {
-            Box(Modifier.padding(top = 10.dp).width(34.dp).height(4.dp)
-                .clip(RoundedCornerShape(2.dp)).background(Color(0x99FFFFFF)))
+            Box(Modifier.padding(top = Space.s12).width(34.dp).height(4.dp)
+                .clip(CircleShape).background(Color(0x99FFFFFF)))
         }
     }
     if (!macViewer) Box(
-        Modifier.align(Alignment.TopCenter).padding(top = 4.dp).width(72.dp).height(18.dp)
-            .clip(RoundedCornerShape(9.dp)).background(Color(0x55FFFFFF)).clickable { bar = !bar },
+        Modifier.align(Alignment.TopCenter).padding(top = Space.s4).width(72.dp).height(18.dp)
+            .clip(CircleShape).background(Color(0x55FFFFFF)).clickable { bar = !bar },
     )
     ViewerBarOverlay(bar && !dockOpen, macViewer, motionReduced, note = s.spaceNote) {
         if (macViewer) {
@@ -537,20 +537,20 @@ internal fun BoxScope.ViewerChrome(
                 onStop = if (s.remote && s.sharing) ({ stop() }) else null,
                 onClose = { close() },
             )
-        } else Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        } else Column(Modifier.fillMaxWidth().padding(horizontal = Space.s8), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color(0xE6202124))
-                    .horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).background(Color(0xE6202124))
+                    .horizontalScroll(rememberScrollState()).padding(horizontal = Space.s8, vertical = Space.s4),
+                horizontalArrangement = Arrangement.spacedBy(Space.s4),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(name, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(start = 8.dp).widthIn(max = 160.dp))
+                    modifier = Modifier.padding(start = Space.s8).widthIn(max = 160.dp))
                 // Which way the picture comes: the USB cable, or Wi-Fi.
                 Text(
-                    doctorTransport(core), color = Color.White, fontSize = 11.sp,
-                    modifier = Modifier.padding(end = 4.dp).clip(RoundedCornerShape(6.dp))
-                        .background(if (core.link.wired) Color(0xFF30D158).copy(alpha = 0.35f) else Color(0x33FFFFFF)).padding(horizontal = 6.dp, vertical = 2.dp),
+                    doctorTransport(core), color = Color.White, fontSize = TypeSize.s11,
+                    modifier = Modifier.padding(end = Space.s4).clip(MaterialTheme.shapes.small)
+                        .background(if (core.link.wired) Color(0xFF30D158).copy(alpha = 0.35f) else Color(0x33FFFFFF)).padding(horizontal = Space.s8, vertical = Space.s2),
                 )
                 if (s.remote) {
                     for (mode in if (dockReady) emptyList() else modes) {
@@ -576,15 +576,15 @@ internal fun BoxScope.ViewerChrome(
                 TextButton(onClick = { s.end(); close() }) { Text(tr("Close"), color = Color.White) }
             }
             if (s.viewing && s.videoPlaying && s.sharing) s.doctorSummary?.let {
-                Text(it, color = Color(0xFFB9BDC6), fontSize = 11.sp,
-                    modifier = Modifier.padding(top = 4.dp, start = 8.dp, end = 8.dp)
-                        .clip(RoundedCornerShape(6.dp)).background(Color(0xE6202124))
-                        .padding(horizontal = 8.dp, vertical = 4.dp))
+                Text(it, color = Color(0xFFB9BDC6), fontSize = TypeSize.s11,
+                    modifier = Modifier.padding(top = Space.s4, start = Space.s8, end = Space.s8)
+                        .clip(MaterialTheme.shapes.small).background(Color(0xE6202124))
+                        .padding(horizontal = Space.s8, vertical = Space.s4))
             }
 
             if (!dockReady && s.remote && s.displays.size > 1) {
                 Row(
-                    Modifier.padding(top = 6.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color(0xE6202124)).padding(horizontal = 8.dp, vertical = 2.dp),
+                    Modifier.padding(top = Space.s8).fillMaxWidth().clip(MaterialTheme.shapes.large).background(Color(0xE6202124)).padding(horizontal = Space.s8, vertical = Space.s2),
                     horizontalArrangement = Arrangement.Center,
                 ) {
                     MacDisplayPick(s.displays, if (s.sharing && s.mode != "extend") s.displayId else "", onDark = true) { s.pickDisplay(it); bar = true }
