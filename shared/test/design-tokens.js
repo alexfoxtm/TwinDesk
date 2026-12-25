@@ -49,17 +49,17 @@ const systemOf = (rel) => (/^(?:web|android)\//.test(rel) ? 'material' : 'mac');
 // is left out (DESIGN.md, Optical exceptions).
 function offScale(css, allowed) {
   const optical = new Set();
-  css.split('\n').forEach((line, i) => { if (/\/\*\s*optical:\s*\S/.test(line)) optical.add(i + 1); });
+  css.split('\n').forEach((line, i) => { if (/\/\*\s*optical:\s*(?:(?!\*\/).)*?[a-z]{2,}\s+(?:(?!\*\/).)*?[a-z]{2,}/i.test(line)) optical.add(i + 1); });
   const plain = css.replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, ' '));
   const out = [];
-  for (const m of plain.matchAll(/(?<=[{;]\s*)(-{0,2}[a-z][a-z0-9-]*)\s*:\s*([^;{}]+)(?=[;}])/g)) {
-    const kind = KINDS.find((k) => PROPERTY[k].test(m[1]));
+  for (const m of plain.matchAll(/(?<=[{;]\s*)(-{0,2}[a-z][a-z0-9-]*)\s*:\s*([^;{}]+)(?=[;}])/gi)) {
+    const kind = KINDS.find((k) => PROPERTY[k].test(m[1].toLowerCase()));
     if (!kind) continue;
     // In the font shorthand only the first length is the size; the line height follows it.
-    const value = m[1] === 'font' ? m[2].split('/')[0] : m[2];
-    for (const n of value.matchAll(/(?<![\w.#-])[-+]?(\d*\.?\d+)(px|rem|pt)\b/g)) {
-      const px = Number(n[1]) * (n[2] === 'rem' ? 16 : 1);
-      if (n[2] !== 'pt' && (px <= 1 || allowed[kind].has(px))) continue;
+    const value = m[1].toLowerCase() === 'font' ? m[2].split('/')[0] : m[2];
+    for (const n of value.matchAll(/(?<![\w.#-])[-+]?(\d*\.?\d+)(px|rem|pt)\b/gi)) {
+      const px = Number(n[1]) * (n[2].toLowerCase() === 'rem' ? 16 : 1);
+      if (n[2].toLowerCase() !== 'pt' && (px <= 1 || allowed[kind].has(px))) continue;
       const line = plain.slice(0, m.index).split('\n').length;
       if (!optical.has(line)) out.push({ kind, line, text: `${m[1]}: ${m[2].trim().replace(/\s+/g, ' ')}`, value: n[0] });
     }
@@ -104,6 +104,7 @@ function compare(now, base) {
   assert.deepEqual(found(':root { --r-card: 5px; --row-pad: 7px 8px; --title-size: 14px; --text: #111; --au-top-h: 51px; }'), ['radius 5px 1', 'space 7px 1', 'font 14px 1']);
   assert.deepEqual(found('/* margin: 7px; */\na { margin: 7px; } /* optical: the glyph sits low */\na { margin: 7px; }'), ['space 7px 3']);
   assert.deepEqual(found('@media (max-width: 7px) { a { padding: calc(8px + 5px); } }'), ['space 5px 1']);
+  assert.deepEqual(found('a { margin: 7px; } /* optical: . */\na { PADDING: 7PX; }'), ['space 7px 1', 'space 7PX 2'], 'a reason is words, and capitals do not hide a value');
   const base = { 'a.css': { space: 2 } };
   assert.deepEqual(compare({ 'a.css': { space: 2 } }, base), { worse: [], better: [] });
   assert.equal(compare({ 'a.css': { space: 1, font: 1 } }, base).worse.length, 1, 'one kind cannot pay for another');
@@ -140,6 +141,26 @@ assert.ok(files.length > 30, `the walk found the stylesheets (${files.length})`)
   for (const rel of files.filter((f) => systemOf(f) === 'mac')) {
     for (const [, name] of read(rel).matchAll(/var\((--(?:space|text|r)-[a-z0-9-]+)/g)) assert.ok(name in have, `${rel}: ${name} is not in ${TOKENS}`);
   }
+}
+
+// A misspelt name drops the whole declaration without a word: every var(--x) without a fallback is
+// declared by a stylesheet of the same pages, or set by their scripts or HTML.
+{
+  const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const group = (rel) => (systemOf(rel) === 'mac' ? 'mac' : path.dirname(rel));
+  const known = {};
+  for (const rel of files) for (const [, name] of read(rel).matchAll(/(?<![\w-])(--[\w-]+)\s*:/g)) (known[group(rel)] = known[group(rel)] || new Set()).add(name);
+  const scripts = { mac: ['mac', 'mac/mesh', 'shared'] };
+  for (const g of new Set(files.map(group))) {
+    for (const dir of scripts[g] || [g]) {
+      for (const n of fs.readdirSync(path.join(ROOT, dir)).filter((f) => /\.(?:js|html)$/.test(f))) {
+        for (const [, name] of read(`${dir}/${n}`).matchAll(/(?<!var\()['"`; {](--[a-z][\w-]*)['"]?\s*[:,]/g)) (known[g] = known[g] || new Set()).add(name);
+      }
+    }
+  }
+  const missing = [];
+  for (const rel of files) for (const [, name] of read(rel).matchAll(/var\(\s*(--[\w-]+)\s*\)/g)) if (!(known[group(rel)] || new Set()).has(name)) missing.push(`${rel}: ${name}`);
+  assert.deepEqual([...new Set(missing)], [], 'every var() without a fallback has a declared name');
 }
 
 const now = {};

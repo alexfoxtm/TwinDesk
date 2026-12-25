@@ -350,7 +350,7 @@ internal fun ViewerFrame(
 }
 
 // Where the viewer's bar sits: top centre, under the handle. Nothing here limits the Mac viewer's bar but
-// the pane, 10 dp in from each side: MacViewerToolbar.kt fits its one row to that width. A note under it
+// the pane, 8 dp in from each side: MacViewerToolbar.kt fits its one row to that width. A note under it
 // (a desktop the Mac could not switch to) is as wide as the bar.
 @Composable
 internal fun BoxScope.ViewerBarOverlay(
