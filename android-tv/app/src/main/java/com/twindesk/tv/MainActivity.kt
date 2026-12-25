@@ -23,6 +23,9 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 
+// The rail: the safe area, a tab, and the gap to the page.
+private const val RAIL_WIDTH = 304
+
 class MainActivity : Activity() {
     private lateinit var tv: Tv
     private lateinit var title: TextView
@@ -35,7 +38,6 @@ class MainActivity : Activity() {
     private val redraw: () -> Unit = { render() }
     private var pendingShare: List<Uri> = emptyList()
     private val PENDING_SHARE = "pendingShare"
-    private val dp get() = resources.displayMetrics.density
 
     private val tabs = listOf("overview" to "Overview", "connection" to "Connection", "screen" to "Screen", "sound" to "Sound", "files" to "Files", "general" to "General", "about" to "About")
     private val icons = mapOf("overview" to R.drawable.ic_overview, "connection" to R.drawable.ic_connection, "screen" to R.drawable.ic_screen, "sound" to R.drawable.ic_sound,
@@ -46,24 +48,23 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         tv = Tv.get(this)
-        val d = dp
         val root = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setBackgroundColor(0xFF111114.toInt()) }
 
         // The rail: the logo and the tabs.
         val side = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(0xFF0A0A0D.toInt())
-            setPadding((24 * d).toInt(), (32 * d).toInt(), (24 * d).toInt(), (24 * d).toInt())
+            setPadding(px(SafeArea.SIDES), px(SafeArea.TOP_BOTTOM), px(Space.s24), px(SafeArea.TOP_BOTTOM))
         }
         val brand = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        brand.addView(ImageView(this).apply { setImageResource(R.drawable.twindesk_logo) }, LinearLayout.LayoutParams((44 * d).toInt(), (44 * d).toInt()))
-        brand.addView(TextView(this).apply { text = "TwinDesk TV"; textSize = 22f; setTextColor(0xFFFFFFFF.toInt()); typeface = Typeface.DEFAULT_BOLD; setPadding((12 * d).toInt(), 0, 0, 0) })
+        brand.addView(ImageView(this).apply { setImageResource(R.drawable.twindesk_logo) }, LinearLayout.LayoutParams(px(Space.s40), px(Space.s40)))
+        brand.addView(TextView(this).apply { text = "TwinDesk TV"; textSize = TypeSize.s22; setTextColor(0xFFFFFFFF.toInt()); typeface = Typeface.DEFAULT_BOLD; setPadding(px(Space.s12), 0, 0, 0) })
         side.addView(brand)
         // Under the title: a dot (green while connected), the computer and the ping.
-        val state = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding((4 * d).toInt(), (10 * d).toInt(), 0, (24 * d).toInt()) }
+        val state = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(px(Space.s4), px(Space.s8), 0, px(Space.s12)) }
         dot = View(this)
-        state.addView(dot, LinearLayout.LayoutParams((10 * d).toInt(), (10 * d).toInt()))
-        linkLine = TextView(this).apply { textSize = 15f; setTextColor(0xFFB0B0B8.toInt()); setPadding((10 * d).toInt(), 0, 0, 0); maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
+        state.addView(dot, LinearLayout.LayoutParams(px(10), px(10)))
+        linkLine = TextView(this).apply { textSize = TypeSize.s15; setTextColor(0xFFB0B0B8.toInt()); setPadding(px(Space.s8), 0, 0, 0); maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
         state.addView(linkLine)
         side.addView(state)
         for ((id, label) in tabs) {
@@ -71,18 +72,18 @@ class MainActivity : Activity() {
             val b = button(label, "tab:$id") { if (tab != id) { tab = id; render() } else firstInBody()?.requestFocus() }
             b.gravity = Gravity.CENTER_VERTICAL or Gravity.START
             b.setCompoundDrawablesRelativeWithIntrinsicBounds(icons.getValue(id), 0, 0, 0)
-            b.compoundDrawablePadding = (16 * d).toInt()
+            b.compoundDrawablePadding = px(Space.s16)
             b.compoundDrawableTintList = resources.getColorStateList(R.color.button_text, theme)
             b.setOnFocusChangeListener { _, has -> if (has && tab != id) { tab = id; render() } }
             rail[id] = b
-            side.addView(b, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(0, (4 * d).toInt(), 0, (4 * d).toInt()) })
+            side.addView(b, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(0, px(Space.s4), 0, px(Space.s4)) })
         }
-        root.addView(ScrollView(this).apply { addView(side); isFillViewport = true; setBackgroundColor(0xFF0A0A0D.toInt()) }, LinearLayout.LayoutParams((280 * d).toInt(), ViewGroup.LayoutParams.MATCH_PARENT))
+        root.addView(ScrollView(this).apply { addView(side); isFillViewport = true; setBackgroundColor(0xFF0A0A0D.toInt()) }, LinearLayout.LayoutParams(px(RAIL_WIDTH), ViewGroup.LayoutParams.MATCH_PARENT))
 
         // The page.
-        val page = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding((48 * d).toInt(), (32 * d).toInt(), (48 * d).toInt(), (24 * d).toInt()) }
-        title = TextView(this).apply { textSize = 30f; setTextColor(0xFFFFFFFF.toInt()); typeface = Typeface.DEFAULT_BOLD; setPadding(0, 0, 0, (14 * d).toInt()) }
-        status = TextView(this).apply { textSize = 16f; setTextColor(0xFFB0B0B8.toInt()); setPadding(0, (6 * d).toInt(), 0, (14 * d).toInt()) }
+        val page = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(px(Space.s24), px(SafeArea.TOP_BOTTOM), px(SafeArea.SIDES), px(SafeArea.TOP_BOTTOM)) }
+        title = TextView(this).apply { textSize = TypeSize.s32; setTextColor(0xFFFFFFFF.toInt()); typeface = Typeface.DEFAULT_BOLD; setPadding(0, 0, 0, px(Space.s12)) }
+        status = TextView(this).apply { textSize = TypeSize.s16; setTextColor(0xFFB0B0B8.toInt()); setPadding(0, px(Space.s4), 0, px(Space.s12)) }
         page.addView(title)
         page.addView(status)
         body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -239,7 +240,7 @@ class MainActivity : Activity() {
 
     private fun needsComputer(what: String): Boolean {
         if (tv.link.connected) return false
-        text("Connect to a computer to $what.", 18f)
+        text("Connect to a computer to $what.", TypeSize.s16)
         row(button("Go to Connection", "goconn") { rail.getValue("connection").requestFocus() })
         return true
     }
@@ -247,18 +248,18 @@ class MainActivity : Activity() {
     private fun overview() {
         val h = tv.link.host
         if (!tv.link.connected || h == null) {
-            text("TwinDesk TV shows a computer’s screen and plays its sound, sends files both ways and takes its mouse and keyboard.", 18f)
+            text("TwinDesk TV shows a computer’s screen and plays its sound, sends files both ways and takes its mouse and keyboard.", TypeSize.s16)
             val paired = tv.store.hosts()
             if (paired.isNotEmpty()) {
                 heading("Your computers")
                 for (c in paired) row(button("Connect to ${c.name}", "c:${c.id}") { tv.connect(c) })
             }
             row(button("Pair with a computer", "goconn") { rail.getValue("connection").requestFocus() })
-            if (tv.phones.connected) { heading("Phone"); text("${tv.phones.name} is connected. Its trackpad moves a pointer on this TV.", 16f) }
+            if (tv.phones.connected) { heading("Phone"); text("${tv.phones.name} is connected. Its trackpad moves a pointer on this TV.", TypeSize.s16) }
             return
         }
         big(h.name)
-        text(osName(h.os), 16f)
+        text(osName(h.os), TypeSize.s16)
         if (tv.webViewOk) row(button("Show ${h.name}’s screen", "show") { showScreen() }, button("Send files", "send") { pickFiles() }, button("Disconnect", "disconnect") { tv.disconnect() })
         else row(button("Send files", "send") { pickFiles() }, button("Disconnect", "disconnect") { tv.disconnect() })
         heading("At a glance")
@@ -278,15 +279,15 @@ class MainActivity : Activity() {
         val h = tv.link.host
         if (tv.link.connected && h != null) {
             big(h.name)
-            text(osName(h.os), 16f)
+            text(osName(h.os), TypeSize.s16)
             row(button("Disconnect", "disconnect") { tv.disconnect() })
         }
         if ((tv.link.connected && h != null) || tv.phones.connected) {
             heading("Cursor and keyboard")
             val who = listOfNotNull(h?.takeIf { tv.link.connected }?.let { "${it.name}’s mouse and keyboard" }, tv.phones.takeIf { it.connected }?.let { "${it.name}’s trackpad" }).joinToString(" and ")
-            if (InputService.running != null) text(if (tv.link.connected && h != null) "On. Move the pointer past the edge of ${h.name}’s screen towards this TV, as you place it on ${h.name}." else "On. ${tv.phones.name}’s trackpad moves the pointer here.", 16f)
+            if (InputService.running != null) text(if (tv.link.connected && h != null) "On. Move the pointer past the edge of ${h.name}’s screen towards this TV, as you place it on ${h.name}." else "On. ${tv.phones.name}’s trackpad moves the pointer here.", TypeSize.s16)
             else {
-                text((if (tv.inputAsked && h != null) "${h.name}’s cursor came over. " else "") + "To use $who here, switch on TwinDesk TV in Accessibility.", 16f)
+                text((if (tv.inputAsked && h != null) "${h.name}’s cursor came over. " else "") + "To use $who here, switch on TwinDesk TV in Accessibility.", TypeSize.s16)
                 row(button("Open Accessibility settings", "a11y") { tv.openInputSettings() })
             }
         }
@@ -299,14 +300,14 @@ class MainActivity : Activity() {
                 val here = found.any { it.id == c.id }
                 row(button("Connect to ${c.name}" + if (here) "" else " (not seen)", "c:${c.id}") { tv.connect(c) }, button("Forget", "f:${c.id}") { tv.forget(c.id) })
             }
-            if (tv.link.state == "failed") text(tv.link.message, 16f)
+            if (tv.link.state == "failed") text(tv.link.message, TypeSize.s16)
         }
         val known = tv.store.hosts()
         val others = found.filter { f -> known.none { it.id == f.id } }
         if (others.isNotEmpty() || !tv.link.connected) {
             heading(if (others.isEmpty()) "Looking for computers…" else "Pair with a computer")
             for (f in others) row(button((if (f.invited) "Pair: ${f.name} asked" else "Pair with ${f.name}") + " (${osName(f.os)})", "p:${f.id}") { tv.pair(f) })
-            if (others.isEmpty()) text("Computers with TwinDesk open on this network show here.", 16f)
+            if (others.isEmpty()) text("Computers with TwinDesk open on this network show here.", TypeSize.s16)
         }
     }
 
@@ -319,16 +320,16 @@ class MainActivity : Activity() {
 
     private fun general() {
         choices("Connect when this app opens", listOf("on" to "On", "off" to "Off"), if (tv.store.autoConnect) "on" else "off") { tv.store.autoConnect = it == "on"; tv.changed() }
-        text("Connects to the computer this TV used last.", 15f)
+        text("Connects to the computer this TV used last.", TypeSize.s15)
         choices("Open the screen when a computer shares", listOf("on" to "On", "off" to "Off"), if (tv.store.autoShow) "on" else "off") { tv.store.autoShow = it == "on"; tv.changed() }
-        text("When a computer picks this TV in Share screen, its screen opens here. With Off, open it from Screen.", 15f)
+        text("When a computer picks this TV in Share screen, its screen opens here. With Off, open it from Screen.", TypeSize.s15)
         heading("This TV’s name")
-        text("Computers see this TV as ${tv.store.deviceName}. Change it in the TV’s Settings, under Device Preferences › About › Device name.", 16f)
+        text("Computers see this TV as ${tv.store.deviceName}. Change it in the TV’s Settings, under Device Preferences › About › Device name.", TypeSize.s16)
         if (Build.VERSION.SDK_INT < 29) {
             heading("Storage")
-            if (storageOk()) text("Allowed. Received files go to Downloads › TwinDesk.", 16f)
+            if (storageOk()) text("Allowed. Received files go to Downloads › TwinDesk.", TypeSize.s16)
             else {
-                text("Allow storage so this TV can save files it receives.", 16f)
+                text("Allow storage so this TV can save files it receives.", TypeSize.s16)
                 row(button("Allow storage", "storage") { requestPermissions(arrayOf(android.Manifest.permission.WRITE_EXTERNAL_STORAGE), 2) })
             }
         }
@@ -338,16 +339,16 @@ class MainActivity : Activity() {
     private fun about() {
         val info = runCatching { packageManager.getPackageInfo(packageName, 0) }.getOrNull()
         val code = info?.let { if (Build.VERSION.SDK_INT >= 28) it.longVersionCode.toInt() else it.versionCode }
-        val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, 0, 0, (12 * dp).toInt()) }
-        r.addView(ImageView(this).apply { setImageResource(R.drawable.twindesk_logo) }, LinearLayout.LayoutParams((88 * dp).toInt(), (88 * dp).toInt()))
-        val words = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding((20 * dp).toInt(), 0, 0, 0) }
-        words.addView(TextView(this).apply { text = "TwinDesk TV"; textSize = 26f; setTextColor(0xFFFFFFFF.toInt()); typeface = Typeface.DEFAULT_BOLD })
+        val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, 0, 0, px(Space.s12)) }
+        r.addView(ImageView(this).apply { setImageResource(R.drawable.twindesk_logo) }, LinearLayout.LayoutParams(px(88), px(88)))
+        val words = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(px(Space.s20), 0, 0, 0) }
+        words.addView(TextView(this).apply { text = "TwinDesk TV"; textSize = TypeSize.s26; setTextColor(0xFFFFFFFF.toInt()); typeface = Typeface.DEFAULT_BOLD })
         for (line in AboutVersion.lines(info?.versionName, code)) {
-            words.addView(TextView(this).apply { text = line; textSize = 16f; setTextColor(0xFFB0B0B8.toInt()) })
+            words.addView(TextView(this).apply { text = line; textSize = TypeSize.s16; setTextColor(0xFFB0B0B8.toInt()) })
         }
         r.addView(words)
         body.addView(r)
-        text("A computer’s screen, sound, files, mouse and keyboard on this TV. Works with TwinDesk on Mac, Windows and Linux.", 16f)
+        text("A computer’s screen, sound, files, mouse and keyboard on this TV. Works with TwinDesk on Mac, Windows and Linux.", TypeSize.s16)
         heading("This TV")
         fact("Name", tv.store.deviceName)
         fact("Model", listOf(Build.MANUFACTURER.replaceFirstChar { it.uppercase() }, Build.MODEL).joinToString(" "))
@@ -356,14 +357,14 @@ class MainActivity : Activity() {
         heading("TwinDesk")
         fact("License", "GPL-3.0")
         fact("Source", "github.com/alexfoxtm/TwinDesk")
-        text("Copyright © 2026 inukaasith", 15f)
+        text("Copyright © 2026 inukaasith", TypeSize.s15)
     }
 
     private fun screen() {
         if (needsComputer("see its screen here")) return
         val h = tv.link.host ?: return
         if (!tv.webViewOk) {
-            text("This TV’s Android System WebView (version ${tv.webView}) is too old for ${h.name}’s screen and sound. Update Android System WebView in the Play Store, then open TwinDesk TV again. Files and the cursor work now.", 16f)
+            text("This TV’s Android System WebView (version ${tv.webView}) is too old for ${h.name}’s screen and sound. Update Android System WebView in the Play Store, then open TwinDesk TV again. Files and the cursor work now.", TypeSize.s16)
             row(button("Open the Play Store", "webview") { openWebViewStore() })
             return
         }
@@ -371,62 +372,62 @@ class MainActivity : Activity() {
         else row(button("Show ${h.name}’s screen", "show") { showScreen() })
         val modes = listOf("mirror" to "Mirror", "extend" to "Extend").filter { it.first in tv.screen.modes }
         choices("Mode", modes, tv.screen.mode) { tv.screen.pick(it) }
-        text(if (tv.screen.mode == "extend") "This TV is a second screen next to ${h.name}’s." else "This TV shows what is on ${h.name}’s screen.", 15f)
+        text(if (tv.screen.mode == "extend") "This TV is a second screen next to ${h.name}’s." else "This TV shows what is on ${h.name}’s screen.", TypeSize.s15)
         choices("Resolution", tv.RES.map { it.first.toString() to it.second }, tv.store.value("res", "1080")) { tv.setValue("res", it.toInt()) }
         choices("Smoothness", tv.PACE, tv.store.value("pace", "fast")) { tv.setValue("pace", it) }
-        text("The same settings as Share screen on ${h.name}: a change on either one changes both.", 15f)
+        text("The same settings as Share screen on ${h.name}: a change on either one changes both.", TypeSize.s15)
     }
 
     private fun sound() {
         if (needsComputer("play its sound here")) return
         val h = tv.link.host ?: return
-        if (!tv.webViewOk) { text("Sound needs a newer Android System WebView. See Screen.", 16f); return }
+        if (!tv.webViewOk) { text("Sound needs a newer Android System WebView. See Screen.", TypeSize.s16); return }
         choices("Play ${h.name}’s sound here", listOf("on" to "On", "off" to "Off"), if (tv.store.sound) "on" else "off") { tv.setSound(it == "on") }
         heading("Volume")
         val r = row(
             button("−", "vol-", "Volume down") { tv.setVolume(tv.store.volume - 10) },
-            TextView(this).apply { text = "${tv.store.volume}%"; textSize = 22f; setTextColor(0xFFFFFFFF.toInt()); gravity = Gravity.CENTER; minWidth = (90 * dp).toInt() },
+            TextView(this).apply { text = "${tv.store.volume}%"; textSize = TypeSize.s22; setTextColor(0xFFFFFFFF.toInt()); gravity = Gravity.CENTER; minWidth = px(90) },
             button("+", "vol+", "Volume up") { tv.setVolume(tv.store.volume + 10) },
         )
         r.tag = "volrow"
-        text("Over the TV’s own volume. The computer keeps playing on its own speakers too unless you mute it there.", 15f)
+        text("Over the TV’s own volume. The computer keeps playing on its own speakers too unless you mute it there.", TypeSize.s15)
     }
 
     private fun files() {
         if (needsComputer("send and receive files")) return
         val h = tv.link.host ?: return
         row(button("Send files to ${h.name}", "send") { pickFiles() })
-        text("Files from ${h.name} go to Downloads › TwinDesk. You can also use Share in another app and pick TwinDesk TV.", 15f)
+        text("Files from ${h.name} go to Downloads › TwinDesk. You can also use Share in another app and pick TwinDesk TV.", TypeSize.s15)
         heading("Recent")
         val recent = tv.files.recent.toList()
-        if (recent.isEmpty()) text(tv.files.line.ifEmpty { "Nothing yet." }, 16f)
+        if (recent.isEmpty()) text(tv.files.line.ifEmpty { "Nothing yet." }, TypeSize.s16)
         else {
-            if (tv.files.line.endsWith("…")) text(tv.files.line, 16f)
-            for (l in recent) text(l, 16f)
+            if (tv.files.line.endsWith("…")) text(tv.files.line, TypeSize.s16)
+            for (l in recent) text(l, TypeSize.s16)
         }
     }
 
     private fun pairing(p: PairState) {
         when (p.phase) {
             "code" -> {
-                text("Check that ${p.name} shows the same code:", 18f)
-                body.addView(TextView(this).apply { text = p.code.chunked(3).joinToString(" "); textSize = 64f; setTextColor(0xFFFFFFFF.toInt()); typeface = Typeface.MONOSPACE; setPadding(0, 12, 0, 24) })
+                text("Check that ${p.name} shows the same code:", TypeSize.s16)
+                body.addView(TextView(this).apply { text = p.code.chunked(3).joinToString(" "); textSize = 64f /* optical: the pairing code, read from across the room */; setTextColor(0xFFFFFFFF.toInt()); typeface = Typeface.MONOSPACE; setPadding(0, px(Space.s8), 0, px(Space.s12)) })
                 row(button("The codes match", "match") { tv.link.confirmCode() }, button("Cancel", "cancel") { tv.link.cancelPairing() })
             }
-            "failed" -> { text(p.error, 18f); row(button("Back", "back") { tv.link.cancelPairing() }) }
-            "waiting" -> { text("Waiting for ${p.name} to confirm…", 18f); row(button("Cancel", "cancel") { tv.link.cancelPairing() }) }
-            else -> { text("Connecting to ${p.name}…", 18f); row(button("Cancel", "cancel") { tv.link.cancelPairing() }) }
+            "failed" -> { text(p.error, TypeSize.s16); row(button("Back", "back") { tv.link.cancelPairing() }) }
+            "waiting" -> { text("Waiting for ${p.name} to confirm…", TypeSize.s16); row(button("Cancel", "cancel") { tv.link.cancelPairing() }) }
+            else -> { text("Connecting to ${p.name}…", TypeSize.s16); row(button("Cancel", "cancel") { tv.link.cancelPairing() }) }
         }
     }
 
     // A phone pairing with this TV (Phones.kt): the code shows here and on the phone.
     private fun phonePairing(p: Phones.PairReq) {
         when {
-            p.code.isEmpty() -> { text("Pairing with ${p.name}…", 18f); row(button("Cancel", "pcancel") { tv.phones.respondPair(false) }) }
-            p.allowed -> { text("Waiting for ${p.name}: tap Pair there when the codes match.", 18f); row(button("Cancel", "pcancel") { tv.phones.respondPair(false) }) }
+            p.code.isEmpty() -> { text("Pairing with ${p.name}…", TypeSize.s16); row(button("Cancel", "pcancel") { tv.phones.respondPair(false) }) }
+            p.allowed -> { text("Waiting for ${p.name}: tap Pair there when the codes match.", TypeSize.s16); row(button("Cancel", "pcancel") { tv.phones.respondPair(false) }) }
             else -> {
-                text("Check that ${p.name} shows the same code:", 18f)
-                body.addView(TextView(this).apply { text = p.code.chunked(3).joinToString(" "); textSize = 64f; setTextColor(0xFFFFFFFF.toInt()); typeface = Typeface.MONOSPACE; setPadding(0, 12, 0, 24) })
+                text("Check that ${p.name} shows the same code:", TypeSize.s16)
+                body.addView(TextView(this).apply { text = p.code.chunked(3).joinToString(" "); textSize = 64f /* optical: the pairing code, read from across the room */; setTextColor(0xFFFFFFFF.toInt()); typeface = Typeface.MONOSPACE; setPadding(0, px(Space.s8), 0, px(Space.s12)) })
                 row(button("The codes match", "pmatch") { tv.phones.respondPair(true) }, button("Cancel", "pcancel") { tv.phones.respondPair(false) })
             }
         }
@@ -437,11 +438,11 @@ class MainActivity : Activity() {
         val ph = tv.phones
         heading("Phones")
         if (ph.connected) {
-            text("${ph.name} is connected. Its trackpad moves a pointer on this TV.", 16f)
+            text("${ph.name} is connected. Its trackpad moves a pointer on this TV.", TypeSize.s16)
             row(button("Disconnect ${ph.name}", "pdisc") { ph.disconnect() })
         }
         for ((pid, pname) in ph.paired().filter { it.first != ph.id || !ph.connected }) row(button("Forget $pname", "pf:$pid") { ph.forget(pid) })
-        text("On a phone, open TwinDesk, then Connection › Connect with Android, and pick this TV.", 15f)
+        text("On a phone, open TwinDesk, then Connection › Connect with Android, and pick this TV.", TypeSize.s15)
     }
 
     private fun osName(os: String) = when (os) { "mac" -> "Mac"; "linux" -> "Linux"; else -> "PC" }
@@ -449,17 +450,17 @@ class MainActivity : Activity() {
     // ---- views ----
 
     private fun heading(s: String) = body.addView(TextView(this).apply {
-        text = s; textSize = 20f; setTextColor(0xFFFFFFFF.toInt()); typeface = Typeface.DEFAULT_BOLD; setPadding(0, (22 * dp).toInt(), 0, 8)
+        text = s; textSize = TypeSize.s22; setTextColor(0xFFFFFFFF.toInt()); typeface = Typeface.DEFAULT_BOLD; setPadding(0, px(Space.s20), 0, px(Space.s4))
     })
 
-    private fun big(s: String) = body.addView(TextView(this).apply { text = s; textSize = 26f; setTextColor(0xFFFFFFFF.toInt()); typeface = Typeface.DEFAULT_BOLD })
+    private fun big(s: String) = body.addView(TextView(this).apply { text = s; textSize = TypeSize.s26; setTextColor(0xFFFFFFFF.toInt()); typeface = Typeface.DEFAULT_BOLD })
 
-    private fun text(s: String, size: Float) = body.addView(TextView(this).apply { text = s; textSize = size; setTextColor(0xFFD0D0D8.toInt()); setPadding(0, 6, 0, 10) })
+    private fun text(s: String, size: Float) = body.addView(TextView(this).apply { text = s; textSize = size; setTextColor(0xFFD0D0D8.toInt()); setPadding(0, px(Space.s4), 0, px(Space.s4)) })
 
     private fun fact(label: String, value: String) {
-        val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, (4 * dp).toInt(), 0, (4 * dp).toInt()) }
-        r.addView(TextView(this).apply { text = label; textSize = 17f; setTextColor(0xFFB0B0B8.toInt()) }, LinearLayout.LayoutParams((220 * dp).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT))
-        r.addView(TextView(this).apply { text = value; textSize = 17f; setTextColor(0xFFFFFFFF.toInt()) })
+        val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, px(Space.s4), 0, px(Space.s4)) }
+        r.addView(TextView(this).apply { text = label; textSize = TypeSize.s16; setTextColor(0xFFB0B0B8.toInt()) }, LinearLayout.LayoutParams(px(220), ViewGroup.LayoutParams.WRAP_CONTENT))
+        r.addView(TextView(this).apply { text = value; textSize = TypeSize.s16; setTextColor(0xFFFFFFFF.toInt()) })
         body.addView(r)
     }
 
@@ -471,8 +472,7 @@ class MainActivity : Activity() {
 
     private fun row(vararg views: View): LinearLayout {
         val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        val m = (8 * dp).toInt()
-        for (v in views) r.addView(v, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(0, m / 2, m, m / 2) })
+        for (v in views) r.addView(v, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(0, px(Space.s4), px(Space.s8), px(Space.s4)) })
         body.addView(r)
         return r
     }
@@ -482,10 +482,10 @@ class MainActivity : Activity() {
         tag = id
         description?.let { contentDescription = it }
         isAllCaps = false
-        textSize = 18f
+        textSize = TypeSize.s16
         setTextColor(resources.getColorStateList(R.color.button_text, theme))
         setBackgroundResource(R.drawable.button)
-        setPadding((22 * dp).toInt(), (10 * dp).toInt(), (22 * dp).toInt(), (10 * dp).toInt())
+        setPadding(px(Space.s24), px(Space.s8), px(Space.s24), px(Space.s8))
         isFocusable = true
         setOnClickListener { click() }
     }

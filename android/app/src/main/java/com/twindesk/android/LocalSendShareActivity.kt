@@ -109,7 +109,7 @@ class LocalSendShareActivity : ComponentActivity() {
         val transfer = ls.transfers.firstOrNull { it.id == transferId }
         val sending = preparing || transfer?.live == true
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-            Column(Modifier.widthIn(max = 560.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp)) {
+            Column(Modifier.widthIn(max = 560.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(Space.s16)) {
                 PageHead(getString(R.string.label_send_nearby), trCount(uris.size, "file"))
                 when {
                     uris.isEmpty() -> Note(tr("Nothing to send"))

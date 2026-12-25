@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -225,7 +226,7 @@ fun TilesCard(core: Core) {
         FlowRow {
             if (!collapsed) {
                 TextButton(onClick = { editing = !editing; sel = null }) {
-                    Text(if (editing) tr("Done") else tr("Edit"), color = pal.accent, fontSize = 14.sp, fontWeight = if (editing) FontWeight.SemiBold else null)
+                    Text(if (editing) tr("Done") else tr("Edit"), color = pal.accent, fontSize = TypeSize.s14, fontWeight = if (editing) FontWeight.SemiBold else null)
                 }
             }
             TextButton(onClick = {
@@ -234,20 +235,20 @@ fun TilesCard(core: Core) {
                 editing = false
                 sel = null
             }) {
-                Text(if (collapsed) tr("Show") else tr("Hide"), color = pal.accent, fontSize = 14.sp)
+                Text(if (collapsed) tr("Show") else tr("Hide"), color = pal.accent, fontSize = TypeSize.s14)
             }
         }
     }) {
         if (collapsed) return@MacCard
-        BoxWithConstraints(Modifier.fillMaxWidth().padding(12.dp)) {
-            val gap = 10.dp
+        BoxWithConstraints(Modifier.fillMaxWidth().padding(Space.s12)) {
+            val gap = Space.s8
             // The system's text size scales the cells too: at font scale 2 a name and its line need
             // more room than a phone-width four-across grid gives them.
             val scale = LocalDensity.current.fontScale.coerceIn(1f, 2f)
             val cell = (((maxWidth - gap * 3) / 4).coerceAtMost(120.dp)) * scale // four across on a phone
             val placed = Tiles.pack(shown, layout.rows)
             val cols = (placed.maxOfOrNull { it.col + it.w } ?: 0)
-            if (placed.isEmpty()) Text(if (editing) tr("Add shortcuts below.") else tr("No shortcuts. Tap Edit to add some."), color = pal.muted, fontSize = 13.sp, modifier = Modifier.padding(8.dp))
+            if (placed.isEmpty()) Text(if (editing) tr("Add shortcuts below.") else tr("No shortcuts. Tap Edit to add some."), color = pal.muted, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(Space.s8))
             else Box(Modifier.horizontalScroll(rememberScrollState())) {
                 Box(Modifier.width(cell * cols + gap * (cols - 1)).height(cell * layout.rows + gap * (layout.rows - 1))) {
                     for (p in placed) {
@@ -266,52 +267,52 @@ fun TilesCard(core: Core) {
         }
         if (editing) {
             Line()
-            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = Space.s16, vertical = Space.s12), verticalArrangement = Arrangement.spacedBy(Space.s12)) {
                 // How many rows: one up to MAX_ROWS.
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(tr("Rows"), color = pal.text, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s8)) {
+                    Text(tr("Rows"), color = pal.text, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
                     RoundButton(Ico.minus, tr("Remove"), layout.rows > 1) { set(layout.copy(rows = layout.rows - 1)) }
-                    Text("${layout.rows}", color = pal.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.width(22.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                    Text("${layout.rows}", color = pal.text, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.width(22.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                     RoundButton(Ico.plus, tr("Add"), layout.rows < Tiles.MAX_ROWS) { set(layout.copy(rows = layout.rows + 1)) }
                 }
                 // The selected tile: earlier, later, its size. None while its Deck page is gone.
                 val cur = sel?.let { id -> layout.items.firstOrNull { x -> x.id == id && byId.containsKey(id) } }
                 if (cur != null) {
                     val d = byId[cur.id]!!
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(d.label, color = pal.text, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s8)) {
+                        Text(d.label, color = pal.text, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                         val i = layout.items.indexOf(cur)
                         RoundButton(Ico.left, tr("Left arrow"), i > 0) { set(layout.copy(items = layout.items.toMutableList().apply { add(i - 1, removeAt(i)) })) }
                         RoundButton(Ico.right, tr("Right arrow"), i < layout.items.size - 1) { set(layout.copy(items = layout.items.toMutableList().apply { add(i + 1, removeAt(i)) })) }
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(tr("Size"), color = pal.text, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                        Text(tr("Size"), color = pal.text, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
                         // Large needs two rows (a square two by two): with one row, small or wide.
                         val sizes = listOf("s" to tr("Small"), "w" to tr("Wide")) + if (layout.rows >= 2) listOf("b" to tr("Large")) else emptyList()
                         Segments(sizes, if (cur.size == "b" && layout.rows == 1) "w" else cur.size) { s ->
                             set(layout.copy(items = layout.items.map { x -> if (x.id == cur.id) x.copy(size = s) else x }))
                         }
                     }
-                } else Text(tr("Tap a shortcut to move or resize it, or − to remove it."), color = pal.muted, fontSize = 13.sp)
+                } else Text(tr("Tap a shortcut to move or resize it, or − to remove it."), color = pal.muted, style = MaterialTheme.typography.bodyMedium)
                 // The rest, to add.
                 val rest = (defs + deckPageDefs).filter { d -> d.has() && layout.items.none { x -> x.id == d.id } }
                 if (rest.isNotEmpty()) {
-                    Text(tr("Add"), color = pal.muted, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(tr("Add"), color = pal.muted, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.s8), verticalArrangement = Arrangement.spacedBy(Space.s8)) {
                         for (d in rest) Row(
                             Modifier.clip(RoundedCornerShape(50)).background(pal.chip.takeIf { x -> x != Color.Transparent } ?: pal.hover)
                                 .clickable(role = Role.Button) { set(layout.copy(items = layout.items + Tiles.Item(d.id, "s"))); sel = d.id }
-                                .padding(start = 6.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                .padding(start = Space.s8, end = Space.s12, top = Space.s8, bottom = Space.s8),
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s8),
                         ) {
                             Tile(d.icon, d.colors, 24)
-                            Text(d.label, color = pal.text, fontSize = 13.5.sp)
+                            Text(d.label, color = pal.text, fontSize = TypeSize.s14)
                             Icon(Ico.plus, null, tint = pal.accent, modifier = Modifier.size(16.dp))
                         }
                     }
                 }
                 TextButton(onClick = { Tiles.reset(core.store); layout = Tiles.DEFAULT; sel = null }, modifier = Modifier.padding(start = 0.dp)) {
-                    Text(tr("Reset to default"), color = pal.bad, fontSize = 14.sp)
+                    Text(tr("Reset to default"), color = pal.bad, fontSize = TypeSize.s14)
                 }
             }
         }
@@ -334,36 +335,37 @@ private fun TileView(d: Def, p: Tiles.Placed, cell: Dp, gap: Dp, editing: Boolea
     val removeLabel = tr("Remove {label}", "label" to d.label)
     Box(Modifier.offset(x = (cell + gap) * p.col, y = (cell + gap) * p.row).size(w, h).then(modifier)) {
         Box(
-            Modifier.fillMaxSize().clip(RoundedCornerShape(22.dp)).background(bg)
-                .then(if (selected) Modifier.border(2.dp, pal.accent, RoundedCornerShape(22.dp)) else Modifier)
+            Modifier.fillMaxSize().clip(MaterialTheme.shapes.medium).background(bg)
+                .then(if (selected) Modifier.border(2.dp, pal.accent, MaterialTheme.shapes.medium) else Modifier)
                 .clickable(role = Role.Button, onClick = onTap)
                 // The − badge is a 24dp visual shortcut whose touch area cannot grow to 48dp
                 // without covering this tile and its neighbors; TalkBack removes through here.
                 .semantics {
                     if (editing) customActions = listOf(CustomAccessibilityAction(removeLabel) { onRemove(); true })
                 }
-                .padding(if (p.w == 1) 8.dp else 14.dp),
+                .padding(if (p.w == 1) PaddingValues(Space.s4) else if (p.h == 1) PaddingValues(horizontal = Space.s12, vertical = Space.s8) else PaddingValues(Space.s16)),
         ) {
             val alpha = if (missing) 0.4f else 1f
             when {
                 p.w == 1 -> Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                    Badge(d, on, 38, alpha)
-                    Spacer(Modifier.height(7.dp))
-                    Text(d.label, color = fg.copy(alpha = alpha), fontSize = 11.5.sp, lineHeight = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    // Four across on a phone leaves about 70 dp: the smaller badge keeps two lines of name.
+                    Badge(d, on, if (cell < 84.dp) 32 else 40, alpha)
+                    Spacer(Modifier.height(Space.s4))
+                    Text(d.label, color = fg.copy(alpha = alpha), fontSize = TypeSize.s11, lineHeight = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center, fontWeight = FontWeight.Medium)
                 }
-                p.h == 1 -> Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                p.h == 1 -> Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s12)) {
                     Badge(d, on, 40, alpha)
                     Column(Modifier.weight(1f)) {
-                        Text(d.label, color = fg.copy(alpha = alpha), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (state.isNotEmpty()) Text(state, color = sub.copy(alpha = alpha), fontSize = 11.5.sp, lineHeight = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(d.label, color = fg.copy(alpha = alpha), fontSize = TypeSize.s14, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (state.isNotEmpty()) Text(state, color = sub.copy(alpha = alpha), fontSize = TypeSize.s12, lineHeight = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                 }
                 else -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
                     Badge(d, on, 52, alpha)
                     Column {
-                        Text(d.label, color = fg.copy(alpha = alpha), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (state.isNotEmpty()) Text(state, color = sub.copy(alpha = alpha), fontSize = 12.5.sp, lineHeight = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(d.label, color = fg.copy(alpha = alpha), fontSize = TypeSize.s16, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (state.isNotEmpty()) Text(state, color = sub.copy(alpha = alpha), style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
@@ -407,4 +409,4 @@ private fun RoundButton(icon: ImageVector, label: String, enabled: Boolean, onCl
 }
 
 @Composable
-private fun Line() = Box(Modifier.padding(start = 16.dp).fillMaxWidth().height(1.dp).background(pal.line))
+private fun Line() = Box(Modifier.padding(start = Space.s16).fillMaxWidth().height(1.dp).background(pal.line))

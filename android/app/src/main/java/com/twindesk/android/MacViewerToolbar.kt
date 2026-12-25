@@ -50,7 +50,7 @@ private val chrome = Color(0xF5232427)
 private val border = Color(0xFF494A4F)
 private val muted = Color(0xFFC4C7CD)
 private val accent = Color(0xFFA9C9FF)
-private val chromeShape = RoundedCornerShape(17.dp)
+private val chromeShape = RoundedCornerShape(Radius.r16)
 private val menuColors = darkColorScheme(
     surface = Color(0xFF27282B), surfaceContainer = Color(0xFF27282B),
     onSurface = Color.White, onSurfaceVariant = muted, primary = accent,
@@ -59,7 +59,7 @@ private val menuColors = darkColorScheme(
 internal data class ViewerMenuEntry(val label: String, val selected: Boolean, val action: () -> Unit)
 
 private const val TITLE_MAX_DP = 224f
-private val presetStyle = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+private val presetStyle = TextStyle(fontSize = TypeSize.s14, fontWeight = FontWeight.SemiBold)
 
 @Composable
 internal fun MacViewerToolbar(
@@ -121,10 +121,10 @@ internal fun MacViewerToolbar(
             val presetsInMore = row.scaleInMenu && !viewOptions
             val spacesInMore = row.spacesInMenu && dockReady
             Row(Modifier.clip(chromeShape).background(chrome).border(1.dp, border, chromeShape)
-                .barSurface().padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                .barSurface().padding(horizontal = 6.dp, vertical = Space.s4), verticalAlignment = Alignment.CenterVertically) {
                 // It gives up width first (ellipsis), so the buttons at the end are never cut off.
                 ViewerTitle(title, detail, Modifier.weight(1f, fill = false)
-                    .padding(start = 10.dp, end = 8.dp).widthIn(max = TITLE_MAX_DP.dp))
+                    .padding(start = 10.dp, end = Space.s8).widthIn(max = TITLE_MAX_DP.dp))
                 // One tap each: Fill, Fit and Actual size while sharing, previous and next desktop when this
                 // viewer may switch them; as many groups as fit on the row.
                 var group = ""
@@ -231,15 +231,15 @@ private fun Modifier.barSurface(): Modifier = pointerInput(Unit) {
 @Composable
 private fun ViewerTitle(title: String, detail: String, modifier: Modifier) {
     Column(modifier, horizontalAlignment = Alignment.Start) {
-        Text(title, color = Color.White, fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold,
+        Text(title, color = Color.White, fontSize = TypeSize.s14, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(detail, color = muted, fontSize = 11.sp, lineHeight = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(detail, color = muted, fontSize = TypeSize.s11, lineHeight = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
 @Composable
 private fun ViewerTool(label: String, icon: ImageVector, active: Boolean, click: () -> Unit) {
-    Box(Modifier.size(48.dp).clip(RoundedCornerShape(11.dp))
+    Box(Modifier.size(48.dp).clip(MaterialTheme.shapes.medium)
         .background(if (active) Color(0x334E8BD9) else Color.Transparent)
         .clickable(role = Role.Button, onClick = click), contentAlignment = Alignment.Center) {
         Icon(icon, label, tint = if (active) accent else Color.White, modifier = Modifier.size(22.dp))
@@ -248,12 +248,12 @@ private fun ViewerTool(label: String, icon: ImageVector, active: Boolean, click:
 
 @Composable
 private fun ViewerPreset(label: String, description: String, selected: Boolean, click: () -> Unit) {
-    Box(Modifier.height(48.dp).widthIn(min = 48.dp).clip(RoundedCornerShape(11.dp))
+    Box(Modifier.height(48.dp).widthIn(min = 48.dp).clip(MaterialTheme.shapes.medium)
         .background(if (selected) Color(0x334E8BD9) else Color.Transparent)
         .clickable(role = Role.Button, onClick = click)
         .semantics { contentDescription = description; this.selected = selected }
         .padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
-        Text(label, color = if (selected) accent else Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Text(label, color = if (selected) accent else Color.White, fontSize = TypeSize.s14, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }
 
@@ -268,13 +268,13 @@ private fun ViewerPresetChoices(scale: String, onMenu: (String) -> Unit, onScale
 
 @Composable
 private fun ViewerDivider() {
-    Box(Modifier.padding(horizontal = 4.dp).width(1.dp).height(24.dp).background(border))
+    Box(Modifier.padding(horizontal = Space.s4).width(1.dp).height(24.dp).background(border))
 }
 
 @Composable
 private fun ViewerMenuLabel(label: String) {
-    Text(label, color = muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
-        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 2.dp))
+    Text(label, color = muted, fontSize = TypeSize.s12, fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.padding(start = Space.s16, end = Space.s16, top = Space.s8, bottom = Space.s2))
 }
 
 @Composable

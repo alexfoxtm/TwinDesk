@@ -40,13 +40,13 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [35], manifest = Config.NONE, qualifiers = "w360dp-h800dp-mdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE) // real text widths, as on the device
 class FileTransferActionsLayoutTest {
-    // The Files page: 24 dp each side (MainActivity Page), then MacRow's own 20 dp each side in a
+    // The Files page: 16 dp each side (MainActivity Page), then MacRow's own 16 dp each side in a
     // card. The Fold cover is 360 dp wide and the largest font scale is 2.
     private val longName = "Vacation photos and videos from the whole trip, final final copy (1).zip"
-    private val available = 360f - 24 * 2 - 20 * 2
+    private val available = 360f - 16 * 2 - 16 * 2
 
     // English is the text in the code; Russian comes from assets/i18n/ru.json as on the phone and
-    // is the case the review flagged: its Send and Cancel need more than the row's 272 dp.
+    // is the case the review flagged: its Send and Cancel need more than the row's 296 dp.
     private val languages = listOf("en", "ru")
 
     @Test
@@ -179,7 +179,7 @@ class FileTransferActionsLayoutTest {
             val compose = ComposeView(activity).apply {
                 setContent {
                     CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
-                        Column(Modifier.fillMaxSize().padding(horizontal = 24.dp)) { content() }
+                        Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) { content() }
                     }
                 }
             }

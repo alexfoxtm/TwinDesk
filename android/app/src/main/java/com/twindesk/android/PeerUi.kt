@@ -88,12 +88,12 @@ fun AndroidSection(core: Core, v: Int) {
     // Pairing from here (we're the guest): the code to compare.
     peer.link.pair?.let { p ->
         SettingsGroup(tr("Pairing with {name}", "name" to p.name)) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.padding(Space.s16), verticalArrangement = Arrangement.spacedBy(Space.s8)) {
                 when (p.phase) {
                     "code", "waiting" -> {
                         Text(tr("Check that {name} shows the same code.", "name" to p.name), color = pal.text)
-                        Text("${p.code.take(3)} ${p.code.drop(3)}", fontSize = 40.sp, fontWeight = FontWeight.Bold, color = pal.text)
-                        if (p.phase == "code") Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("${p.code.take(3)} ${p.code.drop(3)}", fontSize = 40.sp /* optical: the pairing code, read across a desk */, fontWeight = FontWeight.Bold, color = pal.text)
+                        if (p.phase == "code") Row(horizontalArrangement = Arrangement.spacedBy(Space.s8)) {
                             PButton(tr("Codes match"), true) { peer.link.confirmCode() }
                             PButton(tr("Cancel")) { peer.link.cancelPairing() }
                         } else Text(tr("Waiting for Allow on {name}…", "name" to p.name), color = pal.muted)
@@ -109,7 +109,7 @@ fun AndroidSection(core: Core, v: Int) {
     // what both phones can do while it holds the session.
     if (peer.connected) {
         val name = peer.peerName
-        SettingsGroup(name, action = { TextButton(onClick = { peer.disconnect() }) { Text(tr("Disconnect"), color = MaterialTheme.colorScheme.error, fontSize = 14.sp) } }) {
+        SettingsGroup(name, action = { TextButton(onClick = { peer.disconnect() }) { Text(tr("Disconnect"), color = MaterialTheme.colorScheme.error, fontSize = TypeSize.s14) } }) {
             SettingsRow(tr("Connected"), listOfNotNull(peer.peerModel.ifEmpty { null }, if (peer.role == "host") tr("Incoming connection") else tr("Outgoing connection")).joinToString(" · "), true)
             peer.busyLine?.let { SettingsRow(it, "") }
             SettingsRow(tr("Pages"), tr("Overview, Screen, Files and other pages now apply to {name}. Pages it doesn’t support are hidden while connected.", "name" to name))
@@ -125,7 +125,7 @@ fun AndroidSection(core: Core, v: Int) {
     SettingsGroup(tr("Phones, tablets and TVs"), action = {
         @Suppress("UNUSED_EXPRESSION") v // capture the revision in this remembered content
         if (peer.on) TextButton(onClick = { looking = true; Thread { runCatching { core.discovery.probe() } }.start() }, enabled = !looking) {
-            Text(if (looking) tr("Looking…") else tr("Refresh"), color = MaterialTheme.colorScheme.primary, fontSize = 14.sp)
+            Text(if (looking) tr("Looking…") else tr("Refresh"), color = MaterialTheme.colorScheme.primary, fontSize = TypeSize.s14)
         }
     }) {
         @Suppress("UNUSED_EXPRESSION") v // capture the revision in this remembered content
@@ -175,7 +175,7 @@ fun PeerPage(core: Core, v: Int, tab: String) {
         "Overview" -> {
             PageHead(name, listOfNotNull(tr("Connected"), peer.peerModel.ifEmpty { null }).joinToString(" · "))
             peer.busyLine?.let { Note(it) }
-            MacCard(name, action = { TextButton(onClick = { peer.disconnect() }) { Text(tr("Disconnect"), color = pal.bad, fontSize = 14.sp) } }) {
+            MacCard(name, action = { TextButton(onClick = { peer.disconnect() }) { Text(tr("Disconnect"), color = pal.bad, fontSize = TypeSize.s14) } }) {
                 var first = true
                 val row = @Composable { label: String, hint: String, button: String, go: () -> Unit ->
                     MacRow(label, hint, first) { PButton(button, first) { go() } }
@@ -307,9 +307,9 @@ fun PeerDialogs(core: Core, v: Int) {
             onDismissRequest = {}, containerColor = pal.card,
             title = { Text(tr("Pair with {name}?", "name" to p.name), color = pal.text) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(Space.s8)) {
                     Text(tr("Check that {name} shows the same code.", "name" to p.name), color = pal.muted)
-                    Text("${p.code.take(3)} ${p.code.drop(3)}", fontSize = 40.sp, fontWeight = FontWeight.Bold, color = pal.text)
+                    Text("${p.code.take(3)} ${p.code.drop(3)}", fontSize = 40.sp /* optical: the pairing code, read across a desk */, fontWeight = FontWeight.Bold, color = pal.text)
                 }
             },
             confirmButton = { TextButton(onClick = { peer.respondPair(true) }) { Text(tr("Allow"), color = pal.accent) } },
@@ -321,9 +321,9 @@ fun PeerDialogs(core: Core, v: Int) {
             onDismissRequest = {}, containerColor = pal.card,
             title = { Text(tr("Pair with {name}?", "name" to p.name), color = pal.text) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(Space.s8)) {
                     Text(tr("Check that {name} shows the same code.", "name" to p.name), color = pal.muted)
-                    Text("${p.code.take(3)} ${p.code.drop(3)}", fontSize = 40.sp, fontWeight = FontWeight.Bold, color = pal.text)
+                    Text("${p.code.take(3)} ${p.code.drop(3)}", fontSize = 40.sp /* optical: the pairing code, read across a desk */, fontWeight = FontWeight.Bold, color = pal.text)
                 }
             },
             confirmButton = { TextButton(onClick = { peer.link.confirmCode() }) { Text(tr("Codes match"), color = pal.accent) } },
@@ -361,7 +361,7 @@ private fun PeerBrowse(core: Core, what: String, close: () -> Unit) {
     @Suppress("UNUSED_EXPRESSION") v
     val peer = core.peer
     Box(Modifier.fillMaxSize().background(pal.content).safeDrawingPadding()) {
-        Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        Column(Modifier.fillMaxSize().padding(horizontal = Space.s16)) {
             if (!peer.connected) {
                 PageHead(peer.peerName.ifEmpty { tr("Phone") }, "")
                 Note(tr("Not connected. Connect from Connect › Connect with Android."), "warn")
@@ -385,7 +385,7 @@ private fun Problem(peer: Peer, r: JSONObject?, what: String, again: () -> Unit)
     if (e == "perm") {
         val none = r?.optString("perm") == "none"
         Note(if (none) tr("{name}’s TwinDesk can’t do this (its build doesn’t have it).", "name" to peer.peerName) else tr("{name} hasn’t allowed TwinDesk this yet.", "name" to peer.peerName), "warn")
-        if (!none) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (!none) Row(horizontalArrangement = Arrangement.spacedBy(Space.s8)) {
             PButton(tr("Ask on {name}", "name" to peer.peerName), true) { peer.ask("ask", JSONObject().put("what", what)) {} }
             PButton(tr("Try again")) { again() }
         }
@@ -412,12 +412,12 @@ private fun androidx.compose.foundation.layout.ColumnScope.MessagesBrowse(peer: 
     Problem(peer, r, "messages") { threads = null; load++ }
     LazyColumn(Modifier.fillMaxWidth()) {
         items(r.optJSONArray("items").objects()) { t ->
-            Column(Modifier.fillMaxWidth().clickable { open = t }.padding(vertical = 10.dp)) {
+            Column(Modifier.fillMaxWidth().clickable { open = t }.padding(vertical = Space.s12)) {
                 Row {
-                    Text(t.optString("name"), color = pal.text, fontSize = 16.sp, fontWeight = if (t.optBoolean("unread")) FontWeight.Bold else FontWeight.Normal, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(android.text.format.DateUtils.getRelativeTimeSpanString(t.optLong("at")).toString(), color = pal.faint, fontSize = 12.sp)
+                    Text(t.optString("name"), color = pal.text, fontSize = TypeSize.s16, fontWeight = if (t.optBoolean("unread")) FontWeight.Bold else FontWeight.Normal, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(android.text.format.DateUtils.getRelativeTimeSpanString(t.optLong("at")).toString(), color = pal.faint, fontSize = TypeSize.s12)
                 }
-                Text(t.optString("snippet"), color = pal.muted, fontSize = 13.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(t.optString("snippet"), color = pal.muted, fontSize = TypeSize.s14, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
     }
@@ -437,7 +437,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.Conversation(peer: Pe
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
         TextButton(onClick = back) { Text(tr("‹ Back"), color = pal.accent) }
-        Text(t.optString("name"), color = pal.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(t.optString("name"), color = pal.text, fontSize = TypeSize.s16, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
     if (r == null) Text("Loading…", color = pal.muted)
     Problem(peer, r, "messages") { load++ }
@@ -445,13 +445,13 @@ private fun androidx.compose.foundation.layout.ColumnScope.Conversation(peer: Pe
     LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, reverseLayout = true) {
         items(items) { m ->
             val out = m.optBoolean("out")
-            Box(Modifier.fillMaxWidth().padding(vertical = 3.dp), contentAlignment = if (out) Alignment.CenterEnd else Alignment.CenterStart) {
-                Column(Modifier.widthIn(max = 300.dp).clip(RoundedCornerShape(16.dp)).background(if (out) pal.accent else pal.card).padding(horizontal = 12.dp, vertical = 8.dp)) {
-                    if (!out && m.optString("fromName").isNotEmpty() && (t.optJSONArray("addrs")?.length() ?: 0) > 1) Text(m.optString("fromName"), color = pal.muted, fontSize = 12.sp)
+            Box(Modifier.fillMaxWidth().padding(vertical = Space.s4), contentAlignment = if (out) Alignment.CenterEnd else Alignment.CenterStart) {
+                Column(Modifier.widthIn(max = 300.dp).clip(MaterialTheme.shapes.large).background(if (out) pal.accent else pal.card).padding(horizontal = Space.s12, vertical = Space.s8)) {
+                    if (!out && m.optString("fromName").isNotEmpty() && (t.optJSONArray("addrs")?.length() ?: 0) > 1) Text(m.optString("fromName"), color = pal.muted, fontSize = TypeSize.s12)
                     val body = m.optString("body")
-                    if (body.isNotEmpty()) Text(body, color = if (out) Color.White else pal.text, fontSize = 15.sp)
-                    if (m.optBoolean("attachment")) Text(tr("Attachment"), color = if (out) Color.White else pal.muted, fontSize = 13.sp)
-                    if (m.optJSONArray("parts")?.length() ?: 0 > 0) Text(tr("Picture"), color = if (out) Color.White else pal.muted, fontSize = 13.sp)
+                    if (body.isNotEmpty()) Text(body, color = if (out) Color.White else pal.text, style = MaterialTheme.typography.bodyLarge)
+                    if (m.optBoolean("attachment")) Text(tr("Attachment"), color = if (out) Color.White else pal.muted, style = MaterialTheme.typography.bodyMedium)
+                    if (m.optJSONArray("parts")?.length() ?: 0 > 0) Text(tr("Picture"), color = if (out) Color.White else pal.muted, style = MaterialTheme.typography.bodyMedium)
                 }
             }
         }
@@ -463,9 +463,9 @@ private fun androidx.compose.foundation.layout.ColumnScope.Conversation(peer: Pe
     val sole = if (!blocked && addrCount == 1) addrs?.optString(0).orEmpty() else ""
     if (blocked) Note(tr("Answer group conversations on the phone."), "warn")
     else Note(sending, if (sendFailed) "bad" else "info")
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 8.dp)) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s8), modifier = Modifier.padding(vertical = Space.s8)) {
         OutlinedTextField(text, { text = it }, placeholder = { Text(tr("Message via {name}", "name" to peer.peerName), color = pal.faint) }, modifier = Modifier.weight(1f),
-            textStyle = androidx.compose.ui.text.TextStyle(fontSize = 15.sp, color = pal.text), shape = RoundedCornerShape(20.dp))
+            textStyle = androidx.compose.ui.text.TextStyle(fontSize = TypeSize.s15, color = pal.text), shape = RoundedCornerShape(Radius.r20))
         PButton(tr("Send"), true, enabled = !blocked && !inFlight && text.isNotBlank() && sole.isNotBlank()) {
             val body = text.trim()
             if (inFlight || blocked || body.isEmpty() || sole.isBlank()) return@PButton
@@ -523,14 +523,14 @@ private fun androidx.compose.foundation.layout.ColumnScope.Photos(peer: Peer) {
     Note(note)
     if (r == null) Text("Loading…", color = pal.muted)
     Problem(peer, r, "media") { r = null; load++ }
-    LazyVerticalGrid(GridCells.Adaptive(104.dp), Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(3.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+    LazyVerticalGrid(GridCells.Adaptive(104.dp), Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(Space.s4), verticalArrangement = Arrangement.spacedBy(Space.s4)) {
         itemsIndexed(items) { i, m ->
             val id = m.optString("id")
             LaunchedEffect(id) { if (!thumbs.containsKey(id)) { thumbs[id] = null; peer.ask("media.thumb", JSONObject().put("id", id)) { thumbs[id] = dataImage(it.optString("data")) } } }
             if (i == items.size - 1 && more) LaunchedEffect(i) { page() }
-            Box(Modifier.aspectRatio(1f).clip(RoundedCornerShape(4.dp)).background(pal.card).clickable { big = m }) {
+            Box(Modifier.aspectRatio(1f).clip(RoundedCornerShape(Radius.r4)).background(pal.card).clickable { big = m }) {
                 thumbs[id]?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
-                if (m.optBoolean("video")) Text("▶", color = Color.White, fontSize = 14.sp, modifier = Modifier.align(Alignment.BottomStart).padding(4.dp))
+                if (m.optBoolean("video")) Text("▶", color = Color.White, fontSize = TypeSize.s14, modifier = Modifier.align(Alignment.BottomStart).padding(Space.s4))
             }
         }
     }
@@ -543,7 +543,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.BigPhoto(peer: Peer, 
     LaunchedEffect(m) { peer.ask("media.view", JSONObject().put("id", m.optString("id")), 40_000) { r -> img = dataImage(r.optString("data")); failed = img == null } }
     Row(verticalAlignment = Alignment.CenterVertically) {
         TextButton(onClick = back) { Text(tr("‹ Back"), color = pal.accent) }
-        Text(m.optString("name"), color = pal.text, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        Text(m.optString("name"), color = pal.text, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         PButton(tr("Save to this phone"), true) {
             peer.ask("media.save", JSONObject().put("ids", JSONArray().put(m.optString("id")))) { r -> said(if (r.optBoolean("ok")) tr("Saving {file} in Downloads › TwinDesk…", "file" to m.optString("name")) else r.optString("error")) }
             back()
@@ -575,10 +575,10 @@ private fun androidx.compose.foundation.layout.ColumnScope.FilesBrowse(peer: Pee
         items(list) { f ->
             val dir = f.optBoolean("dir")
             val p = if (path.isEmpty()) f.optString("name") else "$path/${f.optString("name")}"
-            Row(Modifier.fillMaxWidth().clickable(enabled = dir) { path = p }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().clickable(enabled = dir) { path = p }.padding(vertical = Space.s8), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text((if (dir) "📁 " else "") + f.optString("name"), color = pal.text, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(if (dir) Files.plural(f.optInt("n"), "item") else FileClip.size(f.optLong("size")), color = pal.muted, fontSize = 12.sp)
+                    Text((if (dir) "📁 " else "") + f.optString("name"), color = pal.text, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(if (dir) Files.plural(f.optInt("n"), "item") else FileClip.size(f.optLong("size")), color = pal.muted, fontSize = TypeSize.s12)
                 }
                 PButton(tr("Save")) {
                     peer.ask("fs.save", JSONObject().put("paths", JSONArray().put(p))) { x -> note = if (x.optBoolean("ok")) tr("Saving {file} in Downloads › TwinDesk…", "file" to f.optString("name")) else x.optString("error") }
@@ -598,7 +598,7 @@ private fun TvPage(core: Core, v: Int, tab: String, name: String) {
     val peer = core.peer
     if (tab == "Overview") {
         PageHead(name, listOfNotNull(tr("Connected"), peer.peerModel.ifEmpty { null }).joinToString(", "))
-        MacCard(name, action = { TextButton(onClick = { peer.disconnect() }) { Text(tr("Disconnect"), color = pal.bad, fontSize = 14.sp) } }) {
+        MacCard(name, action = { TextButton(onClick = { peer.disconnect() }) { Text(tr("Disconnect"), color = pal.bad, fontSize = TypeSize.s14) } }) {
             MacRow(tr("Trackpad"), tr("Move a pointer on {name} and tap to click.", "name" to name), true)
         }
     } else PageHead(tr("Remote"), tr("Move a pointer on {name} and tap to click.", "name" to name))
@@ -611,7 +611,7 @@ private fun TvPad(peer: Peer) {
     val density = androidx.compose.ui.platform.LocalDensity.current.density
     val view = androidx.compose.ui.platform.LocalView.current
     Box(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).aspectRatio(1.25f).clip(RoundedCornerShape(22.dp)).background(pal.card)
+        Modifier.fillMaxWidth().padding(horizontal = Space.s16, vertical = Space.s8).aspectRatio(1.25f).clip(MaterialTheme.shapes.large).background(pal.card)
             .pointerInput(Unit) {
                 awaitEachGesture {
                     val first = awaitFirstDown(requireUnconsumed = false)
@@ -645,15 +645,15 @@ private fun TvPad(peer: Peer) {
             },
         contentAlignment = Alignment.Center,
     ) {
-        Text(tr("Drag to move, tap to click, two fingers to scroll"), color = pal.faint, fontSize = 13.sp, modifier = Modifier.padding(24.dp))
+        Text(tr("Drag to move, tap to click, two fingers to scroll"), color = pal.faint, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(Space.s24))
     }
     // The remote's buttons.
-    val key = @Composable { label: String, k: String, mod: Modifier -> Button(onClick = { peer.tvKey(k) }, modifier = mod.padding(4.dp), shape = RoundedCornerShape(14.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = pal.card, contentColor = pal.text)) { Text(label, fontSize = 15.sp, maxLines = 1) } }
-    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+    val key = @Composable { label: String, k: String, mod: Modifier -> Button(onClick = { peer.tvKey(k) }, modifier = mod.padding(Space.s4), shape = MaterialTheme.shapes.large,
+        colors = ButtonDefaults.buttonColors(containerColor = pal.card, contentColor = pal.text)) { Text(label, style = MaterialTheme.typography.bodyLarge, maxLines = 1) } }
+    Row(Modifier.fillMaxWidth().padding(horizontal = Space.s12)) {
         key(tr("Back"), "back", Modifier.weight(1f)); key(tr("Home"), "home", Modifier.weight(1f)); key(tr("Recent"), "recents", Modifier.weight(1f))
     }
-    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = Space.s12)) {
         key("◀", "left", Modifier.weight(1f)); key("▲", "up", Modifier.weight(1f)); key(tr("OK"), "ok", Modifier.weight(1f)); key("▼", "down", Modifier.weight(1f)); key("▶", "right", Modifier.weight(1f))
     }
 }

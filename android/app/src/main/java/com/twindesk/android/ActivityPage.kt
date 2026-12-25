@@ -13,7 +13,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import java.text.DateFormat
 import java.util.Date
 
@@ -50,7 +49,7 @@ internal fun ActivityPage(core: Core, v: Int) {
         (clips + notifs + files).sortedByDescending { it.at }
     }
     val opts = listOf("all" to tr("All"), "clip" to tr("Clipboard"), "notif" to tr("Notifications"), "file" to tr("Files"))
-    Segments(opts, kind, Modifier.fillMaxWidth().padding(bottom = 12.dp)) { kind = it }
+    Segments(opts, kind, Modifier.fillMaxWidth().padding(bottom = Space.s12)) { kind = it }
     val list = (if (kind == "all") all else all.filter { it.kind == kind }).take(200)
     SettingsGroup {
         if (list.isEmpty()) SettingsRow(tr("Nothing yet"), if (peerMode) "" else tr("Turn on Keep history on the Clipboard or Notifications page to keep it after TwinDesk closes"), first = true)

@@ -26,9 +26,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
@@ -57,7 +57,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
@@ -73,7 +72,7 @@ fun MediaPage(core: Core, v: Int) {
     }
     PageHead(tr("Media"), tr("Control what plays on {name}, and every device’s volume.", "name" to name))
     Segments(listOf("play" to tr("Play"), "devices" to tr("Devices")), tab) { tab = it }
-    Spacer(Modifier.height(14.dp))
+    Spacer(Modifier.height(Space.s16))
     if (tab == "play") PlayTab(core, name) else DevicesTab(core, name)
 }
 
@@ -86,23 +85,23 @@ private fun PlayTab(core: Core, name: String) {
     if (!connected) Note(tr("Connect to {name} to view and control its media.", "name" to name))
     MacCard {
         @Suppress("UNUSED_EXPRESSION") v // capture the revision in this remembered content
-        Column(Modifier.fillMaxWidth().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.fillMaxWidth().padding(Space.s20), horizontalAlignment = Alignment.CenterHorizontally) {
             // The art: the computer doesn't send any, so the app's place in TwinDesk's colours.
             Box(
-                Modifier.fillMaxWidth(0.62f).aspectRatio(1f).clip(RoundedCornerShape(28.dp))
+                Modifier.fillMaxWidth(0.62f).aspectRatio(1f).clip(MaterialTheme.shapes.extraLarge)
                     .background(Brush.linearGradient(listOf(Color(0xFFFF6482), Color(0xFFBF5AF2), Color(0xFF0A84FF)))),
                 contentAlignment = Alignment.Center,
             ) { Icon(Ico.media, null, tint = Color.White.copy(alpha = 0.9f), modifier = Modifier.size(72.dp)) }
-            Spacer(Modifier.height(18.dp))
-            Text(now?.title ?: tr("Nothing playing"), color = pal.text, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+            Spacer(Modifier.height(Space.s16))
+            Text(now?.title ?: tr("Nothing playing"), color = pal.text, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
             val sub = listOfNotNull(now?.artist?.ifEmpty { null }, now?.app?.ifEmpty { null }).joinToString(" · ")
             Text(
                 if (now == null) (if (connected) tr("Play something on {name}", "name" to name) else tr("Not connected")) else sub.ifEmpty { name },
-                color = pal.muted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp),
+                color = pal.muted, fontSize = TypeSize.s14, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = Space.s2),
             )
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(Space.s20))
             if (connected && now?.timeline != null) PlaybackTime(core.store, now.timeline, now.playing)
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s16)) {
                 RoundButton(Ico.prev, tr("Previous"), connected, big = false) { m.control("previous") }
                 RoundButton(if (now?.playing == true) Ico.pause else Ico.play, if (now?.playing == true) tr("Pause") else tr("Play"), connected, big = true) { m.control("toggle") }
                 RoundButton(Ico.next, tr("Next track"), connected, big = false) { m.control("next") }
@@ -138,11 +137,11 @@ private fun PlaybackTime(store: Store, timeline: PcMedia.Timeline, playing: Bool
         else tr("{time} total", "time" to playbackTime(timeline.duration))
     LinearProgressIndicator(progress = { (elapsed / timeline.duration).toFloat() }, modifier = Modifier.fillMaxWidth())
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-        Text(playbackTime(elapsed), color = pal.muted, fontSize = 13.sp)
+        Text(playbackTime(elapsed), color = pal.muted, style = MaterialTheme.typography.bodyMedium)
         TextButton(onClick = {
             remaining = !remaining
             store.setFlag("pcmedia.remaining", remaining)
-        }) { Text(tail, color = pal.accent, fontSize = 13.sp) }
+        }) { Text(tail, color = pal.accent, style = MaterialTheme.typography.bodyMedium) }
     }
 }
 
@@ -158,7 +157,7 @@ private fun playbackTime(seconds: Double): String {
 private fun RoundButton(icon: ImageVector, label: String, enabled: Boolean, big: Boolean, onClick: () -> Unit) {
     val size = if (big) 76.dp else 56.dp
     Box(
-        Modifier.size(width = if (big) 112.dp else size, height = size).clip(if (big) RoundedCornerShape(28.dp) else CircleShape)
+        Modifier.size(width = if (big) 112.dp else size, height = size).clip(if (big) MaterialTheme.shapes.extraLarge else CircleShape)
             .background(if (big) pal.accent.copy(alpha = if (enabled) 1f else 0.35f) else pal.chip)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
@@ -188,12 +187,12 @@ private fun ComputerVolume(core: Core, name: String, first: Boolean = true, inCa
 private fun VolumeRow(label: String, icon: ImageVector, value: Float, first: Boolean, onDone: (Float) -> Unit) {
     var v by remember(value) { mutableFloatStateOf(value) }
     Column {
-        if (!first) Box(Modifier.padding(horizontal = 20.dp).fillMaxWidth().height(0.5.dp).background(pal.line))
-        Column(Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
+        if (!first) Box(Modifier.padding(start = Space.s16).fillMaxWidth().height(0.5.dp).background(pal.line))
+        Column(Modifier.padding(horizontal = Space.s16, vertical = Space.s12)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(icon, null, tint = pal.accent, modifier = Modifier.size(18.dp))
-                Text(label, color = pal.text, fontSize = 15.sp, modifier = Modifier.padding(start = 8.dp).weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("${(v * 100).roundToInt()}%", color = pal.muted, fontSize = 13.sp, modifier = Modifier.width(48.dp), textAlign = TextAlign.End)
+                Text(label, color = pal.text, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(start = Space.s8).weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("${(v * 100).roundToInt()}%", color = pal.muted, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(48.dp), textAlign = TextAlign.End)
             }
             Slider(v, { v = it }, valueRange = 0f..1f, onValueChangeFinished = { onDone(v) },
                 colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = pal.accent, inactiveTrackColor = pal.trackOff))

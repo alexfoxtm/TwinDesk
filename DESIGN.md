@@ -50,6 +50,8 @@ Use the name, not the number. "Exists" is in the code now: on the Mac in `shared
 
 ### Space: `--space-<px>` (exists on the Mac and the web)
 
+Android has the same steps in Kotlin (exists, `Ui.kt`): `Space.s8`, `Radius.r20` and `TypeSize.s14`. `ThemeTokensTest` compares them with the block above. Android TV has them for plain Views in `Design.kt` (`px(Space.s8)`, `TypeSize.s16`, exists); `DesignTest` compares those.
+
 | Token | Use it for |
 |---|---|
 | `--space-2` | A label and its hint. A badge's vertical padding. |
@@ -94,7 +96,7 @@ Running text that wraps keeps the window's 1.4 line height (**ours**).
 
 The web tokens are declared in `web/app.css` and hold the size only. A field a person types in on a phone is 16, because Safari on iPhone zooms the page into a smaller one.
 
-The app's 26, 15 and 12.5 differ from Material's 28, 16 and 14. They are pinned by `ThemeTokensTest` and stay until the owner chooses otherwise. On Android read `MaterialTheme.typography`; do not write `fontSize`.
+The app's 26, 15 and 12.5 differ from Material's 28, 16 and 14. They are pinned by `ThemeTokensTest` and stay until the owner chooses otherwise. On Android read `MaterialTheme.typography`. Only where no role has the size, write `fontSize = TypeSize.s14`; never a number.
 
 Weights are regular, medium, semibold and bold only ([Apple asks to avoid the light ones](https://developer.apple.com/design/human-interface-guidelines/typography)).
 
@@ -173,7 +175,7 @@ Use the variables in `mac/control.css` (`--text`, `--muted`, `--faint`, `--card`
 
 ### TV
 
-Design at 960×540 dp. [Keep everything that matters 48 dp from the sides and 27 dp from the top and bottom](https://developer.android.com/design/ui/tv/guides/styles/layouts). Backgrounds go to the edge. Type is 15 sp at the least (**ours**).
+Design at 960×540 dp. [Keep everything that matters 48 dp from the sides and 27 dp from the top and bottom](https://developer.android.com/design/ui/tv/guides/styles/layouts). Backgrounds go to the edge. Type is 15 sp at the least (**ours**). In the code the margins are `SafeArea.SIDES` (48) and `SafeArea.TOP_BOTTOM` (32), and buttons take `@dimen/button_radius` (12).
 
 ## 6. Optical exceptions
 

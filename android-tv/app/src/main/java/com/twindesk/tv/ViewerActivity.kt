@@ -39,29 +39,28 @@ class ViewerActivity : Activity() {
         val h = WebHost(this, "viewer.html", tv)
         host = h
         h.view.isFocusable = false // the remote's keys are this activity's (the bar), not the page's
-        val d = resources.displayMetrics.density
         bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
             setBackgroundColor(0xCC111114.toInt())
-            setPadding((16 * d).toInt(), (10 * d).toInt(), (16 * d).toInt(), (10 * d).toInt())
+            setPadding(px(Space.s16), px(Space.s12), px(Space.s16), px(Space.s12))
             visibility = View.GONE
         }
         fun btn(label: String, click: () -> Unit) = Button(this).apply {
             text = label
             isAllCaps = false
-            textSize = 18f
+            textSize = TypeSize.s16
             setTextColor(resources.getColorStateList(R.color.button_text, theme))
             setBackgroundResource(R.drawable.button)
-            setPadding((20 * d).toInt(), (8 * d).toInt(), (20 * d).toInt(), (8 * d).toInt())
+            setPadding(px(Space.s24), px(Space.s8), px(Space.s24), px(Space.s8))
             setOnClickListener { click(); input.barAction(); bar.visibility = View.GONE }
-        }.also { bar.addView(it, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins((6 * d).toInt(), 0, (6 * d).toInt(), 0) }) }
+        }.also { bar.addView(it, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(px(Space.s4), 0, px(Space.s4), 0) }) }
         btn("Mirror") { tv.screen.pick("mirror") }
         btn("Extend") { tv.screen.pick("extend") }
         btn("Stop sharing") { tv.screen.end(); finish() }
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         root.addView(h.view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        root.addView(bar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = (24 * d).toInt() })
+        root.addView(bar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = px(SafeArea.TOP_BOTTOM) })
         setContentView(root)
     }
 

@@ -56,7 +56,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.BorderStroke
@@ -505,9 +504,9 @@ internal fun App(core: Core, resumed: Int, focusGains: State<Int>) {
             containerColor = pal.card,
             title = { Text(tr("Pair with {name}?", "name" to p.name), color = pal.text) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(Space.s8)) {
                     Text(tr("Check that {name} shows the same code.", "name" to p.name), color = pal.muted)
-                    Text("${p.code.take(3)} ${p.code.drop(3)}", fontSize = 40.sp, fontWeight = FontWeight.Bold, letterSpacing = 4.sp, color = pal.text)
+                    Text("${p.code.take(3)} ${p.code.drop(3)}", fontSize = 40.sp /* optical: the pairing code, read across a desk */, fontWeight = FontWeight.Bold, letterSpacing = 4.sp, color = pal.text)
                 }
             },
             confirmButton = { TextButton(onClick = { core.link.confirmCode() }) { Text(tr("Codes match"), color = pal.accent) } },
@@ -587,14 +586,14 @@ internal fun App(core: Core, resumed: Int, focusGains: State<Int>) {
                             else Page(core, resumed, tab, pageModifier) { if (shown(core, it)) go(it, false) }
                         }
                     }
-                    SnackbarHost(snackbarHost, Modifier.align(Alignment.BottomCenter).padding(16.dp))
+                    SnackbarHost(snackbarHost, Modifier.align(Alignment.BottomCenter).padding(Space.s16))
                 }
                 if (showDock) AuroraCommandBar(
-                    Modifier.padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth(),
+                    Modifier.padding(horizontal = Space.s16, vertical = Space.s8).fillMaxWidth(),
                     onClick = { Search.open.value = true },
                 ) {
                     Icon(Ico.search, null, tint = pal.text, modifier = Modifier.size(17.dp))
-                    Text(tr("Search settings and features"), color = pal.text, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    Text(tr("Search settings and features"), color = pal.text, fontSize = TypeSize.s14, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 }
             }
         },
@@ -632,7 +631,7 @@ private fun navLabel(core: Core, t: Tab) =
 private fun Identity(logo: Int) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Logo(logo)
-        Text("TwinDesk", fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = pal.text, modifier = Modifier.padding(start = 9.dp))
+        Text("TwinDesk", fontWeight = FontWeight.SemiBold, fontSize = TypeSize.s16, color = pal.text, modifier = Modifier.padding(start = Space.s12))
     }
 }
 
@@ -646,22 +645,22 @@ private fun Sidebar(core: Core, v: Int, tab: Tab, fillWidth: Boolean, go: (Tab) 
             .drawBehind {
                 drawRect(Brush.verticalGradient(0f to Color.Transparent, 0.4f to Color.Transparent, 1f to wash))
             }
-            .padding(horizontal = 10.dp, vertical = 12.dp),
+            .padding(horizontal = Space.s8, vertical = Space.s12),
     ) {
-        Box(Modifier.padding(start = 4.dp, bottom = 12.dp)) { Identity(40) }
+        Box(Modifier.padding(start = Space.s4, bottom = Space.s12)) { Identity(40) }
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
             Devices(core, v) { go(Tab.Overview) }
             var group: String? = null
             val custom = NavOrder.load(core.store) != null // arranged: no groups' gaps
             for (t in ordered(core).filter { shown(core, it) }) {
                 val g = if (custom && t.group != "bottom") "" else t.group
-                if (g == "bottom" && group != "bottom") Box(Modifier.padding(horizontal = 8.dp, vertical = 8.dp).fillMaxWidth().height(1.dp).background(pal.edge))
+                if (g == "bottom" && group != "bottom") Box(Modifier.padding(horizontal = Space.s8, vertical = Space.s8).fillMaxWidth().height(1.dp).background(pal.edge))
                 else if (g.isNotEmpty() && g != group) AuroraSectionLabel(tr(g))
                 group = g
                 NavItem(t.icon, t.colors, navLabel(core, t), tab == t, isOn(core, t)) { go(t) }
             }
         }
-        AuroraThisPhone(core.store.deviceName, Modifier.padding(top = 8.dp))
+        AuroraThisPhone(core.store.deviceName, Modifier.padding(top = Space.s8))
     }
 }
 
@@ -674,19 +673,19 @@ private fun Devices(core: Core, v: Int, open: () -> Unit) {
 @Composable
 private fun MoreList(core: Core, v: Int, BOTTOM: List<Tab>, modifier: Modifier, go: (Tab) -> Unit) {
     @Suppress("UNUSED_EXPRESSION") v // redraw on every Core change (Compose skips unread parameters)
-    Column(modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp)) {
+    Column(modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = pageMargin(), vertical = Space.s20)) {
         PageHead(tr("More"), "")
         SearchField() // Search.kt
         MacCard {
             ordered(core).filter { it !in BOTTOM && shown(core, it) }.forEachIndexed { i, t ->
                 Column {
-                    if (i > 0) Box(Modifier.padding(start = 44.dp).fillMaxWidth().height(1.dp).background(pal.line))
-                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { go(t) }.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (i > 0) Box(Modifier.padding(start = Space.s16).fillMaxWidth().height(1.dp).background(pal.line))
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { go(t) }.padding(horizontal = Space.s16, vertical = Space.s8), verticalAlignment = Alignment.CenterVertically) {
                         Icon(t.icon, null, tint = pal.text, modifier = Modifier.size(18.dp))
-                        Text(navLabel(core, t), color = pal.text, fontSize = 16.sp, modifier = Modifier.padding(start = 12.dp).weight(1f))
-                        if (wifiOnly(core, t)) Text(tr("Wi-Fi Direct"), color = pal.muted, fontSize = 12.sp)
+                        Text(navLabel(core, t), color = pal.text, fontSize = TypeSize.s16, modifier = Modifier.padding(start = Space.s12).weight(1f))
+                        if (wifiOnly(core, t)) Text(tr("Wi-Fi Direct"), color = pal.muted, fontSize = TypeSize.s12)
                         if (isOn(core, t)) Dot(pal.good, 7)
-                        Text("›", color = pal.faint, fontSize = 20.sp, modifier = Modifier.padding(start = 8.dp))
+                        Text("›", color = pal.faint, fontSize = TypeSize.s22, modifier = Modifier.padding(start = Space.s8))
                     }
                 }
             }
@@ -694,16 +693,20 @@ private fun MoreList(core: Core, v: Int, BOTTOM: List<Tab>, modifier: Modifier, 
     }
 }
 
+// The page's one margin: 16 on a phone, 24 in a wider window (DESIGN.md).
+@Composable
+private fun pageMargin() = if (LocalWindowClass.current.width == WidthClass.Compact) Space.s16 else Space.s24
+
 @Composable
 private fun Page(core: Core, resumed: Int, tab: Tab, modifier: Modifier, openTab: (Tab) -> Unit) {
     val v by core.version.collectAsState()
     if (tab == Tab.Drop && !peerMode(core)) {
-        Column(modifier.fillMaxHeight().padding(horizontal = 24.dp, vertical = 20.dp)) {
+        Column(modifier.fillMaxHeight().padding(horizontal = pageMargin(), vertical = Space.s20)) {
             Column(Modifier.widthIn(max = 820.dp).weight(1f)) { DropPage(core, v) }
         }
         return
     }
-    Column(modifier.fillMaxHeight().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 20.dp)) {
+    Column(modifier.fillMaxHeight().verticalScroll(rememberScrollState()).padding(horizontal = pageMargin(), vertical = Space.s20)) {
         Column(Modifier.widthIn(max = 820.dp)) {
             if (peerMode(core) && tab != Tab.Connection && tab != Tab.General && tab != Tab.About && tab != Tab.Activity) PeerPage(core, v, tab.name)
             else when (tab) {
@@ -730,7 +733,7 @@ private fun Page(core: Core, resumed: Int, tab: Tab, modifier: Modifier, openTab
                 Tab.General -> GeneralPage(core, v + resumed)
                 Tab.About -> AboutPage(core, v)
             }
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(Space.s24))
         }
     }
 }
@@ -768,10 +771,10 @@ private fun OverviewPage(core: Core, v: Int, connection: Boolean, openTab: (Tab)
 
     // The computer rang this phone: Stop here too (and on its notification).
     if (core.dev.ringing) Row(
-        Modifier.fillMaxWidth().padding(bottom = 16.dp).clip(RoundedCornerShape(12.dp)).background(pal.bad.copy(alpha = 0.12f)).padding(horizontal = 14.dp, vertical = 10.dp),
+        Modifier.fillMaxWidth().padding(bottom = Space.s16).clip(MaterialTheme.shapes.large).background(pal.bad.copy(alpha = 0.12f)).padding(horizontal = Space.s16, vertical = Space.s12),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(tr("{name} is ringing this phone", "name" to (host?.name ?: tr("Your computer"))), color = pal.text, fontSize = 14.sp, modifier = Modifier.weight(1f))
+        Text(tr("{name} is ringing this phone", "name" to (host?.name ?: tr("Your computer"))), color = pal.text, fontSize = TypeSize.s14, modifier = Modifier.weight(1f))
         FilledTonalButton(
             onClick = { core.dev.stopRing() },
             colors = ButtonDefaults.filledTonalButtonColors(
@@ -782,22 +785,22 @@ private fun OverviewPage(core: Core, v: Int, connection: Boolean, openTab: (Tab)
     }
     if (connection) core.invite?.let { inv ->
         Note(tr("{name} wants to pair with this {device}.", "name" to inv.name, "device" to "phone"))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 16.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(Space.s8), modifier = Modifier.padding(bottom = Space.s16)) {
             Primary(tr("Pair")) { core.pair(inv) }
             Secondary(tr("Not now")) { core.dismissInvite() }
         }
     }
     if (connection) link.pair?.let { p ->
         SettingsGroup(tr("Pairing with {name}", "name" to p.name)) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.padding(Space.s16), verticalArrangement = Arrangement.spacedBy(Space.s8)) {
                 when (p.phase) {
                     "code", "waiting" -> if (p.wired || p.qr) {
                         Text(if (p.qr) tr("Click Allow on {name}.", "name" to p.name) else tr("On the USB cable. Click Allow on {name}.", "name" to p.name), color = pal.text)
                         Secondary(tr("Cancel")) { link.cancelPairing() }
                     } else {
                         Text(tr("Check that {name} shows the same code.", "name" to p.name), color = pal.text)
-                        Text("${p.code.take(3)} ${p.code.drop(3)}", fontSize = 40.sp, fontWeight = FontWeight.Bold, letterSpacing = 4.sp, color = pal.text)
-                        if (p.phase == "code") Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("${p.code.take(3)} ${p.code.drop(3)}", fontSize = 40.sp /* optical: the pairing code, read across a desk */, fontWeight = FontWeight.Bold, letterSpacing = 4.sp, color = pal.text)
+                        if (p.phase == "code") Row(horizontalArrangement = Arrangement.spacedBy(Space.s8)) {
                             Primary(tr("Codes match")) { link.confirmCode() }
                             Secondary(tr("Cancel")) { link.cancelPairing() }
                         } else Text(tr("Waiting for Allow on {name}…", "name" to p.name), color = pal.muted)
@@ -930,7 +933,7 @@ private fun NearbyComputers(core: Core, version: Int) {
     LaunchedEffect(looking) { if (looking) { kotlinx.coroutines.delay(1500); looking = false } }
     SettingsGroup(tr("Nearby"), action = {
         TextButton(onClick = { looking = true; Thread { runCatching { core.discovery.probe() } }.start() }, enabled = !looking) {
-            Text(if (looking) tr("Looking…") else tr("Refresh"), color = pal.accent, fontSize = 14.sp)
+            Text(if (looking) tr("Looking…") else tr("Refresh"), color = pal.accent, fontSize = TypeSize.s14)
         }
     }) {
         val hosts = core.hosts()
@@ -968,10 +971,10 @@ private fun PairComputer(core: Core, address: String, onAddress: (String) -> Uni
         }
     }) {
         SettingsRow(tr("Scan a QR code"), tr("On your computer, open Connection › Pair a phone with a QR code"), first = true)
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.padding(Space.s16), verticalArrangement = Arrangement.spacedBy(Space.s8)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s8)) {
                 OutlinedTextField(address, onAddress, label = { Text(tr("Pair by address")) }, placeholder = { Text("192.168.1.20", color = pal.muted) }, singleLine = true, modifier = Modifier.weight(1f),
-                    textStyle = androidx.compose.ui.text.TextStyle(fontSize = 15.sp, color = pal.text), shape = RoundedCornerShape(8.dp),
+                    textStyle = androidx.compose.ui.text.TextStyle(fontSize = TypeSize.s15, color = pal.text), shape = MaterialTheme.shapes.small,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
                 TextButton(onClick = { core.pairAddress(address.trim()) }, enabled = address.isNotBlank(), modifier = Modifier.heightIn(min = 48.dp)) {
                     Text(tr("Pair"))
@@ -1058,7 +1061,7 @@ private fun EmbeddedNetworkCard(core: Core, version: Int, connection: Boolean = 
 private fun LanBlockedNote() {
     val ctx = LocalContext.current
     Note(tr("Android is blocking TwinDesk from your Wi-Fi network, so computers only find this {device} over Bluetooth. In Permissions, set Nearby devices to Allow.", "device" to "phone"), "warn")
-    Row(Modifier.padding(bottom = 14.dp)) {
+    Row(Modifier.padding(bottom = Space.s16)) {
         Primary(tr("Open permissions")) {
             runCatching {
                 ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -1177,7 +1180,7 @@ internal fun ComputerCard(core: Core, name: String) {
     val can = c.optJSONObject("can") ?: return
     if (can.length() == 0) return
     MacCard(name, Modifier.overviewControl(core.dev)) {
-        MacRow("TwinDesk", tr("On {name}", "name" to name), true) { Text(theirs.ifEmpty { tr("Older") }, color = if (older) pal.bad else pal.muted, fontSize = 14.sp) }
+        MacRow("TwinDesk", tr("On {name}", "name" to name), true) { Text(theirs.ifEmpty { tr("Older") }, color = if (older) pal.bad else pal.muted, fontSize = TypeSize.s14) }
         // A laptop's battery (its dev.state, shared/devlocal.js); a desktop sends none.
         val batt = c.optInt("battery", -1)
         if (batt in 0..100) MacRow(batteryText(batt, c.optBoolean("charging")), tr("On {name}", "name" to name))
@@ -1192,13 +1195,13 @@ internal fun ComputerCard(core: Core, name: String) {
         if (can.optBoolean("bluetooth") && c.has("bluetooth")) { SwitchRow(tr("Bluetooth"), tr("On {name}", "name" to name), c.optBoolean("bluetooth"), first = first) { core.dev.ask("bluetooth", "on" to it) }; first = false }
         if (can.optBoolean("dnd") && c.has("dnd")) { SwitchRow(tr("Do not disturb"), tr("On {name}", "name" to name), c.optBoolean("dnd"), first = first) { core.dev.ask("dnd", "on" to it) }; first = false }
         if (can.optBoolean("volume") && c.has("volume")) {
-            if (!first) Box(Modifier.padding(start = 16.dp).fillMaxWidth().height(1.dp).background(pal.line))
+            if (!first) Box(Modifier.padding(start = Space.s16).fillMaxWidth().height(1.dp).background(pal.line))
             VolumeControl(c.optDouble("volume").toFloat()) { core.dev.ask("volume", "level" to it.toDouble()) }
         }
     }
 }
 
-private val ROW_PAD = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 0.dp)
+private val ROW_PAD = androidx.compose.foundation.layout.PaddingValues(horizontal = Space.s12, vertical = 0.dp)
 
 // The computer's own actions (Ring, Lock, Sleep) as Material 3 tonal buttons of equal width; each
 // is a 48 dp target by Material's own minimum.
@@ -1208,7 +1211,7 @@ internal fun ComputerActions(
     onRing: () -> Unit, onLock: () -> Unit, onSleep: () -> Unit,
 ) {
     if (!ring && !lock && !sleep) return
-    Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(Modifier.fillMaxWidth().padding(Space.s16), horizontalArrangement = Arrangement.spacedBy(Space.s8)) {
         if (ring) FilledTonalButton(onClick = onRing, modifier = Modifier.weight(1f), contentPadding = ROW_PAD) {
             Text(if (ringing) tr("Stop") else tr("Ring"), maxLines = 1)
         }
@@ -1224,9 +1227,9 @@ internal fun ComputerActions(
 internal fun VolumeControl(level: Float, onDone: (Float) -> Unit) {
     var v by remember(level) { mutableStateOf(level) }
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+        Modifier.fillMaxWidth().padding(horizontal = Space.s16, vertical = Space.s4),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(Space.s8),
     ) {
         Icon(Ico.audio, contentDescription = tr("Volume"), tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(24.dp))
         val interaction = remember { MutableInteractionSource() }
@@ -1281,7 +1284,7 @@ private fun UnlockCard(core: Core, name: String) {
         }, true) {
             if (s.on) FilledTonalButton(onClick = { u.want() }) { Text(tr("Unlock"), maxLines = 1) }
         }
-        if (line.isNotEmpty()) Text(line, color = pal.muted, fontSize = 12.5.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+        if (line.isNotEmpty()) Text(line, color = pal.muted, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = Space.s16, vertical = Space.s8))
     }
 }
 
@@ -1340,7 +1343,7 @@ private fun WifiGate(core: Core, what: String) {
         },
         "warn",
     )
-    if (!moving) Row(Modifier.padding(bottom = 14.dp)) {
+    if (!moving) Row(Modifier.padding(bottom = Space.s16)) {
         Primary(if (n.state == "failed") tr("Try again") else tr("Connect with Wi-Fi Direct")) { core.net.need("user"); core.changed() }
     }
 }
@@ -1368,10 +1371,10 @@ private fun HubHead(core: Core, v: Int, what: String, title: String, desc: Strin
         perm == "ask" -> {
             // One card, its action inside it: the notice and Allow were two blocks before.
             Card(
-                modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp),
+                modifier = Modifier.fillMaxWidth().padding(bottom = Space.s16),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
             ) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.padding(Space.s16), verticalArrangement = Arrangement.spacedBy(Space.s12)) {
                     Text(
                         when (what) {
                             "files" -> tr("Allow All files access so {name} can browse this phone’s storage. ADB isn’t required.", "name" to name)
@@ -1389,7 +1392,7 @@ private fun HubHead(core: Core, v: Int, what: String, title: String, desc: Strin
         }
         perm == "partial" -> {
             Note(if (what == "media") tr("Only the photos you selected are shown on {name}.", "name" to name) else tr("Some {title} features need more permissions.", "title" to title))
-            Row(Modifier.padding(bottom = 14.dp)) { Secondary(tr("Allow more")) { hub.askHere(what) } }
+            Row(Modifier.padding(bottom = Space.s16)) { Secondary(tr("Allow more")) { hub.askHere(what) } }
         }
         else -> Note(tr("On. {title} from this phone is available on {name}.", "title" to title, "name" to name))
     }
@@ -1657,7 +1660,7 @@ private fun CameraPage(core: Core, v: Int) {
         Segments(
             listOf("back" to tr("camera|Back"), "front" to tr("camera|Front")),
             shown,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = Space.s16).padding(bottom = Space.s12),
         ) { f -> facing = f; if (cam.on) adb.cameraOnComputer(true, f) }
         SettingsRow(
             tr("On {name}", "name" to name),
@@ -1710,7 +1713,7 @@ private fun ScreenPage(core: Core, v: Int) {
             first = true,
         ) {
             if (viewed) Secondary(tr("Close")) { adb.showOnComputer(false) }
-            Button(onClick = { adb.showOnComputer(true) }, enabled = canShow, colors = ButtonDefaults.buttonColors(containerColor = pal.accent, contentColor = Color.White), shape = RoundedCornerShape(8.dp)) { Text(tr("Show")) }
+            Button(onClick = { adb.showOnComputer(true) }, enabled = canShow, colors = ButtonDefaults.buttonColors(containerColor = pal.accent, contentColor = Color.White)) { Text(tr("Show")) }
         }
     }
     Note(
@@ -1868,12 +1871,12 @@ private fun CursorPage(core: Core, v: Int) {
         },
         if (adbMissing || viaPhone && !core.input.on || !core.pointer.allowed) "warn" else "info",
     )
-    if (viaPhone && !core.input.supported) Row(Modifier.padding(bottom = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    if (viaPhone && !core.input.supported) Row(Modifier.padding(bottom = Space.s16), horizontalArrangement = Arrangement.spacedBy(Space.s8)) {
         if (!adbOn) Primary(tr("Turn on wireless debugging")) { core.adb.turnOn() }
         if (core.adb.setupNeeded) Secondary(tr("Set up")) { Guide.open.value = true }
     }
-    else if (viaPhone && !core.input.on) Row(Modifier.padding(bottom = 14.dp)) { Primary(tr("Allow")) { core.input.openSettings() } }
-    else if (adbMissing || !viaPhone && core.adb.setupNeeded) Row(Modifier.padding(bottom = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    else if (viaPhone && !core.input.on) Row(Modifier.padding(bottom = Space.s16)) { Primary(tr("Allow")) { core.input.openSettings() } }
+    else if (adbMissing || !viaPhone && core.adb.setupNeeded) Row(Modifier.padding(bottom = Space.s16), horizontalArrangement = Arrangement.spacedBy(Space.s8)) {
         if (adbMissing) Primary(tr("Turn on wireless debugging")) { core.adb.turnOn() }
         if (core.adb.setupNeeded) Secondary(tr("Set up")) { Guide.open.value = true }
     }
@@ -1979,7 +1982,7 @@ private fun RezumePage(core: Core, v: Int) {
     if (o != null) SettingsGroup(tr("Continue from {name}", "name" to name)) {
         SettingsRow(o.title, if (o.kind == "web") (android.net.Uri.parse(o.url).host ?: o.url) else o.name, first = true) {
             Primary(tr("Open")) { r.take(o, ctx) }
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(Space.s8))
             Secondary(tr("Dismiss")) { r.dismiss() }
         }
     }
@@ -2430,12 +2433,12 @@ private fun FilesPage(core: Core, v: Int) {
             }
         }
         OutlinedCard(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp).fillMaxWidth()
+            modifier = Modifier.padding(horizontal = Space.s16, vertical = Space.s12).fillMaxWidth()
                 .dragAndDropTarget(shouldStartDragAndDrop = { ev -> ev.mimeTypes().isNotEmpty() }, target = target),
             colors = CardDefaults.outlinedCardColors(containerColor = if (over) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface),
             border = BorderStroke(1.dp, if (over) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
         ) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 20.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = Space.s16, vertical = Space.s20), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s8)) {
                 Icon(Ico.files, null, tint = if (over) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
                 Text(
                     if (over) tr("Drop to send to {name}", "name" to name) else tr("Or drag files here"),
@@ -2460,7 +2463,7 @@ private fun FilesPage(core: Core, v: Int) {
                 if (core.files.sending.any { it.id == id && it.canPause }) Secondary(tr("Pause")) { core.files.pause(id) }
                 Secondary(tr("Cancel")) { core.files.cancel(id) }
             }
-            LinearProgressIndicator(progress = { pct / 100f }, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp))
+            LinearProgressIndicator(progress = { pct / 100f }, modifier = Modifier.fillMaxWidth().padding(horizontal = Space.s16, vertical = Space.s4))
         }
         if (core.fclip.status.isNotEmpty()) SettingsRow(core.fclip.status)
     }
@@ -2557,7 +2560,7 @@ private fun ModulesCard(core: Core) {
             if (open) tr("A module that’s off isn’t loaded at all: no page, no menu items, nothing running. General, About, Connection and Overview are always on.")
             else tr("{on} of {all} on", "on" to all.count { it.name.lowercase() !in off }, "all" to all.size),
             first = true, onClick = { open = !open },
-        ) { Text(if (open) tr("Done") else tr("Choose"), color = pal.accent, fontSize = 14.sp) }
+        ) { Text(if (open) tr("Done") else tr("Choose"), color = pal.accent, fontSize = TypeSize.s14) }
         if (off != core.modulesAtStart) MacRow(tr("Restart to apply"), tr("Modules load or unload when TwinDesk starts")) { Primary(tr("Restart")) { Modules.restart(ctx) } }
         if (open) for (t in Tab.entries) {
             val id = t.name.lowercase()
@@ -2629,11 +2632,11 @@ private fun SettingsList(sections: List<SettingsSection>, pick: (String) -> Unit
     Surface(
         shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainer,
-        modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp),
+        modifier = Modifier.fillMaxWidth().padding(bottom = Space.s16),
     ) {
         Column {
             sections.forEachIndexed { i, x ->
-                if (i > 0) HorizontalDivider(Modifier.padding(start = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                if (i > 0) HorizontalDivider(Modifier.padding(start = Space.s16), color = MaterialTheme.colorScheme.outlineVariant)
                 ListItem(
                     headlineContent = { Text(x.label) },
                     supportingContent = { Text(x.hint, maxLines = 1, overflow = TextOverflow.Ellipsis) },
@@ -2651,11 +2654,11 @@ private fun SettingsList(sections: List<SettingsSection>, pick: (String) -> Unit
 @Composable
 private fun SectionHead(title: String, back: () -> Unit) {
     androidx.activity.compose.BackHandler(onBack = back)
-    Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 16.dp, top = 6.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(end = Space.s16, top = Space.s8, bottom = Space.s8), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(40.dp).clip(androidx.compose.foundation.shape.CircleShape).clickable(onClick = back), contentAlignment = Alignment.Center) {
             Icon(Ico.left, tr("Back"), tint = pal.accent, modifier = Modifier.size(20.dp))
         }
-        Text(title, color = pal.text, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+        Text(title, color = pal.text, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
     }
 }
 
@@ -2816,12 +2819,12 @@ private fun GeneralPage(core: Core, v: Int) {
         LanguageCard(core)
     }
     if (tab == "general") MacCard(tr("This device")) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(tr("Device name"), color = pal.text, fontSize = 15.sp)
-            Text(tr("How other devices see this one"), color = pal.muted, fontSize = 12.5.sp)
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.padding(Space.s16), verticalArrangement = Arrangement.spacedBy(Space.s8)) {
+            Text(tr("Device name"), color = pal.text, style = MaterialTheme.typography.bodyLarge)
+            Text(tr("How other devices see this one"), color = pal.muted, style = MaterialTheme.typography.bodyMedium)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s8)) {
                 OutlinedTextField(dev, { dev = it }, singleLine = true, modifier = Modifier.weight(1f),
-                    textStyle = androidx.compose.ui.text.TextStyle(fontSize = 15.sp, color = pal.text), shape = RoundedCornerShape(8.dp))
+                    textStyle = androidx.compose.ui.text.TextStyle(fontSize = TypeSize.s15, color = pal.text), shape = MaterialTheme.shapes.small)
                 Secondary(tr("Save")) { core.store.setDeviceName(dev); core.changed() }
             }
         }
@@ -2832,9 +2835,9 @@ private fun GeneralPage(core: Core, v: Int) {
         var draft by rememberSaveable(saved) { mutableStateOf(if (saved == 0) "" else saved.toString()) }
         // Blank saves 0 (off). Digits only, so "+80" or a stray sign is not a limit.
         val percent = if (draft.isEmpty()) 0 else draft.takeIf { it.all(Char::isDigit) }?.toIntOrNull()?.takeIf { it in 1..100 }
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(tr("Get a notification when charging reaches the limit."), color = pal.muted, fontSize = 12.5.sp)
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.padding(Space.s16), verticalArrangement = Arrangement.spacedBy(Space.s8)) {
+            Text(tr("Get a notification when charging reaches the limit."), color = pal.muted, style = MaterialTheme.typography.bodyMedium)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s8)) {
                 OutlinedTextField(draft, { draft = it }, singleLine = true, modifier = Modifier.weight(1f),
                     label = { Text(tr("Battery percentage")) }, placeholder = { Text(tr("Off")) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), isError = percent == null)
@@ -2845,7 +2848,7 @@ private fun GeneralPage(core: Core, v: Int) {
                     }
                 }) { Text(tr("Save")) }
             }
-            Text(tr("Enter 1–100, or leave blank to turn off."), color = pal.muted, fontSize = 12.5.sp)
+            Text(tr("Enter 1–100, or leave blank to turn off."), color = pal.muted, style = MaterialTheme.typography.bodyMedium)
         }
         if (saved != 0 && !RuntimeGrant.notificationsEnabled(ctx)) Setup(tr("Notifications"), "", false, notifyAction, onClick = askNotify)
     }
@@ -2917,7 +2920,7 @@ private fun HeroCard(content: @Composable ColumnScope.() -> Unit) {
     val dark = p.text.luminance() > 0.5f
     val bg = androidx.compose.ui.graphics.lerp(p.card, p.accent, if (dark) 0.07f else 0.05f)
     val soft = p.copy(chip = if (dark) Color.White.copy(alpha = 0.08f) else Color.White)
-    Column(Modifier.padding(bottom = 18.dp).fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(bg)) {
+    Column(Modifier.padding(bottom = Space.s16).fillMaxWidth().clip(MaterialTheme.shapes.extraLarge).background(bg)) {
         androidx.compose.runtime.CompositionLocalProvider(LocalPalette provides soft) { content() }
     }
 }
@@ -2936,12 +2939,12 @@ internal fun SessionSummary(core: Core, version: Int, showScreen: Boolean) {
 
     // The session's status is written once, in the shell's top bar (linkStatus): the hero card
     // used to say it again, and the sidebar's device card a third time.
-    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+    Column(Modifier.fillMaxWidth().padding(Space.s16), verticalArrangement = Arrangement.spacedBy(Space.s12)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(Space.s12), verticalAlignment = Alignment.CenterVertically) {
             Icon(if (host != null) Ico.display else Ico.phone, null, tint = pal.text, modifier = Modifier.size(30.dp))
-            Text(name, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = pal.text, modifier = Modifier.weight(1f))
+            Text(name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, color = pal.text, modifier = Modifier.weight(1f))
         }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.s8), verticalArrangement = Arrangement.spacedBy(Space.s4)) {
             if (showScreen && (host != null || phone?.can("screen") == true)) {
                 Button(
                     onClick = {
@@ -2978,7 +2981,7 @@ internal fun SessionSummary(core: Core, version: Int, showScreen: Boolean) {
     // Over Bluetooth: greyed out, it only works over Wi-Fi.
     val adbBle = core.link.ble
     if (host != null && !core.adb.paired && (adbBle || core.adb.setupNeeded || !core.adb.wifiDebugging)) Row(
-        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 14.dp).clip(RoundedCornerShape(8.dp)).background(if (adbBle) pal.line.copy(alpha = 0.35f) else pal.warn.copy(alpha = 0.12f)).padding(horizontal = 12.dp, vertical = 8.dp),
+        Modifier.fillMaxWidth().padding(start = Space.s16, end = Space.s16, bottom = Space.s16).clip(MaterialTheme.shapes.medium).background(if (adbBle) pal.line.copy(alpha = 0.35f) else pal.warn.copy(alpha = 0.12f)).padding(horizontal = Space.s12, vertical = Space.s8),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -2986,7 +2989,7 @@ internal fun SessionSummary(core: Core, version: Int, showScreen: Boolean) {
             else if (!core.adb.needed) tr("Wireless debugging isn’t in use. {name} shows and controls this screen through TwinDesk; set it up for phone apps in windows and the camera.", "name" to host.name)
             else if (core.adb.setupNeeded) tr("Wireless debugging isn’t set up. {name} uses it to show and control this screen.", "name" to host.name)
             else tr("Wireless debugging is off. {name} uses it to show and control this screen.", "name" to host.name),
-            color = if (adbBle) pal.muted else pal.text, fontSize = 12.5.sp, lineHeight = 17.sp, modifier = Modifier.weight(1f).padding(end = 8.dp),
+            color = if (adbBle) pal.muted else pal.text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f).padding(end = Space.s8),
         )
         if (!adbBle) { if (core.adb.setupNeeded) Secondary(tr("Set up")) { Guide.open.value = true } else Secondary(tr("Turn on")) { core.adb.turnOn() } }
     }

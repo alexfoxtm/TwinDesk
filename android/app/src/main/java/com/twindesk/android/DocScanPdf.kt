@@ -31,9 +31,9 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -48,7 +48,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -212,21 +211,21 @@ fun ScanScreen(
     val has = n > 0 && !busy
     Column(
         Modifier.fillMaxSize().background(pal.sheet).windowInsetsPadding(WindowInsets.safeDrawing)
-            .verticalScroll(rememberScrollState()).padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .verticalScroll(rememberScrollState()).padding(Space.s16),
+        verticalArrangement = Arrangement.spacedBy(Space.s12),
     ) {
-        Text(tr("Scan document"), color = pal.text, fontSize = 22.sp)
-        Text(count, color = pal.muted, fontSize = 15.sp)
-        if (note.isNotEmpty()) Text(note, color = pal.bad, fontSize = 14.sp)
+        Text(tr("Scan document"), color = pal.text, fontSize = TypeSize.s22)
+        Text(count, color = pal.muted, style = MaterialTheme.typography.bodyLarge)
+        if (note.isNotEmpty()) Text(note, color = pal.bad, fontSize = TypeSize.s14)
         if (n > 0) {
             Row(
                 Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(Space.s8),
             ) {
                 pages.forEach { PageThumb(it) }
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(Space.s4)) {
             TextButton(onClick = onRotateLast, enabled = has) { Text(tr("Rotate")) }
             TextButton(onClick = onRetake, enabled = has) { Text(tr("Retake")) }
             TextButton(onClick = onRemoveLast, enabled = has) { Text(tr("Remove last page")) }
@@ -244,7 +243,7 @@ private fun PageThumb(page: ScanPage) {
         val decoded = withContext(Dispatchers.IO) { DocScanPdf.decode(page.path, page.deg, 360) }
         bmp = decoded?.asImageBitmap()
     }
-    val shape = RoundedCornerShape(10.dp)
+    val shape = MaterialTheme.shapes.medium
     val b = bmp
     if (b == null) {
         androidx.compose.foundation.layout.Box(Modifier.size(72.dp).clip(shape).background(pal.chip))
