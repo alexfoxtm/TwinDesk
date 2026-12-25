@@ -126,6 +126,13 @@ function setupIpc(ctx) {
   const dropPending = (id) => {
     connectSeq++;
     if (!id || (ctx.pairing && ctx.pairing.expected && ctx.pairing.expected.id === id)) ctx.pairing?.clearExpect?.();
+    if (!id && connect.busy) report('');
+    if (ctx.link && !ctx.link.authed && ctx.link.takeover && (!id || ctx.link.pressedId === id)) {
+      ctx.link.takeover = false;
+      ctx.link.pressedId = null;
+      ctx.link.given = null;
+      ctx.link.retired = null;
+    }
     if (!pendingConnect || (id && pendingConnect.id !== id)) return;
     clearTimeout(pendingConnect.timer);
     pendingConnect = null;
@@ -247,10 +254,11 @@ function setupIpc(ctx) {
     },
     // Disconnect the session (phone or computer); Connect again / Take over the Mac we're a guest of.
     disconnect() {
+      const wasReserved = !!(ctx.link && ctx.link.takeover && !ctx.link.authed);
       dropPending();
       ctx.proximityLock?.cancel();
       // Cancel a reserved switch waiting for a released session to finish closing so poke() does not dial.
-      if (ctx.link && ctx.link.takeover && !ctx.link.authed) ctx.link.disconnect();
+      if (wasReserved) ctx.link.disconnect();
       if (ctx.server.current && P.isPhoneOs(ctx.server.current.os)) return ctx.phone.disconnect();
       ctx.server.disconnect();
     },

@@ -51,6 +51,7 @@ class Link extends EventEmitter {
     // session is up there; a different certificate there only makes it an address not to try again.
     this.badAt = new Set(); // 'address:port' where something else answered, till the next session
     this.silentSeen = new Map(); // hostId -> Set<'address:port'> that did not answer, till that host's stored address fails or next session
+    this.triedHosts = new Set(); // hostIds whose discovery and stored addresses both failed this cycle
     this.dialSeen = null; // discovery's entry this attempt dials
     this.ctx = null; // peer context while authed
     this.attempt = 0;
@@ -187,6 +188,7 @@ class Link extends EventEmitter {
     this.given = named.id && named.address ? { address: named.address, port: named.port } : null;
     this.silent.clear();
     this.silentSeen.clear();
+    this.triedHosts.clear();
     this.attempt = 0;
     this._scheduleReconnect(0);
   }
@@ -428,6 +430,7 @@ class Link extends EventEmitter {
     this.busyBy = '';
     this.badAt.clear();
     this.silentSeen.clear();
+    this.triedHosts.clear();
     const seen = this.dialSeen;
     if (seen && (seen.address !== this.host.address || seen.port !== this.host.port)) {
       Object.assign(this.host, { address: seen.address, port: seen.port }); // the host is here now: proven
@@ -495,6 +498,7 @@ class Link extends EventEmitter {
           set.add(this.dialSeen.address + ':' + this.dialSeen.port);
         } else if (!this.dialSeen && this.dialled === stored) {
           this.silentSeen.delete(this.host.id); // this host's own stored address failed too: discovery may be tried again next cycle
+          this.triedHosts.add(this.host.id); // advance to another visible host before retrying this one
         }
       }
     }
@@ -585,7 +589,12 @@ class Link extends EventEmitter {
         if (!held || !held.released) this.takeover = false;
         return this._setStatus('standby', '');
       }
-      const inSight = this.hosts.find((h) => this._inSight(h));
+      const visible = this.hosts.filter((h) => this._inSight(h));
+      let inSight = visible.find((h) => !this.triedHosts.has(h.id));
+      if (!inSight && visible.length) {
+        this.triedHosts.clear();
+        inSight = visible[0];
+      }
       let host = preferred || inSight || this.hosts[0];
       if (pressed && !this.pressedId) this.pressedId = host.id;
       let way = this._way(host, preferred && this.given);

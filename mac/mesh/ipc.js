@@ -127,6 +127,10 @@ function setupIpc(ctx) {
   const pressLive = (at) => { const age = Date.now() - at; return age >= 0 && age < PRESS_MS; };
   const followUps = new Map(); // device id -> timer
   let connectSeq = 0;
+  const dropLookup = () => {
+    connectSeq++;
+    if (connect.busy) report('');
+  };
   const dropFollowUp = (id) => {
     if (!followUps.has(id)) return;
     clearTimeout(followUps.get(id));
@@ -173,6 +177,7 @@ function setupIpc(ctx) {
   async function connectTo(dev, address, pressedAt = Date.now()) {
     const { discovery, pairing } = ctx;
     const link = ctx.link; // the guest links (links.js): one per host
+    dropLookup();
     if (!pressLive(pressedAt)) return report('');
     const plan = planConnect({
       dev,
@@ -219,7 +224,8 @@ function setupIpc(ctx) {
       const address = String(text || '').trim();
       if (!isIPv4(address)) return report('Type an address like 192.168.1.20.', true);
       if (ctx.state.addresses.includes(address)) return report('That’s this Mac.', true);
-      const seq = ++connectSeq;
+      dropLookup();
+      const seq = connectSeq;
       const pressedAt = Date.now();
       Object.assign(connect, { busy: true, message: `Looking at ${address}…`, error: false, messageKey: 'Looking at {address}…', messageVars: { address } });
       pushState();
@@ -228,24 +234,28 @@ function setupIpc(ctx) {
       connectTo(dev, address, pressedAt); // no answer: try the WSS port directly (a Mac host answers there)
     },
     connectPhone(deviceId) {
+      dropLookup();
       ctx.proximityLock?.cancel();
       const id = String(deviceId);
       ctx.hub.wantSelect(id);
       ctx.phone.connect(id);
     },
     disconnectPhone() {
+      dropLookup();
       ctx.notifs?.clearOtp?.();
       ctx.proximityLock?.cancel();
       ctx.phone.disconnect();
     },
     // Disconnect the session (phone or computer); Connect again / Take over the Mac we're a guest of.
     disconnect() {
+      dropLookup();
       ctx.notifs?.clearOtp?.();
       ctx.proximityLock?.cancel();
       if (ctx.server.current && P.isPhoneOs(ctx.server.current.os)) return ctx.phone.disconnect();
       ctx.server.disconnect();
     },
     connectAgain() {
+      dropLookup();
       // Connect again, or Take over, the selected computer (its link)
       const l = ctx.hub.selectedId ? ctx.link.get(ctx.hub.selectedId) : null;
       if (!l) return;

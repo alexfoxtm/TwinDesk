@@ -239,7 +239,8 @@ class Pairing extends EventEmitter {
     // Take over (the person asked for it there, or here: Connect on it in this computer's list):
     // whoever holds the session is let go. Else a computer waits while another device holds it.
     const now = Date.now();
-    const expected = !!(this.expected && this.expected.id === e.id && now >= this.expected.at && now < this.expected.until);
+    const exp = this.expected;
+    const expected = !!(exp && exp.id === e.id && now >= exp.at && now < exp.until);
     const takeover = msg.takeover === true || expected;
     const held = this.server.current && this.server.current.authed && this.server.current.deviceId !== e.id ? this.server.current : null;
     if (ctx.embeddedPeer && !takeover && (held || this.busy(e.id) ||
@@ -254,8 +255,12 @@ class Pairing extends EventEmitter {
       return this.server.fail(ctx, P.E.BUSY, `In use by ${this._phoneName()}`);
     } else if (this.busy(e.id)) return this.server.fail(ctx, P.E.BUSY, 'Connected to another device');
     else if (held) return this.server.fail(ctx, P.E.BUSY, `In use by ${held.name || 'another device'}`);
-    // A phone and an explicit Take over need no second look: they take the session from whoever has it.
-    this._accept(ctx, msg, e, phone || takeover ? undefined : () => this._computerNow(e));
+    // A phone and an explicit Take over need no second look. An expected invite revalidates at commit
+    // so a phone or another session that arrived during the fast-files wait is not replaced.
+    const commitCheck = phone || msg.takeover === true ? undefined
+      : expected ? () => (this.expectGen === exp.gen && (!this.server.current || this.server.current === exp.cur) ? { ok: true } : this._computerNow(e))
+        : () => this._computerNow(e);
+    this._accept(ctx, msg, e, commitCheck);
   }
 
   // The same refusals again at the commit: welcome may have waited for the fast files, and a phone
@@ -352,11 +357,13 @@ class Pairing extends EventEmitter {
 
   // Connect on a paired computer in this one's list: its next hello (it was invited) takes over.
   expect(id, until = Date.now() + 15000) {
+    this.expectGen = (this.expectGen || 0) + 1;
     const at = Date.now();
-    this.expected = { id, at, until };
+    this.expected = { id, at, until, gen: this.expectGen, cur: this.server.current };
   }
 
   clearExpect() {
+    this.expectGen = (this.expectGen || 0) + 1;
     this.expected = null;
   }
 
