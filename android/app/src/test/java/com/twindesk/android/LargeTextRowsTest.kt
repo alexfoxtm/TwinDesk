@@ -94,6 +94,23 @@ class LargeTextRowsTest {
         }
     }
 
+    @Test
+    fun aShortcutShowsItsWholeNameInATwoColumnPage() {
+        val core = core()
+        try {
+            core.link.write("host", Host("mac-a", "Mac-Studio", "mac", "192.0.2.1", 47800, "pin", "token", 0))
+            core.link.write("state", "connected")
+            for (width in listOf(312, 360)) texts(1f, { Theme { TilesCard(core) } }, width) { t ->
+                val names = listOf("Its screen", "Voice typing", "Touchpad", "Send files")
+                for (name in names) assertTrue("$name is cut at $width", !t(name).cut)
+            }
+        } finally {
+            core.bg.shutdownNow()
+            core.timers.shutdownNow()
+            (core.link.read("exec") as java.util.concurrent.ExecutorService).shutdownNow()
+        }
+    }
+
     private fun texts(fontScale: Float, content: @Composable () -> Unit, width: Int = 360, check: ((String) -> Line) -> Unit) {
         Robolectric.buildActivity(ComponentActivity::class.java).setup().use { controller ->
             val activity = controller.get()
