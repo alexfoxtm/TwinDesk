@@ -566,7 +566,12 @@ class Updates {
       // No newer file operation can start until this operation finishes cleaning up.
       const message = (e && e.message) || 'The update didn’t install';
       this.log(`${kind} failed:`, message);
-      this._set({ stage: this.file ? 'ready' : '', installError: message });
+      // A release check can replace the offer while this operation finishes. Only a
+      // same-version replacement needs a retry hint, never the old file's error.
+      const sameVersion = this.status.available && this.status.latest === tx.version;
+      const installError = this._sameTransaction(tx) ? message
+        : sameVersion ? 'The update changed while it was being checked. Try again.' : '';
+      this._set({ stage: this.file ? 'ready' : '', installError });
     }).finally(() => {
       this.operation = null;
       if (this.pendingAutomatic) {
