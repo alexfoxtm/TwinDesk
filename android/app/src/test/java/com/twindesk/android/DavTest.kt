@@ -8,7 +8,9 @@ import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
 import java.lang.reflect.InvocationTargetException
+import java.nio.file.Files.createSymbolicLink
 import java.nio.file.Files.createTempDirectory
+import java.nio.file.Files.isSymbolicLink
 import javax.net.ssl.SSLContext
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -25,19 +27,28 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34], manifest = Config.NONE)
 class DavTest {
     private val root = createTempDirectory("dav").toFile()
+    private val outside = createTempDirectory("dav-outside").toFile()
     private val dav = Dav(root, "s", "v", SSLContext.getDefault()) { true }
 
-    @After fun clean() { root.deleteRecursively() }
+    private fun removeSafe(f: File) {
+        if (!isSymbolicLink(f.toPath())) f.listFiles()?.forEach(::removeSafe)
+        f.delete()
+    }
+
+    @After fun clean() {
+        removeSafe(root)
+        removeSafe(outside)
+    }
 
     // The status answered, or 0 when the handler gave up on the connection.
-    private fun request(method: String, path: String, headers: Map<String, String> = emptyMap(), body: ByteArray = ByteArray(0)): Pair<Int, String> {
+    private fun request(method: String, path: String, headers: Map<String, String> = emptyMap(), body: ByteArray = ByteArray(0), targetDav: Dav = dav): Pair<Int, String> {
         val type = Class.forName(Dav::class.java.name + "\$Body")
         val b = type.getDeclaredConstructor(Dav::class.java, InputStream::class.java, Map::class.java)
-            .apply { isAccessible = true }.newInstance(dav, body.inputStream(), headers)
+            .apply { isAccessible = true }.newInstance(targetDav, body.inputStream(), headers)
         val out = ByteArrayOutputStream()
         try {
             Dav::class.java.getDeclaredMethod("handle", String::class.java, String::class.java, Map::class.java, type, OutputStream::class.java)
-                .apply { isAccessible = true }.invoke(dav, method, "/s/v/$path", headers, b, out)
+                .apply { isAccessible = true }.invoke(targetDav, method, "/s/v/$path", headers, b, out)
         } catch (_: InvocationTargetException) {
             return 0 to ""
         }
@@ -45,10 +56,17 @@ class DavTest {
         return text.split(' ')[1].toInt() to text
     }
 
-    private fun transfer(method: String, from: String, to: String, vararg more: Pair<String, String>) =
-        request(method, from, mapOf("destination" to "https://phone:1/s/v/$to") + more).first
+    private fun transfer(method: String, from: String, to: String, vararg more: Pair<String, String>, targetDav: Dav = dav) =
+        request(method, from, mapOf("destination" to "https://phone:1/s/v/$to") + more, targetDav = targetDav).first
 
-    private fun file(path: String, text: String) = File(root, path).apply { parentFile!!.mkdirs(); writeText(text) }
+    private fun file(path: String, text: String, base: File = root) = File(base, path).apply { parentFile!!.mkdirs(); writeText(text) }
+
+    private fun link(path: String, target: File, base: File = root): File {
+        val f = File(base, path)
+        f.parentFile!!.mkdirs()
+        createSymbolicLink(f.toPath(), target.toPath())
+        return f
+    }
 
     private fun names(dir: File = root) = dir.list()!!.toList().sorted()
 
@@ -162,5 +180,187 @@ class DavTest {
         assertTrue(listing.contains("doc.txt"))
         assertFalse(listing.contains("twindesk-dav"))
         assertEquals(404, request("GET", ".twindesk-dav-0123.part").first)
+    }
+
+    @Test fun symlinksAreRefusedForReadAndHiddenFromListings() {
+        val secret = file("secret.txt", "top-secret", outside)
+        file("sub/deep.txt", "deep-secret", outside)
+        file("normal.txt", "ok")
+        file("sub/inside.txt", "inside")
+        link("link-file.txt", secret)
+        link("link-dir", outside)
+        link("dangling", File(outside, "missing.txt"))
+        link("sub/nested-link", outside)
+
+        for (method in listOf("GET", "HEAD", "PROPFIND")) {
+            for (path in listOf("link-file.txt", "link-dir", "link-dir/secret.txt", "link-dir/sub/deep.txt", "dangling", "sub/nested-link", "sub/nested-link/secret.txt")) {
+                val (code, body) = request(method, path, mapOf("depth" to "1"))
+                assertEquals("$method $path", 403, code)
+                assertFalse("$method $path leaked secret", body.contains("top-secret"))
+                assertFalse("$method $path leaked deep", body.contains("deep-secret"))
+            }
+        }
+
+        val (rootCode, rootList) = request("PROPFIND", "", mapOf("depth" to "1"))
+        assertEquals(207, rootCode)
+        assertTrue(rootList.contains("normal.txt"))
+        assertTrue(rootList.contains("sub"))
+        assertFalse(rootList.contains("link-file.txt"))
+        assertFalse(rootList.contains("link-dir"))
+        assertFalse(rootList.contains("dangling"))
+        assertFalse(rootList.contains("secret.txt"))
+
+        val (subCode, subList) = request("PROPFIND", "sub", mapOf("depth" to "1"))
+        assertEquals(207, subCode)
+        assertTrue(subList.contains("inside.txt"))
+        assertFalse(subList.contains("nested-link"))
+        assertFalse(subList.contains("secret.txt"))
+
+        val (getCode, getResp) = request("GET", "normal.txt")
+        assertEquals(200, getCode)
+        assertTrue(getResp.endsWith("\r\n\r\nok"))
+        assertEquals(200, request("HEAD", "normal.txt").first)
+    }
+
+    @Test fun symlinksAreRefusedForPutAndMkcol() {
+        val secret = file("secret.txt", "sentinel", outside)
+        link("link-file.txt", secret)
+        link("link-dir", outside)
+        link("dangling.txt", File(outside, "dangling-target.txt"))
+        link("sub/nested-link", outside)
+
+        assertEquals(403, request("PUT", "link-dir/pwned.txt", mapOf("content-length" to "3"), "bad".toByteArray()).first)
+        assertEquals(403, request("PUT", "link-dir/secret.txt", mapOf("content-length" to "3"), "bad".toByteArray()).first)
+        assertEquals(403, request("PUT", "link-file.txt", mapOf("content-length" to "3"), "bad".toByteArray()).first)
+        assertEquals(403, request("PUT", "dangling.txt", mapOf("content-length" to "3"), "bad".toByteArray()).first)
+        assertEquals(403, request("PUT", "sub/nested-link/pwned.txt", mapOf("content-length" to "3"), "bad".toByteArray()).first)
+        assertFalse(File(outside, "pwned.txt").exists())
+        assertFalse(File(outside, "dangling-target.txt").exists())
+        assertEquals("sentinel", secret.readText())
+
+        assertEquals(403, request("MKCOL", "link-dir/newdir").first)
+        assertEquals(403, request("MKCOL", "link-dir").first)
+        assertEquals(403, request("MKCOL", "dangling.txt").first)
+        assertEquals(403, request("MKCOL", "sub/nested-link/newdir").first)
+        assertFalse(File(outside, "newdir").exists())
+        assertFalse(File(outside, "dangling-target.txt").exists())
+
+        // Normal MKCOL + PUT inside root still work.
+        assertEquals(201, request("MKCOL", "normaldir").first)
+        assertEquals(201, request("PUT", "normaldir/ok.txt", mapOf("content-length" to "2"), "ok".toByteArray()).first)
+        assertEquals("ok", File(root, "normaldir/ok.txt").readText())
+    }
+
+    @Test fun deleteNeverFollowsSymlinks() {
+        val secret = file("secret.txt", "sentinel", outside)
+        val deep = file("sub/deep.txt", "deep-sentinel", outside)
+        link("link-dir", outside)
+        link("link-file.txt", secret)
+        link("dangling", File(outside, "missing"))
+
+        assertEquals(403, request("DELETE", "link-dir").first)
+        assertEquals(403, request("DELETE", "link-dir/secret.txt").first)
+        assertEquals(403, request("DELETE", "link-file.txt").first)
+        assertEquals(403, request("DELETE", "dangling").first)
+        assertEquals("sentinel", secret.readText())
+        assertEquals("deep-sentinel", deep.readText())
+
+        // Deleting a regular folder that contains symlinks unlinks the symlinks without touching their targets.
+        file("holder/inside.txt", "inside")
+        link("holder/escaped-dir", outside)
+        link("holder/escaped-file", secret)
+        link("holder/dangling", File(outside, "missing"))
+        assertEquals(204, request("DELETE", "holder").first)
+        assertFalse(File(root, "holder").exists())
+        assertEquals("sentinel", secret.readText())
+        assertEquals("deep-sentinel", deep.readText())
+    }
+
+    @Test fun copyAndMoveNeverFollowOrTraverseSymlinks() {
+        val secret = file("secret.txt", "sentinel", outside)
+        val deep = file("sub/deep.txt", "deep-sentinel", outside)
+        file("local.txt", "local")
+        link("link-dir", outside)
+        link("link-file.txt", secret)
+        link("dangling.txt", File(outside, "dangling-out.txt"))
+
+        // COPY / MOVE from symlinks or through symlink directories are refused.
+        for (method in listOf("COPY", "MOVE")) {
+            assertEquals("$method link-file", 403, transfer(method, "link-file.txt", "out-file.txt"))
+            assertEquals("$method link-dir", 403, transfer(method, "link-dir", "out-dir"))
+            assertEquals("$method link-dir/secret", 403, transfer(method, "link-dir/secret.txt", "out-secret.txt"))
+            assertFalse(File(root, "out-file.txt").exists())
+            assertFalse(File(root, "out-dir").exists())
+            assertFalse(File(root, "out-secret.txt").exists())
+        }
+
+        // COPY / MOVE to symlinks or through symlink directories are refused.
+        for (method in listOf("COPY", "MOVE")) {
+            assertEquals("$method -> link-dir/injected", 403, transfer(method, "local.txt", "link-dir/injected.txt"))
+            assertEquals("$method -> link-file", 403, transfer(method, "local.txt", "link-file.txt"))
+            assertEquals("$method -> link-dir", 403, transfer(method, "local.txt", "link-dir"))
+            assertEquals("$method -> dangling", 403, transfer(method, "local.txt", "dangling.txt"))
+            assertFalse(File(outside, "injected.txt").exists())
+            assertFalse(File(outside, "dangling-out.txt").exists())
+            assertEquals("sentinel", secret.readText())
+            assertEquals("local", File(root, "local.txt").readText())
+        }
+
+        // COPY of a regular folder containing nested symlinks copies regular files and skips symlinks.
+        file("src-with-links/ok.txt", "ok")
+        file("src-with-links/sub/nested.txt", "nested")
+        link("src-with-links/escaped-dir", outside)
+        link("src-with-links/escaped-file", secret)
+        link("src-with-links/sub/dangling", File(outside, "missing"))
+        assertEquals(201, transfer("COPY", "src-with-links", "dst-copied"))
+        assertEquals("ok", File(root, "dst-copied/ok.txt").readText())
+        assertEquals("nested", File(root, "dst-copied/sub/nested.txt").readText())
+        assertFalse(File(root, "dst-copied/escaped-dir").exists())
+        assertFalse(isSymbolicLink(File(root, "dst-copied/escaped-dir").toPath()))
+        assertFalse(File(root, "dst-copied/escaped-file").exists())
+        assertFalse(isSymbolicLink(File(root, "dst-copied/escaped-file").toPath()))
+        assertFalse(isSymbolicLink(File(root, "dst-copied/sub/dangling").toPath()))
+        assertEquals("sentinel", secret.readText())
+        assertEquals("deep-sentinel", deep.readText())
+
+        // Overwriting a regular folder that holds a nested symlink unlinks the symlink without wiping outside.
+        file("src-plain/fresh.txt", "fresh")
+        file("old-dst/old.txt", "old")
+        link("old-dst/escaped-dir", outside)
+        assertEquals(204, transfer("COPY", "src-plain", "old-dst"))
+        assertEquals("fresh", File(root, "old-dst/fresh.txt").readText())
+        assertFalse(File(root, "old-dst/old.txt").exists())
+        assertFalse(isSymbolicLink(File(root, "old-dst/escaped-dir").toPath()))
+        assertEquals("sentinel", secret.readText())
+        assertEquals("deep-sentinel", deep.readText())
+    }
+
+    @Test fun rootItselfBehindSymlinkStillWorksWhileInnerSymlinksAreBlocked() {
+        val realRoot = createTempDirectory("dav-real-root").toFile()
+        val symHolder = createTempDirectory("dav-sym-holder").toFile()
+        val symRoot = File(symHolder, "sdcard")
+        createSymbolicLink(symRoot.toPath(), realRoot.toPath())
+        val symDav = Dav(symRoot, "s", "v", SSLContext.getDefault()) { true }
+        try {
+            val secret = file("secret.txt", "sentinel", outside)
+            link("escape", outside, realRoot)
+
+            assertEquals(201, request("MKCOL", "photos", targetDav = symDav).first)
+            assertEquals(201, request("PUT", "photos/a.txt", mapOf("content-length" to "5"), "hello".toByteArray(), targetDav = symDav).first)
+            val (getCode, getBody) = request("GET", "photos/a.txt", targetDav = symDav)
+            assertEquals(200, getCode)
+            assertTrue(getBody.endsWith("\r\n\r\nhello"))
+            assertEquals(201, transfer("COPY", "photos/a.txt", "photos/b.txt", targetDav = symDav))
+            assertEquals(201, transfer("MOVE", "photos/b.txt", "photos/c.txt", targetDav = symDav))
+            assertEquals(204, request("DELETE", "photos/c.txt", targetDav = symDav).first)
+
+            // Symlink strictly inside symRoot is still rejected.
+            assertEquals(403, request("GET", "escape/secret.txt", targetDav = symDav).first)
+            assertEquals(403, request("DELETE", "escape", targetDav = symDav).first)
+            assertEquals("sentinel", secret.readText())
+        } finally {
+            removeSafe(symHolder)
+            removeSafe(realRoot)
+        }
     }
 }

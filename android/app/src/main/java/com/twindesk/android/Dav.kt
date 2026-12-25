@@ -25,6 +25,13 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.nio.file.Files.isSameFile
 import java.nio.file.Files.isSymbolicLink
+import java.nio.file.Files.newInputStream
+import java.nio.file.Files.newOutputStream
+import java.nio.file.Files.readAttributes
+import java.nio.file.LinkOption
+import java.nio.file.Path
+import java.nio.file.StandardOpenOption
+import java.nio.file.attribute.BasicFileAttributes
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -204,7 +211,78 @@ class Dav(private val root: File, private val secret: String, private val volume
     private fun href(rel: String, dir: Boolean) =
         "/" + (listOf(secret, volume) + rel.split('/').filter { it.isNotEmpty() }).joinToString("/") { Uri.encode(it) } + if (dir) "/" else ""
 
-    private fun file(rel: String) = if (rel.isEmpty()) root else File(root, rel)
+    private fun rootCanon(): Path = root.canonicalFile.toPath()
+
+    private fun insideRoot(f: File, base: Path = rootCanon()): Boolean = runCatching {
+        f.canonicalFile.toPath().startsWith(base)
+    }.getOrDefault(false)
+
+    private fun strictlyInsideRoot(f: File, base: Path = rootCanon()): Boolean = runCatching {
+        val p = f.canonicalFile.toPath()
+        p.startsWith(base) && p != base
+    }.getOrDefault(false)
+
+    // Resolves rel inside root only when no segment under root is a symbolic link and the canonical
+    // path stays within root. Does not reject symlinks above root (e.g. /var -> /private/var or
+    // /sdcard -> /storage/emulated/0).
+    private fun safeFile(rel: String): File? = runCatching {
+        val base = rootCanon()
+        if (rel.isEmpty()) return@runCatching root
+        var cur = root
+        for (seg in rel.split('/')) {
+            cur = File(cur, seg)
+            if (isSymbolicLink(cur.toPath())) return@runCatching null
+        }
+        if (!cur.canonicalFile.toPath().startsWith(base)) return@runCatching null
+        cur
+    }.getOrNull()
+
+    // Recursive delete that stays inside root and never follows symbolic links: a link is unlinked
+    // itself without walking into what it points to.
+    private fun safeDelete(f: File, base: Path = rootCanon()): Boolean {
+        if (isSymbolicLink(f.toPath())) {
+            val parent = f.absoluteFile.parentFile ?: return false
+            if (!insideRoot(parent, base)) return false
+        } else {
+            if (!f.exists()) return true
+            if (!strictlyInsideRoot(f, base)) return false
+            if (f.isDirectory) {
+                val children = f.listFiles() ?: return false
+                var ok = true
+                for (c in children) if (!safeDelete(c, base)) ok = false
+                if (!ok) return false
+            }
+        }
+        return f.delete() || (!f.exists() && !isSymbolicLink(f.toPath()))
+    }
+
+    // Recursive copy that stays inside root and never follows or recreates symbolic links.
+    private fun safeCopy(src: File, dst: File, base: Path = rootCanon()): Boolean = runCatching {
+        if (isSymbolicLink(src.toPath()) || !strictlyInsideRoot(src, base)) return@runCatching false
+        if (isSymbolicLink(dst.toPath()) || !strictlyInsideRoot(dst, base)) return@runCatching false
+        val attrs = readAttributes(src.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+        if (attrs.isSymbolicLink) return@runCatching false
+        if (attrs.isDirectory) {
+            if (!dst.mkdir() && !(dst.isDirectory && !isSymbolicLink(dst.toPath()))) return@runCatching false
+            if (!strictlyInsideRoot(dst, base)) return@runCatching false
+            val children = src.listFiles() ?: return@runCatching false
+            for (c in children) {
+                if (isSymbolicLink(c.toPath())) continue
+                if (!safeCopy(c, File(dst, c.name), base)) return@runCatching false
+            }
+            true
+        } else if (attrs.isRegularFile) {
+            newInputStream(src.toPath(), LinkOption.NOFOLLOW_LINKS).use { inp ->
+                newOutputStream(dst.toPath(), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE).use { out ->
+                    inp.copyTo(out, 64 * 1024)
+                }
+            }
+            true
+        } else {
+            false
+        }
+    }.getOrDefault(false)
+
     private fun base(rel: String) = rel.substringAfterLast('/')
     private fun parentOf(rel: String) = if (rel.contains('/')) rel.substringBeforeLast('/') else ""
 
@@ -215,18 +293,20 @@ class Dav(private val root: File, private val secret: String, private val volume
     private fun within(f: File, dir: File) = dir.exists() &&
         generateSequence(f.canonicalFile.parentFile) { it.parentFile }.any { it.exists() && isSameFile(it.toPath(), dir.toPath()) }
 
-    private fun stat(rel: String): Entry? {
+    private fun stat(rel: String, f: File): Entry? {
         sidecars[rel]?.let { return Entry(base(rel), false, it.first.size.toLong(), it.second) }
         if (rel.isNotEmpty() && (hide.matches(base(rel)) || sidecar.matches(base(rel)))) return null
-        val f = file(rel)
+        if (rel.isNotEmpty() && isSymbolicLink(f.toPath())) return null
         if (!f.exists()) return null
         return Entry(if (rel.isEmpty()) volume else f.name, f.isDirectory, if (f.isDirectory) 0 else f.length(), f.lastModified())
     }
 
-    private fun list(rel: String): List<Entry> {
+    private fun list(rel: String, dir: File): List<Entry> {
         val out = ArrayList<Entry>()
-        file(rel).listFiles()?.forEach { f ->
-            if (!hide.matches(f.name) && !sidecar.matches(f.name)) out += Entry(f.name, f.isDirectory, if (f.isDirectory) 0 else f.length(), f.lastModified())
+        val base = runCatching { rootCanon() }.getOrNull() ?: return out
+        dir.listFiles()?.forEach { f ->
+            if (!isSymbolicLink(f.toPath()) && insideRoot(f, base) && !hide.matches(f.name) && !sidecar.matches(f.name))
+                out += Entry(f.name, f.isDirectory, if (f.isDirectory) 0 else f.length(), f.lastModified())
         }
         for ((k, v) in sidecars) if (parentOf(k) == rel) out += Entry(base(k), false, v.first.size.toLong(), v.second)
         return out
@@ -260,12 +340,13 @@ class Dav(private val root: File, private val secret: String, private val volume
             return multistatus(out, entryXml(href, Entry(segs.lastOrNull() ?: "/", true, 0, System.currentTimeMillis())))
         }
         val rel = rel(segs) ?: return respond(out, 404)
+        val f = safeFile(rel) ?: return respond(out, 403)
         val name = base(rel)
         when (method) {
             "PROPFIND" -> {
-                val e = stat(rel) ?: return respond(out, 404)
+                val e = stat(rel, f) ?: return respond(out, 404)
                 val sb = StringBuilder(entryXml(href(rel, e.dir), e, rel.isEmpty()))
-                if (e.dir && h["depth"] != "0") for (c in list(rel)) sb.append(entryXml(href(if (rel.isEmpty()) c.name else "$rel/${c.name}", c.dir), c))
+                if (e.dir && h["depth"] != "0") for (c in list(rel, f)) sb.append(entryXml(href(if (rel.isEmpty()) c.name else "$rel/${c.name}", c.dir), c))
                 multistatus(out, sb.toString())
             }
             "PROPPATCH" -> multistatus(out, "<D:response><D:href>${xml(href(rel, false))}</D:href><D:propstat><D:prop/><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>")
@@ -280,7 +361,7 @@ class Dav(private val root: File, private val secret: String, private val volume
             }
             "UNLOCK" -> respond(out, 204)
             "GET", "HEAD" -> {
-                val e = stat(rel) ?: return respond(out, 404)
+                val e = stat(rel, f) ?: return respond(out, 404)
                 if (e.dir) return respond(out, 200, mapOf("Content-Type" to "text/plain"))
                 val size = e.size
                 var start = 0L
@@ -301,7 +382,7 @@ class Dav(private val root: File, private val secret: String, private val volume
                 if (method == "HEAD" || len == 0L) return
                 val sc = sidecars[rel]
                 if (sc != null) return out.write(sc.first, start.toInt(), len.toInt())
-                file(rel).inputStream().use { fin ->
+                newInputStream(f.toPath(), LinkOption.NOFOLLOW_LINKS).use { fin ->
                     var skip = start
                     while (skip > 0) { val n = fin.skip(skip); if (n <= 0) break; skip -= n }
                     val buf = ByteArray(64 * 1024)
@@ -324,30 +405,32 @@ class Dav(private val root: File, private val secret: String, private val volume
                     return respond(out, 201)
                 }
                 if (hide.matches(name)) return respond(out, 403)
-                val f = file(rel)
                 if (f.parentFile?.isDirectory != true) return respond(out, 409)
                 val existed = f.exists()
                 // Beside it first, then over it: an upload that stops half way leaves the old file.
                 val part = temp(f)
-                val ok = runCatching { part.outputStream().use { body.copyTo(it, 64 * 1024) }; part.renameTo(f) }.getOrDefault(false)
+                val ok = runCatching {
+                    newOutputStream(part.toPath(), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE).use { body.copyTo(it, 64 * 1024) }
+                    if (isSymbolicLink(f.toPath()) || !strictlyInsideRoot(f)) return@runCatching false
+                    part.renameTo(f)
+                }.getOrDefault(false)
                 if (!ok) part.delete()
                 respond(out, if (!ok) 409 else if (existed) 204 else 201)
             }
             "MKCOL" -> {
-                val f = file(rel)
                 respond(out, if (f.exists()) 405 else if (f.mkdir()) 201 else 409)
             }
             "DELETE" -> {
                 if (sidecars.remove(rel) != null) return respond(out, 204)
                 if (rel.isEmpty()) return respond(out, 403)
-                val f = file(rel)
                 if (!f.exists()) return respond(out, 404)
                 sidecars.keys.removeAll { it.startsWith("$rel/") }
-                respond(out, if (f.deleteRecursively()) 204 else 409)
+                respond(out, if (safeDelete(f)) 204 else 409)
             }
             "MOVE", "COPY" -> {
                 val dest = runCatching { segments(Uri.parse(h["destination"] ?: "").encodedPath ?: "") }.getOrNull()?.let { rel(it) }
                 if (dest.isNullOrEmpty() || rel.isEmpty()) return respond(out, 400)
+                val to = safeFile(dest) ?: return respond(out, 403)
                 val overwrite = !(h["overwrite"] ?: "T").equals("F", true)
                 val sc = sidecars[rel]
                 if (sc != null || sidecar.matches(base(dest))) {
@@ -355,8 +438,7 @@ class Dav(private val root: File, private val secret: String, private val volume
                     if (method == "MOVE") sidecars.remove(rel)
                     return respond(out, 201)
                 }
-                val from = file(rel)
-                val to = file(dest)
+                val from = f
                 if (!from.exists()) return respond(out, 404)
                 val exists = to.exists()
                 if (exists && isSameFile(from.toPath(), to.toPath())) {
@@ -373,20 +455,20 @@ class Dav(private val root: File, private val secret: String, private val volume
                 // Neither may hold the other: replacing the destination would delete the source with it.
                 if (within(from, to) || within(to, from)) return respond(out, 403)
                 if (exists && !overwrite) return respond(out, 412)
+                if (to.parentFile?.isDirectory != true) return respond(out, 409)
                 // What was there waits beside it until the new one is in place.
                 val aside = if (exists) temp(to) else null
                 if (aside != null && !to.renameTo(aside)) return respond(out, 409)
                 val renamed = method == "MOVE" && from.renameTo(to)
-                val placed = renamed || runCatching { from.copyRecursively(to) }.getOrDefault(false)
-                if (aside != null) {
-                    if (placed) aside.deleteRecursively()
-                    else {
-                        to.deleteRecursively() // a copy that stopped part way
-                        if (!aside.renameTo(to)) Log.w("TwinDesk", "dav: left as ${aside.name}")
-                    }
+                val placed = renamed || safeCopy(from, to)
+                if (placed) {
+                    if (aside != null) safeDelete(aside)
+                } else {
+                    safeDelete(to) // a copy that stopped part way
+                    if (aside != null && !aside.renameTo(to)) Log.w("TwinDesk", "dav: left as ${aside.name}")
                 }
                 // The source goes only once its copy is whole.
-                val ok = placed && (method == "COPY" || renamed || from.deleteRecursively())
+                val ok = placed && (method == "COPY" || renamed || safeDelete(from))
                 respond(out, if (!ok) 409 else if (exists) 204 else 201)
             }
             else -> respond(out, 405)
