@@ -240,9 +240,12 @@ button.au-dev:focus-visible, .au-command:focus-visible, .au-grip:focus-visible, 
   border-bottom: 1px solid var(--au-edge);
   -webkit-app-region: drag;
 }
+/* The title and the status are as wide as their words, up to a limit that leaves the search field its
+   icon and shortcut in the smallest window. Only the search field shrinks before that. */
 .au-title {
-  flex: 1;
-  min-width: 0;
+  flex: none;
+  max-width: 33%;
+  margin-inline-end: auto;
   font-size: 13px;
   font-weight: 600;
   overflow: hidden;
@@ -251,7 +254,7 @@ button.au-dev:focus-visible, .au-command:focus-visible, .au-grip:focus-visible, 
 }
 .au-topbar .peer {
   flex: none;
-  max-width: 32%;
+  max-width: 40%;
   min-width: 0;
   padding: 3px 9px;
   border-radius: 20px;
@@ -261,13 +264,14 @@ button.au-dev:focus-visible, .au-command:focus-visible, .au-grip:focus-visible, 
 .au-topbar #peer-text { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
 .au-topbar .mesh-pill { flex: none; margin-left: 4px; font-size: 9px; }
 
-/* Search: a toolbar field at the trailing end (#236 1.12), not a floating dock over the page. */
+/* Search: a toolbar field at the trailing end (#236 1.12), not a floating dock over the page. It is as
+   wide as its words; in a narrow window it shrinks and they end at a whole word (line-clamp). */
 .au-command {
-  flex: none;
+  flex: 0 1 auto;
   display: flex;
   align-items: center;
   gap: 6px;
-  width: min(220px, 34vw);
+  min-width: 96px;
   min-height: 26px;
   padding: 2px 8px;
   border: 1px solid var(--control-line);
@@ -278,11 +282,12 @@ button.au-dev:focus-visible, .au-command:focus-visible, .au-grip:focus-visible, 
   -webkit-app-region: no-drag;
 }
 .au-command .au-command-text {
-  flex: 1;
+  flex: 1 1 auto;
   min-width: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 1;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   font-size: 12px;
 }
 .au-command kbd {

@@ -38,6 +38,8 @@
 .dv-hero .device.phone.big:not(.ios-frame, .tablet) { width: 58px; height: 110px; }
 .dv-hero .device.phone.big:not(.ios-frame, .tablet)::after { left: 17px; right: 17px; }
 .dv-hero .device:is(.pc, .mac).big { width: 96px; height: 62px; }
+/* The laptop's base is drawn 11 px past its lid on each side (.device.mac::after). */
+.dv-hero .device.mac.big { margin-inline: 12px; }
 .dv-actions { gap: 6px; margin-top: 8px; }
 .dv-tile.small { padding: 8px 9px; }
 .dv-tile-label { white-space: normal; overflow-wrap: anywhere; }
@@ -55,6 +57,13 @@
 .ios-expired .row .controls:empty { display: none; }
 .ios-expired .row input { flex: 1 1 140px; width: auto; min-width: 0; max-width: 260px; }
 .ios-expired .row .btn { flex: 0 1 auto; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+
+/* A row of options (a segmented control, alone or with a button) goes under its text when both do not
+   fit side by side: its width is the options' words, which a translation can double (Mouse, Control
+   the phone with). */
+.row:has(> .controls > .seg) { flex-wrap: wrap; row-gap: 8px; }
+.row:has(> .controls > .seg) > .text { flex-basis: 240px; }
+.row > .controls:has(> .seg) { flex: 0 1 auto; flex-wrap: wrap; min-width: 0; max-width: 100%; margin-inline-start: auto; justify-content: flex-end; }
 
 @media (max-width: 900px) {
   #page-general .row { flex-wrap: wrap; }
