@@ -17,6 +17,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -69,12 +70,13 @@ class MainActivity : Activity() {
         side.addView(state)
         for ((id, label) in tabs) {
             // OK on a tab goes into its page; a tap (a phone's trackpad, touch mode) opens it.
-            val b = button(label, "tab:$id") { if (tab != id) { tab = id; render() } else firstInBody()?.requestFocus() }
+            val b = button(label, "tab:$id") { if (tab != id) { tab = id; render() } else (firstInBody() ?: scroller).requestFocus() }
             b.gravity = Gravity.CENTER_VERTICAL or Gravity.START
             b.setCompoundDrawablesRelativeWithIntrinsicBounds(icons.getValue(id), 0, 0, 0)
             b.compoundDrawablePadding = px(Space.s16)
             b.compoundDrawableTintList = resources.getColorStateList(R.color.button_text, theme)
             b.setOnFocusChangeListener { _, has -> if (has && tab != id) { tab = id; render() } }
+            b.id = View.generateViewId()
             rail[id] = b
             side.addView(b, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(0, px(Space.s4), 0, px(Space.s4)) })
         }
@@ -87,9 +89,27 @@ class MainActivity : Activity() {
         page.addView(title)
         page.addView(status)
         body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        // Not focusable itself, so a page without buttons (About) doesn't take the focus and scroll away.
-        scroller = ScrollView(this).apply { addView(body); isFillViewport = true; isFocusable = false; descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS }
-        page.addView(scroller, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        // A page scrolls to its focused button. One without any (About) takes the focus itself and the
+        // remote scrolls it (render() decides). The outline it shows then stands clear of the text by
+        // the padding, which the margins take back in a frame that does not clip: every page keeps its place.
+        scroller = ScrollView(this).apply {
+            id = View.generateViewId()
+            nextFocusUpId = id
+            nextFocusDownId = id
+            addView(body)
+            isFillViewport = true
+            isFocusable = false
+            descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+            setBackgroundResource(R.drawable.page_focus)
+            setPadding(px(Space.s12), px(Space.s12), 0, 0)
+        }
+        val frame = FrameLayout(this).apply {
+            clipChildren = false
+            addView(scroller, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT).apply { setMargins(-px(Space.s12), -px(Space.s12), 0, 0) })
+        }
+        page.clipChildren = false
+        page.clipToPadding = false
+        page.addView(frame, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         root.addView(page, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
         setContentView(root)
 
@@ -218,6 +238,10 @@ class MainActivity : Activity() {
             tab == "about" -> about()
             else -> overview()
         }
+        // Left from a page without buttons goes back to its own tab, and not to the one level with it.
+        scroller.nextFocusLeftId = rail.getValue(tab).id
+        if (firstInBody() == null) scroller.isFocusable = true
+        else { if (scroller.isFocused) firstInBody()?.requestFocus(); scroller.isFocusable = false }
         if (link.connected && pendingShare.isNotEmpty()) { tv.files.send(pendingShare); pendingShare = emptyList() }
         // Back on the same button after a rebuild when the focus was on the page (a pairing code takes it).
         if (focus != null || p?.phase == "code" || pp?.code?.isNotEmpty() == true) (all().firstOrNull { focus != null && it.tag == focus } ?: firstInBody())?.requestFocus()
