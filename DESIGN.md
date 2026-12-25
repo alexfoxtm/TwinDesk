@@ -84,13 +84,15 @@ These nine are declared in `mac/control-layout.css` and no stylesheet uses them 
 
 | Material role | Size/line | Web token | Android |
 |---|---|---|---|
-| Page title | 26/32 | `--head-size` (exists) | `headlineMedium` in `TwinTypography` |
-| Card or dialog title | 22/28 | planned `--text-title` | `titleLarge` |
-| Row label, body | 15/20 | `--base`, `--title-size` (exist) | `bodyLarge` in `TwinTypography` |
-| Section title | 14 medium | planned `--text-section` | `titleSmall` |
-| Button | 14 medium | planned `--text-button` | `labelLarge` |
-| Hint | 12/16 | planned `--text-hint` | `bodyMedium` in `TwinTypography`, 12.5 sp |
-| Tab bar label, badge | 12, 11 | planned `--text-label` | `labelMedium`, `labelSmall` |
+| Page title | 26/32 | `--head-size` | `headlineMedium` in `TwinTypography` |
+| Card or dialog title | 22/28 | `--text-title` | `titleLarge` |
+| Row label, body | 15/20 | `--base`, `--title-size` | `bodyLarge` in `TwinTypography` |
+| Section title | 14 medium | `--text-section` | `titleSmall` |
+| Button | 14 medium | `--text-button` | `labelLarge` |
+| Hint | 12/16 | `--text-hint` | `bodyMedium` in `TwinTypography`, 12.5 sp |
+| Tab bar label, badge | 12, 11 | `--text-label` (12) | `labelMedium`, `labelSmall` |
+
+The web tokens are declared in `web/app.css` and hold the size only. A field a person types in on a phone is 16, because Safari on iPhone zooms the page into a smaller one.
 
 The app's 26, 15 and 12.5 differ from Material's 28, 16 and 14. They are pinned by `ThemeTokensTest` and stay until the owner chooses otherwise. On Android read `MaterialTheme.typography`; do not write `fontSize`.
 

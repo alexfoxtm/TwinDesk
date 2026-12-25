@@ -1475,7 +1475,7 @@
       clipText.classList.toggle('muted', !S.clip.text);
       clip.hidden = !online();
       const N = S.notifs.slice(0, 3);
-      nList.replaceChildren(...N.map((n) => row([n.appName, n.title].filter(Boolean).join(' · ') || tr('Notification'), String(n.body || '').slice(0, 90), [el('span', { class: 'muted', style: 'font-size:12px', text: ago(n.at) })])));
+      nList.replaceChildren(...N.map((n) => row([n.appName, n.title].filter(Boolean).join(' · ') || tr('Notification'), String(n.body || '').slice(0, 90), [el('span', { class: 'muted', style: 'font-size:var(--text-hint)', text: ago(n.at) })])));
       notifs.hidden = !N.length;
       const fl = S.chat.filter((x) => x.file).slice(-3).reverse();
       fList.replaceChildren(...fl.map((x) => fileRow(x)));
@@ -1528,7 +1528,7 @@
         if (S.pc && S.pc.host) L.push([tr('By name (keeps working when the computer’s address changes)'), `http://${S.pc.host}:${port + 1}/`]);
         for (const ip of (S.pc && S.pc.ips) || []) L.push([tr('Local address ({ip})', { ip }), `http://${ip}:${port + 1}/`]);
         if (!L.length) L.push([tr('This page'), location.origin + '/']);
-        addr.replaceChildren(...L.map(([l, u]) => el('div', {}, [el('div', { class: 'muted', style: 'font-size:12.5px', text: l }), copyBox(() => u)])));
+        addr.replaceChildren(...L.map(([l, u]) => el('div', {}, [el('div', { class: 'muted', style: 'font-size:var(--text-hint)', text: l }), copyBox(() => u)])));
       }
       if (!setup.firstChild && !S.secure) setup.append(secureCard());
       const rest = (S.peers || []).filter((x) => !x.self);
@@ -1756,7 +1756,7 @@
       }
       if (ME.apple) {
         body.replaceChildren(
-          el('div', { class: 'hero', style: 'padding:var(--space-24) var(--space-16);text-align:center' }, [tile('cast', PAGE.send.c, 56), el('h2', { style: 'margin:var(--space-16) 0 var(--space-4);font-size:20px', text: tr('AirPlay to {name}', { name }) }), el('div', { class: 'muted', text: S.pc && S.pc.os === 'mac' ? tr('{name} receives AirPlay when AirPlay Receiver is on in its System Settings.', { name }) : tr('{name} appears as an AirPlay receiver when AirPlay is enabled in TwinDesk.', { name }) })]),
+          el('div', { class: 'hero', style: 'padding:var(--space-24) var(--space-16);text-align:center' }, [tile('cast', PAGE.send.c, 56), el('h2', { style: 'margin:var(--space-16) 0 var(--space-4);font-size:var(--text-title)', text: tr('AirPlay to {name}', { name }) }), el('div', { class: 'muted', text: S.pc && S.pc.os === 'mac' ? tr('{name} receives AirPlay when AirPlay Receiver is on in its System Settings.', { name }) : tr('{name} appears as an AirPlay receiver when AirPlay is enabled in TwinDesk.', { name }) })]),
           card(tr('Mirror your screen'), [el('ol', { class: 'steps' }, [
             el('li', { html: tr('Open <b>Control Center</b>.') }),
             el('li', { html: tr('Tap <b>Screen Mirroring</b>.') }),
@@ -2137,7 +2137,7 @@
       }
       const url = m.url || `smb://${m.host}/${encodeURIComponent(m.share || '')}`;
       const unc = `\\\\${m.host}\\${m.share || ''}`;
-      const field = (label, value) => el('div', {}, [el('div', { class: 'muted', style: 'font-size:12.5px', text: label }), copyBox(() => value)]);
+      const field = (label, value) => el('div', {}, [el('div', { class: 'muted', style: 'font-size:var(--text-hint)', text: label }), copyBox(() => value)]);
       const steps = ME.apple ? [
         el('li', { html: tr('Open <b>Files</b>, tap <b>•••</b> and choose <b>Connect to Server</b>.') }),
         el('li', { text: tr('Enter the server address and tap Connect.') }),
