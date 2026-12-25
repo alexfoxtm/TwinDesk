@@ -493,9 +493,9 @@ class Updates {
   }
 
   // Open the matching release asset in the browser without starting the in-app installer.
-  async openDownload() {
+  async openDownload({ releasePage = false } = {}) {
     const prefix = this.releasesPage + '/';
-    const url = this.url;
+    const url = releasePage ? this.status.releaseUrl : this.url;
     // The IPC callers don't await us. Only the latest click can report an error, and
     // retrying clears just that error, leaving any installer result intact.
     const retry = this.browserAttempt?.error;
@@ -690,6 +690,7 @@ class Updates {
       install: this.cfg.install === true,
       skippedVersion: this.cfg.skipped || '',
       ...this.status,
+      installable: this._installable(),
       installError: this.browserAttempt?.error || this.status.installError,
     };
   }

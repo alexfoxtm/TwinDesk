@@ -344,4 +344,25 @@ assert.equal(refs().updateBtn.disabled, false, 'the button is not disabled by an
 modal.show({ latest: '3.3.5-1', releaseNotes: '' });
 assert.equal(refs().errorEl.hidden, true, 'no error, no line');
 
+// A browser fallback can reject after the click, even when the release has a file.
+const offer = { latest: '3.3.5-1', available: true, download: { name: 'TwinDesk.dmg' }, canInstall: true, installable: false };
+const actions = [];
+window.macshare = { openUpdate: () => actions.push('update'), openLink: (key) => actions.push(key) };
+modal.sync({ updates: offer });
+modal.show();
+refs().updateBtn.onclick();
+assert.equal(overlay.hidden, false, 'keep the browser fallback visible');
+refs().linkBtn.onclick();
+assert.deepEqual(actions, ['update', 'downloadUpdate']);
+const failure = 'Couldn’t open the browser.';
+modal.sync({ updates: { ...offer, installError: failure } });
+assert.equal(refs().errorEl.textContent, failure);
+assert.equal(content.firstElementChild._refs.lead.textContent, failure);
+modal.sync({ updates: { ...offer, stage: 'installing' } });
+assert.ok(refs().linkBtn.disabled);
+assert.ok(content.firstElementChild._refs.getBtn.disabled);
+modal.sync({ updates: offer });
+assert.equal(refs().linkBtn.disabled, false);
+assert.notEqual(content.firstElementChild._refs.lead.textContent, failure);
+
 console.log('ui-updater-modal: synthetic releases render their own versions and notes');
