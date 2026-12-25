@@ -43,6 +43,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
 import org.robolectric.shadows.ShadowNetwork
 import org.robolectric.shadows.ShadowNetworkCapabilities
 import java.time.Duration
@@ -575,13 +577,19 @@ class IdleWiringTest {
         }
     }
 
+    // Only supply the configuration. Core and Link still check the saved pair on their own queues.
+    @Implements(NetemRoute.Companion::class, isInAndroidSdk = false)
+    internal class FixtureNetemRoute {
+        @Implementation fun getConfigured() = checkNotNull(NetemRoute.parse("fixture-mac", "192.168.50.2"))
+    }
+
+    @Config(shadows = [FixtureNetemRoute::class])
     @Test fun alternateEventsLeaveTheOptedInReturnAlone() {
-        val route = NetemRoute.configured
-        org.junit.Assume.assumeNotNull(route)
+        val route = checkNotNull(NetemRoute.configured)
         val core = core()
         val link = core.link
         val executor = link.read("exec") as ScheduledExecutorService
-        val h = Host(route!!.peer, "Fixture Mac", "mac", "192.0.2.1", Proto.PORT, "fixture-pin", "fixture-token", 0)
+        val h = Host(route.peer, "Fixture Mac", "mac", "192.0.2.1", Proto.PORT, "fixture-pin", "fixture-token", 0)
         val returnPrefs = context.getSharedPreferences("phone-return", Context.MODE_PRIVATE)
         val consent = JSONObject().put("id", h.id).put("fp", h.fp).toString()
         val deadline = System.currentTimeMillis() + 10_000L
