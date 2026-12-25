@@ -14,31 +14,31 @@ body {
   font: var(--text-body) -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; color: var(--text);
   background: var(--bg); border-radius: var(--r-sheet); user-select: none; -webkit-app-region: drag;
 }
-.rp { display: flex; flex-direction: column; height: 100%; padding: 20px 24px 24px; gap: 18px; }
-.rp-head { display: flex; align-items: center; gap: 12px; }
+.rp { display: flex; flex-direction: column; height: 100%; padding: var(--space-20) var(--space-24) var(--space-24); gap: var(--space-16); }
+.rp-head { display: flex; align-items: center; gap: var(--space-12); }
 .rp-icon { width: 36px; height: 36px; border-radius: var(--r-row); }
 .rp-text { flex: 1; min-width: 0; }
 h1 { margin: 0; font-size: var(--text-title-2); font-weight: 600; }
-.rp-text p { margin: 3px 0 0; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rp-text p { margin: var(--space-2) 0 0; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rp-x {
   -webkit-app-region: no-drag; border: 0; background: transparent; color: var(--muted); font-size: var(--text-title-1); line-height: 1;
   width: 28px; height: 28px; border-radius: var(--r-pill); cursor: pointer;
 }
 .rp-x:hover { background: var(--card); color: var(--text); }
-.rp-ways { flex: 1; display: flex; gap: 14px; }
+.rp-ways { flex: 1; display: flex; gap: var(--space-12); }
 .rp-way {
   -webkit-app-region: no-drag; position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center;
-  justify-content: center; gap: 6px; border: 2px solid transparent; border-radius: var(--r-card); background: var(--card); color: var(--text);
-  font: inherit; cursor: pointer; padding: 14px 10px; transition: background 0.12s, border-color 0.12s, transform 0.12s;
+  justify-content: center; gap: var(--space-6); border: 2px solid transparent; border-radius: var(--r-card); background: var(--card); color: var(--text);
+  font: inherit; cursor: pointer; padding: var(--space-12); transition: background 0.12s, border-color 0.12s, transform 0.12s;
 }
 .rp-way:hover { background: var(--card-hover); }
 .rp-way:active { transform: scale(0.97); }
 .rp-way:focus-visible, .rp-way:focus { outline: none; border-color: var(--accent); }
-.rp-way svg { width: 84px; height: 84px; fill: none; stroke: var(--stroke); stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; margin-bottom: 6px; }
+.rp-way svg { width: 84px; height: 84px; fill: none; stroke: var(--stroke); stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; margin-bottom: var(--space-6); }
 .rp-way[data-how="live"] svg path:nth-child(5) { stroke: var(--accent); }
 .rp-name { font-size: var(--text-title-3); font-weight: 600; }
 .rp-hint { color: var(--muted); font-size: var(--text-callout); text-align: center; }
 .rp-way kbd {
   position: absolute; top: 8px; right: 10px; font: var(--text-subheadline) ui-monospace, Menlo, Consolas, monospace; color: var(--muted);
-  border: 1px solid var(--line); border-radius: var(--r-mark); padding: 0 5px;
+  border: 1px solid var(--line); border-radius: var(--r-mark); padding: 0 var(--space-4);
 }

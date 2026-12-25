@@ -1,11 +1,7 @@
 {
   "android/app/src/main/assets/web/remote.css": {"space":38,"radius":16,"font":17},
   "android/app/src/main/assets/web/viewer.css": {"space":0,"radius":0,"font":1},
-  "mac/file-shelf.css": {"space":6,"radius":0,"font":0},
-  "mac/hud.css": {"space":7,"radius":0,"font":0},
-  "mac/phoneview.css": {"space":4,"radius":0,"font":0},
   "shared/kvm-map-ui.css": {"space":1,"radius":0,"font":0},
-  "shared/rzpick.css": {"space":6,"radius":0,"font":0},
   "shared/ui-arrange.css": {"space":9,"radius":0,"font":0},
   "shared/ui-away.css": {"space":2,"radius":0,"font":0},
   "shared/ui-cursor-portals.css": {"space":14,"radius":0,"font":0},

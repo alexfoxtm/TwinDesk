@@ -13,21 +13,21 @@
 }
 * { box-sizing: border-box; }
 body { margin: 0; height: 100vh; display: flex; flex-direction: column; }
-header { flex: 0 0 auto; padding: 45px 20px 16px; -webkit-app-region: drag; }
-h1 { font-size: var(--text-title-1); font-weight: 650; line-height: 1.2; margin: 0 0 6px; }
+header { flex: 0 0 auto; padding: var(--space-48) var(--space-20) var(--space-16); -webkit-app-region: drag; }
+h1 { font-size: var(--text-title-1); font-weight: 650; line-height: 1.2; margin: 0 0 var(--space-6); }
 p { margin: 0; color: var(--muted); }
-main { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 12px 12px; }
+main { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 var(--space-12) var(--space-12); }
 ul { margin: 0; padding: 0; list-style: none; }
-li { display: flex; align-items: center; gap: 12px; padding: 12px 10px; border-bottom: 1px solid var(--line); }
+li { display: flex; align-items: center; gap: var(--space-12); padding: var(--space-12) var(--space-4); border-bottom: 1px solid var(--line); }
 li:last-child { border-bottom: 0; }
-.item { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; border-radius: var(--r-row); cursor: grab; padding: 4px; }
+.item { display: flex; align-items: center; gap: var(--space-12); flex: 1; min-width: 0; border-radius: var(--r-row); cursor: grab; padding: var(--space-4); }
 .item:active { cursor: grabbing; }
 .icon { display: grid; place-items: center; flex: 0 0 40px; height: 44px; background: var(--fill); border: 1px solid var(--line); border-radius: var(--r-row); color: var(--muted); font-size: var(--text-footnote); font-weight: 650; }
 .label { min-width: 0; }
 .name { font-size: var(--text-body); font-weight: 550; overflow-wrap: anywhere; }
-.detail { font-size: var(--text-subheadline); color: var(--muted); margin-top: 3px; }
-button { font: inherit; color: var(--accent); padding: 8px 9px; background: transparent; border: 0; border-radius: var(--r-control); min-height: 36px; cursor: pointer; }
+.detail { font-size: var(--text-subheadline); color: var(--muted); margin-top: var(--space-2); }
+button { font: inherit; color: var(--accent); padding: var(--space-8); background: transparent; border: 0; border-radius: var(--r-control); min-height: 36px; cursor: pointer; }
 button:focus-visible, .item:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-#empty { padding: 42px 14px; text-align: center; }
+#empty { padding: var(--space-40) var(--space-12); text-align: center; }
 [hidden] { display: none !important; }
 @media (hover: hover) { button:hover, .item:hover { background: var(--fill-strong); } }
