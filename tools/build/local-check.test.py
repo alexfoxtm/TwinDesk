@@ -260,7 +260,7 @@ class Gate(unittest.TestCase):
 
     def test_bad_arguments_are_refused(self):
         for args, kw in (((), {'sha': self.sha[:12]}), ((), {'sha': self.sha.upper()}),
-                         ((), {'sha': 'HEAD'}), (('--timeout-total', '1801'), {}),
+                         ((), {'sha': 'HEAD'}), (('--timeout-total', '2701'), {}),
                          (('--timeout-total', '0'), {}), (('--post-status',), {}),
                          (('--post',), {})):
             code, out = self.gate(*args, **kw)
@@ -941,6 +941,34 @@ class Tree(unittest.TestCase):
 
     def names(self, changed, mode='fast'):
         return [s.name for s in self.plan(changed, mode)]
+
+    def test_the_network_cache_suite_gets_the_time_it_needs(self):
+        step = LC.node_step(ROOT, 'mac/test/network-cache.js')
+        self.assertEqual((step.locks[:1], step.timeout), (['xcode'], 900))
+        self.assertLess(1700 - 180 + step.timeout, LC.MAX_TOTAL, 'a full run and this suite fit the total')
+        self.assertEqual(LC.node_step(ROOT, 'mac/test/fork-install-route-gaps.js').timeout, 180)
+
+    def test_the_vite_plus_node_is_found_and_its_launcher_is_not(self):
+        with open(os.path.join(ROOT, '.node-version')) as handle:
+            wanted = handle.read().strip()
+        with tempfile.TemporaryDirectory(prefix='lcn-') as home:
+            real = os.path.join(home, '.local/share/vite-plus/js_runtime/node', wanted, 'bin')
+            fallback = os.path.join(home, 'fallback-bin')
+            os.makedirs(real)
+            os.makedirs(fallback)
+            for path in (os.path.join(real, 'node'), os.path.join(fallback, 'vp')):
+                with open(path, 'w') as handle:
+                    handle.write('#!/bin/sh\necho v%s\n' % wanted)
+                os.chmod(path, 0o755)
+            launcher = os.path.join(fallback, 'node')
+            os.symlink('vp', launcher)
+            for which, named in ((None, None), (launcher, None), (None, launcher)):
+                with mock.patch.object(LC, 'HOME', home), mock.patch.dict(os.environ), \
+                        mock.patch.object(LC.shutil, 'which', return_value=which):
+                    os.environ.pop('TWINDESK_NODE', None)
+                    if named:
+                        os.environ['TWINDESK_NODE'] = named
+                    self.assertEqual(LC.find_node(ROOT), real, (which, named))
 
     def test_docs_only_is_the_baseline(self):
         self.assertEqual(self.names(['docs/tests.md']),

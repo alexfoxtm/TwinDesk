@@ -29,7 +29,7 @@ This repository is alexfoxtm's fork (`github.com/alexfoxtm/TwinDesk`, GPL-3.0). 
 
 | Task | Command |
 |---|---|
-| Run a test | `docs/tests.md` lists the command for each one |
+| Run a test | Search `docs/tests.md` with `rg` for the area; do not read the whole file |
 | Check one commit | `tools/build/local-check.py --worktree PATH --sha COMMIT` |
 | Build without installing | `tools/build/local-build.sh (mac\|mac-only\|android\|tv\|ios) COMMIT` |
 | Build and install on the Mac and a phone | `mac/fork-install.sh --device SERIAL` |
