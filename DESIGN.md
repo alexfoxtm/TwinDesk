@@ -48,7 +48,7 @@ Where the numbers come from:
 
 Use the name, not the number. "Exists" is in the code now. "Planned" arrives with the token commits; until then write the plain value from the scale, and do not invent another name.
 
-### Space: `--space-<px>` (planned, Mac and web)
+### Space: `--space-<px>` (exists on the web, planned on the Mac)
 
 | Token | Use it for |
 |---|---|
@@ -63,6 +63,8 @@ Use the name, not the number. "Exists" is in the code now. "Planned" arrives wit
 | `--space-32`, `--space-40`, `--space-48`, `--space-64` | An empty state, a hero, the end of a page. |
 
 `--page-gutter` exists on the Mac (`mac/control-layout.css`, 16 to 24 by window width). It is the only page margin there.
+
+On the web they are declared in `web/app.css`. A card without a title belongs to the section above it, so it follows at 12 and not at 24.
 
 ### Type
 

@@ -32,6 +32,6 @@
   "shared/ui-tour.css": {"space":16,"radius":6,"font":5},
   "shared/ui-web.css": {"space":25,"radius":7,"font":3},
   "shared/updater.css": {"space":19,"radius":4,"font":3},
-  "web/app.css": {"space":129,"radius":38,"font":39},
+  "web/app.css": {"space":0,"radius":36,"font":39},
   "web/td-bridge.css": {"space":5,"radius":1,"font":0}
 }

@@ -1498,14 +1498,14 @@
     const status = valueRow(tr('Status'));
     const rtt = valueRow(tr('Latency'));
     const sec = valueRow(tr('Security'));
-    const addr = el('div');
+    const addr = el('div', { class: 'stack', style: 'gap:var(--space-12)' });
     const setup = el('div');
     const forget = row('', '', [btn(tr('Forget'), () => forgetHere(), 'small danger')]);
     const install = row(ME.apple ? tr('Add to Home Screen') : tr('Install as an app'), '', [installBtn()]);
     const others = el('div');
     page.append(peerBar(), hd, h,
       card('', [status, rtt, sec]),
-      card(tr('Addresses'), [el('div', { class: 'pad16', style: 'gap:10px' }, [addr])]),
+      card(tr('Addresses'), [el('div', { class: 'pad16' }, [addr])]),
       setup,
       card(tr('Paired computer'), [forget]),
       others,
@@ -1672,7 +1672,7 @@
     const penRow = row(ME.apple ? tr('Apple Pencil input') : tr('Stylus input'), tr('Sends pressure and tilt for drawing apps. When off, the stylus works like a finger.'), [penSw]);
     page.append(
       hd,
-      el('div', { class: 'stack', style: 'margin-bottom:18px' }, [openB, status]),
+      el('div', { class: 'stack', style: 'margin-bottom:var(--space-24)' }, [openB, status]),
       card(tr('Display'), [modeRow, ctlRow, fullRow]),
       card(tr('Video and audio'), [row(tr('Audio'), tr('Play the computer’s audio with the video'), [soundSw]), row(tr('Playback'), tr('Lowest latency for interaction; Smooth for video on busy networks'), [paceSeg]), row(tr('Resolution'), '', [qSeg])]),
       card(tr('Touch input'), [
@@ -1736,7 +1736,7 @@
           : el('div', { class: 'present-stage idle', onclick: () => { if (needOnline()) startScr(); } }, [tile('share', PAGE.send.c, 54), el('b', { text: tr('Present to {name}', { name }) }), el('span', { class: 'muted', text: ME.os === 'android' ? tr('Shares this phone’s screen in a window there.') : tr('Choose a screen, a window or a tab. It opens in a window there.') })]);
         share = el('div', {}, [
           stage,
-          el('div', { class: S.scr.on && !ME.mobile ? 'two' : 'stack', style: 'margin:14px 0 18px' }, S.scr.on
+          el('div', { class: S.scr.on && !ME.mobile ? 'two' : 'stack', style: 'margin:var(--space-16) 0 var(--space-24)' }, S.scr.on
             ? [ME.mobile ? null : btn(tr('Share another'), () => switchScr(), 'big', 'display'), btn(tr('Stop presenting'), () => stopScr(), 'big danger')].filter(Boolean)
             : [btn(tr('Start presenting'), () => { if (needOnline()) startScr(); }, 'primary big', 'share')]),
           card('', [
@@ -1749,14 +1749,14 @@
         // The same panel as when it can present, with what it takes: the secure page.
         share = el('div', {}, [
           el('div', { class: 'present-stage idle', onclick: () => go('connection') }, [tile('share', PAGE.send.c, 54), el('b', { text: tr('Present to {name}', { name }) }), el('span', { class: 'muted', text: tr('Browsers allow screen sharing only on a secure page. Set it up once, then choose a screen, a window or a tab here.') })]),
-          el('div', { class: 'two', style: 'margin:14px 0 18px' }, [btn(tr('Set Up Secure Connection'), () => go('connection'), 'primary big', 'lock'), btn(tr('Switch to Secure Address'), () => secureNow(), 'big')]),
+          el('div', { class: 'two', style: 'margin:var(--space-16) 0 var(--space-24)' }, [btn(tr('Set Up Secure Connection'), () => go('connection'), 'primary big', 'lock'), btn(tr('Switch to Secure Address'), () => secureNow(), 'big')]),
         ]);
       } else if (!ME.apple) {
         share = card('', [row(tr('This browser can’t share its screen'), ME.os === 'android' ? tr('Use Chrome for Android, or AirPlay or screen casting if the computer has it turned on.') : tr('Use Chrome, Edge or Firefox, or AirPlay if this {device} has it.', { device: ME.kind }))]);
       }
       if (ME.apple) {
         body.replaceChildren(
-          el('div', { class: 'hero', style: 'padding:26px 20px;text-align:center' }, [tile('cast', PAGE.send.c, 56), el('h2', { style: 'margin:14px 0 4px;font-size:20px', text: tr('AirPlay to {name}', { name }) }), el('div', { class: 'muted', text: S.pc && S.pc.os === 'mac' ? tr('{name} receives AirPlay when AirPlay Receiver is on in its System Settings.', { name }) : tr('{name} appears as an AirPlay receiver when AirPlay is enabled in TwinDesk.', { name }) })]),
+          el('div', { class: 'hero', style: 'padding:var(--space-24) var(--space-16);text-align:center' }, [tile('cast', PAGE.send.c, 56), el('h2', { style: 'margin:var(--space-16) 0 var(--space-4);font-size:20px', text: tr('AirPlay to {name}', { name }) }), el('div', { class: 'muted', text: S.pc && S.pc.os === 'mac' ? tr('{name} receives AirPlay when AirPlay Receiver is on in its System Settings.', { name }) : tr('{name} appears as an AirPlay receiver when AirPlay is enabled in TwinDesk.', { name }) })]),
           card(tr('Mirror your screen'), [el('ol', { class: 'steps' }, [
             el('li', { html: tr('Open <b>Control Center</b>.') }),
             el('li', { html: tr('Tap <b>Screen Mirroring</b>.') }),
@@ -1796,9 +1796,9 @@
     // Send: from here to the computer. Receive: what the computer sent, waiting to be saved here.
     let view = 'send';
     const tabs = seg([['send', tr('Send')], ['receive', tr('Receive')]], () => view, (v) => { view = v; shown = ''; queueMicrotask(paint); }, 'full');
-    const tabsWrap = el('div', { style: 'margin-bottom:18px' }, [tabs]);
+    const tabsWrap = el('div', { style: 'margin-bottom:var(--space-16)' }, [tabs]);
     const zone = el('div', { class: 'dropzone', onclick: () => pickFiles() }, [tile('up', PAGE.files.c, 46), el('b', { text: tr('Drop files here to send') }), el('span', { text: tr('or click to choose files') })]);
-    const actions = el('div', { class: 'two', style: 'margin-bottom:18px' }, [
+    const actions = el('div', { class: 'two', style: 'margin-bottom:var(--space-24)' }, [
       el('button', { class: 'btn primary big', onclick: () => pickFiles() }, [icon('up'), tr('Choose files')]),
       el('button', { class: 'btn big', onclick: () => pickFiles('image/*,video/*') }, [icon('camera'), tr('Photos and videos')]),
     ]);
@@ -1918,8 +1918,8 @@
     ta.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !ME.mobile) { e.preventDefault(); form.requestSubmit(); } };
     form.onsubmit = (e) => { e.preventDefault(); const t = ta.value.trim(); if (!t || !online()) return; send({ t: 'chat', text: t }); ta.value = ''; grow(); haptic(); };
     const hd = head(tr('Drop'), btn(tr('Paste'), () => pastePhone(true), 'small', 'clipboard'));
-    hd.style.marginBottom = '4px';
-    const top = el('div', { style: wideQ.matches ? 'padding:28px 40px 0' : 'padding:20px 20px 0' }, [hd]);
+    hd.style.marginBottom = 'var(--space-4)';
+    const top = el('div', { style: wideQ.matches ? 'padding-top:var(--space-32)' : 'padding:var(--space-24) var(--space-16) 0' }, [hd]);
     page.ondragover = (e) => { e.preventDefault(); };
     page.ondrop = (e) => { e.preventDefault(); if (e.dataTransfer.files.length) upload([...e.dataTransfer.files], true, 'drop'); };
     page.append(top, thread, form);
@@ -2068,7 +2068,7 @@
     const why = note('', 'warn');
     page.append(
       hd, why,
-      el('div', { class: 'stack', style: 'margin-bottom:18px' }, [
+      el('div', { class: 'stack', style: 'margin-bottom:var(--space-24)' }, [
         el('button', { class: 'btn primary big', onclick: () => openRemote('pad') }, [icon('cursor'), tr('Trackpad and keyboard')]),
         el('button', { class: 'btn big', onclick: () => openRemote('air') }, [icon('air'), tr('Air mouse')]),
         el('button', { class: 'btn big', onclick: () => openRemote('present') }, [icon('present'), tr('Presentation')]),
@@ -2154,7 +2154,7 @@
         el('li', { text: tr('Enter the server address, then the user name and password.') }),
       ] : [el('li', { text: tr('In your file manager, choose Connect to Server and enter the server address.') })];
       body.replaceChildren(
-        card(tr('Connection details'), [el('div', { class: 'pad16', style: 'gap:10px' }, [
+        card(tr('Connection details'), [el('div', { class: 'pad16' }, [
           field(tr('Server address'), ME.os === 'win' ? unc : url),
           m.user ? field(tr('User name'), m.user) : null,
           m.password ? field(tr('Password'), m.password) : null,
@@ -2328,7 +2328,7 @@
         body.replaceChildren(
           card(tr('Share menu'), [row(tr('Share to TwinDesk'), STANDALONE ? tr('Share photos, files and links from any app to {name}.', { name: pcName() }) : tr('Install TwinDesk to add it to the Android share menu.'), [inst])]),
           card(tr('App shortcuts'), [row(tr('Quick actions'), tr('Touch and hold the TwinDesk icon for Send files, Clipboard and Trackpad.'))]),
-          card(tr('Automation apps'), [el('div', { class: 'pad16', style: 'gap:8px' }, [
+          card(tr('Automation apps'), [el('div', { class: 'pad16', style: 'gap:var(--space-8)' }, [
             el('div', { class: 'muted', text: tr('Use this link in Tasker, MacroDroid or HTTP Shortcuts to read (GET) or set (POST) the computer’s clipboard.') }),
             copyBox(() => U('/api/clip')),
           ])]),
@@ -2339,7 +2339,7 @@
         body.replaceChildren(
           warn,
           card('', [row(tr('Install as an app'), tr('Opens TwinDesk in its own window'), [inst])]),
-          card(tr('Command line'), [el('div', { class: 'pad16', style: 'gap:8px' }, [
+          card(tr('Command line'), [el('div', { class: 'pad16', style: 'gap:var(--space-8)' }, [
             el('div', { class: 'muted', text: tr('Read {name}’s clipboard', { name: pcName() }) }), copyBox(() => `curl -s "${U('/api/clip')}"`),
             el('div', { class: 'muted', text: tr('Set the clipboard') }), copyBox(() => `echo "text" | curl -s --data-binary @- "${U('/api/clip')}"`),
             el('div', { class: 'muted', text: tr('Send a file') }), copyBox(() => `curl -s --data-binary @photo.jpg "${U('/api/up', '&name=photo.jpg')}"`),
@@ -2406,7 +2406,7 @@
     const devName = fact(tr('Name')), devModel = fact(tr('Model')), devSys = fact(tr('System')), devBrowser = fact(tr('Browser')), devScreen = fact(tr('Screen'));
     const appVer = fact(tr('Version')), appFrom = fact(tr('Served by')), appConn = fact(tr('Connection')), appMode = fact(tr('Opened as'));
     page.append(
-      el('div', { class: 'promo about-hero', style: 'padding-top:6px' }, [
+      el('div', { class: 'promo about-hero', style: 'padding-top:var(--space-8)' }, [
         el('img', { class: 'logo', src: logo(), alt: '' }),
         el('h1', { text: 'TwinDesk' }),
         ver,
