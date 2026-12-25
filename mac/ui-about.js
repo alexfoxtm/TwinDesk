@@ -118,7 +118,7 @@ UI.tab({
             ? t(u.skipped ? '{version} is available (skipped)' : '{version} is available', { version: u.latest })
             : u.checkedAt ? t('Up to date') : '';
         if (updStatus.textContent !== statusText) updStatus.textContent = statusText;
-        updStatus.hidden = !!u.installError;
+        if (updStatus.hidden !== !!u.installError) updStatus.hidden = !!u.installError;
         const action = u.download ? t('Download {file}', { file: u.download.name }) : t('Opens the release page');
         const checked = u.checkedAt ? t(' · checked {time}', { time: new Date(u.checkedAt).toLocaleTimeString(I18n.locale, { hour: 'numeric', minute: '2-digit' }) }) : '';
         updRow.setHint(u.error ? t('Couldn’t check: {error}', { error: u.error })
