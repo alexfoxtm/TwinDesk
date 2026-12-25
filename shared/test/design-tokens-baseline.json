@@ -7,7 +7,6 @@
   "shared/ui-cursor-portals.css": {"space":14,"radius":0,"font":0},
   "shared/ui-debug.css": {"space":5,"radius":0,"font":0},
   "shared/ui-drop.css": {"space":3,"radius":0,"font":0},
-  "shared/ui-key-presets.css": {"space":77,"radius":0,"font":0},
   "shared/ui-matrix.css": {"space":5,"radius":0,"font":0},
   "shared/ui-monitor-map.css": {"space":2,"radius":0,"font":0},
   "shared/ui-shelf.css": {"space":2,"radius":0,"font":0},
