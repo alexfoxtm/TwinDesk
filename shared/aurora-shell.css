@@ -155,7 +155,7 @@
 .au-dev.selected small { color: rgba(255, 255, 255, 0.8); }
 .au-dev.selected .au-dot { background: #fff; }
 /* The sidebar's device tiles: a Devices section of compact rows with the same highlight as a section
-   row (#236 1.10). No :focus-visible rule here: the windows' own rings stay. */
+   row (#236 1.10). Keep the windows' own rings except in forced colors. */
 .au-devices-heading { margin: var(--space-4) var(--space-8); }
 .au-shell #sidebar :is(#phones, #pcs, #webdevs) { gap: var(--space-2); margin: 0 0 var(--space-4); }
 .au-shell #sidebar :is(#phones, #pcs, #webdevs):not(:empty) ~ :is(#pcs, #webdevs):not(:empty) { margin-top: 0; }
@@ -340,6 +340,11 @@ button.au-dev:focus-visible, .au-command:focus-visible, .au-grip:focus-visible, 
 }
 
 @media (forced-colors: active) {
+  /* Forced colors suppress the Files shadow. */
+  #page-files :focus-visible { outline: 2px solid Highlight; }
+  /* Leave Highlight on both sides of the ring when HighlightText matches the sidebar. */
+  .au-shell #nav .nav-item.active:focus-visible,
+  .au-shell #sidebar .phone-tile.active:focus-visible { outline: 2px solid HighlightText; outline-offset: -4px; }
   .au-shell #nav .nav-item.active, .au-dev.selected,
   .au-shell #sidebar .phone-tile.active { background: Highlight; color: HighlightText; forced-color-adjust: none; }
   .au-shell #sidebar .phone-tile.active .phone-sub { color: HighlightText; }
