@@ -94,6 +94,7 @@ function wrong() {
   if (nav) {
     const labels = [...nav.querySelectorAll('button > span:last-child')].map((n) => box(n)).sort((a, b) => a.left - b.left);
     if (labels[0].left < box(nav).left + 4 || labels.at(-1).right > box(nav).right - 4) out.push('a tab bar label touches the edge of the bar');
+    if (labels.some((l) => Math.abs(l.top - labels[0].top) > 1 || l.height > labels[0].height + 1)) out.push('the tab bar labels are not on one line');
     labels.slice(1).forEach((l, i) => { if (l.left < labels[i].right + 2) out.push('two tab bar labels touch'); });
   }
   return out;
