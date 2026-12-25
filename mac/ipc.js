@@ -21,6 +21,8 @@ const { historyOpenItem } = require('./clipboard-history.js');
 const { createLocationRequest } = require('./location-permission');
 const { planConnect, settleConnect, sessionIsUp } = require('./connect-plan');
 
+const INVITE_WAIT_MS = 1500; // an invited Mac dials when idle; if it doesn't, a two-way pair follows up with an authenticated dial
+
 const SETTINGS_URLS = {
   camera: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Camera',
   microphone: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone',
@@ -115,7 +117,39 @@ function setupIpc(ctx) {
     guest: ctx.link && ctx.link.ctx,
   });
   // The pending "Asked … / Connecting …" hint ends when that device's session is up.
+  let followUp = null; // { id, timer }
+  const dropFollowUp = (id) => {
+    if (!followUp || (id && followUp.id !== id)) return;
+    clearTimeout(followUp.timer);
+    followUp = null;
+  };
+  const dialHost = (prefer) => {
+    // Switching from a device connected to us: it goes first (this Mac stands by while it hosts).
+    const srv = ctx.server && ctx.server.server;
+    if (srv && srv.current) {
+      srv.release();
+      setTimeout(() => {
+        if (!ctx.link.pairState && ctx.link.hosts.some((h) => h.id === prefer.id)) ctx.link.connect(true, prefer);
+      }, 800);
+    } else ctx.link.connect(true, prefer);
+  };
+  // Its hello is taken, but the welcome still waits for our files engine (server.js authenticate, up to 1.5 s).
+  const arriving = (id) => [...(ctx.server.server?.sockets || [])].some((c) => !c.authed && !c.released && c.pendingId === id);
+  const dialAfterInvite = (target, waits = 2) => {
+    const { id } = target;
+    dropFollowUp();
+    const timer = setTimeout(() => {
+      if (!followUp || followUp.timer !== timer) return;
+      followUp = null;
+      if (up(id) || ctx.link.pairState || !ctx.link.hosts.some((h) => h.id === id)) return;
+      if (waits > 0 && arriving(id)) return dialAfterInvite(target, waits - 1);
+      dialHost(target);
+    }, INVITE_WAIT_MS);
+    if (timer.unref) timer.unref();
+    followUp = { id, timer };
+  };
   ctx.server.on('client', (client) => {
+    dropFollowUp(client && (client.deviceId || client.id));
     const next = settleConnect(connect, client);
     if (!next) return;
     Object.assign(connect, next);
@@ -123,6 +157,7 @@ function setupIpc(ctx) {
   });
   async function connectTo(dev, address) {
     const { link, discovery, pairing } = ctx;
+    dropFollowUp();
     const plan = planConnect({
       dev,
       address,
@@ -138,6 +173,11 @@ function setupIpc(ctx) {
     if (plan.action === 'invite') {
       if (plan.expect) pairing.expect(plan.id);
       discovery.invite(plan.address);
+      // A two-way pair: if the peer is hosting a phone or locally disconnected, it ignores the
+      // unauthenticated invite (mac/main.js), so follow up with an authenticated dial.
+      if (plan.expect && link.hosts.some((h) => h.id === plan.id)) {
+        dialAfterInvite({ id: plan.id, address: plan.address, port: (dev && dev.port) || undefined });
+      }
       if (plan.inviting) { // the popup says Pair has to be pressed on the phone, for a minute at most
         const inv = { id: plan.id, name: plan.name };
         connect.inviting = inv;
@@ -146,12 +186,7 @@ function setupIpc(ctx) {
       return report(plan.message, false, plan.pending, plan.messageKey, plan.messageVars);
     }
     if (plan.action === 'dial') {
-      // Switching from a device connected to us: it goes first (this Mac stands by while it hosts).
-      const prefer = { id: plan.id, address: plan.address, port: plan.port };
-      if (ctx.server.server.current) {
-        ctx.server.server.release();
-        setTimeout(() => link.connect(true, prefer), 800);
-      } else link.connect(true, prefer);
+      dialHost({ id: plan.id, address: plan.address, port: plan.port });
       return report(plan.message, false, plan.pending, plan.messageKey, plan.messageVars);
     }
     report('');
@@ -179,22 +214,27 @@ function setupIpc(ctx) {
       connectTo(dev, address); // no answer: try the WSS port directly (a Mac host answers there)
     },
     connectPhone(deviceId) {
+      dropFollowUp();
       ctx.proximityLock?.cancel();
       ctx.phone.connect(String(deviceId));
     },
     disconnectPhone() {
+      dropFollowUp();
       ctx.proximityLock?.cancel();
       ctx.phone.disconnect();
     },
     // Disconnect the session (phone or computer); Connect again / Take over the Mac we're a guest of.
     disconnect() {
+      dropFollowUp();
       ctx.proximityLock?.cancel();
       if (ctx.server.current && P.isPhoneOs(ctx.server.current.os)) return ctx.phone.disconnect();
       ctx.server.disconnect();
     },
-    // hostId: the one the menu bar item names. Take over only when it is clear whose session ends: that one,
-    // the one the page shows, or the only one saved. Else whichever is seen first, which is only asked.
+    // hostId: the one the menu bar item or Overview Take over button names. Take over only when it is clear
+    // whose session ends: that one, the one the page shows, or the only one saved. Else whichever is seen first,
+    // which is only asked.
     connectAgain(hostId) {
+      dropFollowUp();
       const { hosts } = ctx.link;
       // A named one that was forgotten meanwhile is nobody, never the next one.
       const host = hostId ? hosts.find((h) => h.id === hostId) : shownHost(ctx.link) || (hosts.length === 1 ? hosts[0] : null);
@@ -297,6 +337,7 @@ function setupIpc(ctx) {
       ctx.link.cancelPair();
     },
     forgetHost(hostId) {
+      dropFollowUp(String(hostId));
       ctx.terminal.forget(String(hostId));
       ctx.link.forget(String(hostId));
     },
@@ -926,6 +967,7 @@ function setupIpc(ctx) {
       ctx.pairing.respond(!!allow);
     },
     forget(deviceId) {
+      dropFollowUp(String(deviceId));
       if (ctx.batteryAlerts && deviceId != null && deviceId !== '') ctx.batteryAlerts.forget(String(deviceId));
       if (ctx.disconnectAlerts && deviceId != null && deviceId !== '') ctx.disconnectAlerts.forget(String(deviceId));
       // The device can be a saved host, a paired client or both: both go.

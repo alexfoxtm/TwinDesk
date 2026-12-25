@@ -275,8 +275,10 @@ UI.tab({
       const gBusy = !c && g.hosts.length && !gStopped && g.status.busy;
       if (!bad && (gStopped || gBusy)) status.textContent = tr('{status}.', { status: tr(gStopped ? g.status.message || 'Disconnected' : gBusy) });
       // One action at a time: Disconnect a live link, else Connect or Take over the Mac we're a guest of.
+      const take = gBusy || (gStopped && g.status.message);
+      const takeHost = take && g.status.forHost ? g.status.forHost : '';
       const session = c ? { label: tr('Disconnect'), run: () => api.disconnect() }
-        : gStopped || gBusy ? { label: gBusy || (gStopped && g.status.message) ? tr('Take over') : tr('Connect'), run: () => api.connectAgain() }
+        : gStopped || gBusy ? { label: take ? tr('Take over') : tr('Connect'), run: () => api.connectAgain(takeHost || undefined) }
           : null;
       setHidden(sessionBtn, !session);
       setHidden(sessionBtns, !session);

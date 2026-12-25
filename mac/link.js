@@ -50,6 +50,7 @@ class Link extends EventEmitter {
     // beacon with its id (and its fingerprint, which beacons show). The host's address becomes it once a
     // session is up there; a different certificate there only makes it an address not to try again.
     this.badAt = new Set(); // 'address:port' where something else answered, till the next session
+    this.silentSeen = new Set(); // 'address:port' discovery/given named that did not answer, till stored fails or next session
     this.dialSeen = null; // discovery's entry this attempt dials
     this.ctx = null; // peer context while authed
     this.attempt = 0;
@@ -83,8 +84,10 @@ class Link extends EventEmitter {
   }
 
   view() {
+    const said = this.stopped ? this.stopped.why !== 'local' : (this.asleep || !!this.busyBy);
+    const forHost = said && this.hosts.some((h) => h.id === this.saidBy) ? this.saidBy : '';
     return {
-      status: { ...this.status, busy: this.authed ? '' : this.busyBy },
+      status: { ...this.status, busy: this.authed ? '' : this.busyBy, forHost },
       pairing: this.pairState ? { ...this.pairState } : null,
       hosts: this.hosts.map(({ id, name, os, address, lastSeen }) => ({ id, name, os, address, lastSeen })),
     };
@@ -170,6 +173,7 @@ class Link extends EventEmitter {
     this.pressedId = named.id || (this.ws && this.host ? this.host.id : null); // a dial under way is the first one
     this.given = named.id && named.address ? { address: named.address, port: named.port } : null;
     this.silent.clear();
+    this.silentSeen.clear();
     this.attempt = 0;
     this._scheduleReconnect(0);
   }
@@ -403,6 +407,7 @@ class Link extends EventEmitter {
     this.given = null;
     this.busyBy = '';
     this.badAt.clear();
+    this.silentSeen.clear();
     const seen = this.dialSeen;
     if (seen && (seen.address !== this.host.address || seen.port !== this.host.port)) {
       Object.assign(this.host, { address: seen.address, port: seen.port }); // the host is here now: proven
@@ -448,6 +453,7 @@ class Link extends EventEmitter {
   _onClose() {
     this._clearSocketTimers();
     this.ws = null;
+    const wasAuthed = this.authed;
     this._dropSession();
     if (this.mode === 'pair') {
       const ps = this.pairState;
@@ -461,6 +467,14 @@ class Link extends EventEmitter {
     if (!this.opened) {
       this.silent.add(this.dialled);
       this._dropGiven();
+      if (this.dialSeen && this.host && (this.dialSeen.address !== this.host.address || this.dialSeen.port !== this.host.port)) {
+        this.silentSeen.add(this.dialSeen.address + ':' + this.dialSeen.port);
+      } else if (!this.dialSeen) {
+        this.silentSeen.clear(); // stored address failed too: discovery may be tried again next cycle
+      }
+    }
+    if (!wasAuthed && this.host && this.pressedId && this.host.id !== this.pressedId && this._pressed()) {
+      this.silent.clear(); // fallback host did not connect: retry the pressed host within its press window
     }
     if (this.stopped) return this._setStatus('stopped', this.stopped.message);
     if (this.status.state !== 'identity_changed') this._scheduleReconnect();
@@ -481,10 +495,11 @@ class Link extends EventEmitter {
     if (g && this.host && this.host.id === this.pressedId && this.dialled === g.address + ':' + (g.port || this.host.port)) this.given = null;
   }
 
-  // Where discovery sees a host, unless something else answered there since the last session.
+  // Where discovery sees a host, unless something else answered there or it just failed to answer.
   _seen(host) {
     const at = this.resolve(host.id);
-    return at && !this.badAt.has(at.address + ':' + at.port) ? at : null;
+    const k = at && at.address + ':' + at.port;
+    return at && !this.badAt.has(k) && !this.silentSeen.has(k) ? at : null;
   }
 
   // The host said it was asleep and now invites us (it woke): try again from the first delay.
@@ -517,7 +532,7 @@ class Link extends EventEmitter {
       return;
     }
     const delays = P.RECONNECT_MS;
-    const d = delay !== undefined ? delay : this.busyBy ? 10000 : delays[Math.min(this.attempt, delays.length - 1)];
+    const d = delay !== undefined ? delay : this.busyBy && !this._pressed() ? 10000 : delays[Math.min(this.attempt, delays.length - 1)];
     this.attempt++;
     if (this.status.state === 'connected') this._setStatus('reconnecting', this.lastError || '');
     this.timers.reconnect = setTimeout(() => {

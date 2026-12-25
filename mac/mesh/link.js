@@ -56,6 +56,7 @@ class Link extends EventEmitter {
     // beacon with its id (and its fingerprint, which beacons show). pairing.address becomes it once a
     // session is up there; a different certificate there only makes it an address not to try again.
     this.badAt = new Set(); // 'address:port' where something else answered, till the next session
+    this.silentSeen = new Set(); // 'address:port' discovery/given named that did not answer, till stored fails or next session
     this.pairState = null; // pairing in progress: {phase, address, port, macName, code, error}
     this.pairLimit = new PairLimit((why) => this._pairFailed(why)); // each waiting phase has a time limit (shared/pairlimit.js)
     this.status = { state: this.pairing ? 'connecting' : 'not_paired', rtt: null, message: '' };
@@ -160,6 +161,7 @@ class Link extends EventEmitter {
     this.takeover = !!takeover;
     this.pressedAt = Date.now();
     this.given = at && at.address ? at : null;
+    this.silentSeen.clear();
     this.attempt = 0;
     this._connect('session');
   }
@@ -387,6 +389,7 @@ class Link extends EventEmitter {
     this.given = null;
     this.busyBy = '';
     this.badAt.clear();
+    this.silentSeen.clear();
     if (this.ws.fromSeen && (this.ws.address !== this.pairing.address || this.ws.port !== this.pairing.port)) {
       this.pairing.address = this.ws.address; // the host is here now: proven
       this.pairing.port = this.ws.port;
@@ -439,8 +442,15 @@ class Link extends EventEmitter {
   _onClose() {
     const wasAuthed = this.authed;
     const { ws, given } = this;
-    // Nothing answers where Connect said: the known address is next.
-    if (given && this.pairing && ws && !ws.opened && ws.address === given.address && ws.port === (given.port || this.pairing.port)) this.given = null;
+    // Nothing answers where Connect or discovery said: fall back to the known address next.
+    if (ws && !ws.opened && this.pairing) {
+      if (given && ws.address === given.address && ws.port === (given.port || this.pairing.port)) this.given = null;
+      if (ws.fromSeen && (ws.address !== this.pairing.address || ws.port !== this.pairing.port)) {
+        this.silentSeen.add(ws.address + ':' + ws.port);
+      } else if (!ws.fromSeen) {
+        this.silentSeen.clear(); // stored address failed too: discovery may be tried again next cycle
+      }
+    }
     this._clearSocketTimers();
     this.ws = null;
     this.authed = false;
@@ -491,7 +501,8 @@ class Link extends EventEmitter {
     this.timers.reconnect = setTimeout(() => {
       if (!this.pairing || this.pairState || this.destroyed) return;
       const seen = this.resolveAddress(this.pairing.macId);
-      const ok = seen && !this.badAt.has(seen.address + ':' + seen.port) ? seen : null;
+      const k = seen && seen.address + ':' + seen.port;
+      const ok = seen && !this.badAt.has(k) && !this.silentSeen.has(k) ? seen : null;
       const moved = ok && (ok.address !== this.pairing.address || ok.port !== this.pairing.port);
       // Not seen here: every other attempt through Tailscale, when both are on it.
       const at = Tailnet.pick({ address: this.pairing.address, seen: ok, tail: this.pairing.tail, attempt: this.attempt });

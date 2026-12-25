@@ -374,13 +374,13 @@ async function directMac(id, m) {
   m.links.addGrant({ macId: id, macName: 'direct', os: P.OS.MAC, address: '127.0.0.1', port, fp: tls.fp, token: 'mesh-token' });
   m.links.start();
   m.links.get(id).disconnect(); // Disconnect stopped both
-  link.disconnect();
+  link.stopped = { why: P.E.RELEASED, message: '' }; // the host let us go (a local Disconnect is never undone by an invite)
   const events = [];
   for (const name of ['client', 'closed']) peer.on(name, (ctx) => ctx.deviceId === m.id && events.push(name));
   return {
     id, name: 'direct', server, link, port, events,
     invited() { // mac/main.js, the 'invite' handler
-      if (server.current || !link.canConnect() || link.ws || (link.takeover && link._pressed())) return;
+      if (server.current || !link.canConnect() || link.ws || (link.stopped && link.stopped.why === 'local') || (link.takeover && link._pressed())) return;
       link.connect(false, m.id);
     },
     close() {
@@ -394,13 +394,15 @@ test('Connect to a Mac in Direct mode, which dials on the invite, makes one sess
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'twindesk-tiebreak-direct-'));
   directStore.init(profile);
   try {
-    for (const [mid, did] of [[LO, HI], [HI, LO]]) for (const how of [0, 3, 40, 'phone', 'slow welcome']) {
+    for (const [mid, did] of [[LO, HI], [HI, LO]]) for (const how of [0, 3, 40, 'phone', 'local-disconnect', 'slow welcome']) {
       const m = await node('mesh', { deviceId: mid });
       const d = await directMac(did, m);
       let phone = null;
       try {
-        // When a phone holds that Mac, an unauthenticated invite leaves it alone and our follow-up dial takes over.
+        // When a phone holds that Mac or the owner locally disconnected it, an unauthenticated invite leaves it
+        // alone and our authenticated follow-up dial takes over.
         if (how === 'phone') phone = (await hello(d.port, { id: PHONE, name: 'Phone', os: P.OS.ANDROID, token: 'phone-token' })).client;
+        if (how === 'local-disconnect') d.link.disconnect();
         if (how === 'slow welcome') { // our files engine is still starting when its hello comes (server.js)
           d.link.fx2Hello = () => true;
           m.server.fx2Wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -408,7 +410,7 @@ test('Connect to a Mac in Direct mode, which dials on the invite, makes one sess
         m.events.length = 0;
         const inviteDelay = typeof how === 'number' ? how : how === 'slow welcome' ? 800 : 0;
         actionsOf(m, d, [], () => setTimeout(d.invited, inviteDelay)).pairWith(did);
-        if (how === 'phone') {
+        if (how === 'phone' || how === 'local-disconnect') {
           await waitFor(() => d.server.current && d.server.current.deviceId === mid && m.links.get(did).authed, 'the follow-up dial to take over', 9000);
           await new Promise((r) => setTimeout(r, 500));
         } else {
@@ -417,7 +419,7 @@ test('Connect to a Mac in Direct mode, which dials on the invite, makes one sess
         const at = `${mid === LO ? 'smaller' : 'larger'} id, ${how}`;
         assert.deepStrictEqual(d.events, ['client'], `one session there, none dropped (${at})`);
         assert.deepStrictEqual(m.events.filter(([, id]) => id === did), [], `none dropped here (${at})`);
-        if (how === 'phone') {
+        if (how === 'phone' || how === 'local-disconnect') {
           assert.ok(d.server.current && d.server.current.deviceId === mid && !d.link.ctx && m.links.get(did).authed && !m.server.clients.has(did), `our authenticated follow-up dial took over (${at})`);
         } else {
           assert.ok(d.link.ctx && !d.server.current && m.server.clients.has(did) && !m.links.get(did).authed, `it dialled us (${at})`);

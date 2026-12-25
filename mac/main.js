@@ -985,11 +985,11 @@ app.whenReady().then(() => {
   link.on('request', showWindow);
   // Invite from a Mac we're a guest of (e.g. it just woke, or Connect was pressed there): ask to
   // connect, never Take over. UDP invites are unauthenticated, so one must not end another device's
-  // session here or on that host, or interrupt an active link or manual Take over. Its id only: its
-  // address is no more than what discovery already knows.
+  // session here or on that host, undo a local Disconnect, or interrupt an active link or manual
+  // Take over. Its id only: its address is no more than what discovery already knows.
   discovery.on('invite', (d) => {
     if (!d || !link.hosts.some((h) => h.id === d.id)) return;
-    if (server.current || !link.canConnect() || link.ws || (link.takeover && link._pressed())) return;
+    if (server.current || !link.canConnect() || link.ws || (link.stopped && link.stopped.why === 'local') || (link.takeover && link._pressed())) return;
     link.connect(false, d.id);
   });
   pairing = new Pairing(server, id, { busy: () => !!link.ctx, yieldTo: () => link.stop() });

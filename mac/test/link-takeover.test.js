@@ -431,7 +431,7 @@ for (const how of ['free', 'expected']) {
   });
 }
 
-test('main.js: an invite never releases our own session or interrupts an active link or manual Take over', async (t) => {
+test('main.js: an invite never releases our own session, undoes a local Disconnect, or interrupts an active link or manual Take over', async (t) => {
   const { link } = direct(t, [entry(A, 9), entry(B, 9)]);
   const calls = [];
   link.connect = (...args) => calls.push(args);
@@ -444,12 +444,20 @@ test('main.js: an invite never releases our own session or interrupts an active 
   assert.ok(held.current);
   assert.deepEqual(calls, []);
 
-  // Phone grace or pending pairing (canConnect false): leave stopped state alone.
-  link.canConnect = () => false;
-  link.stopped = { why: 'local', message: '' };
+  // Local Disconnect: an unauthenticated invite (or a wake retry) must not reconnect behind the user's back.
+  link.disconnect();
   invited(link, { current: null, release() {} })({ id: B, address: '127.0.0.9', port: 9 });
   assert.deepEqual(calls, []);
   assert.deepEqual(link.stopped, { why: 'local', message: '' });
+  link.stopped = null;
+
+  // Phone grace or pending pairing (canConnect false): leave stopped state alone.
+  link.canConnect = () => false;
+  link.stopped = { why: P.E.RELEASED, message: '' };
+  invited(link, { current: null, release() {} })({ id: B, address: '127.0.0.9', port: 9 });
+  assert.deepEqual(calls, []);
+  assert.deepEqual(link.stopped, { why: P.E.RELEASED, message: '' });
+  link.stopped = null;
   link.canConnect = () => true;
 
   // Already connected as a guest: keep the live link and status.
@@ -577,4 +585,116 @@ test('main.js: the menu bar names the host its Take Over goes to', (t) => {
   assert.equal(label, 'Connect to a');
   item.click();
   assert.deepEqual(named, [A, A]);
+});
+
+test('Direct: a busy fallback host does not starve retries to the pressed host within PRESS_MS', async (t) => {
+  const time = clock(t);
+  const b = await busyHost(t, B);
+  const portA = await freePort();
+  const { link, hellos } = direct(t, [entry(A, portA), entry(B, b.port)], { resolve: (id) => (id === B ? { address: '127.0.0.1', port: b.port } : null) });
+  link.connect(true, A);
+  await failed(link); // dial 1: A is offline
+  retry(link); // dial 2: falls back to visible B without takeover
+  await answered(link, hellos, 1);
+  assert.deepEqual(hellos, [[B, false]]);
+  assert.equal(b.user(), PHONE);
+  // B's BUSY must not slow retries to 10 s while A's press is still live.
+  clearTimeout(link.timers.reconnect);
+  const delays = [];
+  const real = global.setTimeout;
+  t.mock.method(global, 'setTimeout', (fn, ms, ...rest) => { delays.push(ms); return real(fn, ms, ...rest); });
+  link._scheduleReconnect();
+  clearTimeout(link.timers.reconnect);
+  assert.ok(delays[0] < 10000, `expected normal backoff, got ${delays[0]} ms`);
+  // A returns at 8 s without discovery: the next retry reaches A and takes it over.
+  time.pass(8000);
+  const a = await busyHost(t, A, portA);
+  retry(link);
+  await answered(link, hellos, 2);
+  assert.deepEqual(hellos, [[B, false], [A, true]]);
+  await waitFor(() => a.user() === ME, 'A to be ours');
+  assert.equal(b.user(), PHONE);
+});
+
+for (const [name, make] of [
+  ['Direct', (t, port, dead) => direct(t, [entry(A, port)], { resolve: (id) => (id === A ? { address: '127.0.0.1', port: dead } : null) })],
+  ['Multi-device', (t, port, dead) => mesh(t, entry(A, port), { resolveAddress: (id) => (id === A ? { address: '127.0.0.1', port: dead } : null) })],
+]) {
+  test(`${name}: a stale discovery address where nothing answers falls back to the stored address while discovery still caches it`, async (t) => {
+    const a = await busyHost(t, A);
+    const dead = await freePort();
+    const { link, hellos } = make(t, a.port, dead);
+    link.connect(true, name === 'Direct' ? { id: A, address: '127.0.0.1', port: dead } : { address: '127.0.0.1', port: dead });
+    await answered(link, hellos);
+    assert.deepEqual(hellos, [[A, true]]);
+    await waitFor(() => a.user() === ME, 'the stored address to take over');
+  });
+}
+
+test('ui-overview.js / link.view() / ipc.js: Take over uses the displayed host id even if another host reports busy before the click', async (t) => {
+  const a = await busyHost(t, A);
+  const b = await busyHost(t, B);
+  const { link, hellos } = direct(t, [entry(A, a.port), entry(B, b.port)]);
+  const { actions } = ipc(link);
+  // A reports busy; UI snapshots link.view() and binds Take over to A.
+  link.host = link.hosts[0];
+  link._onError({ t: P.T.ERROR, code: P.E.BUSY, message: 'In use by Phone' });
+  const shown = link.view().status.forHost;
+  assert.equal(shown, A);
+  // Before the click arrives, an automatic retry hits B which also reports busy.
+  link.host = link.hosts[1];
+  link._onError({ t: P.T.ERROR, code: P.E.BUSY, message: 'In use by Phone' });
+  assert.equal(link.view().status.forHost, B);
+  // The already-rendered Take over button still passes A, never taking over B.
+  actions.connectAgain(shown);
+  await answered(link, hellos);
+  assert.deepEqual(hellos, [[A, true]]);
+  await waitFor(() => a.user() === ME, 'A to be ours');
+  assert.equal(b.user(), PHONE, 'B keeps its phone');
+  // Verify ui-overview.js passes g.status.forHost to api.connectAgain.
+  const src = fs.readFileSync(path.join(__dirname, '..', 'ui-overview.js'), 'utf8');
+  assert.match(src, /forHost[\s\S]*?api\.connectAgain\(/);
+});
+
+test('ipc.js: two-way Direct Connect follows up an ignored invite with an authenticated dial, and cancels on disconnect or welcome', async (t) => {
+  const b = await busyHost(t, B);
+  const { link, hellos } = direct(t, [entry(B, b.port)]);
+  const server = new EventEmitter();
+  const invitedAddrs = [];
+  const expected = [];
+  const ipcMain = new EventEmitter();
+  ipcMain.setMaxListeners(0);
+  ipcMain.handle = () => {};
+  const load = Module._load;
+  Module._load = function (name) { return name === 'electron' ? { ipcMain } : load.apply(this, arguments); };
+  let actions;
+  try {
+    const { setupIpc } = require('../ipc.js');
+    actions = setupIpc({
+      state: { connect: {}, permissions: {} },
+      server,
+      link,
+      pairing: { list: () => [{ id: B, name: 'b', os: P.OS.MAC }], expect: (id) => expected.push(id), forget() {} },
+      discovery: { get: (id) => (id === B ? { id: B, name: 'b', os: P.OS.MAC, address: '127.0.0.1', port: b.port } : null), invite: (addr) => invitedAddrs.push(addr) },
+      terminal: { forget() {} },
+      pushState() {},
+    });
+  } finally {
+    Module._load = load;
+  }
+
+  // Case 1: Disconnect cancels the pending follow-up dial.
+  server.disconnect = () => {};
+  actions.pairWith(B);
+  assert.deepEqual(invitedAddrs, ['127.0.0.1']);
+  assert.deepEqual(expected, [B]);
+  actions.disconnect();
+  await sleep(1700);
+  assert.deepEqual(hellos, [], 'disconnect cancelled the follow-up dial');
+
+  // Case 2: Invite is ignored (e.g. peer hosts a phone): follow-up dials with takeover and connects.
+  actions.pairWith(B);
+  await waitFor(() => link.authed, 'authenticated follow-up dial to connect', 4000);
+  assert.deepEqual(hellos, [[B, true]]);
+  await waitFor(() => b.user() === ME, 'B to be ours');
 });
