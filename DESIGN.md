@@ -50,6 +50,8 @@ Use the name, not the number. "Exists" is in the code now. "Planned" arrives wit
 
 ### Space: `--space-<px>` (planned, Mac and web)
 
+Android has the same steps in Kotlin (exists, `Ui.kt`): `Space.s8`, `Radius.r20` and `TypeSize.s14`. `ThemeTokensTest` compares them with the block above.
+
 | Token | Use it for |
 |---|---|
 | `--space-2` | A label and its hint. A badge's vertical padding. |
@@ -90,7 +92,7 @@ These nine are declared in `mac/control-layout.css` and no stylesheet uses them 
 | Hint | 12/16 | planned `--text-hint` | `bodyMedium` in `TwinTypography`, 12.5 sp |
 | Tab bar label, badge | 12, 11 | planned `--text-label` | `labelMedium`, `labelSmall` |
 
-The app's 26, 15 and 12.5 differ from Material's 28, 16 and 14. They are pinned by `ThemeTokensTest` and stay until the owner chooses otherwise. On Android read `MaterialTheme.typography`; do not write `fontSize`.
+The app's 26, 15 and 12.5 differ from Material's 28, 16 and 14. They are pinned by `ThemeTokensTest` and stay until the owner chooses otherwise. On Android read `MaterialTheme.typography`. Only where no role has the size, write `fontSize = TypeSize.s14`; never a number.
 
 Weights are regular, medium, semibold and bold only ([Apple asks to avoid the light ones](https://developer.apple.com/design/human-interface-guidelines/typography)).
 

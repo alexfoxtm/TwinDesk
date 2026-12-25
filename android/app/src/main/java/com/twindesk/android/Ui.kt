@@ -151,11 +151,60 @@ object Look {
         } else Color(FALLBACK)
 }
 
+// ---- the scale: DESIGN.md, "material" (ThemeTokensTest compares the two) ----
+// Pick a step by its job, not by its number (DESIGN.md, sections 3 and 7).
+
+// Space between and inside parts. A size that is not a gap (an icon, a tile) is not a token.
+internal object Space {
+    val s2 = 2.dp   // a label and its hint
+    val s4 = 4.dp   // an icon and its short label
+    val s8 = 8.dp   // two controls side by side, a section title and its card
+    val s12 = 12.dp // two cards in one section
+    val s16 = 16.dp // the inset of a card or row, the page margin on a phone
+    val s20 = 20.dp // a picture and the text beside it
+    val s24 = 24.dp // two sections, the page margin in a wide window
+    val s32 = 32.dp
+    val s40 = 40.dp
+    val s48 = 48.dp
+    val s64 = 64.dp
+}
+
+// Corners. In a composable use MaterialTheme.shapes for 8, 12, 16 and 28 (small, medium, large,
+// extraLarge), and CircleShape for a pill or a dot; these are for the other steps and for drawing.
+internal object Radius {
+    val r4 = 4.dp
+    val r8 = 8.dp
+    val r12 = 12.dp
+    val r16 = 16.dp
+    val r20 = 20.dp
+    val r28 = 28.dp
+    val r32 = 32.dp
+    val r48 = 48.dp
+}
+
+// Type sizes, in sp, so the phone's own font size setting still applies. Read a role from
+// MaterialTheme.typography first; use a size only where no role has it.
+internal object TypeSize {
+    val s11 = 11.sp
+    val s12 = 12.sp
+    val s14 = 14.sp
+    val s15 = 15.sp
+    val s16 = 16.sp
+    val s22 = 22.sp
+    val s24 = 24.sp
+    val s26 = 26.sp
+    val s28 = 28.sp
+    val s32 = 32.sp
+    val s36 = 36.sp
+    val s45 = 45.sp
+    val s57 = 57.sp
+}
+
 // The Material 3 type scale the app draws itself with: the page title, the row label and its hint.
-// Kept in sp, so the phone's own font size setting still applies.
+// The other roles are Material's own. The hint's 12.5 is the one size that is not a step.
 val TwinTypography = Typography(
-    headlineMedium = TextStyle(fontWeight = FontWeight.Bold, fontSize = 26.sp, lineHeight = 32.sp),
-    bodyLarge = TextStyle(fontSize = 15.sp, lineHeight = 20.sp),
+    headlineMedium = TextStyle(fontWeight = FontWeight.Bold, fontSize = TypeSize.s26, lineHeight = 32.sp),
+    bodyLarge = TextStyle(fontSize = TypeSize.s15, lineHeight = 20.sp),
     bodyMedium = TextStyle(fontSize = 12.5.sp, lineHeight = 16.sp),
 )
 

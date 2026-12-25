@@ -134,6 +134,23 @@ class ThemeTokensTest {
         assertEquals(12.5.sp, type.bodyMedium.fontSize)
     }
 
+    // DESIGN.md is the one source of the scale. A step added in only one of the two places would let
+    // the app and the web page drift apart.
+    @Test fun theKotlinTokensAreTheMaterialScaleInDesignMd() {
+        val doc = File(appDir(), "../../DESIGN.md").readText()
+        fun scale(kind: String) = Regex("(?m)^material\\.$kind((?: \\d+)+)$").find(doc)!!.groupValues[1].trim().split(' ').map { it.toFloat() }
+        // Dp and TextUnit are value classes, so a token's field holds the bare number.
+        fun tokens(holder: Any, read: (Any) -> Float) = holder.javaClass.declaredFields
+            .filter { it.name.matches(Regex("[a-z]\\d+")) }
+            .associate { it.isAccessible = true; it.name.drop(1).toFloat() to read(it.get(holder)!!) }
+        val dp = { v: Any -> v as Float }
+        val sp = { v: Any -> androidx.compose.ui.unit.TextUnit::class.java.getDeclaredMethod("getValue-impl", Long::class.java).invoke(null, v) as Float }
+        for ((kind, found) in mapOf("space" to tokens(Space, dp), "radius" to tokens(Radius, dp), "font" to tokens(TypeSize, sp))) {
+            assertEquals("$kind steps", scale(kind).filter { it != 999f }.sorted(), found.keys.sorted()) // 999 is CircleShape
+            for ((name, value) in found) assertEquals("$kind $name", name, value)
+        }
+    }
+
     // A provided scale that the page title, row label and hint do not use would change nothing.
     @Test fun thePageTitleAndRowsUseTheThemeType() {
         val ui = File(appDir(), "src/main/java/com/twindesk/android/Ui.kt").readText()
