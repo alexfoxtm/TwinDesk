@@ -28,7 +28,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -85,7 +84,6 @@ fun WirelessGuide(core: Core, ctx: Context, v: Int) {
             Spacer(Modifier.height(Space.s8))
             Button(
                 onClick = { Guide.close(core) }, modifier = Modifier.fillMaxWidth(),
-                colors = ButtonDefaults.buttonColors(containerColor = pal.accent, contentColor = Color.White),
             ) { Text(tr("Done"), modifier = Modifier.padding(vertical = Space.s4)) }
         }
     }
@@ -178,7 +176,7 @@ private fun Step(n: Int, title: String, hint: String, done: Boolean, first: Bool
 }
 
 @Composable
-private fun Primary(label: String, onClick: () -> Unit) = Button(onClick = onClick, colors = ButtonDefaults.buttonColors(containerColor = pal.accent, contentColor = Color.White)) { Text(label) }
+private fun Primary(label: String, onClick: () -> Unit) = Button(onClick = onClick) { Text(label) }
 
 @Composable
 private fun Secondary(label: String, onClick: () -> Unit) = OutlinedButton(onClick = onClick) { Text(label, color = pal.text) }

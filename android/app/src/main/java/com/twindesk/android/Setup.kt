@@ -28,7 +28,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.State
@@ -171,7 +170,6 @@ fun SetupScreen(core: Core, ctx: Context, items: List<SetupCheck.Item>, permissi
                                         else -> SetupCheck.open(ctx, core, it.id)
                                     }
                                 },
-                                colors = ButtonDefaults.buttonColors(containerColor = pal.accent, contentColor = Color.White),
                             ) { Text(when (it.id) {
                                 "adb" -> tr("Turn on")
                                 "notify" -> notify.first
@@ -186,7 +184,6 @@ fun SetupScreen(core: Core, ctx: Context, items: List<SetupCheck.Item>, permissi
             Button(
                 onClick = { if (ready) done() else { SetupCheck.skip(ctx, core); permissionResult() } },
                 modifier = Modifier.fillMaxWidth(),
-                colors = ButtonDefaults.buttonColors(containerColor = pal.accent, contentColor = Color.White),
             ) { Text(if (ready) tr("Continue") else tr("Skip for now"), modifier = Modifier.padding(vertical = Space.s4)) }
             if (!ready) Text(tr("These are optional. Without them, some features are unavailable."), color = pal.faint, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = Space.s8))
         }

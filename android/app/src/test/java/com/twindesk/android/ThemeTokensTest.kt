@@ -14,6 +14,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
@@ -57,7 +58,7 @@ class ThemeTokensTest {
 
     // White on the light accents was about 2:1. onPrimary must come from the scheme, so every
     // selectable accent keeps body text readable in both themes, while the app's own drawing keeps
-    // the accent the person picked: many call sites still draw white on pal.accent.
+    // the accent the person picked.
     @Test fun schemePairsReadableAndPalAccentStaysThePickedAccent() {
         try {
             for (theme in listOf("light", "dark")) {
@@ -66,6 +67,8 @@ class ThemeTokensTest {
                     val name = "$theme accent ${accent.toString(16)}"
                     val ratio = contrast(s.onPrimary, s.primary)
                     assertTrue("$name is $ratio:1", ratio >= 4.5)
+                    val slot = contrast(p.text, p.accentSoft.compositeOver(p.card))
+                    assertTrue("$name layout slot is $slot:1", slot >= 4.5)
                     assertEquals(name, Color(accent), p.accent)
                     assertNotEquals("$name is the scheme primary", s.primary, p.accent)
                 }
@@ -74,6 +77,19 @@ class ThemeTokensTest {
             Look.accent = 0L
             Look.theme = "system"
         }
+    }
+
+    // The scheme already passed the contrast check when these controls bypassed it.
+    @Test fun filledButtonsAndLayoutPickerUseTheThemePair() {
+        val src = File(appDir(), "src/main/java/com/twindesk/android")
+        val fixedWhite = Regex("""buttonColors\(\s*containerColor\s*=\s*pal\.accent,\s*contentColor\s*=\s*Color\.White""")
+        for (file in listOf("MainActivity.kt", "Setup.kt", "Guide.kt", "LocalSendUi.kt", "Deck.kt")) {
+            assertTrue("$file forces white on the picked accent", !fixedWhite.containsMatchIn(File(src, file).readText()))
+        }
+        val picker = File(src, "Ui.kt").readText().substringAfter("fun LayoutPicker(")
+        assertTrue(picker.contains(".background(MaterialTheme.colorScheme.primary)"))
+        assertTrue(picker.contains("Text(me, color = MaterialTheme.colorScheme.onPrimary"))
+        assertTrue(picker.contains("Text(other, color = pal.text"))
     }
 
     private fun themeAt(accent: Long, theme: String): Pair<ColorScheme, Palette> {
