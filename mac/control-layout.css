@@ -2,9 +2,6 @@
 /* Mac control window density, shared by Direct and Multi-device. */
 :root {
   --page-gutter: clamp(16px, 2.25vw, 24px);
-  /* The Mac type scale (#236 6.1): 13 pt body, nothing under 11 pt except a non-essential footnote. */
-  --text-large-title: 26px; --text-title-1: 22px; --text-title-2: 17px; --text-title-3: 15px;
-  --text-headline: 13px; --text-body: 13px; --text-callout: 12px; --text-subheadline: 11px; --text-footnote: 10px;
 }
 
 #sidebar:not(:has(.side-drag)) { padding-top: 38px; }

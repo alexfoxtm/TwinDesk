@@ -2,7 +2,8 @@
 // The design scale holds: the spacing, corner radius and font size values that are not on the scale
 // in DESIGN.md may only go down, per stylesheet and per kind. The scale is read from DESIGN.md (its
 // "tokens" block), the counts we started from are in shared/test/design-tokens-baseline.json, and a
-// stylesheet that is not in that file must have none.
+// stylesheet that is not in that file must have none. The Mac windows load the tokens themselves
+// from shared/ui-tokens.css.
 // Run with: node shared/test/design-tokens.js
 //   --list [file]   print every value that is off the scale, with its line
 //   --update        write lower counts to the baseline after a clean-up; it never raises one
@@ -113,6 +114,33 @@ function compare(now, base) {
 const tokens = scale(fs.readFileSync(path.join(ROOT, 'DESIGN.md'), 'utf8'));
 const files = DIRS.flatMap(stylesheets);
 assert.ok(files.length > 30, `the walk found the stylesheets (${files.length})`);
+
+// The Mac tokens: shared/ui-tokens.css has every step of the scale under its own name, every Mac
+// window with a stylesheet loads it first, and no stylesheet asks for a token that is not there.
+{
+  const TOKENS = 'shared/ui-tokens.css';
+  const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
+  const css = read(TOKENS).replace(/\/\*[\s\S]*?\*\//g, '');
+  const have = Object.fromEntries([...css.matchAll(/(--[a-z0-9-]+):\s*(\d+)px/g)].map((m) => [m[1], Number(m[2])]));
+  for (const px of tokens.mac.space) assert.equal(have[`--space-${px}`], px, `${TOKENS}: --space-${px}`);
+  const named = (prefix) => new Set(Object.keys(have).filter((k) => k.startsWith(prefix)).map((k) => have[k]));
+  assert.deepEqual(named('--text-'), tokens.mac.font, `${TOKENS}: the type styles are the type scale`);
+  assert.deepEqual(named('--r-'), tokens.mac.radius, `${TOKENS}: the radii are the radius scale`);
+
+  const pages = ['mac', 'mac/mesh', 'shared'].flatMap((dir) => fs.readdirSync(path.join(ROOT, dir)).filter((n) => n.endsWith('.html')).map((n) => `${dir}/${n}`));
+  let windows = 0;
+  for (const rel of pages) {
+    const first = /<link rel="stylesheet" href="([^"]+)"/.exec(read(rel));
+    if (!first) continue;
+    windows += 1;
+    assert.ok(/(?:^|\/)ui-tokens\.css$/.test(first[1]), `${rel}: loads ${TOKENS} before its other stylesheets (first is ${first[1]})`);
+  }
+  assert.ok(windows >= 10, `the Mac windows were found (${windows})`);
+
+  for (const rel of files.filter((f) => systemOf(f) === 'mac')) {
+    for (const [, name] of read(rel).matchAll(/var\((--(?:space|text|r)-[a-z0-9-]+)/g)) assert.ok(name in have, `${rel}: ${name} is not in ${TOKENS}`);
+  }
+}
 
 const now = {};
 const list = {};

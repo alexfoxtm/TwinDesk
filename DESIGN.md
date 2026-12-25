@@ -46,9 +46,9 @@ Where the numbers come from:
 
 ## 3. Tokens
 
-Use the name, not the number. "Exists" is in the code now. "Planned" arrives with the token commits; until then write the plain value from the scale, and do not invent another name.
+Use the name, not the number. "Exists" is in the code now: on the Mac in `shared/ui-tokens.css`, which every Mac window with a stylesheet loads first. "Planned" arrives with the token commits; until then write the plain value from the scale, and do not invent another name.
 
-### Space: `--space-<px>` (planned, Mac and web)
+### Space: `--space-<px>` (exists on the Mac, planned on the web)
 
 | Token | Use it for |
 |---|---|
@@ -78,7 +78,7 @@ Use the name, not the number. "Exists" is in the code now. "Planned" arrives wit
 | `--text-subheadline` | 11/14 | Sidebar group headings, badges, table headers |
 | `--text-footnote` | 10/13 | A detail nobody needs in order to act |
 
-These nine are declared in `mac/control-layout.css` and no stylesheet uses them yet. The Settings window, the File Shelf, the HUD and the phone window do not load that file. Running text that wraps keeps the window's 1.4 line height (**ours**).
+Running text that wraps keeps the window's 1.4 line height (**ours**).
 
 | Material role | Size/line | Web token | Android |
 |---|---|---|---|
@@ -98,13 +98,13 @@ Weights are regular, medium, semibold and bold only ([Apple asks to avoid the li
 
 | Part | Mac | Web | Android |
 |---|---|---|---|
-| Thin bar, progress track | 2 (planned `--r-bar`) | 4 | 4 dp |
-| Badge, key cap, tag | 4 (planned `--r-mark`) | 8 | `shapes.small` (8) |
-| Button, field, menu item | 6 (planned `--r-control`) | `--r-btn` 999 (exists), field 12 | Material defaults |
-| Sidebar row, tile, thumbnail | 8 (planned `--r-row`) | 12 | `shapes.medium` (12) |
-| Card, note, banner | 12 (planned `--r-card`) | `--r-card` 16 (exists, 22 today) | `shapes.large` (16), as `SettingsGroup` in `M3Ui.kt` |
-| Sheet, popover, hero | 16 (planned `--r-sheet`) | hero 28, page sheet 32 | `shapes.extraLarge` (28) |
-| Pill, switch, dot | 999 or 50% | 999 or 50% | `CircleShape` |
+| Thin bar, progress track | 2 (`--r-bar`) | 4 | 4 dp |
+| Badge, key cap, tag | 4 (`--r-mark`) | 8 | `shapes.small` (8) |
+| Button, field, menu item | 6 (`--r-control`) | `--r-btn` 999 (exists), field 12 | Material defaults |
+| Sidebar row, tile, thumbnail | 8 (`--r-row`) | 12 | `shapes.medium` (12) |
+| Card, note, banner | 12 (`--r-card`) | `--r-card` 16 (exists, 22 today) | `shapes.large` (16), as `SettingsGroup` in `M3Ui.kt` |
+| Sheet, popover, hero | 16 (`--r-sheet`) | hero 28, page sheet 32 | `shapes.extraLarge` (28) |
+| Pill, switch, dot | 999 (`--r-pill`) or 50% | 999 or 50% | `CircleShape` |
 
 A part inside a padded container uses the next smaller step, so the corners look concentric (**ours**).
 
