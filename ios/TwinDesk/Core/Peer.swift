@@ -13,6 +13,7 @@
 // phone's Photos and Messages, its screen) and screen.*. The bytes of files and the screen go in HTTPS
 // requests to the host (the guest's PUT/POST or GET) with the session's key (peer.key).
 import Foundation
+import Darwin
 import UIKit
 import Photos
 import Network
@@ -322,7 +323,14 @@ final class Peer: NSObject, LinkEvents, PeerServerHandler {
         let waiting = calls
         calls.removeAll()
         for (_, cb) in waiting { cb(["error": tr("Disconnected")]) }
-        for id in Array(inFiles.keys) { inFailed(id) }
+        fileLock.lock()
+        let activeInIds = Array(inFiles.keys)
+        fileLock.unlock()
+        for id in activeInIds { inFailed(id) }
+        fileLock.lock()
+        finishedInFiles.removeAll()
+        finishedInFileOrder.removeAll()
+        fileLock.unlock()
         outFiles.removeAll()
         screenEnded()
         screenOut.stop()
@@ -443,11 +451,29 @@ final class Peer: NSObject, LinkEvents, PeerServerHandler {
     }
     private final class OutFile { let id: String, url: URL, name: String, size: Int64, batch: String
         init(_ id: String, _ url: URL, _ name: String, _ size: Int64, _ batch: String) { self.id = id; self.url = url; self.name = name; self.size = size; self.batch = batch } }
-    private final class InFile { let id: String, name: String, size: Int64, batch: String, url: URL
+    private struct ReservedFile {
+        let url: URL
+        let dev: dev_t
+        let ino: ino_t
+    }
+    private final class InFile {
+        let id: String, name: String, size: Int64, batch: String, url: URL
+        let dev: dev_t, ino: ino_t
+        var ownsPlaceholder = true
+        var active = true
+        var putStarted = false
+        var putFinished = false
         var task: URLSessionTask?
-        init(_ id: String, _ name: String, _ size: Int64, _ batch: String, _ url: URL) { self.id = id; self.name = name; self.size = size; self.batch = batch; self.url = url } }
+        init(_ id: String, _ name: String, _ size: Int64, _ batch: String, _ url: URL, dev: dev_t, ino: ino_t) {
+            self.id = id; self.name = name; self.size = size; self.batch = batch; self.url = url
+            self.dev = dev; self.ino = ino
+        }
+    }
+    private let fileLock = NSLock()
     private var outFiles: [String: OutFile] = [:]
     private var inFiles: [String: InFile] = [:]
+    private var finishedInFiles: Set<String> = []
+    private var finishedInFileOrder: [String] = []
     private(set) var batches: [String: Batch] = [:]
 
     @discardableResult
@@ -505,16 +531,164 @@ final class Peer: NSObject, LinkEvents, PeerServerHandler {
     }
 
     private func clean(_ s: String) -> String {
-        var n = s.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: ":", with: "_").replacingOccurrences(of: "\\", with: "_")
+        var n = s.replacingOccurrences(of: "[\\u0000-\\u001f/:\\\\]", with: "_", options: .regularExpression)
             .trimmingCharacters(in: .whitespacesAndNewlines)
         if n.isEmpty || n == "." || n == ".." { n = "file" }
         return String(n.prefix(200))
     }
 
+    private func rememberFinishedLocked(_ id: String) {
+        if finishedInFiles.insert(id).inserted {
+            finishedInFileOrder.append(id)
+            if finishedInFileOrder.count > 2048 {
+                let oldest = finishedInFileOrder.removeFirst()
+                finishedInFiles.remove(oldest)
+            }
+        }
+    }
+
+    private static func reserveIncomingURL(_ rel: [String], reservedPaths: Set<String>) -> ReservedFile? {
+        guard !rel.isEmpty, rel.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." && !$0.contains("\0") && !$0.contains("/") }) else {
+            return nil
+        }
+        let root = Files.receivedDir
+        do {
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        } catch {
+            return nil
+        }
+        let maxAttempts = 10_000
+        var dir = root
+        for seg in rel.dropLast() {
+            var chosen: URL?
+            var candidate = dir.appendingPathComponent(seg, isDirectory: true)
+            for k in 2...(maxAttempts + 1) {
+                let key = candidate.standardizedFileURL.path
+                if !reservedPaths.contains(key) {
+                    if Darwin.mkdir(candidate.path, 0o755) == 0 {
+                        chosen = candidate
+                        break
+                    }
+                    let err = errno
+                    if err == EEXIST {
+                        var st = stat()
+                        if Darwin.lstat(candidate.path, &st) == 0 && (st.st_mode & S_IFMT) == S_IFDIR {
+                            chosen = candidate
+                            break
+                        }
+                    } else {
+                        return nil
+                    }
+                }
+                candidate = dir.appendingPathComponent("\(seg) \(k)", isDirectory: true)
+            }
+            guard let nextDir = chosen else { return nil }
+            dir = nextDir
+        }
+        let name = rel.last!
+        let base = (name as NSString).deletingPathExtension
+        let ext = (name as NSString).pathExtension
+        var candidate = dir.appendingPathComponent(name, isDirectory: false)
+        for k in 2...(maxAttempts + 1) {
+            let key = candidate.standardizedFileURL.path
+            if !reservedPaths.contains(key) {
+                let fd = Darwin.open(candidate.path, O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW, mode_t(0o600))
+                if fd >= 0 {
+                    var st = stat()
+                    let ok = Darwin.fstat(fd, &st) == 0 && (st.st_mode & S_IFMT) == S_IFREG
+                    Darwin.close(fd)
+                    if ok { return ReservedFile(url: candidate, dev: st.st_dev, ino: st.st_ino) }
+                    _ = Darwin.unlink(candidate.path)
+                    return nil
+                }
+                let err = errno
+                if err != EEXIST && err != EISDIR {
+                    return nil
+                }
+            }
+            let nextName = ext.isEmpty ? "\(base) \(k)" : "\(base) \(k).\(ext)"
+            candidate = dir.appendingPathComponent(nextName, isDirectory: false)
+        }
+        return nil
+    }
+
+    private static func openReservedForWrite(_ f: InFile) -> FileHandle? {
+        let fd = Darwin.open(f.url.path, O_WRONLY | O_NOFOLLOW)
+        guard fd >= 0 else { return nil }
+        var st = stat()
+        guard Darwin.fstat(fd, &st) == 0,
+              (st.st_mode & S_IFMT) == S_IFREG,
+              st.st_dev == f.dev,
+              st.st_ino == f.ino,
+              Darwin.ftruncate(fd, 0) == 0 else {
+            Darwin.close(fd)
+            return nil
+        }
+        return FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+    }
+
+    private static func removeOwnedPlaceholderLocked(_ f: InFile) {
+        guard f.ownsPlaceholder else { return }
+        f.ownsPlaceholder = false
+        var st = stat()
+        guard Darwin.lstat(f.url.path, &st) == 0,
+              (st.st_mode & S_IFMT) == S_IFREG,
+              st.st_dev == f.dev,
+              st.st_ino == f.ino else { return }
+        _ = Darwin.unlink(f.url.path)
+    }
+
+    private func commitDownload(_ tmp: URL, for f: InFile) -> Bool {
+        fileLock.lock()
+        guard f.active, f.ownsPlaceholder else { fileLock.unlock(); return false }
+        var st = stat()
+        guard Darwin.lstat(f.url.path, &st) == 0,
+              (st.st_mode & S_IFMT) == S_IFREG,
+              st.st_dev == f.dev,
+              st.st_ino == f.ino else {
+            fileLock.unlock()
+            return false
+        }
+        if Darwin.rename(tmp.path, f.url.path) == 0 {
+            f.active = false
+            f.ownsPlaceholder = false
+            fileLock.unlock()
+            return true
+        }
+        let err = errno
+        fileLock.unlock()
+        guard err == EXDEV else { return false }
+        let staged = f.url.deletingLastPathComponent().appendingPathComponent(".td-tmp-\(UUID().uuidString)")
+        do {
+            try FileManager.default.copyItem(at: tmp, to: staged)
+        } catch {
+            _ = Darwin.unlink(staged.path)
+            return false
+        }
+        fileLock.lock()
+        defer { fileLock.unlock() }
+        guard f.active, f.ownsPlaceholder,
+              Darwin.lstat(f.url.path, &st) == 0,
+              (st.st_mode & S_IFMT) == S_IFREG,
+              st.st_dev == f.dev,
+              st.st_ino == f.ino,
+              Darwin.rename(staged.path, f.url.path) == 0 else {
+            _ = Darwin.unlink(staged.path)
+            return false
+        }
+        f.active = false
+        f.ownsPlaceholder = false
+        return true
+    }
+
     private func inOffer(_ m: JSON) {
         let id = m.str("id", max: 128)
         let size = m.int64("size", -1)
-        guard !id.isEmpty, inFiles[id] == nil else { return }
+        guard !id.isEmpty else { return }
+        fileLock.lock()
+        let duplicate = inFiles[id] != nil
+        fileLock.unlock()
+        guard !duplicate else { return }
         guard size >= 0, size <= Proto.fileMaxBytes else { send(msg("f.cancel", ["id": id])); return }
         let rel = (m.str("rel", max: 1000).isEmpty ? m.str("name", max: 255) : m.str("rel", max: 1000)).split(separator: "/").map { clean(String($0)) }
         guard !rel.isEmpty else { send(msg("f.cancel", ["id": id])); return }
@@ -523,21 +697,22 @@ final class Peer: NSObject, LinkEvents, PeerServerHandler {
         if batches[bid] == nil {
             batches[bid] = Batch(id: bid, up: false, name: count == 1 ? rel.last! : trCount(count, "item"), count: count, bytes: m.int64("bytes", size), owner: peerId)
         }
-        var dir = Files.receivedDir
-        for p in rel.dropLast() { dir.appendPathComponent(p, isDirectory: true) }
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        var url = dir.appendingPathComponent(rel.last!)
-        var k = 2
-        while FileManager.default.fileExists(atPath: url.path) {
-            let base = (rel.last! as NSString).deletingPathExtension, ext = (rel.last! as NSString).pathExtension
-            url = dir.appendingPathComponent(ext.isEmpty ? "\(base) \(k)" : "\(base) \(k).\(ext)")
-            k += 1
+        fileLock.lock()
+        guard inFiles[id] == nil else { fileLock.unlock(); return }
+        let reservedPaths = Set(inFiles.values.map { $0.url.standardizedFileURL.path })
+        guard let reserved = Self.reserveIncomingURL(rel, reservedPaths: reservedPaths) else {
+            fileLock.unlock()
+            send(msg("f.cancel", ["id": id]))
+            finished(bid, false)
+            return
         }
-        let f = InFile(id, rel.last!, size, bid, url)
+        let f = InFile(id, rel.last!, size, bid, reserved.url, dev: reserved.dev, ino: reserved.ino)
         inFiles[id] = f
+        finishedInFiles.remove(id)
+        fileLock.unlock()
         send(msg("f.accept", ["id": id]))
         if role == "host" { // the guest PUTs it
-            if size == 0 { FileManager.default.createFile(atPath: url.path, contents: nil); inDone(f) }
+            if size == 0 { inDone(f) }
             return
         }
         guard let r = request("/peer/f/\(enc(id))", "GET") else { return inFailed(id) }
@@ -545,12 +720,24 @@ final class Peer: NSObject, LinkEvents, PeerServerHandler {
             var ok = err == nil && (res as? HTTPURLResponse)?.statusCode == 200 && tmp != nil
             if ok, let tmp = tmp {
                 let n = (try? FileManager.default.attributesOfItem(atPath: tmp.path)[.size] as? NSNumber)?.int64Value ?? -1
-                ok = n == size && (try? FileManager.default.moveItem(at: tmp, to: url)) != nil
+                ok = n == size && (self?.commitDownload(tmp, for: f) ?? false)
             }
             DispatchQueue.main.async {
-                guard let self = self, self.inFiles[id] === f else { return }
+                guard let self = self else { return }
+                let match: Bool
+                self.fileLock.lock()
+                if self.inFiles[id] === f {
+                    match = true
+                    if ok {
+                        self.inFiles.removeValue(forKey: id)
+                        self.rememberFinishedLocked(id)
+                    }
+                } else {
+                    match = false
+                }
+                self.fileLock.unlock()
+                guard match else { return }
                 if ok {
-                    self.inFiles.removeValue(forKey: id)
                     self.moved(bid, size)
                     self.send(msg("f.done", ["id": id, "ok": true]))
                     self.finished(bid, true)
@@ -565,16 +752,25 @@ final class Peer: NSObject, LinkEvents, PeerServerHandler {
     }
 
     private func inDone(_ f: InFile) {
-        guard inFiles[f.id] === f else { return }
+        fileLock.lock()
+        guard inFiles[f.id] === f else { fileLock.unlock(); return }
         inFiles.removeValue(forKey: f.id)
+        f.active = false
+        f.ownsPlaceholder = false
+        f.putFinished = true
+        rememberFinishedLocked(f.id)
+        fileLock.unlock()
         send(msg("f.done", ["id": f.id, "ok": true]))
         finished(f.batch, true)
     }
 
     private func inFailed(_ id: String) {
-        guard let f = inFiles.removeValue(forKey: id) else { return }
+        fileLock.lock()
+        guard let f = inFiles.removeValue(forKey: id) else { fileLock.unlock(); return }
+        f.active = false
+        Self.removeOwnedPlaceholderLocked(f)
+        fileLock.unlock()
         f.task?.cancel()
-        try? FileManager.default.removeItem(at: f.url)
         finished(f.batch, false)
     }
 
@@ -924,30 +1120,99 @@ extension Peer {
     }
 
     private func putIn(_ id: String, _ r: PeerServer.Request) {
-        guard let f = inFiles[id] else { return r.respond(404) }
-        FileManager.default.createFile(atPath: f.url.path, contents: nil)
-        guard let h = try? FileHandle(forWritingTo: f.url) else { return r.respond(500) }
+        let claim: (InFile, FileHandle)?
+        let status: Int
+        fileLock.lock()
+        if let f = inFiles[id] {
+            if !f.active || f.putStarted || f.putFinished || !f.ownsPlaceholder {
+                claim = nil
+                status = 409
+            } else {
+                f.putStarted = true
+                if let h = Self.openReservedForWrite(f) {
+                    claim = (f, h)
+                    status = 200
+                } else {
+                    f.putFinished = true
+                    claim = nil
+                    status = 500
+                }
+            }
+        } else if finishedInFiles.contains(id) {
+            claim = nil
+            status = 409
+        } else {
+            claim = nil
+            status = 404
+        }
+        fileLock.unlock()
+        guard let (f, h) = claim else {
+            r.respond(status)
+            if status == 500 { DispatchQueue.main.async { self.inFailed(id) } }
+            return
+        }
         var got: Int64 = 0
         var last = Date()
         var pending: Int64 = 0
         func more() {
             r.read { [weak self] d, err in
-                guard let self = self else { return }
+                guard let self = self else { try? h.close(); return }
                 if let d = d {
-                    if got + Int64(d.count) > f.size { try? h.close(); r.respond(400); return DispatchQueue.main.async { self.inFailed(id) } }
-                    do { try h.write(contentsOf: d) } catch { try? h.close(); r.respond(500); return DispatchQueue.main.async { self.inFailed(id) } }
+                    self.fileLock.lock()
+                    let stillActive = f.active
+                    self.fileLock.unlock()
+                    guard stillActive else {
+                        try? h.close()
+                        r.respond(409)
+                        return
+                    }
+                    if got + Int64(d.count) > f.size {
+                        try? h.close()
+                        self.fileLock.lock()
+                        f.putFinished = true
+                        self.fileLock.unlock()
+                        r.respond(400)
+                        return DispatchQueue.main.async { self.inFailed(id) }
+                    }
+                    do { try h.write(contentsOf: d) } catch {
+                        try? h.close()
+                        self.fileLock.lock()
+                        f.putFinished = true
+                        self.fileLock.unlock()
+                        r.respond(500)
+                        return DispatchQueue.main.async { self.inFailed(id) }
+                    }
                     got += Int64(d.count)
                     pending += Int64(d.count)
-                    if Date().timeIntervalSince(last) > 0.2 { let n = pending; pending = 0; last = Date(); DispatchQueue.main.async { self.moved(f.batch, n) } }
+                    if Date().timeIntervalSince(last) > 0.2 {
+                        let n = pending; pending = 0; last = Date()
+                        DispatchQueue.main.async { self.moved(f.batch, n) }
+                    }
                     return more()
                 }
                 try? h.close()
                 let ok = !err && got == f.size
-                r.respond(ok ? 200 : 500)
+                self.fileLock.lock()
+                f.putFinished = true
+                let accepted = ok && f.active
+                if accepted {
+                    f.active = false
+                    f.ownsPlaceholder = false
+                }
+                self.fileLock.unlock()
                 let n = pending
-                DispatchQueue.main.async {
-                    if n > 0 { self.moved(f.batch, n) }
-                    if ok { self.inDone(f) } else { self.inFailed(id) }
+                if accepted {
+                    r.respond(200)
+                    DispatchQueue.main.async {
+                        if n > 0 { self.moved(f.batch, n) }
+                        self.inDone(f)
+                    }
+                } else {
+                    r.respond(ok ? 409 : 500)
+                    DispatchQueue.main.async {
+                        if n > 0 { self.moved(f.batch, n) }
+                        self.inFailed(id)
+                    }
                 }
             }
         }
