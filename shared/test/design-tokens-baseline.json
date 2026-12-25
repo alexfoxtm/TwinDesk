@@ -1,6 +1,4 @@
 {
-  "android/app/src/main/assets/web/remote.css": {"space":38,"radius":16,"font":17},
-  "android/app/src/main/assets/web/viewer.css": {"space":0,"radius":0,"font":1},
   "mac/control-layout.css": {"space":16,"radius":1,"font":0},
   "mac/control-pages.css": {"space":43,"radius":10,"font":3},
   "mac/control.css": {"space":40,"radius":8,"font":10},
@@ -31,6 +29,5 @@
   "shared/ui-sound-mix.css": {"space":6,"radius":1,"font":0},
   "shared/ui-tour.css": {"space":16,"radius":6,"font":5},
   "shared/ui-web.css": {"space":25,"radius":7,"font":3},
-  "shared/updater.css": {"space":19,"radius":4,"font":3},
-  "web/td-bridge.css": {"space":5,"radius":1,"font":0}
+  "shared/updater.css": {"space":19,"radius":4,"font":3}
 }

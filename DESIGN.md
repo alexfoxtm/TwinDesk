@@ -64,7 +64,7 @@ Use the name, not the number. "Exists" is in the code now. "Planned" arrives wit
 
 `--page-gutter` exists on the Mac (`mac/control-layout.css`, 16 to 24 by window width). It is the only page margin there.
 
-On the web they are declared in `web/app.css`. A card without a title belongs to the section above it, so it follows at 12 and not at 24.
+On the web they are declared in `web/app.css`. The remote (`android/app/src/main/assets/web/remote.css`) is a page of its own, also shown by the Android and iPhone apps, so it declares the same names again. `Remote.kt` and `ios/TwinDesk/UI/Pages.swift` add up its touchpad and voice typing heights: change the three together. A card without a title belongs to the section above it, so it follows at 12 and not at 24.
 
 ### Type
 
