@@ -692,9 +692,163 @@ test('ipc.js: two-way Direct Connect follows up an ignored invite with an authen
   await sleep(1700);
   assert.deepEqual(hellos, [], 'disconnect cancelled the follow-up dial');
 
-  // Case 2: Invite is ignored (e.g. peer hosts a phone): follow-up dials with takeover and connects.
+  // Case 2: Incoming client (welcome from B, or another device C connecting) cancels the follow-up dial.
+  actions.pairWith(B);
+  server.emit('client', { deviceId: B });
+  await sleep(1700);
+  assert.deepEqual(hellos, [], 'client event cancelled the follow-up dial');
+
+  // Case 3: Invite is ignored (e.g. peer hosts a phone): follow-up dials with takeover and connects.
   actions.pairWith(B);
   await waitFor(() => link.authed, 'authenticated follow-up dial to connect', 4000);
   assert.deepEqual(hellos, [[B, true]]);
   await waitFor(() => b.user() === ME, 'B to be ours');
+});
+
+test('ipc.js: follow-up and 800 ms release delay cancel when superseded, when another device connects, or after sleep past PRESS_MS', async (t) => {
+  const b = await busyHost(t, B);
+  const { link, hellos } = direct(t, [entry(B, b.port)]);
+  const server = new EventEmitter();
+  let released = 0;
+  server.server = { current: { deviceId: PHONE }, release() { released++; this.current = null; } };
+  server.disconnect = () => {};
+  const ipcMain = new EventEmitter();
+  ipcMain.setMaxListeners(0);
+  ipcMain.handle = () => {};
+  const load = Module._load;
+  Module._load = function (name) { return name === 'electron' ? { ipcMain } : load.apply(this, arguments); };
+  let actions;
+  try {
+    const { setupIpc } = require('../ipc.js');
+    actions = setupIpc({
+      state: { connect: {}, permissions: {} },
+      server,
+      link,
+      pairing: { list: () => [{ id: B, name: 'b', os: P.OS.MAC }], expect() {}, forget() {} },
+      discovery: { get: (id) => (id === B ? { id: B, name: 'b', os: P.OS.MAC, address: '127.0.0.1', port: b.port } : null), invite() {} },
+      terminal: { forget() {} },
+      pushState() {},
+    });
+  } finally {
+    Module._load = load;
+  }
+
+  // Superseded during the 800 ms post-release delay: disconnect cancels the delayed connect(true, B).
+  actions.pairWith(B);
+  await waitFor(() => released === 1, 'follow-up to release current session', 3000);
+  actions.disconnect(); // cancels during the 800 ms window
+  await sleep(1000);
+  assert.deepEqual(hellos, [], 'superseded 800 ms dial never fired');
+
+  // Newly connected device C while idle: follow-up does not release C.
+  server.server.current = null;
+  released = 0;
+  actions.pairWith(B);
+  const newPeer = { deviceId: A };
+  server.server.current = newPeer;
+  server.emit('client', newPeer);
+  await sleep(1700);
+  assert.equal(released, 0, 'newly connected device is never released');
+  assert.deepEqual(hellos, []);
+
+  // Sleep past PRESS_MS during the 1500 ms invite wait: follow-up expires instead of starting a fresh window.
+  const time = clock(t);
+  server.server.current = null;
+  actions.pairWith(B);
+  time.pass(LATER);
+  await sleep(1700);
+  assert.deepEqual(hellos, [], 'expired follow-up does not dial with a fresh takeover window');
+});
+
+test('Direct: switching to another saved host retires the current guest session first', async (t) => {
+  const a = await busyHost(t, A);
+  const b = await busyHost(t, B);
+  const { link, hellos } = direct(t, [entry(A, a.port), entry(B, b.port)]);
+  link.connect(true, A);
+  await waitFor(() => link.authed && link.host.id === A, 'connected to A', 4000);
+  link.connect(true, B);
+  await waitFor(() => link.authed && link.host.id === B, 'switched to B', 4000);
+  assert.deepEqual(hellos, [[A, true], [B, true]]);
+  await waitFor(() => b.user() === ME, 'B to be ours');
+});
+
+test('Direct Peer: disconnecting a two-way inbound Mac stops our guest link so close does not dial it back', async (t) => {
+  const { Peer } = require('../peer.js');
+  const tls = loadTestCert();
+  store.write('paired.json', [{ id: A, name: 'a', os: P.OS.MAC, tokenHash: P.sha256Hex('tok-a') }]);
+  const srv = new Server(tls, { hold: true });
+  srv.https.listen(0, '127.0.0.1');
+  await once(srv.https, 'listening');
+  t.after(() => srv.close());
+  new Pairing(srv, { macId: ME, macName: 'me', fp: tls.fp }, {});
+  const { link } = direct(t, [entry(A, await freePort())], { canConnect: () => !srv.current });
+  const peer = new Peer(srv, link);
+  const { client } = await hello(srv.https.address().port, { id: A, name: 'a', os: P.OS.MAC, token: 'tok-a' });
+  t.after(() => client.close());
+  await waitFor(() => srv.current && srv.current.deviceId === A, 'inbound A connected');
+  const dials = [];
+  link._connect = (mode, host) => dials.push(host && host.id);
+  peer.disconnect();
+  await sleep(450); // past server.on('closed') -> link.poke() 300 ms timer
+  assert.deepEqual(link.stopped, { why: 'local', message: '' });
+  assert.deepEqual(dials, [], 'disconnecting inbound two-way Mac must not dial it back');
+});
+
+test('Multi-device: stale discovery + failing Tailscale address still falls back to stored LAN address', async (t) => {
+  const Tailnet = require('../../shared/tailnet.js');
+  const a = await busyHost(t, A);
+  const deadSeen = await freePort();
+  const deadTail = await freePort();
+  // Simulate this Mac being on Tailscale while the host's tail address fails fast (localhost != 127.0.0.1).
+  t.mock.method(Tailnet, 'pick', ({ address, seen, tail, attempt }) => {
+    if (seen) return seen.address;
+    if (tail && tail.length && attempt % 2 === 1) return 'localhost'; // odd attempt: unreachable tail alternate
+    return address; // even attempt: stored LAN address
+  });
+  const host = { ...entry(A, a.port), tail: ['100.64.0.99'] };
+  const { link, hellos } = mesh(t, host, {
+    resolveAddress: (id) => (id === A ? { address: '127.0.0.1', port: deadSeen } : null),
+  });
+  const origConnect = link._connect.bind(link);
+  link._connect = function (mode) {
+    if (this.dialAt === 'localhost') this.dialPort = deadTail;
+    return origConnect(mode);
+  };
+  link.connect(true, { address: '127.0.0.1', port: deadSeen });
+  // Attempt 0: stale discovery (deadSeen) -> fails; Attempt 1: tail (localhost:deadTail) -> fails; Attempt 2: stored LAN (a.port) -> succeeds!
+  await waitFor(() => link.authed, 'stored LAN address after stale discovery and dead tail', 7000);
+  assert.deepEqual(hellos, [[A, true]]);
+  await waitFor(() => a.user() === ME, 'A to be ours');
+});
+
+test('Direct: failing offline host A does not wipe stale discovery exclusion for host B', async (t) => {
+  const time = clock(t);
+  const b = await busyHost(t, B);
+  const deadA = await freePort();
+  const deadB = await freePort();
+  const { link, hellos } = direct(t, [entry(B, b.port), entry(A, deadA)], {
+    resolve: (id) => (id === B ? { address: '127.0.0.1', port: deadB } : null),
+  });
+  link.connect(true, A);
+  await failed(link); // dial 1: A offline
+  link.lastError = '';
+  retry(link); // dial 2: falls back to B at stale deadB -> fails, records deadB in silentSeen[B]
+  await failed(link);
+  assert.equal(link.host.id, B);
+  link.lastError = '';
+  retry(link); // dial 3: retries A at deadA -> fails, must NOT clear silentSeen[B]
+  await failed(link);
+  assert.equal(link.host.id, A);
+  time.pass(LATER); // press ends; normal reconnect tries B
+  const dials = [];
+  const connect = link._connect;
+  link._connect = function (mode, host, at, seen) {
+    dials.push([host.id, seen ? seen.port : host.port]);
+    return connect.call(this, mode, host, at, seen);
+  };
+  link.lastError = '';
+  retry(link); // dial 4: B's stale deadB is still excluded -> goes directly to B's stored b.port
+  await answered(link, hellos);
+  assert.deepEqual(dials, [[B, b.port]], 'dial 4 must skip deadB and dial stored b.port directly');
+  assert.deepEqual(hellos, [[B, false]]);
 });

@@ -145,9 +145,14 @@ class Peer extends EventEmitter {
   }
 
   // Disconnect, whichever side opened the session: a device connected to us doesn't come back by
-  // itself (released); as a guest we don't reconnect until Connect.
+  // itself (released); as a guest we don't reconnect until Connect. For a two-way paired Mac that
+  // dialled us, stop our guest link too so closing its socket does not dial it back in reverse.
   disconnect() {
-    if (this.server.current) return this.server.release();
+    if (this.server.current) {
+      const id = this.server.current.deviceId;
+      if (this.link.hosts && this.link.hosts.some((h) => h.id === id)) this.link.disconnect();
+      return this.server.release();
+    }
     this.link.disconnect();
   }
 

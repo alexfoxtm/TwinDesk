@@ -50,7 +50,7 @@ class Link extends EventEmitter {
     // beacon with its id (and its fingerprint, which beacons show). The host's address becomes it once a
     // session is up there; a different certificate there only makes it an address not to try again.
     this.badAt = new Set(); // 'address:port' where something else answered, till the next session
-    this.silentSeen = new Set(); // 'address:port' discovery/given named that did not answer, till stored fails or next session
+    this.silentSeen = new Map(); // hostId -> Set<'address:port'> that did not answer, till that host's stored address fails or next session
     this.dialSeen = null; // discovery's entry this attempt dials
     this.ctx = null; // peer context while authed
     this.attempt = 0;
@@ -162,14 +162,20 @@ class Link extends EventEmitter {
 
   // Connect again, or Take over (takeover: the host's session with another device ends).
   // prefer: a host id, or {id, address, port} from Connect by address, so that host is the one dialled.
-  connect(takeover = false, prefer = null) {
+  // pressedAt: when the user initiated Connect (preserved across delayed follow-ups so sleep cannot refresh PRESS_MS).
+  connect(takeover = false, prefer = null, pressedAt = Date.now()) {
     if (!this.hosts.length || this.pairState) return;
     const named = prefer && typeof prefer === 'object' ? prefer : { id: prefer };
+    // Switching from an active guest session to another saved host: retire the old guest session first.
+    if (this.ws && this.authed && named.id && this.host && this.host.id !== named.id) {
+      this._raw({ t: T.BYE });
+      this._closeSocket();
+    }
     this.stopped = null;
     this.asleep = false;
     this.busyBy = ''; // what it said before this press: its slow retry would outlast the press
     this.takeover = !!takeover;
-    this.pressedAt = Date.now();
+    this.pressedAt = typeof pressedAt === 'number' ? pressedAt : Date.now();
     this.pressedId = named.id || (this.ws && this.host ? this.host.id : null); // a dial under way is the first one
     this.given = named.id && named.address ? { address: named.address, port: named.port } : null;
     this.silent.clear();
@@ -467,10 +473,15 @@ class Link extends EventEmitter {
     if (!this.opened) {
       this.silent.add(this.dialled);
       this._dropGiven();
-      if (this.dialSeen && this.host && (this.dialSeen.address !== this.host.address || this.dialSeen.port !== this.host.port)) {
-        this.silentSeen.add(this.dialSeen.address + ':' + this.dialSeen.port);
-      } else if (!this.dialSeen) {
-        this.silentSeen.clear(); // stored address failed too: discovery may be tried again next cycle
+      if (this.host) {
+        const stored = this.host.address + ':' + this.host.port;
+        if (this.dialSeen && this.dialled !== stored) {
+          let set = this.silentSeen.get(this.host.id);
+          if (!set) { set = new Set(); this.silentSeen.set(this.host.id, set); }
+          set.add(this.dialSeen.address + ':' + this.dialSeen.port);
+        } else if (!this.dialSeen && this.dialled === stored) {
+          this.silentSeen.delete(this.host.id); // this host's own stored address failed too: discovery may be tried again next cycle
+        }
       }
     }
     if (!wasAuthed && this.host && this.pressedId && this.host.id !== this.pressedId && this._pressed()) {
@@ -499,7 +510,8 @@ class Link extends EventEmitter {
   _seen(host) {
     const at = this.resolve(host.id);
     const k = at && at.address + ':' + at.port;
-    return at && !this.badAt.has(k) && !this.silentSeen.has(k) ? at : null;
+    const skipped = this.silentSeen.get(host.id);
+    return at && !this.badAt.has(k) && !(skipped && skipped.has(k)) ? at : null;
   }
 
   // The host said it was asleep and now invites us (it woke): try again from the first delay.

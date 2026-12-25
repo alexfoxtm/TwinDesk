@@ -445,9 +445,10 @@ class Link extends EventEmitter {
     // Nothing answers where Connect or discovery said: fall back to the known address next.
     if (ws && !ws.opened && this.pairing) {
       if (given && ws.address === given.address && ws.port === (given.port || this.pairing.port)) this.given = null;
-      if (ws.fromSeen && (ws.address !== this.pairing.address || ws.port !== this.pairing.port)) {
+      const stored = ws.address === this.pairing.address && ws.port === this.pairing.port;
+      if (ws.fromSeen && !stored) {
         this.silentSeen.add(ws.address + ':' + ws.port);
-      } else if (!ws.fromSeen) {
+      } else if (!ws.fromSeen && stored) {
         this.silentSeen.clear(); // stored address failed too: discovery may be tried again next cycle
       }
     }
