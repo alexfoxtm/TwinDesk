@@ -24,7 +24,7 @@
 .smx-pct { width: 40px; text-align: right; color: var(--muted, #888); font-variant-numeric: tabular-nums; font-size: var(--text-callout); }
 .smx-check { width: 16px; height: 16px; margin: 0; flex: none; accent-color: var(--accent, AccentColor); }
 .smx-range {
-  flex: 1; min-width: 0; height: 4px; margin: 0; appearance: none; -webkit-appearance: none; border-radius: 2px;
+  flex: 1; min-width: 0; height: 4px; margin: 0; appearance: none; -webkit-appearance: none; border-radius: var(--r-bar);
   background: linear-gradient(to right, var(--accent, AccentColor) var(--fill, 0%), var(--track-off, rgba(127, 127, 127, 0.2)) var(--fill, 0%));
 }
 .smx-range::-webkit-slider-thumb {
@@ -41,7 +41,7 @@
 .smx-sec-head .smx-sub { opacity: .6; font-size: var(--text-callout); }
 .smx-empty { padding: 12px 4px; }
 /* A speaker's sync: the gear beside its volume opens a delay slider under it */
-.smx-gear { flex: none; width: 26px; height: 26px; padding: 3px; border: 0; border-radius: 7px; background: transparent; color: var(--muted, #888); cursor: pointer; }
+.smx-gear { flex: none; width: 26px; height: 26px; padding: 3px; border: 0; border-radius: var(--r-control); background: transparent; color: var(--muted, #888); cursor: pointer; }
 .smx-gear:hover, .smx-gear.on { background: rgba(127, 127, 127, 0.16); color: inherit; }
 .smx-gear svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
 .smx-sync { display: grid; grid-template-columns: minmax(120px, 1fr) minmax(160px, 1.6fr) 56px; align-items: center; gap: 12px; padding: 2px 0 6px 26px; }

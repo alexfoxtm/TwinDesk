@@ -20,7 +20,7 @@ body.settings { flex-direction: column; }
   display: flex;
   gap: 2px;
   padding: 2px;
-  border-radius: 9px;
+  border-radius: var(--r-row);
   background: var(--nav-hover);
   -webkit-app-region: no-drag;
 }
@@ -28,7 +28,7 @@ body.settings { flex-direction: column; }
   height: 27px;
   padding: 0 13px;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--r-control);
   background: none;
   color: var(--text);
   font-size: var(--text-callout);
@@ -53,7 +53,7 @@ body.settings #pages { padding: 8px 28px 28px; max-width: none; }
 .settings-confirm {
   width: min(340px, calc(100vw - 48px));
   border: 0;
-  border-radius: 12px;
+  border-radius: var(--r-card);
   padding: 18px;
   background: var(--card);
   color: var(--text);

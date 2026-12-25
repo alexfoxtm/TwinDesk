@@ -25,7 +25,7 @@
   max-height: min(640px, calc(100vh - 48px));
   background: var(--card);
   border: 1px solid var(--line);
-  border-radius: 16px;
+  border-radius: var(--r-sheet);
   box-shadow: 0 20px 60px rgba(0, 0, 0, 0.32), 0 0 0 1px rgba(255, 255, 255, 0.06);
   padding: 22px 24px 20px;
   display: flex;
@@ -63,7 +63,7 @@
   width: 54px;
   height: 54px;
   flex: none;
-  border-radius: 12px;
+  border-radius: var(--r-card);
   background: image-set(
     url(assets/sidebar-icon-light@1x.png) 1x,
     url(assets/sidebar-icon-light@2x.png) 2x,
@@ -109,7 +109,7 @@
   display: inline-flex;
   align-items: center;
   padding: 2px 8px;
-  border-radius: 999px;
+  border-radius: var(--r-pill);
   font-size: var(--text-subheadline);
   font-weight: 600;
   background: var(--accent);
@@ -121,7 +121,7 @@
   display: inline-flex;
   align-items: center;
   padding: 2px 8px;
-  border-radius: 999px;
+  border-radius: var(--r-pill);
   font-size: var(--text-subheadline);
   font-weight: 500;
   background: var(--nav-hover);
@@ -132,7 +132,7 @@
   display: inline-flex;
   align-items: center;
   padding: 2px 8px;
-  border-radius: 999px;
+  border-radius: var(--r-pill);
   font-size: var(--text-subheadline);
   font-weight: 500;
   background: var(--nav-hover);
@@ -145,7 +145,7 @@
   align-items: center;
   justify-content: space-between;
   padding: 7px 12px;
-  border-radius: 8px;
+  border-radius: var(--r-row);
   background: var(--accent-soft);
   border: 1px solid color-mix(in srgb, var(--accent) 25%, transparent);
   font-size: var(--text-callout);
@@ -174,7 +174,7 @@
 .updater-error {
   margin: 0;
   padding: 9px 12px;
-  border-radius: 10px;
+  border-radius: var(--r-card);
   border: 1px solid rgba(255, 69, 58, 0.35);
   background: rgba(255, 69, 58, 0.12);
   color: #c9271c;
@@ -216,7 +216,7 @@
   overflow-y: auto;
   background: var(--content);
   border: 1px solid var(--row-line);
-  border-radius: 10px;
+  border-radius: var(--r-card);
   padding: 12px 14px;
   font-size: var(--text-body);
   line-height: 1.5;
@@ -229,7 +229,7 @@
 }
 .updater-notes::-webkit-scrollbar-thumb {
   background: var(--track-off);
-  border-radius: 3px;
+  border-radius: var(--r-pill);
 }
 
 .updater-notes .updater-heading {
@@ -265,7 +265,7 @@
 
 .updater-notes code {
   padding: 1px 5px;
-  border-radius: 4px;
+  border-radius: var(--r-mark);
   background: var(--card);
   border: 1px solid var(--row-line);
   font-size: var(--text-callout);
@@ -353,7 +353,7 @@
   z-index: 20;
   margin: 0 28px 10px;
   padding: 10px 14px;
-  border-radius: 11px;
+  border-radius: var(--r-card);
   background: linear-gradient(145deg, color-mix(in srgb, var(--accent) 14%, var(--card)), var(--card) 85%);
   border: 1px solid color-mix(in srgb, var(--accent) 38%, transparent);
   box-shadow: 0 4px 18px rgba(0, 0, 0, 0.12);
@@ -406,7 +406,7 @@
   height: 24px;
   border: 0;
   background: none;
-  border-radius: 6px;
+  border-radius: var(--r-control);
   color: var(--muted);
   font-size: var(--text-title-3);
   cursor: default;

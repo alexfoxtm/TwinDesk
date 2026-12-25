@@ -51,7 +51,7 @@ button, input, select { font: inherit; color: inherit; -webkit-app-region: no-dr
 #phones { display: flex; flex-direction: column; gap: 6px; margin: 0 0 12px; }
 #phones:empty { display: none; }
 .phone-tile {
-  display: flex; align-items: center; gap: 10px; width: 100%; padding: 6px 8px; border: 0; border-radius: 9px;
+  display: flex; align-items: center; gap: 10px; width: 100%; padding: 6px 8px; border: 0; border-radius: var(--r-row);
   background: var(--nav-hover); text-align: left; cursor: default; outline: none;
 }
 .phone-tile:hover { background: var(--accent-soft); }
@@ -63,7 +63,7 @@ button, input, select { font: inherit; color: inherit; -webkit-app-region: no-dr
    ring that contrasts, matching the tile's white text, still 2 px inside (#292). */
 .phone-tile.active:focus-visible { outline: 2px solid #fff; outline-offset: -2px; }
 .phone-wall {
-  width: 26px; height: 46px; border-radius: 6px; flex: none; display: grid; place-items: center;
+  width: 26px; height: 46px; border-radius: var(--r-control); flex: none; display: grid; place-items: center;
   background: linear-gradient(160deg, #8e8e93, #48484a) center / cover; box-shadow: inset 0 0 0 1.5px rgba(0, 0, 0, 0.35);
 }
 .phone-tile.connected .phone-wall svg { display: none; }
@@ -85,7 +85,7 @@ button, input, select { font: inherit; color: inherit; -webkit-app-region: no-dr
 }
 .nav-item {
   display: flex; align-items: center; gap: 8px; width: 100%; height: 30px; padding: 0 8px;
-  border: 0; border-radius: 7px; background: none; text-align: left; cursor: default; outline: none;
+  border: 0; border-radius: var(--r-row); background: none; text-align: left; cursor: default; outline: none;
 }
 .nav-item:hover { background: var(--nav-hover); }
 .nav-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
@@ -95,7 +95,7 @@ button, input, select { font: inherit; color: inherit; -webkit-app-region: no-dr
 .nav-item.active:focus-visible { outline: 2px solid #fff; outline-offset: -2px; }
 .nav-item .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tile {
-  width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center; flex: none;
+  width: 22px; height: 22px; border-radius: var(--r-control); display: grid; place-items: center; flex: none;
   box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.25);
 }
 .tile svg { width: 14px; height: 14px; stroke: #fff; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
@@ -115,7 +115,7 @@ button, input, select { font: inherit; color: inherit; -webkit-app-region: no-dr
 .page-head p { margin: 0; color: var(--muted); max-width: 520px; }
 .page.off .card:not(.keep-on) { opacity: 0.5; }
 .pill {
-  display: inline-block; padding: 1px 8px; border-radius: 99px; font-size: var(--text-subheadline); font-weight: 600;
+  display: inline-block; padding: 1px 8px; border-radius: var(--r-pill); font-size: var(--text-subheadline); font-weight: 600;
   background: var(--accent-soft); color: var(--accent); vertical-align: 2px; margin-left: 6px;
 }
 .pill.good { background: rgba(48, 185, 77, 0.15); color: var(--good); }
@@ -123,7 +123,7 @@ button, input, select { font: inherit; color: inherit; -webkit-app-region: no-dr
 .pill.muted { background: var(--track-off); color: var(--muted); }
 .pill.beta { background: linear-gradient(#5e5ce6, #3634a3); color: #fff; } /* Multi-device: Mesh mode is in beta */
 
-.card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); margin-bottom: 16px; overflow: hidden; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: var(--r-card); box-shadow: var(--shadow); margin-bottom: 16px; overflow: hidden; }
 .card-title { display: flex; align-items: center; justify-content: space-between; font-weight: 600; font-size: var(--text-headline); margin: 0 2px 6px; color: var(--text); }
 .card-title .actions { font-weight: 400; }
 .row { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 8px 14px; position: relative; }
@@ -135,7 +135,7 @@ button, input, select { font: inherit; color: inherit; -webkit-app-region: no-dr
 .row .controls { display: flex; align-items: center; gap: 8px; flex: none; }
 .row.clickable { cursor: default; } .row.clickable:hover { background: var(--nav-hover); }
 .chev { color: var(--faint); font-size: var(--text-title-3); }
-.note { padding: 10px 14px; border-radius: 10px; margin-bottom: 16px; display: flex; gap: 10px; align-items: flex-start; }
+.note { padding: 10px 14px; border-radius: var(--r-card); margin-bottom: 16px; display: flex; gap: 10px; align-items: flex-start; }
 .note.info { background: var(--accent-soft); }
 .note.warn { background: rgba(232, 161, 12, 0.15); }
 .note.bad { background: rgba(229, 55, 58, 0.12); }
@@ -143,7 +143,7 @@ button, input, select { font: inherit; color: inherit; -webkit-app-region: no-dr
 .selectable { user-select: text; }
 
 /* ---------- controls ---------- */
-.switch { appearance: none; width: 38px; height: 22px; border-radius: 11px; background: var(--track-off); position: relative; margin: 0; transition: background 0.15s; flex: none; }
+.switch { appearance: none; width: 38px; height: 22px; border-radius: var(--r-pill); background: var(--track-off); position: relative; margin: 0; transition: background 0.15s; flex: none; }
 .switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3); transition: transform 0.15s; }
 .switch:checked { background: var(--accent); }
 .switch:checked::after { transform: translateX(16px); }
@@ -153,15 +153,15 @@ button, input, select { font: inherit; color: inherit; -webkit-app-region: no-dr
   .switch:focus-visible, .btn:focus-visible, select:focus-visible,
   .nav-item:focus-visible, .phone-tile:focus-visible, .tile-forget:focus-visible { outline: 2px solid Highlight; }
 }
-.btn { padding: 4px 12px; border-radius: 6px; border: 1px solid var(--control-line); background: var(--control); box-shadow: var(--shadow); cursor: default; white-space: nowrap; }
+.btn { padding: 4px 12px; border-radius: var(--r-control); border: 1px solid var(--control-line); background: var(--control); box-shadow: var(--shadow); cursor: default; white-space: nowrap; }
 .btn:active { filter: brightness(0.94); }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 .btn.danger { color: var(--bad); }
 .btn.small { padding: 2px 9px; font-size: var(--text-callout); }
 .btn:disabled { opacity: 0.45; }
-select { padding: 3px 24px 3px 8px; border-radius: 6px; border: 1px solid var(--control-line); background: var(--control); box-shadow: var(--shadow); max-width: 280px; }
-.seg { display: inline-flex; padding: 2px; border-radius: 8px; background: var(--track-off); gap: 2px; }
-.seg button { border: 0; background: none; padding: 3px 12px; border-radius: 6px; cursor: default; }
+select { padding: 3px 24px 3px 8px; border-radius: var(--r-control); border: 1px solid var(--control-line); background: var(--control); box-shadow: var(--shadow); max-width: 280px; }
+.seg { display: inline-flex; padding: 2px; border-radius: var(--r-row); background: var(--track-off); gap: 2px; }
+.seg button { border: 0; background: none; padding: 3px 12px; border-radius: var(--r-control); cursor: default; }
 .seg button.on { background: var(--control); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18); font-weight: 500; }
 /* The checked segment's fill and shadow (Glass's too, shared/ui-glass.css) would hide a
    box-shadow ring, so the segment's focus indicator is an outline: it draws over both. */
@@ -171,7 +171,7 @@ select { padding: 3px 24px 3px 8px; border-radius: 6px; border: 1px solid var(--
 .slider output { min-width: 52px; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
 
 /* ---------- banner (pairing) ---------- */
-.banner { position: sticky; top: 12px; z-index: 4; margin: 0 28px 4px; padding: 14px 16px; border-radius: 12px; display: flex; align-items: center; gap: 16px; background: var(--card); border: 1px solid var(--warn); box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18); }
+.banner { position: sticky; top: 12px; z-index: 4; margin: 0 28px 4px; padding: 14px 16px; border-radius: var(--r-card); display: flex; align-items: center; gap: 16px; background: var(--card); border: 1px solid var(--warn); box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18); }
 .banner-text { flex: 1; font-size: var(--text-body); }
 .code-label { color: var(--muted); margin-left: 8px; }
 .code { font-size: var(--text-title-1); font-weight: 700; letter-spacing: 2px; font-variant-numeric: tabular-nums; }
@@ -226,7 +226,7 @@ select { padding: 3px 24px 3px 8px; border-radius: 6px; border: 1px solid var(--
 }
 
 /* The popup over the window while the banner waits for an answer here (shared/pairpop.js). */
-.pair-pop { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 50; width: min(440px, calc(100vw - 32px)); box-sizing: border-box; padding: 20px; border-radius: 14px; display: flex; flex-direction: column; gap: 16px; background: var(--card); border: 1px solid var(--warn); box-shadow: 0 0 0 100vmax rgba(0, 0, 0, 0.35), 0 12px 40px rgba(0, 0, 0, 0.3); font-size: var(--text-body); }
+.pair-pop { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 50; width: min(440px, calc(100vw - 32px)); box-sizing: border-box; padding: 20px; border-radius: var(--r-sheet); display: flex; flex-direction: column; gap: 16px; background: var(--card); border: 1px solid var(--warn); box-shadow: 0 0 0 100vmax rgba(0, 0, 0, 0.35), 0 12px 40px rgba(0, 0, 0, 0.3); font-size: var(--text-body); }
 .pair-pop[hidden] { display: none; }
 /* shared/mesh-intro.js shows the question as a native <dialog>: the browser paints the backdrop,
    so the pop's own spread shadow (its stand-in scrim) would darken it twice. */
@@ -273,7 +273,7 @@ dialog.pair-pop::backdrop { background: rgba(0, 0, 0, 0.35); }
 .tile-forget:hover { background: var(--bad); color: #fff; }
 @media (hover: none) { .tile-forget { opacity: 1; pointer-events: auto; } }
 
-.mesh-pill { display: inline-block; margin-left: 6px; padding: 2px 7px; border-radius: 999px; vertical-align: 3px; font-size: var(--text-footnote); font-weight: 700; letter-spacing: 0.5px; line-height: 1.3;
+.mesh-pill { display: inline-block; margin-left: 6px; padding: 2px 7px; border-radius: var(--r-pill); vertical-align: 3px; font-size: var(--text-footnote); font-weight: 700; letter-spacing: 0.5px; line-height: 1.3;
   color: #fff; background: linear-gradient(#5e5ce6, #3634a3); white-space: nowrap; } /* TwinDesk [MESH beta]: Multi-device is on */
 .mesh-pill span { font-weight: 500; opacity: 0.85; }
 
@@ -282,7 +282,7 @@ dialog.pair-pop::backdrop { background: rgba(0, 0, 0, 0.35); }
 .feature-art { --fa1: var(--accent); --fa2: var(--accent); --fa-dev: color-mix(in srgb, var(--text) 74%, var(--content)); --fa-scr: color-mix(in srgb, var(--fa1) 24%, var(--card));
   display: flex; align-items: center; justify-content: center; min-height: calc(100vh - 190px); padding: 4px 0 28px; }
 .feature-art.fa-inline { display: block; min-height: 0; max-width: 520px; margin: 4px auto 0; padding: 0 0 8px; } /* a scene as part of a page (FeatureArt.picture): Full KVM */
-.feature-art .fa-hero { width: 100%; max-width: 580px; padding: 20px 22px 24px; text-align: center; border-radius: 20px; border: 1px solid var(--line); box-shadow: var(--shadow);
+.feature-art .fa-hero { width: 100%; max-width: 580px; padding: 20px 22px 24px; text-align: center; border-radius: var(--r-sheet); border: 1px solid var(--line); box-shadow: var(--shadow);
   background: linear-gradient(165deg, color-mix(in srgb, var(--fa1) 20%, var(--card)), var(--card) 70%); }
 .feature-art svg { display: block; width: 100%; height: auto; }
 .feature-art h2 { margin: 10px 0 6px; font-size: var(--text-title-1); font-weight: 700; letter-spacing: -0.01em; color: var(--text); }
@@ -349,10 +349,10 @@ dialog.pair-pop::backdrop { background: rgba(0, 0, 0, 0.35); }
 .no-peer #page-files .switch:not(.local-setting) { transition: none; }
 
 /* The sidebar's Show more: offline devices folded away (shared/sidebar-model.js fold) */
-.phones-more { display: block; width: 100%; margin: 2px 0 6px; padding: 6px 10px; border: 0; border-radius: 8px; background: transparent; color: var(--accent); font: inherit; font-size: var(--text-callout); text-align: left; cursor: pointer; }
+.phones-more { display: block; width: 100%; margin: 2px 0 6px; padding: 6px 10px; border: 0; border-radius: var(--r-row); background: transparent; color: var(--accent); font: inherit; font-size: var(--text-callout); text-align: left; cursor: pointer; }
 .phones-more:hover { background: rgba(127, 127, 127, 0.12); }
 /* Mesh managers (shared/ui-meshmgr.js) and TwinDesk Professional's pill (shared/ui-fullkvm.js) */
 .mgr-gray .text { opacity: 0.55; }
 .mgr-sub-row { padding-left: 32px; }
 .mgr-sub { padding: 12px 16px 4px; font-size: var(--text-callout); font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; opacity: 0.6; }
-.pro-pill { display: inline-block; margin-left: 6px; padding: 2px 7px; border-radius: 999px; vertical-align: 3px; font-size: var(--text-footnote); font-weight: 700; letter-spacing: 0.5px; line-height: 1.3; color: #fff; background: linear-gradient(#ff9f0a, #d2691e); white-space: nowrap; }
+.pro-pill { display: inline-block; margin-left: 6px; padding: 2px 7px; border-radius: var(--r-pill); vertical-align: 3px; font-size: var(--text-footnote); font-weight: 700; letter-spacing: 0.5px; line-height: 1.3; color: #fff; background: linear-gradient(#ff9f0a, #d2691e); white-space: nowrap; }

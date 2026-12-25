@@ -12,7 +12,7 @@
   color: var(--text, inherit);
   background: var(--field, rgba(127, 127, 127, .08));
   border: 1px solid var(--line, rgba(127, 127, 127, .2));
-  border-radius: 6px;
+  border-radius: var(--r-control);
   user-select: text;
 }
 .debug-out[hidden] { display: none; }
@@ -24,7 +24,7 @@
   max-height: 360px;
   object-fit: contain;
   border: 1px solid var(--line, rgba(127, 127, 127, .2));
-  border-radius: 6px;
+  border-radius: var(--r-control);
 }
 .debug-shot[hidden] { display: none; }
 

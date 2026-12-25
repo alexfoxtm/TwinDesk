@@ -1,16 +1,16 @@
 /* TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE. */
 /* TwinDesk Web's pages in the window (shared/ui-web.js). */
 .web-pair { display: flex; gap: 20px; align-items: center; padding: 16px; flex-wrap: wrap; }
-.web-qr { background: #fff; padding: 10px; border-radius: 12px; line-height: 0; flex: none; }
+.web-qr { background: #fff; padding: 10px; border-radius: var(--r-card); line-height: 0; flex: none; }
 .web-qr canvas { width: 176px; height: 176px; image-rendering: pixelated; }
 .web-pair-text { display: flex; flex-direction: column; gap: 6px; min-width: 200px; flex: 1; }
 .web-code { font-size: 34px; font-weight: 600; letter-spacing: 3px; color: var(--text); } /* optical: a pairing code read across the room */
 .web-pair-btns { margin-top: 6px; }
 .web-pad { padding: 12px 16px; }
 .web-steps { margin: 0; padding-left: 20px; color: var(--text); line-height: 1.6; }
-.web-name { width: 220px; padding: 5px 8px; border-radius: 6px; border: 1px solid var(--line); background: transparent; color: var(--text); font: inherit; }
+.web-name { width: 220px; padding: 5px 8px; border-radius: var(--r-control); border: 1px solid var(--line); background: transparent; color: var(--text); font: inherit; }
 .web-cam-box { display: flex; justify-content: center; padding: 12px; min-height: 60px; }
-.web-cam { max-width: 100%; max-height: 50vh; border-radius: 10px; background: #000; }
+.web-cam { max-width: 100%; max-height: 50vh; border-radius: var(--r-row); background: #000; }
 /* Drop: one conversation in a card, the height of the window (as Messages). */
 .web-drop { padding: 0; overflow: hidden; }
 .web-drop .hub-conv { height: calc(100vh - 210px); min-height: 340px; }
@@ -33,14 +33,14 @@
 #phones:not(:empty) + #pcs:not(:empty), #phones:not(:empty) ~ #webdevs:not(:empty), #pcs:not(:empty) + #webdevs:not(:empty) { margin-top: -6px; }
 /* A web device's Overview: what it may do here, each a way to its page. */
 .web-feats { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; padding: 12px; }
-.web-feat { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line);
+.web-feat { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 10px 12px; border-radius: var(--r-row); border: 1px solid var(--line);
   background: transparent; color: var(--text); font: inherit; text-align: left; cursor: default; }
 .web-feat:hover { background: var(--nav-hover); }
 .web-feat-state { font-size: var(--text-callout); color: var(--muted); }
 .web-feat-state.on { color: var(--good); }
 
 /* Drop: Save on a file bubble */
-.web-save { margin-left: 8px; border: 0; border-radius: 6px; padding: 3px 9px; font: inherit; font-size: var(--text-callout); cursor: pointer;
+.web-save { margin-left: 8px; border: 0; border-radius: var(--r-control); padding: 3px 9px; font: inherit; font-size: var(--text-callout); cursor: pointer;
   background: rgba(127, 127, 127, 0.22); color: inherit; align-self: center; flex: none; }
 .web-save:hover { background: rgba(127, 127, 127, 0.34); }
 
@@ -52,14 +52,14 @@
 .web-xfer > svg { width: 22px; height: 22px; flex: none; opacity: 0.75; fill: none; stroke: currentColor; stroke-width: 1.4; }
 .web-xfer-text { flex: 1; min-width: 0; }
 .web-xfer-text .web-file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.web-xfer-bar { height: 3px; border-radius: 2px; margin-top: 5px; background: rgba(127, 127, 127, 0.2); overflow: hidden; }
+.web-xfer-bar { height: 3px; border-radius: var(--r-bar); margin-top: 5px; background: rgba(127, 127, 127, 0.2); overflow: hidden; }
 .web-xfer-bar i { display: block; height: 100%; background: var(--accent, AccentColor); transition: width 0.3s; }
 .web-xfer.in .web-xfer-bar { display: none; }
 .web-xfer-acts { display: flex; gap: 6px; flex: none; }
 .card.hub-drop { outline: 2px dashed var(--accent, AccentColor); outline-offset: -4px; }
 
 /* The web device's Overview */
-.dv-hero .device.phone.big.tablet { width: 112px; height: 140px; border-radius: 14px; }
+.dv-hero .device.phone.big.tablet { width: 112px; height: 140px; border-radius: 14px; } /* optical: a drawn phone */
 .dv-hero .device.phone.big.tablet::after { left: 44px; right: 44px; }
 .web-ov-clip { padding: 12px 16px; font-size: var(--text-body); line-height: 1.45; white-space: pre-wrap; word-break: break-word; max-height: 7.5em; overflow: hidden; }
 .web-ov-none { padding: 12px 16px; }
@@ -81,7 +81,7 @@
 .wt { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 18px 16px 16px; text-align: center; }
 .wt .hint { max-width: 460px; }
 .wt .hint, .mg-note { color: var(--muted); font-size: var(--text-callout); line-height: 1.4; }
-.wt-bar { display: flex; align-items: center; gap: 8px; width: min(340px, 100%); height: 40px; padding: 0 14px; border-radius: 12px;
+.wt-bar { display: flex; align-items: center; gap: 8px; width: min(340px, 100%); height: 40px; padding: 0 14px; border-radius: var(--r-card);
   background: var(--control); border: 1px solid var(--control-line); box-shadow: var(--shadow); font-size: var(--text-title-2); font-weight: 500; color: var(--text); }
 .wt-lock { width: 14px; height: 14px; flex: none; border-radius: 50%; background: radial-gradient(circle, transparent 3.5px, var(--muted) 4px, var(--muted) 5px, transparent 5.5px);
   opacity: 0.8; }
@@ -91,16 +91,16 @@
 
 /* Screen Mirroring on an iPhone or iPad, on a loop (UI.mirrorGuide) */
 .mg { display: flex; gap: 20px; align-items: center; padding: 14px 16px 16px; flex-wrap: wrap; }
-.mg-phone { position: relative; width: 132px; height: 228px; flex: none; border-radius: 22px; background: #141416;
+.mg-phone { position: relative; width: 132px; height: 228px; flex: none; border-radius: 22px; background: #141416; /* optical: a drawn phone */
   box-shadow: inset 0 0 0 3px #4a4a4e; overflow: hidden; }
 .mg-apps { display: grid; grid-template-columns: repeat(4, 18px); gap: 9px; justify-content: center; padding-top: 30px; transition: filter .35s; }
-.mg-apps i { width: 18px; height: 18px; border-radius: 5px; background: hsl(var(--h) 70% 55% / 0.65); }
+.mg-apps i { width: 18px; height: 18px; border-radius: 5px; background: hsl(var(--h) 70% 55% / 0.65); } /* optical: a drawn phone */
 .mg-phone[data-step="1"] .mg-apps, .mg-phone[data-step="2"] .mg-apps { filter: blur(4px) brightness(0.6); }
 .mg-cc { position: absolute; inset: 0; padding: 26px 12px; display: flex; flex-direction: column; gap: 7px; background: rgba(40, 40, 44, 0.55);
   opacity: 0; transform: translateY(-24px); transition: opacity .35s, transform .35s; }
 .mg-phone[data-step="1"] .mg-cc, .mg-phone[data-step="2"] .mg-cc { opacity: 1; transform: none; }
 .mg-row { display: flex; gap: 6px; }
-.mg-tile { display: block; flex: 1; height: 22px; border-radius: 7px; background: rgba(255, 255, 255, 0.18); }
+.mg-tile { display: block; flex: 1; height: 22px; border-radius: 7px; background: rgba(255, 255, 255, 0.18); } /* optical: a drawn phone */
 .mg-tile.blue { background: var(--accent, AccentColor); } .mg-tile.green { background: #30d158; } .mg-tile.orange { background: #ff9f0a; }
 .mg-tile.wide { height: 34px; }
 .mg-mirror { display: flex; align-items: center; gap: 5px; height: 26px; padding: 0 7px; color: #fff; font-size: 8.5px; font-weight: 600; transition: background .2s; } /* optical: a word on the drawn phone */
@@ -110,7 +110,7 @@
 .mg-list { position: absolute; left: 12px; right: 12px; top: 74px; padding: 8px; border-radius: 12px; background: rgba(60, 60, 64, 0.96); color: #fff;
   font-size: 9px; opacity: 0; transform: scale(0.9); transition: opacity .3s, transform .3s; } /* optical: a word on the drawn phone */
 .mg-list b { display: block; text-align: center; margin-bottom: 6px; }
-.mg-item { display: flex; align-items: center; gap: 6px; padding: 6px; border-radius: 7px; background: rgba(10, 132, 255, 0.85);
+.mg-item { display: flex; align-items: center; gap: 6px; padding: 6px; border-radius: 7px; background: rgba(10, 132, 255, 0.85); /* optical: a drawn phone */
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mg-tv { width: 11px; height: 8px; flex: none; border: 1.5px solid #fff; border-radius: 2px; }
 .mg-phone[data-step="2"] .mg-list { opacity: 1; transform: none; }

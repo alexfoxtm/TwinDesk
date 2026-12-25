@@ -73,7 +73,7 @@
 .au-grip:focus-visible::after { inset: 0 3px; background: var(--accent); }
 
 .au-shell #nav .nav-item {
-  border-radius: 7px;
+  border-radius: var(--r-row);
   padding-inline: 9px;
 }
 .au-shell #nav .nav-item.active {
@@ -122,7 +122,7 @@
   min-height: 30px;
   padding: 4px 9px;
   border: 1px solid transparent;
-  border-radius: 7px;
+  border-radius: var(--r-row);
   background: none;
 }
 .au-dev:hover { background: var(--nav-hover); }
@@ -163,7 +163,7 @@
   min-height: 28px;
   padding: 3px 9px;
   gap: 8px;
-  border-radius: 7px;
+  border-radius: var(--r-row);
   background: transparent;
   box-shadow: none;
   text-align: start;
@@ -179,7 +179,7 @@
   width: 20px;
   height: 20px;
   place-content: center;
-  border-radius: 5px;
+  border-radius: var(--r-mark);
   border-width: 1px;
 }
 .au-shell #sidebar .phone-wall svg { width: 14px; height: 14px; }
@@ -257,7 +257,7 @@ button.au-dev:focus-visible, .au-command:focus-visible, .au-grip:focus-visible, 
   max-width: 40%;
   min-width: 0;
   padding: 3px 9px;
-  border-radius: 20px;
+  border-radius: var(--r-pill);
   border: 1px solid var(--au-edge);
   -webkit-app-region: no-drag;
 }
@@ -275,7 +275,7 @@ button.au-dev:focus-visible, .au-command:focus-visible, .au-grip:focus-visible, 
   min-height: 26px;
   padding: 2px 8px;
   border: 1px solid var(--control-line);
-  border-radius: 6px;
+  border-radius: var(--r-control);
   color: var(--muted);
   background: var(--control);
   text-align: start;
@@ -294,7 +294,7 @@ button.au-dev:focus-visible, .au-command:focus-visible, .au-grip:focus-visible, 
   flex: none;
   padding: 1px 5px;
   border: 1px solid var(--au-edge);
-  border-radius: 4px;
+  border-radius: var(--r-mark);
   font: inherit;
   font-size: var(--text-footnote);
   color: var(--muted);
@@ -307,11 +307,11 @@ button.au-dev:focus-visible, .au-command:focus-visible, .au-grip:focus-visible, 
   background: var(--au-canvas), var(--au-panel);
   border: 1px solid var(--au-edge);
   border-bottom: 2px solid #8a5cff;
-  border-radius: 16px;
+  border-radius: var(--r-sheet);
   animation: none;
 }
 .au-shell .search-bar { order: 1; border-bottom: 0; border-top: 1px solid var(--au-edge); }
-.au-shell .search-bar .search-input { border-radius: 5px; }
+.au-shell .search-bar .search-input { border-radius: var(--r-control); }
 
 .au-home { margin: 8px 0 14px; }
 .au-home h2 { font-size: var(--text-headline); font-weight: 600; color: var(--muted); margin: 0 0 6px 9px; }
@@ -359,7 +359,7 @@ button.au-dev:focus-visible, .au-command:focus-visible, .au-grip:focus-visible, 
   color: var(--text);
   background: var(--card);
   border: 1px solid var(--au-edge);
-  border-radius: 8px;
+  border-radius: var(--r-control);
 }
 .feedback-form pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .feedback-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

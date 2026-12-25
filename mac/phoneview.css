@@ -10,13 +10,13 @@ html, body { margin: 0; height: 100%; background: #000; color: var(--text); font
 }
 #title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 /* How the picture comes: the USB cable or Wi-Fi. */
-#via { font-size: var(--text-subheadline); font-weight: 600; padding: 1px 6px; border-radius: 5px; margin: 0 auto 0 6px; flex: none; background: var(--hover); color: var(--muted); }
+#via { font-size: var(--text-subheadline); font-weight: 600; padding: 1px 6px; border-radius: var(--r-mark); margin: 0 auto 0 6px; flex: none; background: var(--hover); color: var(--muted); }
 #via.usb { background: rgba(48, 209, 88, 0.22); color: #30d158; }
 .tools { display: flex; gap: 2px; flex: none; }
 #bar .tools { flex-shrink: 1; min-width: 0; overflow-x: auto; scrollbar-width: thin; }
 .tools button { flex-shrink: 0; }
 .tools button {
-  -webkit-app-region: no-drag; width: 26px; height: 24px; border: 0; border-radius: 6px; background: none; display: grid; place-items: center; padding: 0;
+  -webkit-app-region: no-drag; width: 26px; height: 24px; border: 0; border-radius: var(--r-control); background: none; display: grid; place-items: center; padding: 0;
 }
 .tools button[hidden] { display: none; }
 .tools button:hover { background: var(--hover); }
@@ -35,7 +35,7 @@ body[data-controls="bottom"] #bottom-nav { display: flex; }
 #screen { max-width: 100%; max-height: 100%; outline: none; cursor: default; touch-action: none; }
 #screen-status { position: absolute; color: var(--muted); text-align: center; padding: 0 24px; pointer-events: none; }
 #status { color: var(--muted); }
-#retry-ipad button { margin-top: 12px; padding: 6px 12px; border: 1px solid var(--muted); border-radius: 6px; background: var(--bar); color: var(--text); font: inherit; pointer-events: auto; }
+#retry-ipad button { margin-top: 12px; padding: 6px 12px; border: 1px solid var(--muted); border-radius: var(--r-control); background: var(--bar); color: var(--text); font: inherit; pointer-events: auto; }
 #retry-ipad button:hover { background: var(--hover); }
 #retry-ipad p { margin: 8px 0 0; line-height: 1.4; }
 body.app #b-recents, body.app #b-notifs, body.app #b-rotate { display: none; }
@@ -51,12 +51,12 @@ body.sound #bar { display: none; }
 }
 #toolbar-position {
   appearance: base-select; -webkit-app-region: no-drag; color: var(--text); background: var(--bar);
-  border: 1px solid var(--muted); border-radius: 5px; font: inherit; font-size: var(--text-subheadline);
+  border: 1px solid var(--muted); border-radius: var(--r-control); font: inherit; font-size: var(--text-subheadline);
   padding: 3px 5px; margin-left: 6px; flex-shrink: 0;
 }
 #toolbar-position::picker(select) {
   appearance: base-select; -webkit-app-region: no-drag; color: var(--text); background: var(--bar);
-  border: 1px solid var(--muted); border-radius: 5px; margin-top: 3px;
+  border: 1px solid var(--muted); border-radius: var(--r-row); margin-top: 3px;
 }
 #toolbar-dock { display: none; }
 body[data-toolbar="above"] #toolbar-dock,

@@ -71,7 +71,7 @@
 
 /* The Mac control kit (#236 6.3): AppKit metrics and states, on top of the window's own kit.
    A push button is 22 pt with radius 5; the switch stays 38x22; the segmented control is 22 pt. */
-.btn { min-height: 22px; padding: 2px 11px; border-radius: 5px; }
+.btn { min-height: 22px; padding: 2px 11px; border-radius: var(--r-control); }
 .btn.small { min-height: 18px; }
 .btn:disabled { cursor: default; }
 .seg { min-height: 22px; padding: 1px; }

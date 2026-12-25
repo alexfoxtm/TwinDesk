@@ -4,14 +4,14 @@
 
 .dv-hero { display: flex; align-items: center; gap: 24px; padding: 20px 22px; }
 .dv-hero .device.big { margin: 0; flex: none; }
-.dv-hero .device.phone.big { width: 74px; height: 140px; border-radius: 15px; border-width: 4px; }
+.dv-hero .device.phone.big { width: 74px; height: 140px; border-radius: 15px; border-width: 4px; } /* optical: a drawn phone */
 .dv-hero .device.phone.big::after { left: 26px; right: 26px; bottom: 6px; }
 .device.phone.ios-frame, .dv-hero .device.phone.big.ios-frame, .phone-wall.ios-frame {
   width: var(--ios-width); height: var(--ios-height); box-sizing: border-box;
   background: var(--phone-wall, var(--track-off, #36363a)) center / contain no-repeat;
 }
 .device.phone.ios-frame::after { display: none; }
-.phone-wall.ios-frame { border: 2px solid var(--muted); border-radius: 5px; opacity: 1; }
+.phone-wall.ios-frame { border: 2px solid var(--muted); border-radius: 5px; opacity: 1; } /* optical: a drawn phone */
 .phone-tile .phone-wall.ios-frame.has-preview svg { display: none; }
 .dv-hero .device.pc.big, .dv-hero .device.mac.big { width: 120px; height: 78px; }
 .dv-hero .device.mac.big { width: 120px; height: 76px; }
@@ -21,8 +21,8 @@
 .dv-hero .hero-name { margin: 0; font-size: var(--text-title-2); font-weight: 600; }
 .dv-hero .hero-status { margin: 0; padding: 0; border: 0; text-align: left; color: var(--muted); font-variant-numeric: tabular-nums; }
 .dv-batt-row { display: flex; align-items: center; gap: 10px; margin-top: 4px; }
-.dv-batt { width: 140px; height: 7px; border-radius: 4px; background: var(--track-off); overflow: hidden; }
-.dv-batt-fill { height: 100%; border-radius: 4px; background: var(--good); transition: width 0.4s; }
+.dv-batt { width: 140px; height: 7px; border-radius: var(--r-pill); background: var(--track-off); overflow: hidden; }
+.dv-batt-fill { height: 100%; border-radius: var(--r-pill); background: var(--good); transition: width 0.4s; }
 .dv-batt.low .dv-batt-fill { background: var(--bad); }
 .dv-batt-text { color: var(--muted); font-size: var(--text-callout); font-variant-numeric: tabular-nums; }
 .dv-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
@@ -38,7 +38,7 @@
 
 /* Quick actions in even rows: all in one when they fit, else two (--cols, ui-device.js). */
 .dv-qs { display: grid; grid-template-columns: repeat(var(--cols, 4), minmax(0, 1fr)); gap: 8px; padding: 12px 14px; }
-.dv-qs-tile { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 11px 12px; border-radius: 10px;
+.dv-qs-tile { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 11px 12px; border-radius: var(--r-row);
   border: 1px solid var(--control-line); background: var(--control); text-align: left; cursor: default;
   transition: background-color 0.15s, border-color 0.15s; }
 .dv-qs-tile:hover { border-color: var(--accent); }
@@ -62,7 +62,7 @@
 .dv-col > .card-wrap[hidden], .dv-col[hidden] { display: none; }
 .dv-col .history { max-height: 260px; }
 .dv-drop { height: 84px; cursor: copy; }
-.dv-nicon { width: 22px; height: 22px; border-radius: 6px; flex: none; align-self: start; margin-top: 1px; }
+.dv-nicon { width: 22px; height: 22px; border-radius: var(--r-control); flex: none; align-self: start; margin-top: 1px; }
 /* A notification with buttons: the words take the whole width, the buttons a line under them. */
 .row.dv-notif { flex-wrap: wrap; row-gap: 8px; padding-top: 10px; padding-bottom: 10px; }
 .row.dv-notif .text { flex: 1 1 100%; }
@@ -89,11 +89,11 @@
 #page-papps .profile-group .hint { overflow-wrap: anywhere; }
 /* A profile app has no icon of its own: a compact initial in the icon slot, the group heading
    naming the profile. */
-#page-papps .profile-group .app-initial { width: 40px; height: 40px; border-radius: 10px; display: grid; place-items: center; font-size: var(--text-title-2); font-weight: 600; color: var(--accent); background: var(--nav-hover); border: 1px solid var(--row-line); }
+#page-papps .profile-group .app-initial { width: 40px; height: 40px; border-radius: var(--r-row); display: grid; place-items: center; font-size: var(--text-title-2); font-weight: 600; color: var(--accent); background: var(--nav-hover); border: 1px solid var(--row-line); }
 
 /* QR pairing (shared/ui-qrpair.js) and wireless debugging's QR (shared/ui-adbqr.js) */
 .qr-box { display: flex; gap: 20px; align-items: center; padding: 14px 16px; }
-.qr-img { width: 176px; height: 176px; flex: none; background: #fff; border-radius: 12px; padding: 6px; }
+.qr-img { width: 176px; height: 176px; flex: none; background: #fff; border-radius: var(--r-card); padding: 6px; }
 .qr-img canvas { width: 100%; height: 100%; image-rendering: pixelated; display: block; }
 .qr-text { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .qr-text strong { font-size: var(--text-body); }
@@ -118,22 +118,22 @@
   }
   .btn:not(.primary):not(.link):hover { background: #37373b; }
 }
-.card { border-radius: 12px; }
+.card { border-radius: var(--r-card); }
 .card-title { margin-bottom: 8px; font-size: var(--text-body); letter-spacing: 0.1px; }
 .row { min-height: 46px; padding: 9px 16px; }
 .row + .row::before { left: 16px; right: 16px; }
-.btn { border-radius: 7px; padding: 5px 13px; transition: background-color 0.12s, filter 0.12s; }
-.btn.small { border-radius: 6px; padding: 3px 10px; }
+.btn { border-radius: var(--r-control); padding: 5px 13px; transition: background-color 0.12s, filter 0.12s; }
+.btn.small { border-radius: var(--r-control); padding: 3px 10px; }
 .btn.primary:hover { filter: brightness(1.08); }
 .btn.danger.primary, .btn.primary.danger { background: var(--bad); border-color: var(--bad); color: #fff; }
 .page-head h1 { font-size: var(--text-title-1); letter-spacing: -0.3px; }
-.nav-item { height: 32px; border-radius: 8px; }
-.phone-tile { border-radius: 12px; }
+.nav-item { height: 32px; border-radius: var(--r-row); }
+.phone-tile { border-radius: var(--r-row); }
 .phone-tile.active { background: var(--accent-soft); color: var(--text); box-shadow: inset 0 0 0 1.5px var(--accent); }
 .phone-tile.active .phone-sub { color: var(--muted); }
-.note { border-radius: 10px; }
+.note { border-radius: var(--r-card); }
 .dv-hero { padding: 22px 24px; }
-.dv-qs-tile { border-radius: 12px; min-height: 74px; }
+.dv-qs-tile { border-radius: var(--r-row); min-height: 74px; }
 /* Overview: the hero names the device; no title above it. */
 .device-page .page-head { display: none; }
 .device-page .page-body { padding-top: 22px; }
@@ -142,7 +142,7 @@
 
 /* Messages: Texts and the chat apps in one place (shared/ui-messages.js) */
 .msg-pills { display: flex; gap: 6px; margin: 0 0 12px; flex-wrap: wrap; }
-.msg-pill { height: 30px; padding: 0 14px; border-radius: 15px; border: 1px solid var(--control-line); background: var(--control); font-size: var(--text-callout); cursor: default; }
+.msg-pill { height: 30px; padding: 0 14px; border-radius: var(--r-pill); border: 1px solid var(--control-line); background: var(--control); font-size: var(--text-callout); cursor: default; }
 .msg-pill:hover { border-color: var(--accent); }
 .msg-pill.on { background: var(--accent); border-color: var(--accent); color: #fff; }
 .msg-pill:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -150,7 +150,7 @@
 /* Scrollbars: thin and rounded, a little wider under the pointer (as Windows 11's and macOS's). */
 ::-webkit-scrollbar { width: 10px; height: 10px; background: transparent; }
 ::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb { background-color: rgba(128, 128, 128, 0.4); border-radius: 10px; border: 3px solid transparent; background-clip: content-box; min-height: 40px; }
+::-webkit-scrollbar-thumb { background-color: rgba(128, 128, 128, 0.4); border-radius: var(--r-pill); border: 3px solid transparent; background-clip: content-box; min-height: 40px; }
 ::-webkit-scrollbar-thumb:hover { background-color: rgba(128, 128, 128, 0.65); border-width: 2px; }
 ::-webkit-scrollbar-button { display: none; height: 0; width: 0; }
 ::-webkit-scrollbar-corner { background: transparent; }
@@ -167,13 +167,13 @@
 .dv-tiles { display: grid; grid-template-rows: repeat(var(--rows, 2), minmax(84px, auto)); grid-template-columns: repeat(var(--cols, 4), minmax(100px, 1fr));
   gap: 8px; padding: 12px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; }
 .dv-tile { position: relative; display: flex; flex-direction: column; align-items: flex-start; justify-content: space-between; gap: 6px; min-width: 0;
-  padding: 11px 12px; border-radius: 14px; border: 1px solid var(--control-line); background: var(--control); color: var(--text); text-align: left;
+  padding: 11px 12px; border-radius: var(--r-row); border: 1px solid var(--control-line); background: var(--control); color: var(--text); text-align: left;
   cursor: default; transition: background-color 0.15s, border-color 0.15s, transform 0.12s, box-shadow 0.15s; }
 .dv-tile:hover { border-color: color-mix(in srgb, var(--accent) 55%, var(--control-line)); }
 .dv-tile:active { transform: scale(0.97); }
 .dv-tile:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .dv-tile.on { background: var(--accent); border-color: var(--accent); color: #fff; }
-.dv-tile-ico { display: grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 8px; color: #fff;
+.dv-tile-ico { display: grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: var(--r-control); color: #fff;
   box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.18), 0 1px 2px rgba(0, 0, 0, 0.18); }
 .dv-tile-ico svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .dv-tile.on .dv-tile-ico { background: rgba(255, 255, 255, 0.22) !important; box-shadow: none; }
@@ -183,10 +183,10 @@
 .dv-tile.on .dv-tile-state { color: rgba(255, 255, 255, 0.82); }
 /* Wide: the icon beside the words. Large: a big icon, the words at the bottom, two lines of state. */
 .dv-tile.wide { flex-direction: row; align-items: center; justify-content: flex-start; gap: 12px; }
-.dv-tile.wide .dv-tile-ico { width: 32px; height: 32px; border-radius: 9px; }
+.dv-tile.wide .dv-tile-ico { width: 32px; height: 32px; border-radius: var(--r-control); }
 .dv-tile.wide .dv-tile-label { font-size: var(--text-body); }
 .dv-tile.large { padding: 14px; }
-.dv-tile.large .dv-tile-ico { width: 42px; height: 42px; border-radius: 12px; }
+.dv-tile.large .dv-tile-ico { width: 42px; height: 42px; border-radius: var(--r-row); }
 .dv-tile.large .dv-tile-ico svg { width: 24px; height: 24px; stroke-width: 1.6; }
 .dv-tile.large .dv-tile-label { font-size: var(--text-title-3); }
 .dv-tile.large .dv-tile-state { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; font-size: var(--text-callout); }
@@ -213,10 +213,10 @@
 .dv-tiles-sel { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dv-tiles-edit .seg button[hidden] { display: none; }
 .dv-tiles-add { display: flex; flex-wrap: wrap; gap: 8px; }
-.dv-tiles-chip { display: inline-flex; align-items: center; gap: 8px; padding: 4px 12px 4px 4px; border-radius: 999px; border: 1px solid var(--control-line);
+.dv-tiles-chip { display: inline-flex; align-items: center; gap: 8px; padding: 4px 12px 4px 4px; border-radius: var(--r-pill); border: 1px solid var(--control-line);
   background: var(--control); color: var(--text); font-size: var(--text-callout); cursor: default; }
 .dv-tiles-chip:hover { border-color: var(--accent); }
-.dv-tiles-chip .dv-tile-ico { width: 24px; height: 24px; border-radius: 7px; }
+.dv-tiles-chip .dv-tile-ico { width: 24px; height: 24px; border-radius: var(--r-control); }
 .dv-tiles-chip .dv-tile-ico svg { width: 15px; height: 15px; }
 .dv-tiles-plus { color: var(--accent); font-weight: 700; font-size: var(--text-title-3); }
 
