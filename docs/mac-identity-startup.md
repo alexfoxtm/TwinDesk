@@ -117,7 +117,7 @@ The design model in `identity-startup.test.js` still covers restoring a previous
 - **No-prompt is not claimed, and is unverified.** macOS may ask for Keychain access when the app's signature differs from the one that created the item, when the item's ACL does not include this app, when the login Keychain is locked, or when another copy of the app owns the item. This round did not run a real signed app against the real Keychain, so nothing here proves whether a prompt appears, how often, or which macOS versions do it.
 - The fixture stubs `safeStorage` as a reversible byte transform. It proves control flow, byte preservation, gating and the design models, not OS behavior.
 - Without an entitlement or a helper there is no way to bypass a denial. The design's answer is to stop cleanly, not to find another way in.
-- A build whose signature changes between runs can prompt or be denied on each run. Ad-hoc signing changes the identity every build; fork builds use the pinned Apple Development identity instead (see `AGENTS.md`).
+- A build whose signature changes between runs can prompt or be denied on each run. Ad-hoc signing changes the identity every build; fork builds use the pinned Apple Development identity instead (see `mac/scripts/local-signing-identity.js`).
 - `safeStorage` is per login user. Another user or a copied profile cannot read it.
 - The readiness gate is in `mac/identity.js` and covered with the synthetic `safeStorage`; no real Keychain prompt has been observed. `identity-storage.test.js` and `identity-startup.test.js` cover the current code.
 - The read-back proves what the filesystem returns, not what survives a power loss: no file or directory is fsynced here, so an OS-level ordering failure is outside what the tests can show.

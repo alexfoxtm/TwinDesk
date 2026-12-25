@@ -8,7 +8,7 @@ A lane names one area. Lanes in different areas start at once. Two lanes in one 
 | ios | `ios/` | The plan's check. Received files: `python3 ios/test/run-files-received.py` |
 | android | `android/`, `android-tv/` | The plan's check, then the Gradle test it names, offline |
 | shared | `shared/`, `network/` | `node shared/test/<file>.js` for the file the plan names |
-| docs | `docs/`, `AGENTS.md`, `COORDINATOR.md`, `CHANGELOG.md` | The plan's check command |
+| docs | `docs/`, `AGENTS.md`, `CHANGELOG.md` | The plan's check command |
 
 ## Audit
 
