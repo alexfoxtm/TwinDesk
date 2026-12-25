@@ -6,9 +6,10 @@
 // normal and the minimum window size, light and dark, saved as a PNG, and measured for horizontal
 // overflow, clipped controls and row text under a control. Look at the PNGs: the measurements say nothing about hierarchy.
 //
-//   node mac/dev/ui-visual-check.js --out DIR [--only mac,mesh,settings,web] [--pages overview,files|all] [--lang de]
+//   node mac/dev/ui-visual-check.js --out DIR [--only mac,mesh,settings,web] [--pages overview,files|all] [--lang de] [--peer android]
 //
 // --lang draws the Mac windows with that catalog of shared/lang; TwinDesk Web stays in English.
+// --peer android draws the Mac windows beside a phone (the default is a computer): some rows are only there then.
 // DIR must be outside the repository. The browser is one this script starts itself, with a new
 // temporary profile that is removed afterwards; it never attaches to a running Chrome. No Electron:
 // the traffic lights and the Simple look's vibrancy are the system's and are not in the pictures.
@@ -30,8 +31,8 @@ const SURFACES = ['mac', 'mesh', 'settings', 'web'];
 const DEFAULT_PAGES = ['overview', 'connection', 'share', 'receive', 'clipboard', 'files', 'notifications', 'audio', 'keyboard', 'deck', 'web', 'about', 'general'];
 const args = {};
 for (let i = 2; i < process.argv.length; i += 2) {
-  const m = /^--(out|only|pages|lang)$/.exec(process.argv[i]);
-  if (!m || process.argv[i + 1] == null) stop('usage: --out DIR [--only mac,mesh,settings,web] [--pages overview,files|all] [--lang de]');
+  const m = /^--(out|only|pages|lang|peer)$/.exec(process.argv[i]);
+  if (!m || process.argv[i + 1] == null) stop('usage: --out DIR [--only mac,mesh,settings,web] [--pages overview,files|all] [--lang de] [--peer android]');
   args[m[1]] = process.argv[i + 1];
 }
 if (!args.out) stop('--out DIR is required (a folder outside the repository)');
@@ -39,6 +40,8 @@ const only = args.only ? args.only.split(',') : SURFACES;
 for (const s of only) if (!SURFACES.includes(s)) stop(`unknown surface "${s}"; use ${SURFACES.join(', ')}`);
 const lang = args.lang || 'en';
 if (!fs.existsSync(path.join(REPO, 'shared/lang', `${lang}.js`))) stop(`no catalog shared/lang/${lang}.js`);
+const peerOs = args.peer || 'mac';
+if (!['mac', 'android'].includes(peerOs)) stop(`unknown peer "${peerOs}"; use mac or android`);
 const pages = args.pages === 'all' ? null : (args.pages ? args.pages.split(',') : DEFAULT_PAGES);
 
 // The nearest folder that exists, resolved, so a link into the repository is seen as one.
@@ -243,6 +246,10 @@ async function macWindow(conn, mode) {
   const file = mode === 'mesh' ? 'mac/mesh/control.html' : 'mac/control.html';
   const state = JSON.parse(JSON.stringify(STATE));
   state.ui.tab = 'overview';
+  // The app always sends these two (mac/main.js); without them Mouse and Keyboard draw an empty note.
+  state.kvm = { pcSide: 'right', along: null, mouse: true, keyboard: true, linked: true, driveOther: true, beDriven: true, resistancePx: 120, speed: 1, scrollSpeed: 1, gestures: true, ble: true };
+  state.keys = { hotkey: 'AltRight' };
+  if (peerOs === 'android') Object.assign(state.client, { id: 'phone-1', name: 'Pixel Fold', os: 'android' });
   const url = `${pathToFileURL(path.join(REPO, file)).href}?language=${lang}&look=glass&tab=overview`;
   for (const size of MAC_SIZES) {
     for (const scheme of SCHEMES) {
