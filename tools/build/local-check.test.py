@@ -752,7 +752,7 @@ class Gate(unittest.TestCase):
         code, out = self.gate()
         self.assertEqual(code, 0, out)
         with open(args) as handle:
-            self.assertEqual(handle.read().strip(), '--no-daemon --offline '
+            self.assertEqual(handle.read().strip(), '--no-daemon --offline --no-build-cache '
                              ':app:testFullDebugUnitTest --tests *FooTest')
         self.assertIn(self.env['TWINDESK_GRADLE_LOCK'], self.step('gradle-android')['locks'])
 

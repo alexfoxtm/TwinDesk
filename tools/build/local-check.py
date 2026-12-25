@@ -429,7 +429,8 @@ def generate(root, scratch, kind, target):
 
 
 def gradle_step(root, project, task, filters):
-    command = ['./gradlew', '--no-daemon', '--offline', task]
+    # --no-build-cache: the gate's verdict never rests on an output an earlier build stored.
+    command = ['./gradlew', '--no-daemon', '--offline', '--no-build-cache', task]
     for name in filters:
         command += ['--tests', name]
     return Step('gradle-' + project, [command], ['gradle'], cwd=project, timeout=900, slot=True)
