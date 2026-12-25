@@ -70,7 +70,7 @@
 }
 
 .arrange-btn:hover, .arrange-btn:focus-visible { opacity: 1; background: var(--nav-hover, rgba(127, 127, 127, 0.15)); }
-.arrange-actions { display: flex; align-items: center; gap: var(--space-8); }
+.arrange-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: var(--space-8); }
 .arrange-space { flex: 1; }
 
 /* Search palette opened by the desktop command bar. */
