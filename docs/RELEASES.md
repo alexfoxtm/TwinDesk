@@ -360,3 +360,30 @@ Stability. Bug fixes only. No new features. The marketing version stays 3.3.4. T
 `v3.3.4-212` shipped [#220](https://github.com/alexfoxtm/TwinDesk/issues/220), [#227](https://github.com/alexfoxtm/TwinDesk/issues/227) through [#229](https://github.com/alexfoxtm/TwinDesk/issues/229), [#232](https://github.com/alexfoxtm/TwinDesk/issues/232), [#236](https://github.com/alexfoxtm/TwinDesk/issues/236) through [#240](https://github.com/alexfoxtm/TwinDesk/issues/240), and [#242](https://github.com/alexfoxtm/TwinDesk/issues/242). [#230](https://github.com/alexfoxtm/TwinDesk/issues/230), [#233](https://github.com/alexfoxtm/TwinDesk/issues/233), [#234](https://github.com/alexfoxtm/TwinDesk/issues/234), and [#241](https://github.com/alexfoxtm/TwinDesk/issues/241) were not in it; #230 and #233 landed after that cut, and #234 waits for device proof.
 
 The shared suite on `8eab91c3` passes on Node 22.24.0 with `NODE_PATH` set to a checkout's `mac/node_modules`: `pass=489`, `fail=0` over `shared/test/*.js` except `movebench.js`. `shared/test/a11y-transport-labels.js` ([#288](https://github.com/alexfoxtm/TwinDesk/issues/288)) passes.
+
+## [3.3.4 (225)](https://github.com/alexfoxtm/TwinDesk/milestone/29)
+
+Stability. The marketing version stays 3.3.4. Fork build 225, Android versionCode 100225. Cut from the commit after `7a9c7141`, which is `main` with [PR #330](https://github.com/alexfoxtm/TwinDesk/pull/330) and the #325 fix. It is the first published build since [`v3.3.4-212`](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-212).
+
+| Issue | What | Status |
+| --- | --- | --- |
+| [#320](https://github.com/alexfoxtm/TwinDesk/issues/320) | Drive read a missing or partly seen folder as deletions | done |
+| [#321](https://github.com/alexfoxtm/TwinDesk/issues/321) | Android folder upload overwrote and deleted nested files | needs device proof |
+| [#325](https://github.com/alexfoxtm/TwinDesk/issues/325) | Android upload cleanup could delete another file at its path | done |
+| [#326](https://github.com/alexfoxtm/TwinDesk/issues/326) | Android clipboard offer could leave the clipboard cache | needs a live clipboard check |
+| [#220](https://github.com/alexfoxtm/TwinDesk/issues/220) | Mac updater Download and Install now | needs device proof; this release makes it possible |
+| [#230](https://github.com/alexfoxtm/TwinDesk/issues/230), [#231](https://github.com/alexfoxtm/TwinDesk/issues/231), [#233](https://github.com/alexfoxtm/TwinDesk/issues/233) | Android Overview, Connection with permission explanation, share pages | done |
+| [#234](https://github.com/alexfoxtm/TwinDesk/issues/234), [#268](https://github.com/alexfoxtm/TwinDesk/issues/268), [#269](https://github.com/alexfoxtm/TwinDesk/issues/269), [#271](https://github.com/alexfoxtm/TwinDesk/issues/271), [#273](https://github.com/alexfoxtm/TwinDesk/issues/273), [#276](https://github.com/alexfoxtm/TwinDesk/issues/276), [#290](https://github.com/alexfoxtm/TwinDesk/issues/290), [#291](https://github.com/alexfoxtm/TwinDesk/issues/291) | Android About, General, Deck, phone and media pages, fold, window bars, headings, back preview | closed, no device proof |
+| [#241](https://github.com/alexfoxtm/TwinDesk/issues/241), [#263](https://github.com/alexfoxtm/TwinDesk/issues/263), [#264](https://github.com/alexfoxtm/TwinDesk/issues/264), [#266](https://github.com/alexfoxtm/TwinDesk/issues/266), [#267](https://github.com/alexfoxtm/TwinDesk/issues/267) | Mac Files, sidebar, feature pages, File Shelf, view windows | closed, no device proof |
+| [#259](https://github.com/alexfoxtm/TwinDesk/issues/259), [#260](https://github.com/alexfoxtm/TwinDesk/issues/260), [#304](https://github.com/alexfoxtm/TwinDesk/issues/304), [#305](https://github.com/alexfoxtm/TwinDesk/issues/305) | Android translation, Mac Size cell, web upload cancel, call sound location | done |
+| [#236](https://github.com/alexfoxtm/TwinDesk/issues/236), [#238](https://github.com/alexfoxtm/TwinDesk/issues/238), [#265](https://github.com/alexfoxtm/TwinDesk/issues/265), [#292](https://github.com/alexfoxtm/TwinDesk/issues/292) | Mac window and sidebar, Settings, accent, focus ring | needs device proof |
+| [#227](https://github.com/alexfoxtm/TwinDesk/issues/227) | Android Material 3 theme and type, shipped in 212 | needs device proof |
+| [#270](https://github.com/alexfoxtm/TwinDesk/issues/270), [#272](https://github.com/alexfoxtm/TwinDesk/issues/272) | Android microphone explanation, Snackbars | needs device proof |
+
+Without an issue: PR #330 fixes Forget, Connect and Take over, Multi-device switches, app windows, sound, the phone's mounted storage, folder sync, phone-to-phone and Android TV. [PR #309](https://github.com/alexfoxtm/TwinDesk/pull/309) and `70d26805` stop TwinDesk Network from registering another Tailscale node. `ios/` has no change except the build number.
+
+Tests: the local check in release mode ran on the release commit. Its result and counts are in the [release notes](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-225). [#327](https://github.com/alexfoxtm/TwinDesk/issues/327) skips one Android test by default.
+
+Known issues: Connect and Take over between two Macs, Forget during a transfer, and Android sound and file transfers were not checked on a device. A disk mounted inside the Drive folder that drops to an empty folder still reads as deletions. An offline sign-out leaves the node in the Tailscale account. The signature is Apple Development, not Developer ID. Internal build 224, the same code, was installed on the Mac and the Galaxy on 2026-12-24 and both started and reconnected.
+
+The trackers [#184](https://github.com/alexfoxtm/TwinDesk/issues/184), [#225](https://github.com/alexfoxtm/TwinDesk/issues/225) and [#226](https://github.com/alexfoxtm/TwinDesk/issues/226), and the owner decision [#293](https://github.com/alexfoxtm/TwinDesk/issues/293), stay open.

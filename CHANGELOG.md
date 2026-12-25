@@ -1,5 +1,69 @@
 # Changelog
 
+## [TwinDesk fork 3.3.4 (225)](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-225)
+
+### Fixed
+
+- #320 Drive no longer reads a missing, unreadable, replaced or partly listed folder as deleted files. It pauses, says why, and sends no deletion.
+- #321 A folder upload to the phone never overwrites or deletes a file with the same name in a subfolder. The new file is numbered.
+- #325 A cancelled or failed upload is deleted only while the file at its path is still the upload's own.
+- #326 A clipboard file offer cannot name a folder outside the Android app's clipboard cache.
+- Mac and Android: a case-only rename or a move onto itself no longer deletes a file on the phone's mounted storage. On Android, an upload that is cut off leaves the existing file alone.
+- Mac: a copy to the mounted phone that was cut short is reported as a failure. A file interrupted twice keeps what had arrived. Save As, photo moves and photo backup work on volumes without hard links.
+- Mac: Forget removes both halves of a two-way pairing and the SSH key, and cuts transfers still running. In Multi-device, a forgotten device is not introduced again until it is paired by code.
+- Mac, one-to-one: a network invite no longer releases this Mac's session or takes over a host.
+- Mac: a paired computer can raise or close only the windows this Mac listed to it.
+- Mac: Take over goes only to the host Connect was pressed for, within 15 seconds.
+- Mac, Multi-device: a switch turned off with nothing connected stays off for every paired device. Turned on, it goes only where it was on before. Pointer sharing follows each device's own switch.
+- Mac: a pairing made after Disconnect comes back by itself after a drop, and forgetting a sleeping or busy host lets the others be tried. Two Macs that dial each other at once keep one session.
+- Mac: sound to another computer retries after a failure or a change of route. The phone's sound and microphone restart after their session ends. A modifier held as the pointer leaves the phone is released.
+- Mac: the one-to-one Drop page gets its room state. The full Android install finishes its steps, and phone setup grants notification access to the right listener.
+- Android: a pairing link from outside the app asks first, and cannot replace another paired computer.
+- Android: phone-to-phone notifications follow the allow list, a connection gets one pairing code, and shared sound no longer loops.
+- Android: every connect and pairing attempt has a deadline, a computer paired only over Bluetooth or cable is retried, and an update download is no longer cut at 20 seconds.
+- Android: folder sync skips a refused file and goes on. Long non-Latin file names are saved. The Deck window view and the shortcut editor no longer crash. Another phone's Messages and Photos pages open in every language.
+- Android TV: a cancel stops the file being sent, a shared file is sent once, the service stays up for a phone alone, and the computer is told when nobody is watching.
+- Network: a restart, an interrupted start or a sign-out no longer registers another Tailscale node. Sign out revokes the node when the network is stopped or has failed.
+- #241 Files and Phone Files are tables with keyboard control.
+- #238 Settings stays in the Dock and Command-Tab when the main window is closed.
+- #236 The sidebar names its Devices section, and ReZume shows its title once.
+- #265 The Mac's controls use the system accent instead of a fixed blue.
+- #292 Keyboard focus on the Mac is one visible ring.
+- #260 An empty Size cell in Clipboard history is named "No size".
+- #266 The File Shelf uses system colours and follows light and dark mode while open.
+- #267 The phone and computer view windows are named after the device, and their toolbars line up with the window buttons.
+- #273 Typed text and open sections survive a fold on Android.
+- #276 Android's window bars follow the theme picked in TwinDesk.
+- #259 The Mouse page's pointer line is translated.
+- #268 #269 General settings and the Deck have 48 dp targets and names for TalkBack.
+- #290 Android page and group titles are TalkBack headings.
+
+### Changed
+
+- #304 An upload in progress in TwinDesk Web can be cancelled.
+- #305 Calls and the call window say where the call's sound is, and a move that is not possible is disabled instead of hidden.
+- #264 Mac feature pages start with a labelled switch, and the introduction no longer hides the settings.
+- #263 The Mac sidebar has no New labels.
+- #231 #270 Android explains a permission, and which device asked, before the system prompt. The microphone is included.
+- #230 #233 #234 #271 Overview, the share pages, About, and the phone and media pages use Material 3. Forget on Calls asks first.
+- #272 In-app messages on Android are Snackbars.
+- #291 Search and history preview the back gesture.
+- With Multi-device off, Connect no longer ends another device's session on a Mac that only connects to this one, or undoes a Disconnect made there.
+- A folder uploaded to the phone twice makes numbered copies in its subfolders instead of replacing the files.
+- Drive does not make a missing folder again, and sends no deletions while it holds more than 100,000 files.
+- TwinDesk Network stops with an error when its saved sign-in is damaged, instead of registering a new device.
+- This cut is fork build 225. The marketing version stays 3.3.4. The Android phone versionCode is 100225. The iPhone and iPad app has no changes since 212.
+
+### Known issues
+
+- #220, #227, #236, #238, #265, #270, #272, #292, #321 and #326 still need a check on a device.
+- Connect and Take over between two Macs, Forget during a transfer, and Android sound and file transfers still need a check on a device.
+- A disk mounted inside the Drive folder that drops to an empty folder still reads as deleted files.
+- If Tailscale can't be reached at sign-out, the device stays in the Tailscale account.
+- The signature is Apple Development, not Developer ID.
+
+---
+
 ## [TwinDesk fork 3.3.4 (212)](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-212)
 
 ### Fixed
