@@ -54,12 +54,12 @@
 .ios-expired .row input { flex: 1 1 140px; width: auto; min-width: 0; max-width: 260px; }
 .ios-expired .row .btn { flex: 0 1 auto; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 
-/* A row of options (a segmented control, alone or with a button) goes under its text when both do not
-   fit side by side: its width is the options' words, which a translation can double (Mouse, Control
-   the phone with). */
-.row:has(> .controls > .seg) { flex-wrap: wrap; row-gap: var(--space-8); }
-.row:has(> .controls > .seg) > .text { flex-basis: 240px; }
-.row > .controls:has(> .seg) { flex: 0 1 auto; flex-wrap: wrap; min-width: 0; max-width: 100%; margin-inline-start: auto; justify-content: flex-end; }
+/* A row of options (a segmented control, alone or with a button, or the Deck's looks) goes under its
+   text when both do not fit side by side: its width is the options' words, which a translation can
+   double (Mouse, Control the phone with). */
+.row:has(> .controls > :is(.seg, .deck-looks)) { flex-wrap: wrap; row-gap: var(--space-8); }
+.row:has(> .controls > :is(.seg, .deck-looks)) > .text { flex-basis: 240px; }
+.row > .controls:has(> :is(.seg, .deck-looks)) { flex: 0 1 auto; flex-wrap: wrap; min-width: 0; max-width: 100%; margin-inline-start: auto; justify-content: flex-end; }
 
 @media (max-width: 900px) {
   #page-general .row { flex-wrap: wrap; }
