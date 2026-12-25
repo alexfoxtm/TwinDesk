@@ -20,7 +20,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -28,6 +30,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,10 +40,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.dp
 
 // The vertical overflow the Material 3 (and One UI) menus use; Ico.more is the horizontal dots.
 internal val MoreVert: ImageVector = lineIcon("moreVert", "M10 4.5h.1 M10 10h.1 M10 15.5h.1")
@@ -89,21 +95,63 @@ internal fun SettingsRow(
     trailing: (@Composable RowScope.() -> Unit)? = null,
 ) {
     SettingsDivider(first)
-    ListItem(
+    val row = Modifier
+        .alpha(if (enabled) 1f else 0.38f)
+        .then(if (onClick != null) Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick) else Modifier)
+    if (trailing != null) TrailingListItem(row, label, hint, trailing)
+    else ListItem(
         headlineContent = { Text(label) },
         supportingContent = if (hint.isNotEmpty()) ({ Text(hint) }) else null,
-        trailingContent = if (trailing != null) ({
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(Space.s8),
-                verticalAlignment = Alignment.CenterVertically,
-                content = trailing,
-            )
-        }) else null,
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        modifier = Modifier
-            .alpha(if (enabled) 1f else 0.38f)
-            .then(if (onClick != null) Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick) else Modifier),
+        modifier = row,
     )
+}
+
+// A ListItem with trailing controls, drawn as the M3 one: its paddings, its least heights for one, two
+// and three lines, and the controls at the top beside a hint of more than one line. The M3 one always
+// keeps them beside the text, however little room is left for it; here they go under it (fitsBeside).
+@Composable
+private fun TrailingListItem(modifier: Modifier, label: String, hint: String, trailing: @Composable RowScope.() -> Unit) {
+    val hintLines = remember { intArrayOf(0) } // written while the text is measured, read right after it
+    val colors = MaterialTheme.colorScheme
+    Layout(
+        content = {
+            Column {
+                // Provided, not passed as style=: the M3 one merges into the current style, and keeps its line spacing.
+                ProvideTextStyle(MaterialTheme.typography.bodyLarge) { Text(label, color = colors.onSurface) }
+                if (hint.isNotEmpty()) ProvideTextStyle(MaterialTheme.typography.bodyMedium) {
+                    Text(hint, color = colors.onSurfaceVariant, onTextLayout = { hintLines[0] = it.lineCount })
+                }
+            }
+            CompositionLocalProvider(LocalContentColor provides colors.onSurfaceVariant) {
+                ProvideTextStyle(MaterialTheme.typography.labelSmall) { RowControls(trailing) }
+            }
+        },
+        modifier = Modifier.semantics(mergeDescendants = true) {}.then(modifier).fillMaxWidth(),
+    ) { (text, controls), c ->
+        val side = Space.s16.roundToPx()
+        val w = c.maxWidth - 2 * side
+        val ctl = controls.measure(Constraints(maxWidth = w))
+        val beside = ctl.width == 0 || fitsBeside(w, ctl.width, side, text.minIntrinsicWidth(Constraints.Infinity))
+        val txt = text.measure(Constraints(maxWidth = if (beside && ctl.width > 0) w - ctl.width - side else w))
+        val threeLine = hint.isNotEmpty() && hintLines[0] > 1
+        val pad = (if (threeLine) Space.s12 else Space.s8).roundToPx()
+        val least = (if (hint.isEmpty()) 56.dp else if (threeLine) 88.dp else 72.dp).roundToPx()
+        if (beside) {
+            val h = maxOf(least, maxOf(txt.height, ctl.height) + 2 * pad)
+            fun at(part: Int) = if (threeLine) pad else (h - part) / 2
+            layout(c.maxWidth, h) {
+                txt.placeRelative(side, at(txt.height))
+                ctl.placeRelative(side + w - ctl.width, at(ctl.height))
+            }
+        } else {
+            val end = Space.s12.roundToPx()
+            layout(c.maxWidth, end + txt.height + Space.s8.roundToPx() + ctl.height + end) {
+                txt.placeRelative(side, end)
+                ctl.placeRelative(side + w - ctl.width, end + txt.height + Space.s8.roundToPx())
+            }
+        }
+    }
 }
 
 // A row that is one switch for TalkBack: the row carries the label, the hint, the checked state,

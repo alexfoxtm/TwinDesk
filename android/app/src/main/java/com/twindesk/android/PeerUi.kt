@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -93,7 +94,7 @@ fun AndroidSection(core: Core, v: Int) {
                     "code", "waiting" -> {
                         Text(tr("Check that {name} shows the same code.", "name" to p.name), color = pal.text)
                         Text("${p.code.take(3)} ${p.code.drop(3)}", fontSize = 40.sp /* optical: the pairing code, read across a desk */, fontWeight = FontWeight.Bold, color = pal.text)
-                        if (p.phase == "code") Row(horizontalArrangement = Arrangement.spacedBy(Space.s8)) {
+                        if (p.phase == "code") FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.s8), verticalArrangement = Arrangement.spacedBy(Space.s8)) {
                             PButton(tr("Codes match"), true) { peer.link.confirmCode() }
                             PButton(tr("Cancel")) { peer.link.cancelPairing() }
                         } else Text(tr("Waiting for Allow on {name}…", "name" to p.name), color = pal.muted)
@@ -385,7 +386,7 @@ private fun Problem(peer: Peer, r: JSONObject?, what: String, again: () -> Unit)
     if (e == "perm") {
         val none = r?.optString("perm") == "none"
         Note(if (none) tr("{name}’s TwinDesk can’t do this (its build doesn’t have it).", "name" to peer.peerName) else tr("{name} hasn’t allowed TwinDesk this yet.", "name" to peer.peerName), "warn")
-        if (!none) Row(horizontalArrangement = Arrangement.spacedBy(Space.s8)) {
+        if (!none) FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.s8), verticalArrangement = Arrangement.spacedBy(Space.s8)) {
             PButton(tr("Ask on {name}", "name" to peer.peerName), true) { peer.ask("ask", JSONObject().put("what", what)) {} }
             PButton(tr("Try again")) { again() }
         }

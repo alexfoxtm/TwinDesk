@@ -38,10 +38,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -74,19 +77,33 @@ private fun Search(q: String, onQ: (String) -> Unit) = OutlinedTextField(
     modifier = Modifier.fillMaxWidth().padding(horizontal = Space.s16, vertical = Space.s8),
 )
 
-// Two choices in a pill, the selected one filled.
+// Two choices in a pill, the selected one filled. Side by side while the longest word of each fits its
+// half; otherwise one under the other (DESIGN.md, section 5), so a large font cuts no label. The corners
+// are half the height of one line, and of two: a higher choice keeps them clear of its text.
 @Composable
-private fun Choice(items: List<Pair<String, String>>, selected: String, onPick: (String) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = Space.s16, vertical = Space.s12).clip(RoundedCornerShape(50)).background(pal.chip).padding(Space.s4)) {
-        for ((id, label) in items) {
-            val on = id == selected
-            Box(
-                Modifier.weight(1f).heightIn(min = 36.dp).clip(RoundedCornerShape(50)).background(if (on) pal.accent else Color.Transparent)
-                    .selectable(selected = on, role = Role.Tab) { onPick(id) },
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(label, color = if (on) Color.White else pal.muted, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium, fontSize = TypeSize.s14, modifier = Modifier.padding(vertical = Space.s8))
+internal fun Choice(items: List<Pair<String, String>>, selected: String, onPick: (String) -> Unit) {
+    Layout(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = Space.s16, vertical = Space.s12).clip(RoundedCornerShape(Radius.r32)).background(pal.chip).padding(Space.s4),
+        content = {
+            for ((id, label) in items) {
+                val on = id == selected
+                Box(
+                    Modifier.heightIn(min = 36.dp).clip(RoundedCornerShape(Radius.r28)).background(if (on) pal.accent else Color.Transparent)
+                        .selectable(selected = on, role = Role.Tab) { onPick(id) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(label, color = if (on) Color.White else pal.muted, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium, fontSize = TypeSize.s14, textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = Space.s8, vertical = Space.s8))
+                }
             }
+        },
+    ) { choices, c ->
+        val part = c.maxWidth / choices.size
+        val beside = choices.all { it.minIntrinsicWidth(Constraints.Infinity) <= part }
+        val width = if (beside) part else c.maxWidth
+        val height = choices.maxOf { it.minIntrinsicHeight(width) }
+        val placed = choices.map { it.measure(Constraints.fixed(width, height)) }
+        layout(c.maxWidth, if (beside) height else height * placed.size) {
+            placed.forEachIndexed { i, p -> if (beside) p.placeRelative(i * part, 0) else p.place(0, i * height) }
         }
     }
 }

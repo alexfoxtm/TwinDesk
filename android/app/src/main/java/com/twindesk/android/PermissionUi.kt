@@ -8,7 +8,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -46,7 +46,7 @@ internal fun PermissionRationale(what: String, asker: String, onAllow: () -> Uni
             Text(tr("Allow {feature}?", "feature" to Hub.label(what)), style = MaterialTheme.typography.headlineSmall)
             Text(permissionPurpose(what), style = MaterialTheme.typography.bodyLarge)
             Text(permissionWho(asker), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Row(horizontalArrangement = Arrangement.spacedBy(Space.s8)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.s8), verticalArrangement = Arrangement.spacedBy(Space.s8)) {
                 Button(onClick = onAllow) { Text(tr("Allow")) }
                 TextButton(onClick = onNotNow) { Text(tr("Not now")) }
             }
