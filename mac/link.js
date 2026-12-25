@@ -51,7 +51,7 @@ class Link extends EventEmitter {
     // session is up there; a different certificate there only makes it an address not to try again.
     this.badAt = new Set(); // 'address:port' where something else answered, till the next session
     this.silentSeen = new Map(); // hostId -> Set<'address:port'> that did not answer, till that host's stored address fails or next session
-    this.triedHosts = new Set(); // hostIds whose discovery and stored addresses both failed this cycle
+    this.triedHosts = new Set(); // hostIds that had their turn this cycle: both addresses failed, or, after such a one, no session
     this.dialSeen = null; // discovery's entry this attempt dials
     this.ctx = null; // peer context while authed
     this.attempt = 0;
@@ -501,6 +501,11 @@ class Link extends EventEmitter {
           this.triedHosts.add(this.host.id); // advance to another visible host before retrying this one
         }
       }
+    } else if (!wasAuthed && this.host && this.triedHosts.size) {
+      // One we only got to because another gave no answer, and it gave no session either (in use, say): it had
+      // its turn, so the cycle goes on and gets back to the first. A first choice that answers needs no turn
+      // taken from it: it is there, and asked again rather than swapped for another host.
+      this.triedHosts.add(this.host.id);
     }
     if (!wasAuthed && this.host && this.pressedId && this.host.id !== this.pressedId && this._pressed()) {
       this.silent.clear(); // fallback host did not connect: retry the pressed host within its press window

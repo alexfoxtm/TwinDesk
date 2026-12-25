@@ -1188,6 +1188,96 @@ test('Direct: automatic reconnect advances to visible B after exhausting both de
   assert.equal(link.host.id, B);
 });
 
+test('Direct: automatic reconnect goes back to A when it returns after dead A gave way to a busy B', async (t) => {
+  const b = await busyHost(t, B);
+  const deadA1 = await freePort();
+  const deadA2 = await freePort();
+  const { link, hellos } = direct(t, [entry(A, deadA1), entry(B, b.port)], {
+    resolve: (id) => (id === A ? { address: '127.0.0.1', port: deadA2 } : id === B ? { address: '127.0.0.1', port: b.port } : null),
+  });
+  retry(link); // A where discovery sees it
+  await failed(link);
+  link.lastError = '';
+  retry(link); // A where it was stored
+  await failed(link);
+  retry(link); // B, which is in use
+  await answered(link, hellos);
+  assert.deepEqual(hellos, [[B, false]]);
+  const a = await busyHost(t, A, deadA1); // A is back, and free
+  a.server.release();
+  await waitFor(() => !a.user(), 'the phone to be gone');
+  for (let i = 0; i < 2 && !link.authed; i++) { // both of A's addresses, at most
+    link.lastError = '';
+    retry(link);
+    await waitFor(() => link.authed || (!link.ws && link.lastError), 'the retry to end', 4000);
+  }
+  assert.deepEqual(hellos, [[B, false], [A, false]], 'the busy B is not asked again before A');
+  assert.equal(link.authed, true);
+  assert.equal(b.user(), PHONE);
+});
+
+test('Direct: automatic reconnect tries C after dead A and busy B, and never leaves a busy first choice for another host', async (t) => {
+  const C = 'eeeeeeee-0000-4000-8000-00000000000e';
+  const b = await busyHost(t, B);
+  const c = await busyHost(t, C);
+  c.server.release();
+  await waitFor(() => !c.user(), 'the phone to be gone');
+  const at = (port) => ({ address: '127.0.0.1', port });
+  const ports = { [A]: await freePort(), [B]: b.port, [C]: c.port };
+  const first = direct(t, [entry(A, ports[A]), entry(B, b.port), entry(C, c.port)], { resolve: (id) => at(ports[id]) });
+  retry(first.link);
+  await failed(first.link);
+  retry(first.link);
+  await answered(first.link, first.hellos);
+  retry(first.link);
+  await answered(first.link, first.hellos, 2);
+  assert.deepEqual(first.hellos, [[B, false], [C, false]]);
+  first.link.stop();
+  await waitFor(() => !c.user(), 'our session to be gone');
+
+  const second = direct(t, [entry(B, b.port), entry(C, c.port)], { resolve: (id) => at(ports[id]) });
+  for (let i = 1; i <= 3; i++) {
+    retry(second.link);
+    await answered(second.link, second.hellos, i);
+  }
+  assert.deepEqual(second.hellos, [[B, false], [B, false], [B, false]], 'the first choice is there, only in use: C is not connected instead');
+});
+
+test('ipc.js: Forget during a connectAddress lookup cancels it and clears its busy state', async (t) => {
+  const b = await busyHost(t, B);
+  const { link, hellos } = direct(t, [entry(A, 9), entry(B, b.port)]);
+  const state = {};
+  let resolveAsk;
+  const ipcMain = new EventEmitter();
+  ipcMain.setMaxListeners(0);
+  ipcMain.handle = () => {};
+  const load = Module._load;
+  Module._load = function (name) { return name === 'electron' ? { ipcMain } : load.apply(this, arguments); };
+  let actions;
+  try {
+    const { setupIpc } = require('../ipc.js');
+    actions = setupIpc({
+      state: { connect: state, permissions: {}, addresses: [] },
+      server: new EventEmitter(),
+      link,
+      pairing: { list: () => [], expect() {}, clearExpect() {}, forget() {} },
+      discovery: { ask: () => new Promise((r) => { resolveAsk = r; }), get: () => null, invite() {} },
+      terminal: { forget() {} },
+      pushState() {},
+    });
+  } finally {
+    Module._load = load;
+  }
+  const lookup = actions.connectAddress('127.0.0.1');
+  assert.equal(state.busy, true);
+  actions.forgetHost(A);
+  assert.equal(state.busy, false, 'the window lets Connect be pressed again');
+  resolveAsk({ id: B, name: 'b', os: P.OS.MAC, address: '127.0.0.1', port: b.port });
+  await lookup;
+  assert.ok(!hellos.some(([, take]) => take), 'the cancelled lookup takes nobody over');
+  assert.equal(link.pressedId, null);
+});
+
 test('pairing.js: a deferred invited hello waiting on fx2Wait does not replace a phone that connected meanwhile', async (t) => {
   store.write('paired.json', [
     { id: B, name: 'b', os: P.OS.MAC, tokenHash: P.sha256Hex('tok-b') },

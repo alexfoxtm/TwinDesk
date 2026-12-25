@@ -126,7 +126,7 @@ function setupIpc(ctx) {
   const dropPending = (id) => {
     connectSeq++;
     if (!id || (ctx.pairing && ctx.pairing.expected && ctx.pairing.expected.id === id)) ctx.pairing?.clearExpect?.();
-    if (!id && connect.busy) report('');
+    if (connect.busy) report(''); // connectSeq just cancelled its lookup, whoever this was for
     if (ctx.link && !ctx.link.authed && ctx.link.takeover && (!id || ctx.link.pressedId === id)) {
       ctx.link.takeover = false;
       ctx.link.pressedId = null;
