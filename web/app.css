@@ -463,7 +463,7 @@ html.dark .dv-hero { background: color-mix(in srgb, var(--card) 96%, var(--accen
 
 /* Presenting, as Meet and Teams show it */
 .present-stage { position: relative; border-radius: var(--r-card); overflow: hidden; background: #000; aspect-ratio: 16 / 9; display: grid; place-items: center; }
-.present-stage.idle { background: var(--card); border: 1.5px dashed var(--line, rgba(127, 127, 127, 0.35)); cursor: pointer; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: var(--space-8); padding: var(--space-20); text-align: center; }
+.present-stage.idle { background: var(--card); border: 1.5px dashed var(--line, rgba(127, 127, 127, 0.35)); cursor: pointer; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: var(--space-8); padding: var(--space-20); text-align: center; overflow: visible; } /* taller than 16:9 when its words need it: hidden would keep the shape and cut them */
 .present-stage.idle b { font-size: 16px; }
 .present-prev { width: 100%; height: 100%; object-fit: contain; background: #000; }
 .present-live { position: absolute; left: 12px; top: 12px; display: flex; align-items: center; gap: var(--space-8); padding: var(--space-4) var(--space-12); border-radius: var(--r-btn); background: rgba(0, 0, 0, 0.6); color: #fff; font-size: var(--text-label); font-weight: 600; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }

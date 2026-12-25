@@ -2,7 +2,8 @@
 // TwinDesk Web on a phone (DESIGN.md, section 5): every page at 390 and 320 px, in every language of
 // web/lang, drawn by the real web/ in headless Chrome with a stub computer. No control is cut by its
 // card or the window, no control covers its row's words, a segmented control, the accent swatches and
-// a text field sit under their label, and the tab bar's labels stay apart and inside the bar. At
+// a text field sit under their label, the Send screen panel grows with its words, and the tab bar's
+// labels stay apart and inside the bar. At
 // 768 px, where the sidebar leaves a narrow column, nothing is cut or covered either. The remote's note
 // (remote.html, which the phone apps show too) never lies over a button of the touchpad or the
 // presentation remote, and the page goes back when the note does.
@@ -91,6 +92,10 @@ function wrong() {
       if (words.some((l) => l.top < r.bottom - 1 && l.bottom > r.top + 1 && l.right > r.left + 1 && l.left < r.right - 1)) out.push(`${name(c)} covers "${text.textContent.slice(0, 40)}"`);
       if (innerWidth < 600 && c.matches('.seg, .swatches, .field') && r.top < Math.max(...words.map((l) => l.bottom)) - 1) out.push(`${name(c)} is beside its label`);
     }
+  }
+  for (const p of document.querySelectorAll('.present-stage.idle')) {
+    const inset = parseFloat(getComputedStyle(p).paddingTop);
+    if ([...p.children].some((c) => box(c).top < box(p).top + inset - 1 || box(c).bottom > box(p).bottom - inset + 1)) out.push('the words of the Send screen panel touch its edge');
   }
   const nav = document.querySelector('.nav');
   if (nav) {
