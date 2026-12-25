@@ -21,3 +21,9 @@ mac/vendor/twindesk-android-full.apk
 # The input lane's native library (native/tdfast) and the copies the helpers link
 native/tdfast/target/
 mac-helper/lib/
+# The project's own agent skill stays tracked, also where a personal ignore file lists .agents/
+!/.agents/
+/.agents/*
+!/.agents/skills/
+/.agents/skills/*
+!/.agents/skills/twindesk-design/

@@ -40,6 +40,7 @@ This repository is alexfoxtm's fork (`github.com/alexfoxtm/TwinDesk`, GPL-3.0). 
 |---|---|
 | Architecture, and an index of the other docs | `docs/architecture.md` |
 | Tests and what each one covers | `docs/tests.md` |
+| Design rules and tokens; read before any UI change | `DESIGN.md` · `.agents/skills/twindesk-design/SKILL.md` |
 | Pairing, permissions, and URL schemes | `docs/permissions.md` |
 | Messages, versions, and capabilities | `docs/protocol.md` · `docs/capabilities.md` |
 | Multi-device | `docs/multi-device.md` · `docs/mesh.md` · `docs/mesh-graph.md` |
