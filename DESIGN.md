@@ -38,7 +38,7 @@ Where the numbers come from:
 
 - **Space, both systems.** An 8 px base with 2, 4, 6, 12, 20, 24, 32, 40, 48 and 64 is [Atlassian's scale](https://atlassian.design/foundations/spacing/). [Carbon](https://carbondesignsystem.com/building-blocks/foundations/spacing/overview) has the same steps without 6 and 20, and [Ant Design](https://ant.design/docs/spec/layout/) also starts from 8. Apple publishes no spacing scale, so using this one on the Mac is **ours**.
 - **Space, Material.** [Android uses an 8 dp grid, and 4 dp for icons, type and parts inside a component](https://developer.android.com/design/ui/mobile/guides/layout-and-content/grids-and-units). So 6 is not on the Material scale.
-- **No 10 and no 14 (ours).** They are the two most used off-scale values today. [Fluent](https://fluent2.microsoft.design/layout) keeps 2, 6 and 10 only to pad its icons onto a 4 px grid. Choose 8 or 12, and 12 or 16.
+- **No 10 and no 14 (ours).** They were the two most used off-scale values before the clean-up of December 2026. [Fluent](https://fluent2.microsoft.design/layout) keeps 2, 6 and 10 only to pad its icons onto a 4 px grid. Choose 8 or 12, and 12 or 16.
 - **Type, Mac.** [Apple's macOS text styles](https://developer.apple.com/design/human-interface-guidelines/typography). The default size is 13 and the minimum is 10.
 - **Type, Material.** The [Material type scale](https://github.com/material-components/material-components-android/blob/master/docs/theming/Typography.md), plus 15 and 26, which are the app's own body and page title sizes (**ours**, see below).
 - **Radius, Material.** The [Material shape scale](https://github.com/material-components/material-components-android/blob/master/docs/theming/Shape.md).
@@ -46,11 +46,11 @@ Where the numbers come from:
 
 ## 3. Tokens
 
-Use the name, not the number. "Exists" is in the code now: on the Mac in `shared/ui-tokens.css`, which every Mac window with a stylesheet loads first. "Planned" arrives with the token commits; until then write the plain value from the scale, and do not invent another name.
+Use the name, not the number. On the Mac the names are in `shared/ui-tokens.css`, which every Mac window with a stylesheet loads first; on the web they are at the top of `web/app.css`. If no name fits, write the plain value from the scale and do not invent another name.
 
-### Space: `--space-<px>` (exists on the Mac and the web)
+### Space: `--space-<px>` (Mac and web)
 
-Android has the same steps in Kotlin (exists, `Ui.kt`): `Space.s8`, `Radius.r20` and `TypeSize.s14`. `ThemeTokensTest` compares them with the block above. Android TV has them for plain Views in `Design.kt` (`px(Space.s8)`, `TypeSize.s16`, exists); `DesignTest` compares those.
+Android has the same steps in Kotlin (`Ui.kt`): `Space.s8`, `Radius.r20` and `TypeSize.s14`. `ThemeTokensTest` compares them with the block above. Android TV has them for plain Views in `Design.kt` (`px(Space.s8)`, `TypeSize.s16`, exists); `DesignTest` compares those.
 
 | Token | Use it for |
 |---|---|
@@ -70,7 +70,7 @@ On the web they are declared in `web/app.css`. The remote (`android/app/src/main
 
 ### Type
 
-| Mac token (exists) | Size/line | Use it for |
+| Mac token | Size/line | Use it for |
 |---|---|---|
 | `--text-large-title` | 26/32 | Setup and first run only |
 | `--text-title-1` | 22/26 | A page's own heading |
@@ -190,11 +190,11 @@ These may leave the scale:
 
 Say why on the same line, and the test leaves that line out: `/* optical: clear of the traffic lights */`. "It looked better" is not a reason; [adjust within the scale first](https://atlassian.design/foundations/spacing/).
 
-## 7. From today's values to the scale
+## 7. From old values to the scale
 
 Start from the value's job. When two answers are given, the first is inside a component and the second is between components.
 
-| Today | Mac | Web and Android |
+| Old | Mac | Web and Android |
 |---|---|---|
 | Space 3, 3.5 | 4 (2 between a label and its hint) | 4 |
 | 5 | 4 / 6 | 4 |
