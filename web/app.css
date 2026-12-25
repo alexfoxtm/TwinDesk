@@ -192,6 +192,17 @@ input[type=range] { accent-color: var(--accent); }
 .swatches button { appearance: none; width: 26px; height: 26px; border-radius: 50%; border: 0; cursor: pointer; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12); position: relative; }
 .swatches button.on::after { content: ""; position: absolute; inset: -4px; border-radius: 50%; box-shadow: 0 0 0 2px var(--accent); }
 
+/* Small controls on a touch screen: drawn as they are, touched 48 high (DESIGN.md, section 3). The added
+   area lies under every drawn control of its group (z-index -1 in the group's own layer), so where
+   two lines of buttons are close a neighbour is never pressed by mistake. */
+@media (pointer: coarse) {
+  .seg, .swatches, :has(> .btn.small) { isolation: isolate; }
+  .seg button, .btn.small { position: relative; }
+  .seg button::after, .btn.small::after, .swatches button::before { content: ""; position: absolute; z-index: -1; inset: calc((32px - 48px) / 2) -1px; }
+  .btn.small::after { inset-inline: 0; }
+  .swatches button::before { inset: calc((26px - 48px) / 2) -4px; }
+}
+
 /* ---- the hero: the two devices and the link ---- */
 .hero { background: color-mix(in srgb, var(--card) 95%, var(--accent)); border-radius: var(--r-hero); margin-bottom: var(--space-24); overflow: hidden; --chip: var(--card); border: var(--border); }
 html.dark .hero { background: color-mix(in srgb, var(--card) 96%, var(--accent)); --chip: rgba(255, 255, 255, 0.07); }

@@ -30,9 +30,12 @@ body:not(.pad):not(.air) .kbd-only, body:not(.pad) .pad-only, body:not(.gamepad)
 /* ---- touchpad ---- (Remote.kt and Pages.swift add up this stack and the voice one: keep the three together) */
 #pad-view { position: fixed; top: calc(48px + var(--st)); left: 0; right: 0; bottom: 0; display: flex; flex-direction: column; gap: var(--space-8); padding: var(--space-12) calc(var(--space-12) + var(--sr)) calc(var(--space-16) + var(--sb)) calc(var(--space-12) + var(--sl)); box-sizing: border-box; }
 @media (min-height: 480px) { #pad-view { padding-top: calc(var(--space-12) + var(--note-room, 0px)); } }
-#keys { flex: none; display: flex; gap: var(--space-4); overflow-x: auto; touch-action: pan-x; scrollbar-width: none; }
+/* Keys are drawn 40 high and touched 48 high. A strip that scrolls cuts what sticks out of it, so it is
+   4 taller at both ends and takes that back as a margin: in the stack it still counts as 40. */
+#keys { flex: none; display: flex; gap: var(--space-4); overflow-x: auto; touch-action: pan-x; scrollbar-width: none; padding: var(--space-4) 0; margin: calc(-1 * var(--space-4)) 0; }
 #keys::-webkit-scrollbar { display: none; }
-#keys button { flex: none; min-width: 48px; height: 40px; padding: 0 var(--space-8); font-size: var(--text-button); }
+#keys button { position: relative; flex: none; min-width: 48px; height: 40px; padding: 0 var(--space-8); font-size: var(--text-button); }
+#keys button::after { content: ""; position: absolute; inset: -5px 0; } /* optical: 4 and the key's own 1 px border */
 #pad { flex: 1; min-height: 120px; border-radius: var(--r-card); background: var(--pad); border: 1px solid var(--line); display: grid; place-items: center; text-align: center; color: var(--muted); font-size: 14px; line-height: 1.6; padding: var(--space-16); }
 #clicks { flex: none; display: flex; gap: var(--space-8); height: 64px; }
 #clicks button { flex: 1; font-size: 15px; }
