@@ -16,6 +16,8 @@ function cssFiles(dir) {
   const out = [];
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
+    // Packaged apps include copies of the web and Android styles, outside the Mac accent rules.
+    if (entry.isDirectory() && (full === path.join(root, 'mac', 'dist') || entry.name === 'node_modules')) continue;
     if (entry.isDirectory()) out.push(...cssFiles(full));
     else if (entry.isFile() && entry.name.endsWith('.css')) out.push(full);
   }
