@@ -380,10 +380,8 @@ async function directMac(id, m) {
   return {
     id, name: 'direct', server, link, port, events,
     invited() { // mac/main.js, the 'invite' handler
-      if (server.current) {
-        server.release();
-        setTimeout(() => link.connect(true, m.id), 800);
-      } else link.connect(true, m.id);
+      if (server.current || !link.canConnect() || link.ws || (link.takeover && link._pressed())) return;
+      link.connect(false, m.id);
     },
     close() {
       link.disconnect();
@@ -401,19 +399,29 @@ test('Connect to a Mac in Direct mode, which dials on the invite, makes one sess
       const d = await directMac(did, m);
       let phone = null;
       try {
-        // The phone on that Mac goes first, and the Mac dials 800 ms later.
-        if (how === 'phone' || how === 'slow welcome') phone = (await hello(d.port, { id: PHONE, name: 'Phone', os: P.OS.ANDROID, token: 'phone-token' })).client;
+        // When a phone holds that Mac, an unauthenticated invite leaves it alone and our follow-up dial takes over.
+        if (how === 'phone') phone = (await hello(d.port, { id: PHONE, name: 'Phone', os: P.OS.ANDROID, token: 'phone-token' })).client;
         if (how === 'slow welcome') { // our files engine is still starting when its hello comes (server.js)
           d.link.fx2Hello = () => true;
           m.server.fx2Wait = (ms) => new Promise((r) => setTimeout(r, ms));
         }
         m.events.length = 0;
-        actionsOf(m, d, [], () => setTimeout(d.invited, typeof how === 'number' ? how : 0)).pairWith(did);
-        await new Promise((r) => setTimeout(r, how === 'slow welcome' ? 4000 : 2600));
+        const inviteDelay = typeof how === 'number' ? how : how === 'slow welcome' ? 800 : 0;
+        actionsOf(m, d, [], () => setTimeout(d.invited, inviteDelay)).pairWith(did);
+        if (how === 'phone') {
+          await waitFor(() => d.server.current && d.server.current.deviceId === mid && m.links.get(did).authed, 'the follow-up dial to take over', 9000);
+          await new Promise((r) => setTimeout(r, 500));
+        } else {
+          await new Promise((r) => setTimeout(r, how === 'slow welcome' ? 4000 : 2600));
+        }
         const at = `${mid === LO ? 'smaller' : 'larger'} id, ${how}`;
         assert.deepStrictEqual(d.events, ['client'], `one session there, none dropped (${at})`);
         assert.deepStrictEqual(m.events.filter(([, id]) => id === did), [], `none dropped here (${at})`);
-        assert.ok(d.link.ctx && !d.server.current && m.server.clients.has(did) && !m.links.get(did).authed, `it dialled us (${at})`);
+        if (how === 'phone') {
+          assert.ok(d.server.current && d.server.current.deviceId === mid && !d.link.ctx && m.links.get(did).authed && !m.server.clients.has(did), `our authenticated follow-up dial took over (${at})`);
+        } else {
+          assert.ok(d.link.ctx && !d.server.current && m.server.clients.has(did) && !m.links.get(did).authed, `it dialled us (${at})`);
+        }
       } finally {
         if (phone) phone.close();
         d.close();

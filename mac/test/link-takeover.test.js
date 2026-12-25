@@ -48,12 +48,12 @@ async function busyHost(t, id, port = 0) {
   server.https.listen(port, '127.0.0.1');
   await once(server.https, 'listening');
   t.after(() => server.close());
-  new Pairing(server, { macId: id, macName: id[0], fp: tls.fp }, {});
+  const pairing = new Pairing(server, { macId: id, macName: id[0], fp: tls.fp }, {});
   const at = server.https.address().port;
   const { client } = await hello(at, { id: PHONE, name: 'Phone', os: P.OS.ANDROID, token: 'ph' });
   t.after(() => client.close());
   assert.equal(server.current.deviceId, PHONE);
-  return { id, server, port: at, user: () => server.current && server.current.deviceId };
+  return { id, server, pairing, port: at, user: () => server.current && server.current.deviceId };
 }
 
 async function freePort() {
@@ -396,24 +396,79 @@ function invited(link, server) {
   return new Function('link', 'server', `return ${code[1]};`)(link, server);
 }
 
-for (const held of [false, true]) {
-  test(`main.js: an invite takes over the host that sent it, not the first one in sight${held ? ', after our own guest is let go' : ''}`, async (t) => {
+test('main.js: an invite only asks to connect to the host that sent it, never Take over', async (t) => {
+  const a = await busyHost(t, A);
+  const b = await busyHost(t, B);
+  const at = { [A]: a.port, [B]: b.port };
+  const { link, hellos } = direct(t, [entry(A, a.port), entry(B, b.port)], { resolve: (id) => ({ address: '127.0.0.1', port: at[id] }) });
+  const calls = [];
+  const connect = link.connect;
+  link.connect = function (...args) { calls.push(args); return connect.apply(this, args); };
+  const server = { current: null, release() { throw new Error('invite must not release'); } };
+  invited(link, server)({ id: B, address: '127.0.0.9', port: 9 });
+  await answered(link, hellos);
+  assert.deepEqual(hellos, [[B, false]]);
+  assert.equal(b.user(), PHONE, 'an unauthenticated invite cannot evict a busy host');
+  assert.equal(a.user(), PHONE);
+  assert.deepEqual(calls, [[false, B]], 'the id only, and no takeover: the address a beacon gives is not one a person gave');
+});
+
+for (const how of ['free', 'expected']) {
+  test(`main.js: an invite still connects when the host is ${how === 'free' ? 'free (e.g. just woke)' : 'expecting this Mac'}`, async (t) => {
     const a = await busyHost(t, A);
     const b = await busyHost(t, B);
+    if (how === 'free') {
+      b.server.release();
+      await waitFor(() => !b.user(), 'the phone to be gone');
+    } else b.pairing.expect(ME);
     const at = { [A]: a.port, [B]: b.port };
     const { link, hellos } = direct(t, [entry(A, a.port), entry(B, b.port)], { resolve: (id) => ({ address: '127.0.0.1', port: at[id] }) });
-    const calls = [];
-    const connect = link.connect;
-    link.connect = function (...args) { calls.push(args); return connect.apply(this, args); };
-    const server = { current: held ? { deviceId: PHONE } : null, release() { this.current = null; } };
-    invited(link, server)({ id: B, address: '127.0.0.9', port: 9 });
-    await answered(link, hellos);
-    assert.deepEqual(hellos, [[B, true]]);
-    await waitFor(() => b.user() === ME, 'the session to be ours');
+    invited(link, { current: null, release() { throw new Error('invite must not release'); } })({ id: B, address: '127.0.0.9', port: 9 });
+    await waitFor(() => link.authed, 'the session', 4000);
+    assert.deepEqual(hellos, [[B, false]]);
+    assert.equal(b.user(), ME);
     assert.equal(a.user(), PHONE);
-    assert.deepEqual(calls, [[true, B]], 'the id only: the address a beacon gives is not one a person gave');
   });
 }
+
+test('main.js: an invite never releases our own session or interrupts an active link or manual Take over', async (t) => {
+  const { link } = direct(t, [entry(A, 9), entry(B, 9)]);
+  const calls = [];
+  link.connect = (...args) => calls.push(args);
+
+  // Hosting a phone or computer on this Mac: leave it alone.
+  let released = false;
+  const held = { current: { deviceId: PHONE }, release() { released = true; this.current = null; } };
+  invited(link, held)({ id: B, address: '127.0.0.9', port: 9 });
+  assert.equal(released, false, 'our own guest is not released');
+  assert.ok(held.current);
+  assert.deepEqual(calls, []);
+
+  // Phone grace or pending pairing (canConnect false): leave stopped state alone.
+  link.canConnect = () => false;
+  link.stopped = { why: 'local', message: '' };
+  invited(link, { current: null, release() {} })({ id: B, address: '127.0.0.9', port: 9 });
+  assert.deepEqual(calls, []);
+  assert.deepEqual(link.stopped, { why: 'local', message: '' });
+  link.canConnect = () => true;
+
+  // Already connected as a guest: keep the live link and status.
+  link.ws = { readyState: 1, close() {}, terminate() {} };
+  link.status = { state: 'connected', message: '' };
+  invited(link, { current: null, release() {} })({ id: B, address: '127.0.0.9', port: 9 });
+  assert.deepEqual(calls, []);
+  assert.equal(link.status.state, 'connected');
+  link.ws = null;
+
+  // Manual Take over retry already in flight for A: do not clobber it.
+  link.takeover = true;
+  link.pressedAt = Date.now();
+  link.pressedId = A;
+  invited(link, { current: null, release() {} })({ id: B, address: '127.0.0.9', port: 9 });
+  assert.deepEqual(calls, []);
+  assert.equal(link.takeover, true);
+  assert.equal(link.pressedId, A);
+});
 
 // The page's Connect / Take over (ipc.js connectAgain) with a real Link.
 function ipc(link) {

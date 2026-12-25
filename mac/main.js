@@ -983,15 +983,14 @@ app.whenReady().then(() => {
   link.on('change', pushState);
   link.on('welcome', () => { proximityLock.cancel(); pairing.clearReturn(); });
   link.on('request', showWindow);
-  // Take over on a Mac we're a guest of: back to it, taking the session over (a device connected
-  // to us goes first, as Take over here does). To the one that asked, not whichever is seen first. Its id
-  // only: anyone can send an invite, so its address is no more than what discovery already knows.
+  // Invite from a Mac we're a guest of (e.g. it just woke, or Connect was pressed there): ask to
+  // connect, never Take over. UDP invites are unauthenticated, so one must not end another device's
+  // session here or on that host, or interrupt an active link or manual Take over. Its id only: its
+  // address is no more than what discovery already knows.
   discovery.on('invite', (d) => {
     if (!d || !link.hosts.some((h) => h.id === d.id)) return;
-    if (server.current) {
-      server.release();
-      setTimeout(() => link.connect(true, d.id), 800);
-    } else link.connect(true, d.id);
+    if (server.current || !link.canConnect() || link.ws || (link.takeover && link._pressed())) return;
+    link.connect(false, d.id);
   });
   pairing = new Pairing(server, id, { busy: () => !!link.ctx, yieldTo: () => link.stop() });
   proximityLock = installProximityLock({ server, pairing, settings, i18n, getHelper: () => svc && svc.helper,

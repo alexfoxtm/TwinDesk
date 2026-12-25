@@ -20,7 +20,7 @@ const { historyOpenItem } = require('../clipboard-history.js');
 const { createLocationRequest } = require('../location-permission');
 const { planConnect, settleConnect, sessionIsUp } = require('../connect-plan');
 
-const INVITE_WAIT_MS = 1500; // an invited Mac in Direct mode dials within 800 ms (mac/main.js); then we do
+const INVITE_WAIT_MS = 1500; // an invited Mac in Direct mode dials on the invite (older ones up to 800 ms); then we do
 const SETTINGS_URLS = {
   camera: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Camera',
   microphone: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone',
@@ -132,7 +132,7 @@ function setupIpc(ctx) {
     } else l.connect(true, at);
   };
   // The dial of a two-way pair that follows an invite, if the invite brought nothing. A Mac in Direct mode
-  // answers one by dialling us, up to 800 ms later (mac/main.js): dialling at once would meet that dial, and
+  // answers one when idle (mac/main.js; older ones up to 800 ms later): dialling at once would meet that dial, and
   // either could end the other's session. A Multi-device one only wakes a link paused on our sleep.
   const followUps = new Map(); // device id -> timer
   const dropFollowUp = (id) => {
