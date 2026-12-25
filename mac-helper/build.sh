@@ -67,7 +67,7 @@ swiftc -O -swift-version 5 -target "$TARGET" -framework AppKit \
 echo "built .build/release/macshare-dockstub"
 # An iPhone's or iPad's screen over its cable (mac/iosusb.js), its own process, run only while shown.
 swiftc -O -swift-version 5 -target "$TARGET" -framework AVFoundation -framework CoreMediaIO -framework VideoToolbox -framework CoreMedia \
-  Sources/macshare-iosusb/main.swift -o .build/release/macshare-iosusb
+  Sources/macshare-iosusb/*.swift -o .build/release/macshare-iosusb
 echo "built .build/release/macshare-iosusb"
 # What plays on this Mac, any app, with its artwork (shared/web/pcmedia.js): a library run inside
 # /usr/bin/perl, as macOS's MediaRemote answers only Apple's own processes.

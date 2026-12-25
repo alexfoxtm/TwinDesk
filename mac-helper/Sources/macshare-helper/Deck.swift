@@ -220,31 +220,48 @@ enum Deck {
   }
 
   // MARK: Windows (the Accessibility permission, asked the first time it's used)
+  private struct RegularApp {
+    let pid: pid_t
+    let name: String
+    let bundle: String
+  }
+
+  private static func onMain<T>(_ body: () throws -> T) rethrows -> T {
+    if Thread.isMainThread { return try body() }
+    return try DispatchQueue.main.sync(execute: body)
+  }
+
   static func wins() -> [String: Any] {
-    let apps = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }
-    let byPid = Dictionary(apps.map { (Int($0.processIdentifier), $0) }, uniquingKeysWith: { a, _ in a })
+    let (apps, frontPid) = onMain {
+      let regular = NSWorkspace.shared.runningApplications
+        .filter { $0.activationPolicy == .regular }
+        .map { RegularApp(pid: $0.processIdentifier, name: $0.localizedName ?? "", bundle: $0.bundleIdentifier ?? "") }
+      return (regular, NSWorkspace.shared.frontmostApplication?.processIdentifier)
+    }
+    let byPid = Dictionary(apps.map { (Int($0.pid), $0) }, uniquingKeysWith: { a, _ in a })
     let list = Apps.windows(pids: Set(byPid.keys)).map { w -> [String: Any] in
       var o = w
       let a = byPid[w["pid"] as? Int ?? 0]
-      o["app"] = a?.localizedName ?? ""
-      o["bundle"] = a?.bundleIdentifier ?? ""
+      o["app"] = a?.name ?? ""
+      o["bundle"] = a?.bundle ?? ""
       return o
     }
-    return ["windows": list, "minimized": minimized(apps), "front": front().map { Int($0.0) } ?? 0]
+    let frontWid = frontPid.flatMap { front(pid: $0) }.map { Int($0.0) } ?? 0
+    return ["windows": list, "minimized": minimized(apps), "front": frontWid]
   }
 
   // The regular apps' minimized windows (Accessibility only: without it, none): {wid, pid, app, bundle, title}.
-  private static func minimized(_ apps: [NSRunningApplication]) -> [[String: Any]] {
+  private static func minimized(_ apps: [RegularApp]) -> [[String: Any]] {
     guard AXIsProcessTrusted() else { return [] }
     var out: [[String: Any]] = []
     for a in apps {
-      for w in axAll(a.processIdentifier) {
+      for w in axAll(a.pid) {
         var m: CFTypeRef?, t: CFTypeRef?
         guard AXUIElementCopyAttributeValue(w, kAXMinimizedAttribute as CFString, &m) == .success, (m as? Bool) == true else { continue }
         var wid: CGWindowID = 0
         guard _AXUIElementGetWindow(w, &wid) == .success, wid != 0 else { continue }
         AXUIElementCopyAttributeValue(w, kAXTitleAttribute as CFString, &t)
-        out.append(["wid": Int(wid), "pid": Int(a.processIdentifier), "app": a.localizedName ?? "", "bundle": a.bundleIdentifier ?? "", "title": t as? String ?? ""])
+        out.append(["wid": Int(wid), "pid": Int(a.pid), "app": a.name, "bundle": a.bundle, "title": t as? String ?? ""])
       }
     }
     return out
@@ -267,16 +284,21 @@ enum Deck {
     return nil
   }
 
-  // The focused window of the app in front, with its CG window id when it's known.
-  private static func front() -> (Int32, AXUIElement)? {
-    guard let app = NSWorkspace.shared.frontmostApplication else { return nil }
-    let ax = AXUIElementCreateApplication(app.processIdentifier)
+  // The focused window of `pid`, with its CG window id when it's known.
+  private static func front(pid: pid_t) -> (Int32, AXUIElement)? {
+    let ax = AXUIElementCreateApplication(pid)
     var v: CFTypeRef?
     guard AXUIElementCopyAttributeValue(ax, kAXFocusedWindowAttribute as CFString, &v) == .success, let w = v else { return nil }
     let win = w as! AXUIElement
     var wid: CGWindowID = 0
     _ = _AXUIElementGetWindow(win, &wid)
     return (Int32(wid), win)
+  }
+
+  // The focused window of the app in front, with its CG window id when it's known.
+  private static func front() -> (Int32, AXUIElement)? {
+    guard let pid = onMain({ NSWorkspace.shared.frontmostApplication?.processIdentifier }) else { return nil }
+    return front(pid: pid)
   }
 
   private static func axWindow(_ wid: Int) throws -> AXUIElement {
@@ -414,9 +436,12 @@ enum Deck {
     return (die.isEmpty ? any : die).max().map { ($0 * 10).rounded() / 10 }
   }
 
+  private static let queue = DispatchQueue(label: "macshare.deck", qos: .userInitiated)
+
   static func handle(_ cmd: String, _ msg: [String: Any], _ id: Any?) {
     // Off the reading thread: Bluetooth and the window server can take a moment.
-    DispatchQueue.global(qos: .userInitiated).async {
+    // Serial so `micLevelBeforeMute` and `hid` are only touched from one queue.
+    queue.async {
       do {
         switch cmd {
         case "deckAudio": reply(id, audio())
