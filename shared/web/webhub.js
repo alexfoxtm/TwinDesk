@@ -697,8 +697,8 @@ class WebHub extends EventEmitter {
     this._sendWs(ws, { t: 'policy', allow: this.allow(dev) });
     if (this.allow(dev).clipOut) this._sendWs(ws, { t: 'clip', text: this.clip.text, at: this.clip.at, history: this.clip.history.slice(0, 20) });
     this._sendWs(ws, { t: 'chat.all', items: this._chat(dev.id).map((x) => this._public(x)) });
-    if (dev.notifs) {
-      this._sendWs(ws, { t: 'notifs.all', items: this.notifs });
+    if (dev.notifs && this.allow(dev).notifs) {
+      this._sendWs(ws, { t: 'notifs.all', items: this._notifsFor(dev) });
       this._wantNotifs();
     }
     this._sendWs(ws, { t: 'screen.state', status: this.screenDev === dev.id && (!this.screenPicker || this.screenReq?.ws === ws) ? this.screen.status : 'off', touch: !!this.touch });
@@ -806,7 +806,7 @@ class WebHub extends EventEmitter {
     if (t === 'push.test') return this._alert(dev, 'test', { title: `${this.self().name}`, body: 'Notifications from TwinDesk work on this device.' }, ws);
     if (t === 'dev.get') return this.devLocal && this._devState().then((x) => this._sendWs(ws, x));
     if (t === 'dev.do') {
-      if (!this.devLocal) return;
+      if (!this.devLocal || !this.allow(dev).control) return;
       const what = str(m.do, 20);
       if (!['ring', 'ringStop', 'lock', 'sleep', 'bluetooth', 'dnd', 'volume', 'mute'].includes(what)) return;
       Promise.resolve().then(() => this.devLocal.do({ do: what, on: !!m.on, ...(Number.isFinite(m.level) ? { level: m.level } : {}) }))
@@ -816,6 +816,7 @@ class WebHub extends EventEmitter {
     }
     if (t === 'mount.get') return this.smbInfo && this._sendWs(ws, this._mount());
     if (t === 'media.do') {
+      if (!this.allow(dev).control) return;
       const cmd = str(m.cmd, 20);
       if (this.media && ['play', 'pause', 'toggle', 'next', 'previous'].includes(cmd)) { try { this.media.do(cmd); } catch (_) {} }
       return;
@@ -840,7 +841,7 @@ class WebHub extends EventEmitter {
     if (t === 'notifs') {
       dev.notifs = !!m.on;
       this._saveDevices();
-      if (dev.notifs) this._sendWs(ws, { t: 'notifs.all', items: this.notifs });
+      if (dev.notifs && this.allow(dev).notifs) this._sendWs(ws, { t: 'notifs.all', items: this._notifsFor(dev) });
       this._wantNotifs();
       return this.emit('change');
     }
@@ -1316,6 +1317,13 @@ class WebHub extends EventEmitter {
   }
 
   // ---- notifications ----
+  _notifsFor(dev) {
+    const al = this.allow(dev);
+    if (!al.notifs) return [];
+    const muted = al.muted || [];
+    return this.notifs.filter((x) => !muted.includes(x.app));
+  }
+
   _wantNotifs() {
     if (!this.notifSource) return;
     // Open pages that show them, or devices that hear about them with their page closed (push).
@@ -1380,6 +1388,9 @@ class WebHub extends EventEmitter {
     }
     if (this.camRecv && this.camRecv.scrOpts && this.camRecv.state.scr.dev === id) this.camRecv.scrOpts(a);
     this._send(id, { t: 'policy', allow: a });
+    if (dev.notifs && (Object.hasOwn(partial, 'notifs') || Object.hasOwn(partial, 'muted'))) {
+      this._send(id, { t: 'notifs.all', items: this._notifsFor(dev) });
+    }
     this._wantNotifs();
     this.emit('change');
   }

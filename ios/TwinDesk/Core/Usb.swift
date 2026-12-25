@@ -38,13 +38,19 @@ final class Usb: Feature {
     private var droppedAt = Date.distantPast // main: when a session on the cable last failed
     var ready: Bool { computerId != nil }
 
-    override init(_ core: Core) {
+    init(_ core: Core, listen: Bool) {
         super.init(core)
         // Simulators share the Mac's loopback ports and have no USB cable.
         #if !targetEnvironment(simulator)
-        q.async { self.listenCable() }
-        for p in [Proto.port, Self.relayPort] { q.async { self.listenLocal(p) } }
+        if listen {
+            q.async { self.listenCable() }
+            for p in [Proto.port, Self.relayPort] { q.async { self.listenLocal(p) } }
+        }
         #endif
+    }
+
+    override convenience init(_ core: Core) {
+        self.init(core, listen: true)
     }
 
     // The files engine's port (welcome fx2) is mirrored too, once known.
@@ -56,14 +62,35 @@ final class Usb: Feature {
 
     // ---- the Mac's side: connections that arrive through the cable ----
 
-    private func listenCable() {
+    // usbmuxd forwards cable connections locally over loopback (127.0.0.1 / ::1).
+    static func cableParameters() -> NWParameters {
         let p = NWParameters.tcp
         p.allowLocalEndpointReuse = true
-        guard let l = try? NWListener(using: p, on: NWEndpoint.Port(rawValue: Self.appPort)!) else {
+        p.requiredInterfaceType = .loopback
+        return p
+    }
+
+    static func isLoopbackEndpoint(_ endpoint: NWEndpoint) -> Bool {
+        guard case .hostPort(let host, _) = endpoint else { return false }
+        switch host {
+        case .ipv4(let ip):
+            return ip.isLoopback
+        case .ipv6(let ip):
+            return ip.isLoopback || (ip.isIPv4Mapped && (ip.asIPv4?.isLoopback ?? false))
+        default:
+            return false
+        }
+    }
+
+    private func listenCable() {
+        guard let l = try? NWListener(using: Self.cableParameters(), on: NWEndpoint.Port(rawValue: Self.appPort)!) else {
             q.asyncAfter(deadline: .now() + 5) { self.listenCable() }
             return
         }
-        l.newConnectionHandler = { [weak self] c in self?.arrived(c) }
+        l.newConnectionHandler = { [weak self] c in
+            guard let self = self else { return c.cancel() }
+            self.arrived(c)
+        }
         l.stateUpdateHandler = { [weak self] st in
             if case .failed = st { l.cancel(); self?.q.asyncAfter(deadline: .now() + 3) { self?.listenCable() } }
         }
@@ -72,7 +99,11 @@ final class Usb: Feature {
     }
 
     // A Mac's connection: its greeting, then it waits here until we need one.
-    private func arrived(_ c: NWConnection) {
+    func arrived(_ c: NWConnection) {
+        guard Self.isLoopbackEndpoint(c.endpoint) else {
+            c.cancel()
+            return
+        }
         c.start(queue: q)
         readLine(c) { [weak self] line in
             guard let self = self else { return }

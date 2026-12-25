@@ -132,5 +132,55 @@ test('attachment Save uses a current exact part and rejects a session replaced w
   savePath = dir;
   assert.equal(await handler(event, request), false, 'disk write errors return false');
   assert.deepEqual(await fs.readFile(dest), data);
+});
 
+test('Pairing.swift forwards every command and relays every event shared by google-messages.js and transport.go', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const root = path.join(__dirname, '..');
+  const js = fs.readFileSync(path.join(root, 'google-messages.js'), 'utf8');
+  const swift = fs.readFileSync(path.join(root, 'gmessages', 'Pairing.swift'), 'utf8');
+  const go = fs.readFileSync(path.join(root, 'gmessages', 'transport.go'), 'utf8');
+  const quoted = (text) => [...text.matchAll(/["']([^"']+)["']/g)].map((m) => m[1]);
+  const sorted = (set) => [...set].sort();
+
+  const jsCommandsMatch = js.match(/const commands = new Set\(\[([^\]]+)\]\);/);
+  assert.ok(jsCommandsMatch, 'google-messages.js defines the command allowlist');
+  const jsCommands = new Set(quoted(jsCommandsMatch[1]));
+
+  const swiftCommandsMatch = swift.match(/private let forwardedCommands = Set\(\[([^\]]+)\]\)/);
+  assert.ok(swiftCommandsMatch, 'Pairing.swift defines forwardedCommands');
+  assert.match(swift, /case let op\? where forwardedCommands\.contains\(op\):/, 'Bridge.receive forwards forwardedCommands');
+  const swiftCommands = new Set(quoted(swiftCommandsMatch[1]));
+
+  const goHandleMatch = go.match(/func \(b \*inbox\) handle\([^)]*\) bool \{[\s\S]*?switch cmd\.Op \{([\s\S]*?)\n\t\}/);
+  assert.ok(goHandleMatch, 'transport.go inbox.handle switches on cmd.Op');
+  const goCommands = new Set(
+    [...goHandleMatch[1].matchAll(/case ([^\n:]+):/g)].flatMap((m) => quoted(m[1])),
+  );
+
+  assert.ok(swiftCommands.has('attachment'), 'Pairing.swift forwards attachment commands');
+  assert.deepEqual(sorted(swiftCommands), sorted(jsCommands), 'Pairing.swift forwardedCommands matches google-messages.js commands');
+  assert.deepEqual(sorted(swiftCommands), sorted(goCommands), 'Pairing.swift forwardedCommands matches transport.go inbox.handle');
+
+  const swiftRelayedMatch = swift.match(/private let relayedEvents = Set\(\[([^\]]+)\]\)/);
+  assert.ok(swiftRelayedMatch, 'Pairing.swift defines relayedEvents');
+  assert.match(swift, /case _ where relayedEvents\.contains\(type\):/, 'Bridge.event relays relayedEvents');
+  const swiftRelayed = new Set(quoted(swiftRelayedMatch[1]));
+
+  const bridgeLifecycleEvents = new Set(['session', 'failed', 'offline', 'conversations']);
+  const goRelayed = new Set(
+    [...go.matchAll(/event\{"type":\s*"([^"]+)"/g)].map((m) => m[1]).filter((t) => !bridgeLifecycleEvents.has(t)),
+  );
+  const jsEventBody = js.match(/  event\(evt\) \{([\s\S]*?)\n  \}/);
+  assert.ok(jsEventBody, 'google-messages.js defines event(evt)');
+  const jsRelayed = new Set(
+    [...jsEventBody[1].matchAll(/\bevt\??\.type\s*===\s*'([^']+)'/g)]
+      .map((m) => m[1])
+      .filter((t) => t !== 'state' && t !== 'conversations'),
+  );
+
+  assert.ok(swiftRelayed.has('attachment'), 'Pairing.swift relays attachment events');
+  assert.deepEqual(sorted(swiftRelayed), sorted(goRelayed), 'Pairing.swift relayedEvents matches transport.go emitted events');
+  assert.deepEqual(sorted(swiftRelayed), sorted(jsRelayed), 'Pairing.swift relayedEvents matches google-messages.js handled events');
 });

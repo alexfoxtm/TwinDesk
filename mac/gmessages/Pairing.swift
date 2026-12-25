@@ -7,6 +7,8 @@ private let service = "io.github.alexfoxtm.twindesk.google-messages"
 private let signInURL = URL(string: "https://accounts.google.com/AccountChooser?continue=https://messages.google.com/web/config")!
 private let googleCookies = Set(["SID", "HSID", "SSID", "APISID", "SAPISID"])
 private let requiredCookies = googleCookies.union(["OSID"])
+private let forwardedCommands = Set(["history", "earlier", "send", "read", "typing", "photo", "attachment"])
+private let relayedEvents = Set(["emoji", "history", "message", "typing", "photo", "attachment", "result"])
 
 private func allowedCookies(_ cookies: [HTTPCookie]) -> [String: String]? {
     var allowed: [String: String] = [:]
@@ -83,7 +85,7 @@ private func decode(_ line: String) -> [String: Any]? {
 }
 
 private func encode(_ object: [String: Any]) -> Data? {
-    guard var data = try? JSONSerialization.data(withJSONObject: object) else { return nil }
+    guard var data = try? JSONSerialization.data(withJSONObject: object, options: .withoutEscapingSlashes) else { return nil }
     data.append(10)
     return data
 }
@@ -179,7 +181,12 @@ private final class SignIn: NSObject, WKNavigationDelegate, NSWindowDelegate {
     }
 }
 
-private final class Worker {
+private protocol WorkerTransport: AnyObject {
+    func send(_ message: [String: Any])
+    func stop()
+}
+
+private final class Worker: WorkerTransport {
     let process = Process()
     let input = Pipe()
     let output = Pipe()
@@ -198,14 +205,22 @@ private final class Worker {
 
 private final class Bridge {
     let keychain: SessionStore
-    private var worker: Worker?
+    private let publish: ([String: Any]) -> Void
+    private var worker: WorkerTransport?
     private var signIn: SignIn?
     private var generation = 0
     private var connected = false
     private var wiping = false
     private var resumeAttempts = 0
 
-    init(store: SessionStore) { keychain = store }
+    init(store: SessionStore, emit: @escaping ([String: Any]) -> Void = emit) {
+        keychain = store
+        publish = emit
+    }
+
+    func attach(_ child: WorkerTransport) {
+        worker = child
+    }
 
     func resume() {
         do {
@@ -240,7 +255,7 @@ private final class Bridge {
             }
         case "disconnect":
             disconnect()
-        case "history", "earlier", "send", "read", "typing", "photo":
+        case let op? where forwardedCommands.contains(op):
             if connected { worker?.send(command) }
         default: break
         }
@@ -253,8 +268,8 @@ private final class Bridge {
         stop()
         let wipe = {
             defer { self.wiping = false }
-            do { try self.keychain.wipe(); emit(["type": "state", "state": "disconnected", "wipe": true]) }
-            catch { emit(["type": "state", "state": "keychain-error", "wipe": true]) }
+            do { try self.keychain.wipe(); self.publish(["type": "state", "state": "disconnected", "wipe": true]) }
+            catch { self.publish(["type": "state", "state": "keychain-error", "wipe": true]) }
         }
         if let view { view.finish(completion: wipe) } else { wipe() }
     }
@@ -268,7 +283,7 @@ private final class Bridge {
         worker = nil
     }
 
-    private func state(_ value: String) { emit(["type": "state", "state": value]) }
+    private func state(_ value: String) { publish(["type": "state", "state": value]) }
 
     private func recover(_ reason: String) {
         stop()
@@ -322,7 +337,7 @@ private final class Bridge {
         }
     }
 
-    private func event(_ event: [String: Any], from child: Worker) {
+    func event(_ event: [String: Any], from child: WorkerTransport) {
         guard worker === child, let type = event["type"] as? String else { return }
         switch type {
         case "session":
@@ -338,9 +353,9 @@ private final class Bridge {
         case "conversations":
             resumeAttempts = 0
             connected = true
-            emit(event)
-        case "emoji", "history", "message", "typing", "photo", "result":
-            emit(event)
+            publish(event)
+        case _ where relayedEvents.contains(type):
+            publish(event)
         default: break
         }
     }
@@ -351,6 +366,13 @@ private final class MemoryStore: SessionStore {
     func read() throws -> Data? { data }
     func save(_ data: Data) throws { self.data = data }
     func wipe() throws { data = nil }
+}
+
+private final class MemoryWorker: WorkerTransport {
+    var sent: [[String: Any]] = []
+    var stopped = false
+    func send(_ message: [String: Any]) { sent.append(message) }
+    func stop() { stopped = true }
 }
 
 private func selfTest() throws -> Bool {
@@ -378,8 +400,76 @@ private func selfTest() throws -> Bool {
     let fixture = Data([1, 2, 3])
     try store.save(fixture)
     guard try store.read() == fixture else { return false }
-    Bridge(store: store).disconnect()
-    return try store.read() == nil
+    var emitted: [[String: Any]] = []
+    Bridge(store: store, emit: { emitted.append($0) }).disconnect()
+    guard try store.read() == nil,
+          emitted.count == 1,
+          emitted[0]["state"] as? String == "disconnected",
+          emitted[0]["wipe"] as? Bool == true else { return false }
+
+    emitted.removeAll()
+    let bridge = Bridge(store: store, emit: { emitted.append($0) })
+    let worker = MemoryWorker()
+    let staleWorker = MemoryWorker()
+    bridge.attach(worker)
+
+    // Commands are dropped before the transport announces conversations.
+    bridge.receive(["op": "attachment", "chat": "c1", "message": "m1", "part": 1, "revision": "rev", "ref": 1])
+    guard worker.sent.isEmpty else { return false }
+
+    // Conversations transitions the bridge to connected and relays the event.
+    bridge.event(["type": "conversations", "items": []], from: worker)
+    guard emitted.count == 1, emitted[0]["type"] as? String == "conversations" else { return false }
+
+    // Every allowed command (including attachment) forwards while connected; unknown/bootstrap ops do not.
+    guard forwardedCommands.contains("attachment"), relayedEvents.contains("attachment") else { return false }
+    for op in forwardedCommands.sorted() {
+        bridge.receive(["op": op, "chat": "c1", "message": "m1", "part": 1, "revision": "rev", "ref": 7])
+    }
+    for disallowed in ["pair", "resume", "unknown"] {
+        bridge.receive(["op": disallowed, "chat": "c1", "ref": 8])
+    }
+    let forwardedOps = Set(worker.sent.compactMap { $0["op"] as? String })
+    guard worker.sent.count == forwardedCommands.count,
+          forwardedOps == forwardedCommands,
+          let attachmentCmd = worker.sent.first(where: { $0["op"] as? String == "attachment" }),
+          attachmentCmd["chat"] as? String == "c1",
+          attachmentCmd["message"] as? String == "m1",
+          attachmentCmd["part"] as? Int == 1,
+          attachmentCmd["revision"] as? String == "rev",
+          attachmentCmd["ref"] as? Int == 7 else { return false }
+
+    // Every relayed event (including attachment) is emitted; session, unknown, and stale-worker events are not.
+    emitted.removeAll()
+    for type in relayedEvents.sorted() {
+        bridge.event(["type": type, "chat": "c1", "message": "m1", "part": 1, "revision": "rev", "ref": 7, "data": "////"], from: worker)
+    }
+    bridge.event(["type": "session", "session": ["token": "saved"]], from: worker)
+    bridge.event(["type": "unknown", "chat": "c1"], from: worker)
+    bridge.event(["type": "attachment", "chat": "c1", "ref": 9, "data": "AAAA"], from: staleWorker)
+    let emittedTypes = Set(emitted.compactMap { $0["type"] as? String })
+    guard emitted.count == relayedEvents.count,
+          emittedTypes == relayedEvents,
+          let attachmentEvt = emitted.first(where: { $0["type"] as? String == "attachment" }),
+          attachmentEvt["chat"] as? String == "c1",
+          attachmentEvt["message"] as? String == "m1",
+          attachmentEvt["part"] as? Int == 1,
+          attachmentEvt["revision"] as? String == "rev",
+          attachmentEvt["ref"] as? Int == 7,
+          attachmentEvt["data"] as? String == "////",
+          try store.read() != nil else { return false }
+
+    // Encoded JSON keeps base64 slashes unescaped so 6 MiB payloads stay under the 10 MB line limit.
+    guard let encoded = encode(attachmentEvt),
+          let text = String(data: encoded, encoding: .utf8),
+          text.contains("\"////\""),
+          !text.contains("\\/") else { return false }
+
+    // Offline clears connected so subsequent commands are dropped again.
+    let countBeforeOffline = worker.sent.count
+    bridge.event(["type": "offline"], from: worker)
+    bridge.receive(["op": "attachment", "chat": "c1", "ref": 10])
+    return worker.sent.count == countBeforeOffline
 }
 
 signal(SIGPIPE, SIG_IGN)

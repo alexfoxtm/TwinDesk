@@ -136,21 +136,7 @@ final class Capture: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
             }
             if !cfg.isEmpty && cfg != sentConfig { sentConfig = cfg; packet(1 << 62, 0, cfg) }
         }
-        var len = 0
-        var ptr: UnsafeMutablePointer<CChar>?
-        guard CMBlockBufferGetDataPointer(block, atOffset: 0, lengthAtOffsetOut: nil, totalLengthOut: &len, dataPointerOut: &ptr) == noErr, let base = ptr else { return }
-        var d = Data(capacity: len + 16)
-        var off = 0
-        base.withMemoryRebound(to: UInt8.self, capacity: len) { b in
-            while off + 4 <= len {
-                let n = Int(b[off]) << 24 | Int(b[off + 1]) << 16 | Int(b[off + 2]) << 8 | Int(b[off + 3])
-                off += 4
-                if n <= 0 || off + n > len { break }
-                d.append(contentsOf: [0, 0, 0, 1])
-                d.append(b + off, count: n)
-                off += n
-            }
-        }
+        guard let d = annexB(from: block), !d.isEmpty else { return }
         let pts = CMSampleBufferGetPresentationTimeStamp(sb)
         let us = UInt64(max(0, CMTimeGetSeconds(CMTimeSubtract(pts, t0)) * 1_000_000))
         packet(key ? 1 << 61 : 0, us, d)

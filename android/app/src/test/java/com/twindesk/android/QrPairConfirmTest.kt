@@ -13,6 +13,8 @@ import android.net.Uri
 import android.os.Looper
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
+import com.twindesk.android.embedded.EmbeddedNetwork
+import com.twindesk.android.embedded.EmbeddedOffer
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.json.JSONObject
@@ -274,7 +276,230 @@ class QrPairConfirmTest {
     }
 
     private val newPin = "ef".repeat(32)
+    private val embeddedPin = "b".repeat(64)
+    private val embeddedNonce = "c".repeat(32)
     private fun saved() = app.getSharedPreferences("twindesk", Context.MODE_PRIVATE).getString("hosts", null)
+
+    private fun embeddedLink(
+        id: String = "unknown",
+        name: String = "Studio Mac",
+        node: String = "nABC",
+        pin: String = embeddedPin,
+        nonce: String = embeddedNonce,
+    ): Uri = Uri.Builder().scheme("twindesk").authority("pair")
+        .appendQueryParameter("ts", node)
+        .appendQueryParameter("id", id)
+        .appendQueryParameter("fp", pin)
+        .appendQueryParameter("n", name)
+        .appendQueryParameter("k", nonce)
+        .appendQueryParameter("p", EmbeddedOffer.PORT.toString())
+        .build()
+
+    private fun setEmbeddedOnline(vararg nodes: String) {
+        core.embeddedNetwork.write("desired", true)
+        core.embeddedNetwork.write("status", EmbeddedNetwork.Status("running", nodes.toSet()))
+    }
+
+    private fun assertNotEmbeddedPaired(id: String = "unknown") {
+        finishWork()
+        assertNull(core.link.pair)
+        assertNull(core.link.host)
+        assertNull(core.read("embeddedTargetId"))
+        assertTrue(core.hosts().none { it.id == id })
+    }
+
+    private fun assertEmbeddedPairing(id: String = "unknown") {
+        finishWork()
+        assertNotNull(core.link.pair)
+        assertTrue(core.link.pair!!.qr)
+        assertEquals(EmbeddedOffer.PORT, core.link.pair!!.port)
+        assertNull(core.link.host)
+        assertEquals(id, core.read("embeddedTargetId"))
+    }
+
+    @Test
+    fun anEmbeddedLinkFromOutsideAsksAndPairsOnlyAfterPair() {
+        setEmbeddedOnline("nABC")
+        val activity = open(external(embeddedLink()))
+        val text = asked()!!.findViewById<TextView>(android.R.id.message)!!.text.toString()
+        assertEquals("Pair with Studio Mac at nABC?", text)
+        lane.submit {}.get(5, TimeUnit.SECONDS)
+        assertNull(core.link.pair)
+        assertNull(core.read("embeddedTargetId"))
+        assertFalse(activity.get().isFinishing)
+        press(DialogInterface.BUTTON_POSITIVE)
+        assertTrue(activity.get().isFinishing)
+        assertEmbeddedPairing()
+    }
+
+    @Test
+    fun anEmbeddedLinkCancelPairsNothing() {
+        setEmbeddedOnline("nABC")
+        val activity = open(external(embeddedLink()))
+        press(DialogInterface.BUTTON_NEGATIVE)
+        assertTrue(activity.get().isFinishing)
+        assertNotEmbeddedPaired()
+    }
+
+    @Test
+    fun anEmbeddedLinkBackOrTapOutsidePairsNothing() {
+        setEmbeddedOnline("nABC")
+        val activity = open(external(embeddedLink()))
+        asked()!!.cancel()
+        ui.idle()
+        assertTrue(activity.get().isFinishing)
+        assertNotEmbeddedPaired()
+    }
+
+    @Test
+    fun anEmbeddedLinkRotationAsksAgainAndAcceptsNothing() {
+        setEmbeddedOnline("nABC")
+        val activity = open(external(embeddedLink()))
+        val before = asked()!!
+        activity.recreate()
+        ui.idle()
+        assertFalse("the old window's dialog is gone", before.isShowing)
+        assertNotNull("and the question is still there", asked())
+        lane.submit {}.get(5, TimeUnit.SECONDS)
+        assertNull(core.link.pair)
+        assertNull(core.read("embeddedTargetId"))
+        press(DialogInterface.BUTTON_NEGATIVE)
+        assertNotEmbeddedPaired()
+    }
+
+    @Test
+    fun pairEmbeddedRejectsUnknownHostWithoutMayPair() {
+        setEmbeddedOnline("nABC")
+        val offer = EmbeddedOffer.parse(embeddedLink())!!
+        assertFalse(core.pairEmbedded(offer))
+        assertFalse(core.pairEmbedded(offer, mayPair = false))
+        assertNotEmbeddedPaired()
+    }
+
+    @Test
+    fun pairEmbeddedAcceptsUnknownHostWithMayPair() {
+        setEmbeddedOnline("nABC")
+        val offer = EmbeddedOffer.parse(embeddedLink())!!
+        assertTrue(core.pairEmbedded(offer, mayPair = true))
+        assertEmbeddedPairing()
+    }
+
+    @Test
+    fun aSavedHostRejectedOverEmbeddedIsNotAutoApproved() {
+        setEmbeddedOnline("nABC")
+        val saved = Host("known", "Studio Mac", "mac", "192.0.2.5", 47800, embeddedPin, "token", 0L, embeddedNode = "nABC")
+        core.store.putHost(saved, verifiedNode = "nABC")
+        assertEquals("nABC", core.hosts().single().embeddedNode)
+        core.link.write("rejectedEmbeddedPair", saved)
+        val offer = EmbeddedOffer.parse(embeddedLink(id = "known"))!!
+        open(external(embeddedLink(id = "known")))
+        assertNotNull(asked())
+        assertFalse(core.pairEmbedded(offer, mayPair = false))
+        finishWork()
+        assertNull(core.link.pair)
+        assertNull(core.link.host)
+        assertNull(core.read("embeddedTargetId"))
+    }
+
+    @Test
+    fun anEmbeddedInAppScanIsInstantAndOnlyOnce() {
+        setEmbeddedOnline("nABC")
+        assertTrue(QrActivity.open(app, embeddedLink().toString()))
+        val started = shadowOf(app).nextStartedActivity
+        open(started)
+        assertNull(asked())
+        // Replaying the same intent is not that scan anymore and must ask.
+        open(Intent(started))
+        assertNotNull(asked())
+        assertEmbeddedPairing()
+    }
+
+    @Test
+    fun aPairedEmbeddedMacReconnectsWithoutAsking() {
+        setEmbeddedOnline("nABC")
+        core.store.putHost(Host("known", "Studio Mac", "mac", "192.0.2.5", 47800, embeddedPin, "token", 0L, embeddedNode = "nABC"), verifiedNode = "nABC")
+        assertEquals("nABC", core.hosts().single().embeddedNode)
+        open(external(embeddedLink(id = "known")))
+        assertNull(asked())
+        finishWork()
+        assertNull(core.link.pair)
+        assertEquals("known", core.link.host?.id)
+    }
+
+    @Test
+    fun aPairedMacWithoutBoundNodeReconnectsWithoutAsking() {
+        setEmbeddedOnline("nABC")
+        core.store.putHost(Host("known", "Studio Mac", "mac", "192.0.2.5", 47800, embeddedPin, "token", 0L, embeddedNode = null))
+        assertNull(core.hosts().single().embeddedNode)
+        open(external(embeddedLink(id = "known")))
+        assertNull(asked())
+        finishWork()
+        assertNull(core.link.pair)
+        assertEquals("known", core.link.host?.id)
+    }
+
+    @Test
+    fun aSavedHostWithDifferentPinIsNotAutoApprovedByAnEmbeddedLink() {
+        setEmbeddedOnline("nABC")
+        core.store.putHost(Host("known", "Studio Mac", "mac", "192.0.2.5", 47800, "a".repeat(64), "token", 0L, embeddedNode = "nABC"), verifiedNode = "nABC")
+        assertEquals("nABC", core.hosts().single().embeddedNode)
+        open(external(embeddedLink(id = "known")))
+        assertNotNull(asked())
+        assertFalse(core.pairEmbedded(EmbeddedOffer.parse(embeddedLink(id = "known"))!!, mayPair = false))
+        finishWork()
+        assertNull(core.link.pair)
+        assertNull(core.link.host)
+        assertNull(core.read("embeddedTargetId"))
+    }
+
+    @Test
+    fun aSavedHostWithDifferentNodeIsNotAutoApprovedByAnEmbeddedLink() {
+        setEmbeddedOnline("nABC")
+        core.store.putHost(Host("known", "Studio Mac", "mac", "192.0.2.5", 47800, embeddedPin, "token", 0L, embeddedNode = "nOTHER"), verifiedNode = "nOTHER")
+        assertEquals("nOTHER", core.hosts().single().embeddedNode)
+        open(external(embeddedLink(id = "known")))
+        assertNotNull(asked())
+        assertFalse(core.pairEmbedded(EmbeddedOffer.parse(embeddedLink(id = "known"))!!, mayPair = false))
+        finishWork()
+        assertNull(core.link.pair)
+        assertNull(core.link.host)
+        assertNull(core.read("embeddedTargetId"))
+    }
+
+    @Test
+    fun aSavedHostWithDifferentOsIsNotAutoApprovedByAnEmbeddedLink() {
+        setEmbeddedOnline("nABC")
+        core.store.putHost(Host("known", "Studio PC", "win", "192.0.2.5", 47800, embeddedPin, "token", 0L))
+        open(external(embeddedLink(id = "known")))
+        assertNotNull(asked())
+        assertFalse(core.pairEmbedded(EmbeddedOffer.parse(embeddedLink(id = "known"))!!, mayPair = false))
+        finishWork()
+        assertNull(core.link.pair)
+        assertNull(core.link.host)
+        assertNull(core.read("embeddedTargetId"))
+    }
+
+    @Test
+    fun anEmbeddedLinkQuestionShowsPlainShortName() {
+        setEmbeddedOnline("nABC")
+        open(external(embeddedLink(name = "Studio\nMac \u202e<b>x</b>" + "y".repeat(80), node = "nABC")))
+        val text = asked()!!.findViewById<TextView>(android.R.id.message)!!.text.toString()
+        assertTrue(text, text.startsWith("Pair with Studio Mac  <b>x</b>y"))
+        assertTrue(text, text.endsWith("y… at nABC?"))
+        assertTrue(text, text.length < 80)
+        assertNotEmbeddedPaired()
+    }
+
+    @Test
+    fun anInvalidEmbeddedLinkShowsToastAndDoesNotOpenTwinDesk() {
+        val bad = Uri.parse("twindesk://pair?ts=nABC&id=bad")
+        val activity = open(external(bad))
+        assertNull(asked())
+        assertTrue(activity.get().isFinishing)
+        assertEquals("That isn’t a TwinDesk pairing code", ShadowToast.getTextOfLatestToast())
+        assertNull(shadowOf(app).nextStartedActivity)
+        assertNotEmbeddedPaired()
+    }
 
     private fun assertPairedAs(id: String, sent: List<JSONObject>) {
         val h = core.hosts().single()
