@@ -67,6 +67,7 @@ const LISTS = { windows: 'windowApps', files: 'fileApps' };
 const MAX_RECORDS = 100;
 
 const str = (v, n) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, n) : '');
+const okFileName = (n) => typeof n === 'string' && n.length > 0 && n.length <= 255 && n !== '.' && n !== '..' && !/[/\\\u0000]/.test(n);
 const httpUrl = (u) => {
   if (typeof u !== 'string' || u.length > 8192) return '';
   try {
@@ -160,7 +161,11 @@ class ReZume extends EventEmitter {
     });
     link.on(T.RZ_DONE, (m, ctx, ws) => {
       if (ws && ws !== (this.link.current && this.link.current.ws)) return;
-      if (m && m.ok && m.live && this.waiting && m.id === this.waiting.id) return void this._mountLive(m.live);
+      if (m && m.ok && m.live && this.waiting && m.id === this.waiting.id) {
+        const c = this.cfg();
+        if (c.on && c.receive && c.live && this.live && this.waiting.how === 'live') return void this._mountLive(m.live);
+        return;
+      }
       if (!m || m.ok) return;
       if (this.waiting && m.id === this.waiting.id) this._failed(str(m.why, 200) || 'It couldn’t be sent');
       else if (this.wantWin && m.id === this.wantWin.id) {
@@ -605,7 +610,8 @@ class ReZume extends EventEmitter {
     const o = { id, kind, title: str(m.title, 300), app: str(m.app, 300), appName: str(m.appName, 100), icon: imgUrl(m.icon), at: Date.now() };
     if (kind === 'web' && !(o.url = httpUrl(m.url))) return;
     if (kind === 'doc') {
-      o.name = path.basename(str(m.name, 255)) || 'Document';
+      const rawName = path.basename(str(m.name, 255));
+      o.name = okFileName(rawName) ? rawName : 'Document';
       o.size = Number(m.size) >= 0 ? Number(m.size) : 0;
       o.live = m.live === true;
       o.window = m.window === true;
@@ -740,11 +746,25 @@ class ReZume extends EventEmitter {
 
   // The other side shared the file itself: mounted here, then opened from there.
   async _mountLive(info) {
+    const c = this.cfg();
     const w = this.waiting;
+    if (!w || !c.on || !c.receive || !c.live || !this.live || w.how !== 'live') return;
     this.waiting = null;
+    if (!info || typeof info !== 'object' || !okFileName(info.file) || info.file !== w.title) {
+      return this._failed('The shared file could not be opened');
+    }
     let p = '';
     try { p = await this._live('mount', info); } catch (e) { return this._failed((e && e.message) || 'The shared file could not be opened'); }
-    if (!p) return this._failed('The shared file could not be opened');
+    if (!p || typeof p !== 'string' || p.includes('\u0000')) return this._failed('The shared file could not be opened');
+    const c2 = this.cfg();
+    if (!c2.on || !c2.receive || !c2.live || !this.live) return;
+    const winDrive = /^[A-Z]:\\/i.test(p);
+    if (!winDrive && !path.isAbsolute(p)) return this._failed('The shared file could not be opened');
+    const segs = p.split(winDrive ? '\\' : '/');
+    const base = winDrive ? path.win32.basename(p) : path.basename(p);
+    if (segs.includes('..') || segs.includes('.') || base !== info.file) {
+      return this._failed('The shared file could not be opened');
+    }
     this.message = '';
     Promise.resolve(this.open.file(p)).catch(() => {});
     this.emit('opened', { title: w.title, how: 'doc' });

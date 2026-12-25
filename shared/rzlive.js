@@ -27,6 +27,7 @@ const crypto = require('crypto');
 
 const MAX_SHARES = 8;
 const MAX_MOUNTS = 3;
+const MAX_SIDECAR_BYTES = 1024 * 1024; // 1 MiB cap for in-memory OS sidecar files
 const SIDECAR = /^(\.DS_Store|\._.*|desktop\.ini|Thumbs\.db|ehthumbs(_vista)?\.db|\.directory)$/i;
 const HIDE = /^(\.metadata_never_index.*|\.Spotlight-V100|\.Trashes|\.fseventsd|\.hidden|\.localized|\.ql_disable.*|\.VolumeIcon\.icns|\.com\.apple\..*|\.TemporaryItems|\$RECYCLE\.BIN|System Volume Information|autorun\.inf|\.Trash(-\d+)?)$/i;
 const TYPES = { pdf: 'application/pdf', txt: 'text/plain', mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', mkv: 'video/x-matroska', webm: 'video/webm', mp3: 'audio/mpeg', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg' };
@@ -55,11 +56,59 @@ function addresses() {
   return out.slice(0, 8);
 }
 
+// A non-following stat: null if ENOENT, Stats if present (including a dangling symlink), false on other errors.
+function lstatOrNull(p) {
+  try { return fs.lstatSync(p); } catch (e) { return e && e.code === 'ENOENT' ? null : false; }
+}
+
+// Reject unspecified (0.0.0.0/8), link-local (169.254.0.0/16), and loopback (127.0.0.0/8, unless allowed for tests).
+function okHost(h, allowLoopback = false) {
+  if (typeof h !== 'string' || !net.isIPv4(h)) return false;
+  const p = h.split('.').map(Number);
+  if (p.length !== 4 || p.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return false;
+  if (p[0] === 0) return false;
+  if (p[0] === 127) return allowLoopback === true;
+  if (p[0] === 169 && p[1] === 254) return false;
+  return true;
+}
+
+async function copyFileSafe(src, tmp) {
+  const rflags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0);
+  const wflags = fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | (fs.constants.O_NOFOLLOW || 0);
+  const input = await fs.promises.open(src, rflags);
+  try {
+    const st = await input.stat();
+    if (!st.isFile()) {
+      const e = new Error('Not a regular file');
+      e.code = 'EPERM';
+      throw e;
+    }
+    const output = await fs.promises.open(tmp, wflags, 0o600);
+    try {
+      const buf = Buffer.allocUnsafe(256 * 1024);
+      for (;;) {
+        const { bytesRead } = await input.read(buf, 0, buf.length, null);
+        if (!bytesRead) break;
+        let off = 0;
+        while (off < bytesRead) {
+          const { bytesWritten } = await output.write(buf, off, bytesRead - off);
+          off += bytesWritten;
+        }
+      }
+    } finally {
+      await output.close();
+    }
+  } finally {
+    await input.close();
+  }
+}
+
 class LiveShare {
   // tls() → the session server's {key, cert} | {pfx, passphrase}; mounter: phonedrive.js's
-  constructor({ tls: tlsOf, mounter }) {
+  constructor({ tls: tlsOf, mounter, allowLoopback = false }) {
     this.tlsOf = tlsOf;
     this.mounter = mounter || null;
+    this.allowLoopback = allowLoopback === true;
     this.server = null;
     this.port = 0;
     this.shares = new Map(); // token → {dir, file, volume, made: Set(name), sidecars: Map(name → {data, mtime}), at}
@@ -126,10 +175,8 @@ class LiveShare {
     const sc = s.sidecars.get(name);
     if (sc) return { dir: false, size: sc.data.length, mtime: sc.mtime, name };
     if (!this._ours(s, name)) return null;
-    try {
-      const st = fs.statSync(path.join(s.dir, name));
-      return st.isFile() ? { dir: false, size: st.size, mtime: st.mtimeMs, name } : null;
-    } catch (_) { return null; }
+    const st = lstatOrNull(path.join(s.dir, name));
+    return st && !st.isSymbolicLink() && st.isFile() ? { dir: false, size: st.size, mtime: st.mtimeMs, name } : null;
   }
 
   _href(token, s, name) {
@@ -208,11 +255,20 @@ class LiveShare {
           headers['Content-Range'] = `bytes ${start}-${end}/${st.size}`;
         }
         const len = st.size ? end - start + 1 : 0;
-        res.writeHead(range && st.size ? 206 : 200, { ...headers, 'Content-Length': len });
-        if (req.method === 'HEAD' || !len) return res.end();
         const sc = s.sidecars.get(name);
-        if (sc) return res.end(sc.data.subarray(start, end + 1));
-        const rs = fs.createReadStream(file, { start, end });
+        if (sc) {
+          res.writeHead(range && st.size ? 206 : 200, { ...headers, 'Content-Length': len });
+          if (req.method === 'HEAD' || !len) return res.end();
+          return res.end(sc.data.subarray(start, end + 1));
+        }
+        if (req.method === 'HEAD' || !len) {
+          res.writeHead(range && st.size ? 206 : 200, { ...headers, 'Content-Length': len });
+          return res.end();
+        }
+        let fd;
+        try { fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0)); } catch (_) { return done(404); }
+        res.writeHead(range && st.size ? 206 : 200, { ...headers, 'Content-Length': len });
+        const rs = fs.createReadStream(file, { fd, start, end, autoClose: true });
         rs.on('error', () => res.destroy());
         rs.pipe(res);
         return undefined;
@@ -220,22 +276,151 @@ class LiveShare {
       case 'PUT': {
         if (!name) return done(405);
         if (SIDECAR.test(name)) {
-          const chunks = [];
-          for await (const c of req) chunks.push(c);
-          s.sidecars.set(name, { data: Buffer.concat(chunks), mtime: Date.now() });
+          const tooLarge = (already = 0) => new Promise((resolve) => {
+            let discarded = already;
+            let sent = false;
+            const send413 = (kill) => {
+              if (sent) return;
+              sent = true;
+              req.removeListener('data', onData);
+              req.removeListener('end', onEnd);
+              req.removeListener('error', onDone);
+              req.removeListener('aborted', onDone);
+              if (!res.headersSent && !res.destroyed) {
+                res.writeHead(413, { 'Content-Length': 0, Connection: 'close' });
+                res.end();
+              }
+              if (kill) req.destroy();
+              resolve();
+            };
+            const onData = (c) => {
+              discarded += c.length;
+              if (discarded > MAX_SIDECAR_BYTES * 4) send413(true);
+            };
+            const onEnd = () => send413(false);
+            const onDone = () => { if (!sent) { sent = true; resolve(); } };
+            if (req.complete || req.readableEnded) return send413(false);
+            req.on('data', onData);
+            req.on('end', onEnd);
+            req.on('error', onDone);
+            req.on('aborted', onDone);
+            req.resume();
+          });
+          const cl = Number(req.headers['content-length']);
+          if (Number.isFinite(cl) && cl > MAX_SIDECAR_BYTES) return tooLarge(0);
+          const result = await new Promise((resolve, reject) => {
+            const chunks = [];
+            let total = 0;
+            let settled = false;
+            const finish = (err, val) => {
+              if (settled) return;
+              settled = true;
+              req.removeListener('data', onData);
+              req.removeListener('end', onEnd);
+              req.removeListener('error', onErr);
+              req.removeListener('aborted', onAbort);
+              req.removeListener('close', onClose);
+              err ? reject(err) : resolve(val);
+            };
+            const onData = (c) => {
+              total += c.length;
+              if (total > MAX_SIDECAR_BYTES) {
+                chunks.length = 0;
+                req.pause();
+                return finish(null, { tooBig: true, total });
+              }
+              chunks.push(c);
+            };
+            const onEnd = () => finish(null, { tooBig: false, body: Buffer.concat(chunks, total) });
+            const onErr = (e) => finish(e);
+            const onAbort = () => finish(new Error('aborted'));
+            const onClose = () => { if (!req.complete) finish(new Error('aborted')); };
+            req.on('data', onData);
+            req.on('end', onEnd);
+            req.on('error', onErr);
+            req.on('aborted', onAbort);
+            req.on('close', onClose);
+          });
+          if (result.tooBig) return tooLarge(result.total);
+          s.sidecars.set(name, { data: result.body, mtime: Date.now() });
           return done(201);
         }
         // A new name next to the file is the app's own (a lock or a temporary copy), never one that
-        // is already in the folder and wasn't shared.
+        // is already in the folder and wasn't shared — and never through a symlink (including dangling).
         const isNew = !this._ours(s, name);
-        if (isNew && fs.existsSync(file)) return done(403);
-        await new Promise((resolve, reject) => {
-          const ws = fs.createWriteStream(file);
-          ws.on('error', reject);
-          ws.on('finish', resolve);
-          req.on('aborted', () => ws.destroy(new Error('aborted')));
-          req.pipe(ws);
-        });
+        const existing = lstatOrNull(file);
+        if (existing === false) return done(403);
+        if (isNew && existing !== null) return done(403);
+        if (existing && (existing.isSymbolicLink() || !existing.isFile())) return done(403);
+        const tmp = path.join(s.dir, `.rzlive-${crypto.randomBytes(12).toString('hex')}.tmp`);
+        const cleanupTmp = () => { try { fs.unlinkSync(tmp); } catch (_) {} };
+        const wflags = fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | (fs.constants.O_NOFOLLOW || 0);
+        let fd;
+        try { fd = fs.openSync(tmp, wflags, 0o600); } catch (_) { return done(500); }
+        if (req.aborted) {
+          try { fs.closeSync(fd); } catch (_) {}
+          cleanupTmp();
+          return undefined;
+        }
+        try {
+          await new Promise((resolve, reject) => {
+            let ws;
+            try {
+              ws = fs.createWriteStream(tmp, { fd, autoClose: true });
+            } catch (e) {
+              try { fs.closeSync(fd); } catch (_) {}
+              return reject(e);
+            }
+            let finished = false;
+            let err = null;
+            const cleanupListeners = () => {
+              req.removeListener('aborted', onAbort);
+              req.removeListener('error', onErr);
+              req.removeListener('close', onClose);
+            };
+            const abort = (e) => {
+              if (err) return;
+              err = e || new Error('aborted');
+              req.unpipe(ws);
+              ws.destroy();
+            };
+            const onAbort = () => abort(new Error('aborted'));
+            const onErr = (e) => abort(e);
+            const onClose = () => { if (!req.complete) abort(new Error('aborted')); };
+            ws.on('error', (e) => abort(e));
+            ws.on('finish', () => { finished = true; });
+            ws.on('close', () => {
+              cleanupListeners();
+              if (err) return reject(err);
+              if (!finished || !req.complete || req.aborted) return reject(new Error('aborted'));
+              resolve();
+            });
+            req.on('aborted', onAbort);
+            req.on('error', onErr);
+            req.on('close', onClose);
+            req.pipe(ws);
+          });
+        } catch (e) {
+          cleanupTmp();
+          if (req.aborted || res.destroyed) return undefined;
+          throw e;
+        }
+        try {
+          const after = lstatOrNull(file);
+          if (after === false) { cleanupTmp(); return done(403); }
+          if (isNew) {
+            if (after !== null) { cleanupTmp(); return done(403); }
+            fs.linkSync(tmp, file);
+            cleanupTmp();
+          } else {
+            if (after && (after.isSymbolicLink() || !after.isFile())) { cleanupTmp(); return done(403); }
+            fs.renameSync(tmp, file);
+          }
+        } catch (e) {
+          cleanupTmp();
+          if (e && e.code === 'EEXIST') return done(403);
+          throw e;
+        }
         if (isNew) s.made.add(name);
         return done(isNew ? 201 : 204);
       }
@@ -243,6 +428,8 @@ class LiveShare {
         if (!name) return done(403);
         if (s.sidecars.delete(name)) return done(204);
         if (!this._ours(s, name)) return done(404);
+        const st = lstatOrNull(file);
+        if (st === false || (st && st.isSymbolicLink())) return done(403);
         try { fs.unlinkSync(file); } catch (_) { return done(409); }
         s.made.delete(name);
         return done(204);
@@ -254,19 +441,58 @@ class LiveShare {
         if (!name || !dest || dest.above || dest.s !== s || !dest.name) return done(400);
         if (!this._ours(s, name)) return done(404);
         const to = path.join(s.dir, dest.name);
-        const exists = this._ours(s, dest.name) && fs.existsSync(to);
-        if (!this._ours(s, dest.name) && fs.existsSync(to)) return done(403); // never over a file that wasn't shared
+        const oursTo = this._ours(s, dest.name);
+        const toSt = lstatOrNull(to);
+        if (toSt === false) return done(403);
+        if (toSt && (toSt.isSymbolicLink() || !toSt.isFile())) return done(403);
+        if (!oursTo && toSt !== null) return done(403); // never over a file that wasn't shared
+        const exists = oursTo && (toSt !== null || s.sidecars.has(dest.name));
         if (exists && String(req.headers.overwrite || 'T').toUpperCase() === 'F') return done(412);
         const sc = s.sidecars.get(name);
         if (sc) {
           s.sidecars.set(dest.name, { ...sc });
           if (req.method === 'MOVE') s.sidecars.delete(name);
-          return done(201);
+          return done(exists ? 204 : 201);
         }
-        try {
-          if (req.method === 'MOVE') fs.renameSync(file, to);
-          else fs.copyFileSync(file, to);
-        } catch (_) { return done(409); }
+        const srcSt = lstatOrNull(file);
+        if (srcSt === false) return done(403);
+        if (!srcSt) return done(404);
+        if (srcSt.isSymbolicLink() || !srcSt.isFile()) return done(403);
+        if (req.method === 'MOVE') {
+          try {
+            if (!oursTo) {
+              fs.linkSync(file, to);
+              fs.unlinkSync(file);
+            } else {
+              fs.renameSync(file, to);
+            }
+          } catch (e) {
+            if (e && e.code === 'EEXIST') return done(403);
+            return done(409);
+          }
+        } else {
+          const tmp = path.join(s.dir, `.rzlive-${crypto.randomBytes(12).toString('hex')}.tmp`);
+          const cleanupTmp = () => { try { fs.unlinkSync(tmp); } catch (_) {} };
+          try {
+            await copyFileSafe(file, tmp);
+            const after = lstatOrNull(to);
+            if (after === false || (after && (after.isSymbolicLink() || !after.isFile()))) {
+              cleanupTmp();
+              return done(403);
+            }
+            if (!oursTo) {
+              if (after !== null) { cleanupTmp(); return done(403); }
+              fs.linkSync(tmp, to);
+              cleanupTmp();
+            } else {
+              fs.renameSync(tmp, to);
+            }
+          } catch (e) {
+            cleanupTmp();
+            if (e && (e.code === 'EEXIST' || e.code === 'ELOOP' || e.code === 'EPERM')) return done(403);
+            return done(409);
+          }
+        }
         if (dest.name !== s.file) s.made.add(dest.name);
         if (req.method === 'MOVE' && name !== s.file) s.made.delete(name);
         return done(exists ? 204 : 201);
@@ -284,7 +510,7 @@ class LiveShare {
       && okName(info.file) && typeof info.volume === 'string' && okName(info.volume) && /^[A-Za-z0-9+/=]{100,8000}$/.test(String(info.cert || '')) && Array.isArray(info.hosts);
     if (!ok) throw new Error('The shared file could not be opened');
     const cert = `-----BEGIN CERTIFICATE-----\n${info.cert.match(/.{1,64}/g).join('\n')}\n-----END CERTIFICATE-----\n`;
-    const host = await this._reach(info.hosts.filter((h) => typeof h === 'string' && net.isIPv4(h)).slice(0, 8), info.port, cert);
+    const host = await this._reach(info.hosts.filter((h) => okHost(h, this.allowLoopback)).slice(0, 8), info.port, cert);
     if (!host) throw new Error('The other computer could not be reached over the network');
     while (this.mounts.length >= MAX_MOUNTS) await this._unmount(this.mounts[0]);
     const m = { at: '', token: info.token };
@@ -297,7 +523,17 @@ class LiveShare {
       throw e;
     }
     this.mounts.push(m);
-    const p = /^[A-Z]:$/i.test(m.at) ? `${m.at}\\${info.file}` : path.join(m.at, info.file);
+    let p;
+    if (/^[A-Z]:$/i.test(m.at)) {
+      p = `${m.at}\\${info.file}`;
+    } else {
+      const base = path.resolve(m.at);
+      p = path.resolve(base, info.file);
+      if (path.dirname(p) !== base || path.basename(p) !== info.file) {
+        await this._unmount(m);
+        throw new Error('The shared file could not be opened');
+      }
+    }
     console.log(`[rzlive] mounted ${info.volume}`);
     return p;
   }
@@ -386,4 +622,4 @@ class LiveShare {
   }
 }
 
-module.exports = { LiveShare, volumeOf, addresses };
+module.exports = { LiveShare, volumeOf, addresses, okHost, MAX_SIDECAR_BYTES };

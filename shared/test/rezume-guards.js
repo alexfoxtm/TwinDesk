@@ -12,6 +12,8 @@
 //   9. A dismissed phone app (read through wireless debugging) comes back once it was left.
 //  10. Nothing about what is open (address, title, path) reaches a log line.
 //  11. The apps mac/activity.js never offers (Finder, the Dock, TwinDesk itself, a keyboard...).
+//  12. RZ_DONE with live info is ignored when live is off or the doc was taken as a copy.
+//  13. RZ_DONE with mismatched or traversal live.file (or a bad mounted path) is rejected.
 // Each case is reported on its own line, so one that fails names itself.
 // Run: node shared/test/rezume-guards.js
 'use strict';
@@ -261,6 +263,84 @@ it('the apps mac/activity.js never offers', async () => {
   for (const id of ['com.apple.Safari', 'com.google.Chrome', 'com.microsoft.Word', 'com.spotify.client']) {
     assert.ok(!SKIP.test(id), id + ' may be offered');
   }
+});
+
+// ---- 12. RZ_DONE live payload cannot bypass live:false or how:'copy' ----
+it('RZ_DONE live payload is ignored when live is off or the document was taken as a copy', async () => {
+  const p = pair(); p.bus.up = true;
+  const mounted = [];
+  const opened = [];
+  const live = { mount: async (info) => { mounted.push(info); return '/Volumes/v/' + info.file; }, stop() {}, shutdown() {} };
+  const b = side(p.link.b, { live, open: { url() {}, file: (x) => opened.push(x), phoneApp() {} } });
+  b.c.live = false;
+  p.bus.b.emit('welcome');
+  p.bus.b.emit(P.T.RZ_POLICY, { on: true, docs: true, live: true });
+  p.bus.b.emit(P.T.RZ_OFFER, { id: 'c1', kind: 'doc', name: 'report.docx', live: true });
+  await b.take();
+  assert.strictEqual(b.waiting && b.waiting.how, 'copy');
+  p.bus.b.emit(P.T.RZ_DONE, { id: 'c1', ok: true, live: { port: 1234, token: 'a'.repeat(32), volume: 'report (ReZume)', file: 'report.docx', cert: 'x', hosts: ['10.0.0.2'] } });
+  await wait(20);
+  assert.deepStrictEqual(mounted, [], 'live.mount not called when live is off / how is copy');
+  assert.deepStrictEqual(opened, [], 'open.file not called');
+
+  // live is enabled, but the user explicitly chose a copy: RZ_DONE live payload must still be ignored
+  b.c.live = true;
+  b.apply();
+  p.bus.b.emit(P.T.RZ_OFFER, { id: 'c2', kind: 'doc', name: 'report.docx', live: true });
+  await b.take(b.incoming, 'copy');
+  assert.strictEqual(b.waiting && b.waiting.how, 'copy');
+  p.bus.b.emit(P.T.RZ_DONE, { id: 'c2', ok: true, live: { port: 1234, token: 'b'.repeat(32), volume: 'report (ReZume)', file: 'report.docx', cert: 'x', hosts: ['10.0.0.2'] } });
+  await wait(20);
+  assert.deepStrictEqual(mounted, [], 'live.mount not called when how is copy');
+  assert.deepStrictEqual(opened, [], 'open.file not called when how is copy');
+
+  // live was taken, then turned off before RZ_DONE arrived: must not mount
+  p.bus.b.emit(P.T.RZ_OFFER, { id: 'c3', kind: 'doc', name: 'report.docx', live: true });
+  await b.take(b.incoming, 'live');
+  assert.strictEqual(b.waiting && b.waiting.how, 'live');
+  b.c.live = false;
+  p.bus.b.emit(P.T.RZ_DONE, { id: 'c3', ok: true, live: { port: 1234, token: 'c'.repeat(32), volume: 'report (ReZume)', file: 'report.docx', cert: 'x', hosts: ['10.0.0.2'] } });
+  await wait(20);
+  assert.deepStrictEqual(mounted, [], 'live.mount not called after live turned off');
+  assert.deepStrictEqual(opened, [], 'open.file not called after live turned off');
+  b.shutdown();
+});
+
+// ---- 13. RZ_DONE live.file must match offered basename and stay inside mount ----
+it('RZ_DONE with mismatched or traversal live.file is rejected before mounting', async () => {
+  const p = pair(); p.bus.up = true;
+  const mounted = [];
+  const opened = [];
+  let mountResult = '/Volumes/report (ReZume)/report.docx';
+  const live = { mount: async (info) => { mounted.push(info); return mountResult; }, stop() {}, shutdown() {} };
+  const b = side(p.link.b, { live, open: { url() {}, file: (x) => opened.push(x), phoneApp() {} } });
+  b.c.live = true;
+  p.bus.b.emit('welcome');
+  p.bus.b.emit(P.T.RZ_POLICY, { on: true, docs: true, live: true });
+
+  for (const bad of ['evil.app', '../report.docx', 'sub/report.docx', '..\\report.docx', '..', '.', '', 'report.docx\0.txt']) {
+    const id = 'bad-' + mounted.length + '-' + opened.length + '-' + bad.length;
+    p.bus.b.emit(P.T.RZ_OFFER, { id, kind: 'doc', name: 'report.docx', live: true });
+    await b.take(b.incoming, 'live');
+    assert.strictEqual(b.waiting && b.waiting.how, 'live');
+    p.bus.b.emit(P.T.RZ_DONE, { id, ok: true, live: { port: 1234, token: 'a'.repeat(32), volume: 'report (ReZume)', file: bad, cert: 'x', hosts: ['10.0.0.2'] } });
+    await wait(10);
+    assert.deepStrictEqual(mounted, [], 'mount not called for bad live.file: ' + JSON.stringify(bad));
+    assert.deepStrictEqual(opened, [], 'open.file not called for bad live.file: ' + JSON.stringify(bad));
+    assert.ok(b.view.message, 'failure message shown for bad live.file: ' + JSON.stringify(bad));
+  }
+
+  // Even if mount returns a traversed or mismatched path, open.file must reject it
+  for (const badPath of ['/Volumes/report (ReZume)/../report.docx', '/Volumes/report (ReZume)/evil.app', 'relative/report.docx']) {
+    mountResult = badPath;
+    p.bus.b.emit(P.T.RZ_OFFER, { id: 'mp-' + badPath.length, kind: 'doc', name: 'report.docx', live: true });
+    await b.take(b.incoming, 'live');
+    p.bus.b.emit(P.T.RZ_DONE, { id: 'mp-' + badPath.length, ok: true, live: { port: 1234, token: 'a'.repeat(32), volume: 'report (ReZume)', file: 'report.docx', cert: 'x', hosts: ['10.0.0.2'] } });
+    await wait(10);
+    assert.deepStrictEqual(opened, [], 'open.file not called for bad mounted path: ' + badPath);
+    assert.ok(b.view.message, 'failure message shown for bad mounted path: ' + badPath);
+  }
+  b.shutdown();
 });
 
 (async () => {
