@@ -51,7 +51,6 @@ class Link extends EventEmitter {
     // session is up there; a different certificate there only makes it an address not to try again.
     this.badAt = new Set(); // 'address:port' where something else answered, till the next session
     this.silentSeen = new Map(); // hostId -> Set<'address:port'> that did not answer, till that host's stored address fails or next session
-    this.triedHosts = new Set(); // hostIds that had their turn this cycle: both addresses failed, or, after such a one, no session
     this.dialSeen = null; // discovery's entry this attempt dials
     this.ctx = null; // peer context while authed
     this.attempt = 0;
@@ -142,6 +141,7 @@ class Link extends EventEmitter {
       if (this.stopped && this.stopped.why !== 'local') this.stopped = null;
       if (!this.stopped && this.status.state === 'stopped') this._setStatus('reconnecting', '');
     }
+    if (this.saidBy === hostId) this.busyBy = ''; // also while another one is dialled: it is not that one's word
     this.hosts = this.hosts.filter((h) => h.id !== hostId);
     this._save();
     if (!this.hosts.length) this._setStatus('idle', '');
@@ -188,7 +188,6 @@ class Link extends EventEmitter {
     this.given = named.id && named.address ? { address: named.address, port: named.port } : null;
     this.silent.clear();
     this.silentSeen.clear();
-    this.triedHosts.clear();
     this.attempt = 0;
     this._scheduleReconnect(0);
   }
@@ -430,7 +429,6 @@ class Link extends EventEmitter {
     this.busyBy = '';
     this.badAt.clear();
     this.silentSeen.clear();
-    this.triedHosts.clear();
     const seen = this.dialSeen;
     if (seen && (seen.address !== this.host.address || seen.port !== this.host.port)) {
       Object.assign(this.host, { address: seen.address, port: seen.port }); // the host is here now: proven
@@ -498,14 +496,8 @@ class Link extends EventEmitter {
           set.add(this.dialSeen.address + ':' + this.dialSeen.port);
         } else if (!this.dialSeen && this.dialled === stored) {
           this.silentSeen.delete(this.host.id); // this host's own stored address failed too: discovery may be tried again next cycle
-          this.triedHosts.add(this.host.id); // advance to another visible host before retrying this one
         }
       }
-    } else if (!wasAuthed && this.host && this.triedHosts.size) {
-      // One we only got to because another gave no answer, and it gave no session either (in use, say): it had
-      // its turn, so the cycle goes on and gets back to the first. A first choice that answers needs no turn
-      // taken from it: it is there, and asked again rather than swapped for another host.
-      this.triedHosts.add(this.host.id);
     }
     if (!wasAuthed && this.host && this.pressedId && this.host.id !== this.pressedId && this._pressed()) {
       this.silent.clear(); // fallback host did not connect: retry the pressed host within its press window
@@ -594,12 +586,9 @@ class Link extends EventEmitter {
         if (!held || !held.released) this.takeover = false;
         return this._setStatus('standby', '');
       }
-      const visible = this.hosts.filter((h) => this._inSight(h));
-      let inSight = visible.find((h) => !this.triedHosts.has(h.id));
-      if (!inSight && visible.length) {
-        this.triedHosts.clear();
-        inSight = visible[0];
-      }
+      // The first in sight, also while it gives no answer: on to the next one, and a word from that one (asleep,
+      // in use, another certificate) would hold back the first when it returns. Connect picks another.
+      const inSight = this.hosts.find((h) => this._inSight(h));
       let host = preferred || inSight || this.hosts[0];
       if (pressed && !this.pressedId) this.pressedId = host.id;
       let way = this._way(host, preferred && this.given);

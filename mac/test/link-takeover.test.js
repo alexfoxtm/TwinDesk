@@ -1167,80 +1167,42 @@ test('ipc.js: starting a newer Connect cancels a previous phone-switch reservati
   assert.equal(connectState.busy, false);
 });
 
-test('Direct: automatic reconnect advances to visible B after exhausting both dead discovery and dead stored addresses of A', async (t) => {
-  const b = await busyHost(t, B);
-  const deadA1 = await freePort();
-  const deadA2 = await freePort();
-  const { link, hellos } = direct(t, [entry(A, deadA1), entry(B, b.port)], {
-    resolve: (id) => (id === A ? { address: '127.0.0.1', port: deadA2 } : id === B ? { address: '127.0.0.1', port: b.port } : null),
+for (const how of ['asleep', 'in use']) {
+  test(`Direct: automatic reconnect stays with the first host in sight while it is down, so one that is ${how} cannot hold it back`, async (t) => {
+    const b = await busyHost(t, B);
+    if (how === 'asleep') b.server.asleep = true;
+    const stored = await freePort();
+    const ports = { [A]: await freePort(), [B]: b.port }; // where discovery sees them
+    const { link, hellos } = direct(t, [entry(A, stored), entry(B, b.port)], { resolve: (id) => ({ address: '127.0.0.1', port: ports[id] }) });
+    for (let i = 0; i < 4; i++) { // both of A's addresses, twice
+      link.lastError = '';
+      retry(link);
+      await waitFor(() => !link.ws && (link.lastError || link.asleep), 'the retry to end', 4000);
+    }
+    assert.deepEqual(hellos, [], 'B is not asked');
+    const a = await busyHost(t, A, stored); // A is back, and free
+    a.server.release();
+    await waitFor(() => !a.user(), 'the phone to be gone');
+    for (let i = 0; i < 2 && !link.authed; i++) {
+      link.lastError = '';
+      retry(link);
+      await waitFor(() => link.authed || (!link.ws && link.lastError), 'the retry to end', 4000);
+    }
+    assert.deepEqual(hellos, [[A, false]]);
+    assert.equal(link.authed, true);
   });
-  retry(link); // dial 1: A discovery (deadA2) -> fails
-  await failed(link);
-  assert.equal(link.host.id, A);
-  link.lastError = '';
-  retry(link); // dial 2: A stored (deadA1) -> fails, marks A tried
-  await failed(link);
-  assert.equal(link.host.id, A);
-  link.lastError = '';
-  retry(link); // dial 3: advances to visible B instead of looping on A!
+}
+
+test('Direct: forgetting the host that said busy takes its word with it, also while another one is dialled', async (t) => {
+  const a = await busyHost(t, A);
+  const { link, hellos } = direct(t, [entry(A, a.port), entry(B, await freePort())]);
+  retry(link);
   await answered(link, hellos);
-  assert.deepEqual(hellos, [[B, false]]);
-  assert.equal(link.host.id, B);
-});
-
-test('Direct: automatic reconnect goes back to A when it returns after dead A gave way to a busy B', async (t) => {
-  const b = await busyHost(t, B);
-  const deadA1 = await freePort();
-  const deadA2 = await freePort();
-  const { link, hellos } = direct(t, [entry(A, deadA1), entry(B, b.port)], {
-    resolve: (id) => (id === A ? { address: '127.0.0.1', port: deadA2 } : id === B ? { address: '127.0.0.1', port: b.port } : null),
-  });
-  retry(link); // A where discovery sees it
+  assert.ok(link.view().status.busy);
+  link._connect('session', link.hosts[1]); // B's turn
   await failed(link);
-  link.lastError = '';
-  retry(link); // A where it was stored
-  await failed(link);
-  retry(link); // B, which is in use
-  await answered(link, hellos);
-  assert.deepEqual(hellos, [[B, false]]);
-  const a = await busyHost(t, A, deadA1); // A is back, and free
-  a.server.release();
-  await waitFor(() => !a.user(), 'the phone to be gone');
-  for (let i = 0; i < 2 && !link.authed; i++) { // both of A's addresses, at most
-    link.lastError = '';
-    retry(link);
-    await waitFor(() => link.authed || (!link.ws && link.lastError), 'the retry to end', 4000);
-  }
-  assert.deepEqual(hellos, [[B, false], [A, false]], 'the busy B is not asked again before A');
-  assert.equal(link.authed, true);
-  assert.equal(b.user(), PHONE);
-});
-
-test('Direct: automatic reconnect tries C after dead A and busy B, and never leaves a busy first choice for another host', async (t) => {
-  const C = 'eeeeeeee-0000-4000-8000-00000000000e';
-  const b = await busyHost(t, B);
-  const c = await busyHost(t, C);
-  c.server.release();
-  await waitFor(() => !c.user(), 'the phone to be gone');
-  const at = (port) => ({ address: '127.0.0.1', port });
-  const ports = { [A]: await freePort(), [B]: b.port, [C]: c.port };
-  const first = direct(t, [entry(A, ports[A]), entry(B, b.port), entry(C, c.port)], { resolve: (id) => at(ports[id]) });
-  retry(first.link);
-  await failed(first.link);
-  retry(first.link);
-  await answered(first.link, first.hellos);
-  retry(first.link);
-  await answered(first.link, first.hellos, 2);
-  assert.deepEqual(first.hellos, [[B, false], [C, false]]);
-  first.link.stop();
-  await waitFor(() => !c.user(), 'our session to be gone');
-
-  const second = direct(t, [entry(B, b.port), entry(C, c.port)], { resolve: (id) => at(ports[id]) });
-  for (let i = 1; i <= 3; i++) {
-    retry(second.link);
-    await answered(second.link, second.hellos, i);
-  }
-  assert.deepEqual(second.hellos, [[B, false], [B, false], [B, false]], 'the first choice is there, only in use: C is not connected instead');
+  link.forget(A);
+  assert.equal(link.view().status.busy, '', 'the page offers no Take over of B for what A said');
 });
 
 test('ipc.js: Forget during a connectAddress lookup cancels it and clears its busy state', async (t) => {
@@ -1317,11 +1279,12 @@ test('pairing.js: a deferred invited hello waiting on fx2Wait does not replace a
   assert.equal(srv.current.deviceId, PHONE, 'phone keeps its session');
 });
 
-test('Multi-device ipc.js: disconnect cancels an in-flight connectAddress lookup and clears busy state', async (t) => {
+for (const how of ['disconnect', 'forgetHost', 'forgetPeer', 'forget']) test(`Multi-device ipc.js: ${how} cancels an in-flight connectAddress lookup and clears busy state`, async (t) => {
   const b = await busyHost(t, B);
   const { link, hellos } = mesh(t, entry(B, b.port));
   let resolveAsk;
   const connectState = {};
+  const pairings = [];
   const ipcMain = new EventEmitter();
   ipcMain.setMaxListeners(0);
   ipcMain.handle = () => {};
@@ -1333,10 +1296,12 @@ test('Multi-device ipc.js: disconnect cancels an in-flight connectAddress lookup
     actions = setupIpc({
       state: { connect: connectState, permissions: {}, addresses: [] },
       server: { current: null, disconnect() {}, server: { clients: new Map(), sockets: [] } },
-      link: { hosts: [entry(B, b.port)], list: () => [link], get: (id) => (id === B ? link : null) },
+      link: { hosts: [entry(B, b.port)], list: () => [link], get: (id) => (id === B ? link : null), forget() {}, startPairing: () => pairings.push(B) },
       pairing: { list: () => [{ id: B, name: 'b', os: P.OS.MAC }] },
       discovery: { ask: () => new Promise((r) => { resolveAsk = r; }), get: () => null, invite() {} },
-      hub: { bus: { onPeer() {} } },
+      hub: { bus: { onPeer() {} }, forgetPeer() {}, keepOut() {} },
+      kvm: { forgetDevice() {} },
+      terminal: { forget() {} },
       pushState() {},
     });
   } finally {
@@ -1345,10 +1310,11 @@ test('Multi-device ipc.js: disconnect cancels an in-flight connectAddress lookup
 
   const p = actions.connectAddress('127.0.0.1');
   assert.equal(connectState.busy, true);
-  actions.disconnect();
-  assert.equal(connectState.busy, false, 'disconnect cleared lookup busy state');
+  actions[how](B);
+  assert.equal(connectState.busy, false, `${how} cleared lookup busy state`);
   resolveAsk({ id: B, name: 'b', os: P.OS.MAC, address: '127.0.0.1', port: b.port });
   await p;
   await sleep(1700);
   assert.deepEqual(hellos, [], 'cancelled Mesh connectAddress never triggered follow-up takeover');
+  assert.deepEqual(pairings, [], 'nor a new pairing');
 });

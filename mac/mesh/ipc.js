@@ -357,6 +357,7 @@ function setupIpc(ctx) {
     },
     forgetPeer(deviceId) {
       if (!ctx.hub) return;
+      dropLookup(); // its answer may be the forgotten one
       ctx.notifs?.clearOtp?.(String(deviceId));
       ctx.proximityLock?.forget(String(deviceId));
       ctx.hub.forgetPeer(String(deviceId));
@@ -374,6 +375,7 @@ function setupIpc(ctx) {
       ctx.link.cancelPair();
     },
     forgetHost(hostId) {
+      dropLookup();
       const id = String(hostId);
       ctx.link.forget(id);
       ctx.hub?.keepOut(id); // not introduced again by another device
@@ -1038,6 +1040,7 @@ function setupIpc(ctx) {
       ctx.pairing.respond(!!allow);
     },
     forget(deviceId) {
+      dropLookup();
       if (ctx.notifs?.clearOtp && deviceId != null && deviceId !== '') ctx.notifs.clearOtp(String(deviceId));
       if (ctx.batteryAlerts && deviceId != null && deviceId !== '') ctx.batteryAlerts.forget(String(deviceId));
       if (ctx.disconnectAlerts && deviceId != null && deviceId !== '') ctx.disconnectAlerts.forget(String(deviceId));
