@@ -102,13 +102,13 @@ Weights are regular, medium, semibold and bold only ([Apple asks to avoid the li
 
 | Part | Mac | Web | Android |
 |---|---|---|---|
-| Thin bar, progress track | 2 (planned `--r-bar`) | 4 | 4 dp |
-| Badge, key cap, tag | 4 (planned `--r-mark`) | 8 | `shapes.small` (8) |
-| Button, field, menu item | 6 (planned `--r-control`) | `--r-btn` 999 (exists), field 12 | Material defaults |
-| Sidebar row, tile, thumbnail | 8 (planned `--r-row`) | 12 | `shapes.medium` (12) |
-| Card, note, banner | 12 (planned `--r-card`) | `--r-card` 16 (exists, 22 today) | `shapes.large` (16), as `SettingsGroup` in `M3Ui.kt` |
-| Sheet, popover, hero | 16 (planned `--r-sheet`) | hero 28, page sheet 32 | `shapes.extraLarge` (28) |
-| Pill, switch, dot | 999 or 50% | 999 or 50% | `CircleShape` |
+| Thin bar, progress track | 2 (planned `--r-bar`) | `--r-bar` 4 | 4 dp |
+| Badge, key cap, tag | 4 (planned `--r-mark`) | `--r-mark` 8 | `shapes.small` (8) |
+| Button, field, menu item | 6 (planned `--r-control`) | `--r-btn` 999, `--r-field` 12 | Material defaults |
+| Sidebar row, tile, thumbnail | 8 (planned `--r-row`) | `--r-row` 12, a large tile or a message `--r-tile` 20 | `shapes.medium` (12) |
+| Card, note, banner | 12 (planned `--r-card`) | `--r-card` 16 | `shapes.large` (16), as `SettingsGroup` in `M3Ui.kt` |
+| Sheet, popover, hero | 16 (planned `--r-sheet`) | hero and tab bar `--r-hero` 28, page sheet `--r-sheet` 32 | `shapes.extraLarge` (28) |
+| Pill, switch, dot | 999 or 50% | `--r-btn` 999 or 50% | `CircleShape` |
 
 A part inside a padded container uses the next smaller step, so the corners look concentric (**ours**).
 

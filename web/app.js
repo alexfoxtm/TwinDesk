@@ -2328,7 +2328,7 @@
         body.replaceChildren(
           card(tr('Share menu'), [row(tr('Share to TwinDesk'), STANDALONE ? tr('Share photos, files and links from any app to {name}.', { name: pcName() }) : tr('Install TwinDesk to add it to the Android share menu.'), [inst])]),
           card(tr('App shortcuts'), [row(tr('Quick actions'), tr('Touch and hold the TwinDesk icon for Send files, Clipboard and Trackpad.'))]),
-          card(tr('Automation apps'), [el('div', { class: 'pad16', style: 'gap:var(--space-8)' }, [
+          card(tr('Automation apps'), [el('div', { class: 'pad16', style: 'gap:var(--space-4)' }, [
             el('div', { class: 'muted', text: tr('Use this link in Tasker, MacroDroid or HTTP Shortcuts to read (GET) or set (POST) the computer’s clipboard.') }),
             copyBox(() => U('/api/clip')),
           ])]),
@@ -2339,7 +2339,7 @@
         body.replaceChildren(
           warn,
           card('', [row(tr('Install as an app'), tr('Opens TwinDesk in its own window'), [inst])]),
-          card(tr('Command line'), [el('div', { class: 'pad16', style: 'gap:var(--space-8)' }, [
+          card(tr('Command line'), [el('div', { class: 'pad16', style: 'gap:var(--space-4)' }, [
             el('div', { class: 'muted', text: tr('Read {name}’s clipboard', { name: pcName() }) }), copyBox(() => `curl -s "${U('/api/clip')}"`),
             el('div', { class: 'muted', text: tr('Set the clipboard') }), copyBox(() => `echo "text" | curl -s --data-binary @- "${U('/api/clip')}"`),
             el('div', { class: 'muted', text: tr('Send a file') }), copyBox(() => `curl -s --data-binary @photo.jpg "${U('/api/up', '&name=photo.jpg')}"`),
