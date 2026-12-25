@@ -2,8 +2,8 @@
 /* Debug tab (shared/ui-debug.js): output boxes, the screenshot, the command and search fields. */
 
 .debug-out {
-  margin: 0 14px 10px;
-  padding: 8px 10px;
+  margin: 0 var(--space-12) var(--space-8);
+  padding: var(--space-8);
   max-height: 320px;
   overflow: auto;
   font: var(--text-callout)/1.45 ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace;
@@ -19,7 +19,7 @@
 
 .debug-shot {
   display: block;
-  margin: 0 14px 10px;
+  margin: 0 var(--space-12) var(--space-8);
   max-width: calc(100% - 28px);
   max-height: 360px;
   object-fit: contain;
