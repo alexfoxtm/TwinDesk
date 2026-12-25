@@ -83,7 +83,9 @@ final class Files: Feature {
     private final class Incoming {
         let id: String, batch: String, name: String, rel: String, size: Int64, from: String
         let url: URL
-        let handle: FileHandle
+        private let handle: FileHandle
+        private let handleLock = NSLock()
+        private var handleClosed = false
         var hash = SHA256()
         var got: Int64 = 0
         var seq = 0
@@ -91,6 +93,7 @@ final class Files: Feature {
         var heldEnd: JSON?
         var fx2Hashes: [String]? // fx2: the ranges' hashes, once every one is in (file.end {fx2} must match)
         var stop2: (() -> Void)? // the fx2 fetch under way
+        var pullTask: URLSessionDownloadTask? // the fx download under way
         var tries = 0 // which fetch is the live one (an older one's end is ignored)
         var proposal: [String] = [] // the leading ranges file.accept proposed for a kept file
         var have: [String] = [] // the proposal the computer accepted (fx2 skips these ranges)
@@ -100,6 +103,51 @@ final class Files: Feature {
         var seeded = false
         init(id: String, batch: String, name: String, rel: String, size: Int64, url: URL, handle: FileHandle, from: String) {
             self.id = id; self.batch = batch; self.name = name; self.rel = rel; self.size = size; self.url = url; self.handle = handle; self.from = from
+        }
+
+        deinit { closeHandle() }
+
+        var isClosed: Bool {
+            handleLock.lock()
+            defer { handleLock.unlock() }
+            return handleClosed
+        }
+
+        func write(_ data: Data) throws {
+            handleLock.lock()
+            defer { handleLock.unlock() }
+            guard !handleClosed else { throw CocoaError(.fileWriteUnknown) }
+            try handle.write(contentsOf: data)
+        }
+
+        func truncate(atOffset offset: UInt64) {
+            handleLock.lock()
+            defer { handleLock.unlock() }
+            guard !handleClosed else { return }
+            try? handle.truncate(atOffset: offset)
+        }
+
+        func seek(toOffset offset: UInt64) {
+            handleLock.lock()
+            defer { handleLock.unlock() }
+            guard !handleClosed else { return }
+            try? handle.seek(toOffset: offset)
+        }
+
+        func closeHandle() {
+            handleLock.lock()
+            defer { handleLock.unlock() }
+            guard !handleClosed else { return }
+            handleClosed = true
+            try? handle.close()
+        }
+
+        func stopAndClose() {
+            stop2?()
+            stop2 = nil
+            pullTask?.cancel()
+            pullTask = nil
+            closeHandle()
         }
     }
 
@@ -185,6 +233,9 @@ final class Files: Feature {
     private var fx2Broken = false // fx2 failed before a byte went: the fx way for the rest of the session
     private let io = DispatchQueue(label: "td.files")
     private var pumping = false
+    var pullTempDir: () -> URL = { FileManager.default.temporaryDirectory } // tests isolate fx-* temp files
+    var onPullCopyChunk: (() -> Void)? // tests synchronize mid-copy cancellation
+    func drainIO() { io.sync {} }
 
     // An interrupted receive worth continuing: its complete leading ranges, by computer, relative
     // path and size. The file stays in Received until it is resumed, dropped, or keptMs passes
@@ -239,7 +290,7 @@ final class Files: Feature {
     override init(_ core: Core) {
         super.init(core)
         // Documents holds Received and the folders fs.expect writes into (Hub.at stays inside it).
-        let documents = Self.receivedLocation.deletingLastPathComponent()
+        let documents = Self.documentsLocation
         DispatchQueue.global(qos: .utility).async { Self.sweepPartials(in: documents) }
     }
 
@@ -250,7 +301,7 @@ final class Files: Feature {
     // Keep the complete leading ranges of a file the computer cut off or paused. Less than one
     // whole range, or a whole file, is not worth a continuation: the file goes.
     private func keep(_ f: Incoming) {
-        try? f.handle.close()
+        f.stopAndClose()
         // fx2 finishes ranges out of order and pre-sizes the file, so the prefix is what finished
         // in order, not the file's length or a byte count. A range named past a file shortened by
         // an early failure is forgotten: the prefix still in the file is kept.
@@ -289,6 +340,21 @@ final class Files: Feature {
         let d = receivedLocation
         try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
         return d
+    }
+
+    private static var documentsLocation: URL {
+        receivedLocation.deletingLastPathComponent()
+    }
+
+    private static var outboxLocation: URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("Outbox", isDirectory: true)
+    }
+
+    private static func isInside(_ url: URL, directory: URL) -> Bool {
+        let dir = directory.standardizedFileURL.resolvingSymlinksInPath().path
+        let prefix = dir.hasSuffix("/") ? dir : dir + "/"
+        let path = url.standardizedFileURL.resolvingSymlinksInPath().path
+        return path.hasPrefix(prefix)
     }
 
     // Compare directory identities so aliases of Received hit the same Activity list.
@@ -370,8 +436,9 @@ final class Files: Feature {
             shareError = tr("Couldn’t send to {name}", ["name": prompt.hostName])
         }
         for file in outgoing { file.state = "cancelled"; file.stop?() }
-        for f in incoming.values { keep(f) } // a dropped session may be continued
+        let activeIncoming = Array(incoming.values)
         incoming.removeAll()
+        for f in activeIncoming { keep(f) } // a dropped session may be continued
         outgoing.removeAll()
         var interrupted = [String]()
         for i in batches.indices where !batches[i].finished {
@@ -549,9 +616,9 @@ final class Files: Feature {
             // The computer did not start after the proposal: its bytes are cut off, so the
             // proposal no longer names anything in the file.
             f.proposal = []
-            try? f.handle.truncate(atOffset: 0)
+            f.truncate(atOffset: 0)
         }
-        try? f.handle.seek(toOffset: UInt64(off))
+        f.seek(toOffset: UInt64(off))
         f.off = off
         if off > 0, !f.seeded {
             f.seeded = true
@@ -567,12 +634,12 @@ final class Files: Feature {
         f.off = off
         f.have = off > 0 ? f.proposal : []
         if off > 0 {
-            try? f.handle.seek(toOffset: UInt64(off))
+            f.seek(toOffset: UInt64(off))
         } else {
             // Not honoured: the prefix goes with the truncation, so it is not proposed again.
             f.proposal = []
-            try? f.handle.truncate(atOffset: 0)
-            try? f.handle.seek(toOffset: 0)
+            f.truncate(atOffset: 0)
+            f.seek(toOffset: 0)
         }
     }
 
@@ -583,8 +650,9 @@ final class Files: Feature {
         begin(f, m)
         guard let d = Data(base64Encoded: m.str("data", max: Proto.fileChunkBytes * 2)), m.int("seq") == f.seq,
               f.off + f.got + Int64(d.count) <= f.size else { return abort(f.id, "out of order", tell: true) }
+        do { try f.write(d) }
+        catch { return abort(f.id, "write failed: \(error.localizedDescription)", tell: true) }
         f.seq += 1
-        f.handle.write(d)
         f.hash.update(data: d)
         f.got += Int64(d.count)
         addGot(f.batch, Int64(d.count))
@@ -594,7 +662,7 @@ final class Files: Feature {
         guard let f = incoming[m.str("id", max: 128)] else { return }
         if f.pulling { f.heldEnd = m; return }
         incoming.removeValue(forKey: f.id)
-        try? f.handle.close()
+        f.closeHandle()
         let ok = f.off + f.got == f.size && (f.fx2Hashes.map { Fx2.same(m["fx2"], $0) } ?? (Data(f.hash.finalize()).hex == m.str("sha256", max: 64)))
         if !ok {
             try? FileManager.default.removeItem(at: f.url)
@@ -621,8 +689,7 @@ final class Files: Feature {
         let files = incoming.values.filter { $0.batch == batch }
         for f in files {
             incoming.removeValue(forKey: f.id)
-            f.stop2?()
-            try? f.handle.close()
+            f.stopAndClose()
             try? FileManager.default.removeItem(at: f.url)
         }
         batches[i].finished = true
@@ -636,7 +703,7 @@ final class Files: Feature {
 
     private func abort(_ id: String, _ why: String, tell: Bool) {
         guard let f = incoming.removeValue(forKey: id) else { return }
-        try? f.handle.close()
+        f.stopAndClose()
         try? FileManager.default.removeItem(at: f.url)
         if tell { core.send(msg(Proto.T.fileCancel, ["id": id])) }
         NSLog("TwinDesk: file %@: %@", f.name, why)
@@ -655,6 +722,8 @@ final class Files: Feature {
             return
         }
         f.pulling = true
+        let tempDir = pullTempDir()
+        let onChunk = onPullCopyChunk
         let task = core.link.urlSession.downloadTask(with: req) { [weak self] tmp, res, err in
             guard let self = self else { return }
             var error = err?.localizedDescription
@@ -662,29 +731,36 @@ final class Files: Feature {
             // The download's file goes away when this returns: moved aside at once (a rename), then
             // copied into ours and hashed off the session's queue.
             var kept: URL?
-            if error == nil, let tmp = tmp {
-                let k = FileManager.default.temporaryDirectory.appendingPathComponent("fx-" + UUID().uuidString)
+            if error == nil, let tmp = tmp, !f.isClosed {
+                let k = tempDir.appendingPathComponent("fx-" + UUID().uuidString)
                 if (try? FileManager.default.moveItem(at: tmp, to: k)) != nil { kept = k } else { error = "move failed" }
             }
             self.io.async {
-            var hashed: (SHA256, Int64)?
-            if let k = kept { hashed = Self.copy(k, into: f.handle); try? FileManager.default.removeItem(at: k) }
-            DispatchQueue.main.async {
-                f.pulling = false
-                guard self.incoming[f.id] === f else { return }
-                guard let (h, n) = hashed, error == nil else {
-                    NSLog("TwinDesk: fast file %@: %@", f.name, error ?? "failed")
-                    self.fxBroken = true
-                    self.core.send(msg(Proto.T.filePull, ["id": f.id, "failed": true]))
-                    return
+                defer { if let k = kept { try? FileManager.default.removeItem(at: k) } }
+                var hashed: (SHA256, Int64)?
+                if let k = kept, !f.isClosed {
+                    hashed = Self.copy(k, onChunk: onChunk) { try f.write($0) }
                 }
-                f.hash = h
-                f.got = n
-                self.addGot(f.batch, n)
-                if let e = f.heldEnd { f.heldEnd = nil; self.end(e) }
-            }
+                DispatchQueue.main.async {
+                    f.pullTask = nil
+                    f.pulling = false
+                    guard self.incoming[f.id] === f else { return }
+                    guard let (h, n) = hashed, error == nil else {
+                        NSLog("TwinDesk: fast file %@: %@", f.name, error ?? "failed")
+                        f.truncate(atOffset: UInt64(f.off))
+                        f.seek(toOffset: UInt64(f.off))
+                        self.fxBroken = true
+                        self.core.send(msg(Proto.T.filePull, ["id": f.id, "failed": true]))
+                        return
+                    }
+                    f.hash = h
+                    f.got = n
+                    self.addGot(f.batch, n)
+                    if let e = f.heldEnd { f.heldEnd = nil; self.end(e) }
+                }
             }
         }
+        f.pullTask = task
         task.resume()
     }
 
@@ -701,8 +777,8 @@ final class Files: Feature {
         f.fx2Done.stop() // the ranges are truncated back to the prefix: forget them
         stop?()
         // The chunks come at the offset a resume started from; keep that prefix.
-        try? f.handle.truncate(atOffset: UInt64(f.off))
-        try? f.handle.seek(toOffset: UInt64(f.off))
+        f.truncate(atOffset: UInt64(f.off))
+        f.seek(toOffset: UInt64(f.off))
     }
 
     // file.pull {fx2, size}: its ranges fetched at once, each written at its offset. {failed, fx2}
@@ -742,8 +818,8 @@ final class Files: Feature {
                 // offset. Forget the ranges first: their bytes are cut off, and a later record
                 // must not bring them back.
                 f.fx2Done.stop()
-                try? f.handle.truncate(atOffset: UInt64(f.off))
-                try? f.handle.seek(toOffset: UInt64(f.off))
+                f.truncate(atOffset: UInt64(f.off))
+                f.seek(toOffset: UInt64(f.off))
                 self.core.send(msg(Proto.T.filePull, ["id": f.id, "failed": true, "fx2": 1]))
             case .failure(let e):
                 self.abort(f.id, "fast file (fx2): \(e.why)", tell: true)
@@ -752,17 +828,25 @@ final class Files: Feature {
     }
 
     // The downloaded file's bytes into ours, hashed as they go.
-    private static func copy(_ from: URL, into: FileHandle) -> (SHA256, Int64)? {
+    static func copy(_ from: URL, into: FileHandle) -> (SHA256, Int64)? {
+        copy(from) { try into.write(contentsOf: $0) }
+    }
+
+    private static func copy(_ from: URL, onChunk: (() -> Void)? = nil, write: (Data) throws -> Void) -> (SHA256, Int64)? {
         guard let r = try? FileHandle(forReadingFrom: from) else { return nil }
         defer { try? r.close() }
         var h = SHA256()
         var n: Int64 = 0
         while true {
-            let d = r.readData(ofLength: 1 << 20)
-            if d.isEmpty { break }
-            into.write(d)
+            let chunk: Data?
+            do { chunk = try r.read(upToCount: 1 << 20) }
+            catch { return nil }
+            guard let d = chunk, !d.isEmpty else { break }
+            do { try write(d) }
+            catch { return nil }
             h.update(data: d)
             n += Int64(d.count)
+            onChunk?()
         }
         return (h, n)
     }
@@ -822,7 +906,7 @@ final class Files: Feature {
 
     func importInbox() {
         let fm = FileManager.default
-        let inbox = fm.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("Inbox", isDirectory: true)
+        let inbox = Self.documentsLocation.appendingPathComponent("Inbox", isDirectory: true)
         guard let items = try? fm.contentsOfDirectory(at: inbox, includingPropertiesForKeys: nil), !items.isEmpty else { return flushShares() }
         for u in items { adopt(u) }
         flushShares()
@@ -831,19 +915,21 @@ final class Files: Feature {
     // A file handed to us (onOpenURL with a file, the Inbox): kept in Caches/Outbox until sent.
     func adopt(_ url: URL) {
         let fm = FileManager.default
-        let out = fm.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("Outbox", isDirectory: true)
+        let out = Self.outboxLocation
         try? fm.createDirectory(at: out, withIntermediateDirectories: true)
         let dest = out.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try? fm.createDirectory(at: dest, withIntermediateDirectories: true)
         let target = dest.appendingPathComponent(url.lastPathComponent)
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        // Ours (Inbox, a temporary copy): moved. Anyone else's (opened in place from the Files app,
-        // LSSupportsOpeningDocumentsInPlace): copied, the original stays where it is.
-        let home = URL(fileURLWithPath: NSHomeDirectory()).resolvingSymlinksInPath().path
-        let mine = url.resolvingSymlinksInPath().path.hasPrefix(home + "/") || url.path.hasPrefix(FileManager.default.temporaryDirectory.path)
+        // Ours (Documents/Inbox, temporaryDirectory): moved. Anyone else's — including our own
+        // Documents/ and Documents/Received/ opened in place from the Files app
+        // (LSSupportsOpeningDocumentsInPlace) — copied, so the original stays where it is.
+        let inbox = Self.documentsLocation.appendingPathComponent("Inbox", isDirectory: true)
+        let mine = Self.isInside(url, directory: inbox) || Self.isInside(url, directory: fm.temporaryDirectory)
         if !mine || (try? fm.moveItem(at: url, to: target)) == nil { try? fm.copyItem(at: url, to: target) }
         if fm.fileExists(atPath: target.path) { pendingShares.append(target) }
+        else { try? fm.removeItem(at: dest) }
     }
 
     // Files already in Outbox (ShareIn): sent now, or once connected.
@@ -1091,8 +1177,10 @@ final class Files: Feature {
         defer { try? r.close() }
         var h = SHA256()
         while true {
-            let d = r.readData(ofLength: 1 << 20)
-            if d.isEmpty { break }
+            let chunk: Data?
+            do { chunk = try r.read(upToCount: 1 << 20) }
+            catch { return nil }
+            guard let d = chunk, !d.isEmpty else { break }
             h.update(data: d)
         }
         return Data(h.finalize()).hex
