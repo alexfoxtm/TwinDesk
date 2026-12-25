@@ -378,26 +378,26 @@ fun NavItem(icon: ImageVector, colors: List<Color>, label: String, selected: Boo
     // soft tint; the icons stay the coloured tiles (as More's list has them).
     // Aurora's nav row: a line icon, an accent wash when selected, and the feature's own green dot.
     if (Modern.on) return Row(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(8.dp)).alpha(if (enabled) 1f else 0.4f)
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(MaterialTheme.shapes.medium).alpha(if (enabled) 1f else 0.4f)
             .background(if (selected) pal.accentSoft else Color.Transparent)
-            .border(1.dp, if (selected) pal.edge else Color.Transparent, RoundedCornerShape(8.dp))
-            .clickable(enabled = enabled, onClick = onClick).padding(horizontal = 9.dp, vertical = 6.dp),
+            .border(1.dp, if (selected) pal.edge else Color.Transparent, MaterialTheme.shapes.medium)
+            .clickable(enabled = enabled, onClick = onClick).padding(horizontal = Space.s12, vertical = Space.s8),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(icon, null, tint = pal.text, modifier = Modifier.size(16.dp))
-        Text(label, color = pal.text, fontSize = 15.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(start = 10.dp).weight(1f))
+        Text(label, color = pal.text, style = MaterialTheme.typography.bodyLarge, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(start = Space.s12).weight(1f))
         if (isNew) NewPill()
         if (on) Dot(pal.good, 6)
     }
     Row(
-        Modifier.fillMaxWidth().height(40.dp).clip(RoundedCornerShape(8.dp)).alpha(if (enabled) 1f else 0.4f)
-            .background(if (selected) pal.accent else Color.Transparent).clickable(enabled = enabled, onClick = onClick).padding(horizontal = 8.dp),
+        Modifier.fillMaxWidth().height(40.dp).clip(MaterialTheme.shapes.medium).alpha(if (enabled) 1f else 0.4f)
+            .background(if (selected) pal.accent else Color.Transparent).clickable(enabled = enabled, onClick = onClick).padding(horizontal = Space.s8),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Tile(icon, colors)
-        Text(label, color = if (selected) Color.White else pal.text, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(start = 10.dp).weight(1f))
+        Text(label, color = if (selected) Color.White else pal.text, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(start = Space.s12).weight(1f))
         if (isNew) NewPill()
         if (on) Dot(if (selected) Color.White else pal.good, 7)
     }
@@ -422,8 +422,8 @@ object NewMark {
 
 @Composable
 fun NewPill() {
-    Text(tr("New"), color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1,
-        modifier = Modifier.padding(horizontal = 6.dp).clip(RoundedCornerShape(20.dp)).background(Color(0xFF0A84FF)).padding(horizontal = 6.dp, vertical = 1.dp))
+    Text(tr("New"), color = Color.White, fontSize = TypeSize.s11, fontWeight = FontWeight.Bold, maxLines = 1,
+        modifier = Modifier.padding(horizontal = Space.s4).clip(CircleShape).background(Color(0xFF0A84FF)).padding(horizontal = Space.s8, vertical = 1.dp))
 }
 
 // ---- page parts ----
@@ -433,21 +433,21 @@ fun NewPill() {
 fun AppearanceCard() {
     MacCard(tr("Appearance")) {
         MacRow(tr("Theme"), tr("System follows this phone’s light or dark setting"), first = true) {
-            Row(Modifier.clip(RoundedCornerShape(8.dp)).background(pal.trackOff).padding(2.dp)) {
+            Row(Modifier.clip(MaterialTheme.shapes.small).background(pal.trackOff).padding(Space.s2)) {
                 for ((v, label) in listOf("system" to tr("System"), "light" to tr("Light"), "dark" to tr("Dark"))) {
                     val on = Look.theme == v
-                    Text(label, color = if (on) pal.text else pal.muted, fontSize = 13.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
-                        modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(if (on) pal.card else Color.Transparent)
-                            .clickable { Look.pickTheme(v) }.padding(horizontal = 12.dp, vertical = 6.dp))
+                    Text(label, color = if (on) pal.text else pal.muted, fontSize = TypeSize.s14, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
+                        modifier = Modifier.clip(RoundedCornerShape(Radius.r4)).background(if (on) pal.card else Color.Transparent)
+                            .clickable { Look.pickTheme(v) }.padding(Space.s8))
                 }
             }
         }
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-            Text(tr("Accent colour"), color = pal.text, fontSize = 15.sp)
-            Text(tr("System uses this phone’s wallpaper colours"), color = pal.muted, fontSize = 12.5.sp)
+        Column(Modifier.fillMaxWidth().padding(Space.s16)) {
+            Text(tr("Accent colour"), color = pal.text, style = MaterialTheme.typography.bodyLarge)
+            Text(tr("System uses this phone’s wallpaper colours"), color = pal.muted, style = MaterialTheme.typography.bodyMedium)
             val ctx = androidx.compose.ui.platform.LocalContext.current
             val sys = Look.system(ctx, isSystemInDarkTheme())
-            Row(Modifier.padding(top = 10.dp).horizontalScroll(androidx.compose.foundation.rememberScrollState()).selectableGroup(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.padding(top = Space.s8).horizontalScroll(androidx.compose.foundation.rememberScrollState()).selectableGroup(), horizontalArrangement = Arrangement.spacedBy(Space.s8)) {
                 for (c in listOf(0L) + Look.ACCENTS) {
                     val color = if (c == 0L) sys else Color(c)
                     val on = Look.accent == c
@@ -461,7 +461,7 @@ fun AppearanceCard() {
                     ) {
                         Box(
                             Modifier.size(26.dp).clip(CircleShape)
-                                .border(BorderStroke(2.dp, if (on) color else Color.Transparent), CircleShape).padding(4.dp).clip(CircleShape)
+                                .border(BorderStroke(2.dp, if (on) color else Color.Transparent), CircleShape).padding(Space.s4).clip(CircleShape)
                                 .background(if (c == 0L) Brush.sweepGradient(listOf(color, color, color.copy(alpha = 0.45f), color.copy(alpha = 0.45f))) else SolidColor(color)),
                         )
                     }
@@ -475,21 +475,21 @@ fun AppearanceCard() {
 @Composable
 fun LanguageCard(core: Core) {
     MacCard(tr("Language")) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-            Text(tr("Language"), color = pal.text, fontSize = 15.sp)
-            Text(tr("The language TwinDesk uses on this phone"), color = pal.muted, fontSize = 12.5.sp)
+        Column(Modifier.fillMaxWidth().padding(Space.s16)) {
+            Text(tr("Language"), color = pal.text, style = MaterialTheme.typography.bodyLarge)
+            Text(tr("The language TwinDesk uses on this phone"), color = pal.muted, style = MaterialTheme.typography.bodyMedium)
             // A list, not segments: five names don't fit side by side on a phone. Each row is a
             // radio button for TalkBack, at least 48 dp tall; the flag and the tick are decoration.
-            Column(Modifier.padding(top = 10.dp).fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(pal.trackOff).padding(2.dp).selectableGroup()) {
+            Column(Modifier.padding(top = Space.s8).fillMaxWidth().clip(MaterialTheme.shapes.small).background(pal.trackOff).padding(Space.s2).selectableGroup()) {
                 for ((code, label) in I18n.LANGUAGES) {
                     val on = I18n.lang == code
-                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(6.dp)).background(if (on) pal.card else Color.Transparent)
-                        .selectable(selected = on, role = Role.RadioButton) { core.setLanguage(code) }.padding(horizontal = 12.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(Radius.r4)).background(if (on) pal.card else Color.Transparent)
+                        .selectable(selected = on, role = Role.RadioButton) { core.setLanguage(code) }.padding(horizontal = Space.s12, vertical = Space.s8), verticalAlignment = Alignment.CenterVertically) {
                         I18n.FLAGS[code]?.let { flag ->
-                            Text(flag, fontSize = 18.sp, modifier = Modifier.padding(end = 10.dp).clearAndSetSemantics {})
+                            Text(flag, fontSize = 18.sp /* optical: a flag, shown as a picture */, modifier = Modifier.padding(end = Space.s12).clearAndSetSemantics {})
                         }
-                        Text(label, color = if (on) pal.text else pal.muted, fontSize = 14.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal, modifier = Modifier.weight(1f))
-                        if (on) Text("✓", color = pal.accent, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clearAndSetSemantics {})
+                        Text(label, color = if (on) pal.text else pal.muted, fontSize = TypeSize.s14, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal, modifier = Modifier.weight(1f))
+                        if (on) Text("✓", color = pal.accent, fontSize = TypeSize.s14, fontWeight = FontWeight.Bold, modifier = Modifier.clearAndSetSemantics {})
                     }
                 }
             }
@@ -499,11 +499,11 @@ fun LanguageCard(core: Core) {
 
 @Composable
 fun PageHead(title: String, desc: String, master: Boolean? = null, onMaster: (Boolean) -> Unit = {}) {
-    Row(verticalAlignment = Alignment.Top, modifier = Modifier.padding(bottom = 14.dp)) {
+    Row(verticalAlignment = Alignment.Top, modifier = Modifier.padding(bottom = Space.s16)) {
         Column(Modifier.weight(1f)) {
             // A page title is a heading, so TalkBack can jump between pages by heading.
             Text(title, style = MaterialTheme.typography.headlineMedium, color = pal.text, modifier = Modifier.semantics { heading() })
-            if (desc.isNotEmpty()) Text(desc, color = pal.muted, fontSize = 14.sp, modifier = Modifier.padding(top = 2.dp))
+            if (desc.isNotEmpty()) Text(desc, color = pal.muted, fontSize = TypeSize.s14, modifier = Modifier.padding(top = Space.s2))
         }
         if (master != null) MacSwitch(master, onMaster, label = title)
     }
@@ -525,16 +525,16 @@ fun MacSwitch(on: Boolean, onChange: ((Boolean) -> Unit)?, enabled: Boolean = tr
 // A card with an optional title above it (the Mac's `.card-wrap`).
 @Composable
 fun MacCard(title: String = "", modifier: Modifier = Modifier, action: (@Composable () -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
-    Column(modifier.padding(bottom = 16.dp)) {
+    Column(modifier.padding(bottom = Space.s16)) {
         if (action != null) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(title, fontWeight = FontWeight.SemiBold, fontSize = if (Modern.on) 15.sp else 14.sp, color = pal.text, modifier = Modifier.weight(1f).padding(start = if (Modern.on) 6.dp else 2.dp, bottom = 6.dp))
-            Box(Modifier.padding(bottom = 6.dp)) { action() }
-        } else if (title.isNotEmpty()) Text(title, fontWeight = FontWeight.SemiBold, fontSize = if (Modern.on) 15.sp else 14.sp, color = pal.text, modifier = Modifier.padding(start = if (Modern.on) 6.dp else 2.dp, bottom = if (Modern.on) 8.dp else 6.dp))
+            Text(title, style = MaterialTheme.typography.titleSmall, color = pal.text, modifier = Modifier.weight(1f).padding(start = Space.s16, bottom = Space.s8))
+            Box(Modifier.padding(end = Space.s4, bottom = Space.s8)) { action() }
+        } else if (title.isNotEmpty()) Text(title, style = MaterialTheme.typography.titleSmall, color = pal.text, modifier = Modifier.padding(start = Space.s16, bottom = Space.s8))
         Column(
             if (Modern.on) Modifier.fillMaxWidth()
-                .shadow(6.dp, RoundedCornerShape(22.dp), ambientColor = Color.Black.copy(alpha = 0.06f), spotColor = Color.Black.copy(alpha = 0.06f))
-                .clip(RoundedCornerShape(22.dp)).background(pal.card)
-            else Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(pal.card).border(BorderStroke(1.dp, pal.line), RoundedCornerShape(12.dp)),
+                .shadow(6.dp, MaterialTheme.shapes.large, ambientColor = Color.Black.copy(alpha = 0.06f), spotColor = Color.Black.copy(alpha = 0.06f))
+                .clip(MaterialTheme.shapes.large).background(pal.card)
+            else Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).background(pal.card).border(BorderStroke(1.dp, pal.line), MaterialTheme.shapes.medium),
             content = content,
         )
     }
@@ -545,23 +545,23 @@ fun MacCard(title: String = "", modifier: Modifier = Modifier, action: (@Composa
 @Composable
 fun MacRow(label: String, hint: String = "", first: Boolean = false, onClick: (() -> Unit)? = null, modifier: Modifier = Modifier, controls: @Composable RowScope.() -> Unit = {}) {
     Column {
-        if (!first) Box(Modifier.padding(start = if (Modern.on) 20.dp else 16.dp, end = if (Modern.on) 20.dp else 0.dp).fillMaxWidth().height(if (Modern.on) 0.5.dp else 1.dp).background(pal.line))
+        if (!first) Box(Modifier.padding(start = Space.s16).fillMaxWidth().height(if (Modern.on) 0.5.dp else 1.dp).background(pal.line))
         Layout(
             content = {
                 Column {
                     Text(label, color = pal.text, style = MaterialTheme.typography.bodyLarge)
-                    if (hint.isNotEmpty()) Text(hint, color = pal.muted, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 1.dp))
+                    if (hint.isNotEmpty()) Text(hint, color = pal.muted, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = Space.s2))
                 }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), content = controls)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s8), content = controls)
             },
             modifier = Modifier.fillMaxWidth()
                 .let { if (onClick != null) it.clickable(role = Role.Button, onClick = onClick) else it }
                 .then(modifier)
-                .padding(horizontal = if (Modern.on) 20.dp else 16.dp, vertical = if (Modern.on) 14.dp else 12.dp),
+                .padding(Space.s16),
         ) { ms, c ->
             val w = c.maxWidth
             val ctl = ms[1].measure(Constraints(maxWidth = w))
-            val gap = if (ctl.width > 0) 12.dp.roundToPx() else 0
+            val gap = if (ctl.width > 0) Space.s12.roundToPx() else 0
             if (w - ctl.width - gap >= w * 0.45f) {
                 val lbl = ms[0].measure(Constraints(maxWidth = w - ctl.width - gap))
                 val h = maxOf(lbl.height, ctl.height)
@@ -571,7 +571,7 @@ fun MacRow(label: String, hint: String = "", first: Boolean = false, onClick: ((
                 }
             } else {
                 val lbl = ms[0].measure(Constraints(maxWidth = w))
-                val v = 10.dp.roundToPx()
+                val v = Space.s8.roundToPx()
                 layout(w, lbl.height + v + ctl.height) {
                     lbl.place(0, 0)
                     ctl.place(w - ctl.width, lbl.height + v)
@@ -594,7 +594,7 @@ fun SwitchRow(label: String, hint: String, on: Boolean, first: Boolean = false, 
 @Composable
 fun MacDisplayPick(displays: List<MacDisplay>, selectedId: String, onDark: Boolean = false, onPick: (String) -> Unit) {
     if (displays.size < 2) return
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Space.s4), verticalAlignment = Alignment.CenterVertically) {
         for (d in displays) {
             val label = d.label()
             if (d.id == selectedId) FilledTonalButton(onClick = {}) { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
@@ -611,25 +611,25 @@ fun MacDisplayPick(displays: List<MacDisplay>, selectedId: String, onDark: Boole
 fun Note(text: String, kind: String = "info") {
     if (text.isEmpty()) return
     val bg = when (kind) { "bad" -> pal.bad.copy(alpha = 0.12f); "warn" -> pal.warn.copy(alpha = 0.14f); else -> pal.accentSoft }
-    Text(text, color = pal.text, fontSize = 13.5.sp, modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp).clip(RoundedCornerShape(10.dp)).background(bg).padding(12.dp))
+    Text(text, color = pal.text, fontSize = TypeSize.s14, modifier = Modifier.fillMaxWidth().padding(bottom = Space.s16).clip(MaterialTheme.shapes.large).background(bg).padding(Space.s16))
 }
 
 @Composable
 fun Pill(text: String, kind: String = "") {
     val c = when (kind) { "good" -> pal.good; "bad" -> pal.bad; "muted" -> pal.muted; else -> pal.accent }
-    Text(text, color = c, fontSize = 12.sp, fontWeight = FontWeight.Medium, modifier = Modifier.clip(RoundedCornerShape(20.dp)).background(c.copy(alpha = 0.14f)).padding(horizontal = 9.dp, vertical = 2.dp))
+    Text(text, color = c, fontSize = TypeSize.s12, fontWeight = FontWeight.Medium, modifier = Modifier.clip(CircleShape).background(c.copy(alpha = 0.14f)).padding(horizontal = Space.s8, vertical = Space.s2))
 }
 
 // A direction card's head: device glyph + name, an arrow line, the other device (the Mac's `.dir-head`).
 @Composable
 fun DirHead(from: String, fromPhone: Boolean, to: String, toPhone: Boolean) {
-    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(start = Space.s16, end = Space.s16, top = Space.s16, bottom = Space.s8), verticalAlignment = Alignment.CenterVertically) {
         Icon(if (fromPhone) Ico.phone else Ico.display, null, tint = pal.accent, modifier = Modifier.size(18.dp))
-        Text(from, fontWeight = FontWeight.SemiBold, color = pal.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 6.dp).weight(1f, false))
-        Box(Modifier.weight(1f).padding(horizontal = 10.dp).height(2.dp).clip(RoundedCornerShape(1.dp)).background(Brush.horizontalGradient(listOf(pal.accent.copy(alpha = 0.3f), pal.accent))))
-        Text("›", color = pal.accent, fontWeight = FontWeight.Bold, modifier = Modifier.padding(end = 8.dp))
+        Text(from, fontWeight = FontWeight.SemiBold, color = pal.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = Space.s8).weight(1f, false))
+        Box(Modifier.weight(1f).padding(horizontal = Space.s8).height(2.dp).clip(RoundedCornerShape(1.dp)).background(Brush.horizontalGradient(listOf(pal.accent.copy(alpha = 0.3f), pal.accent))))
+        Text("›", color = pal.accent, fontWeight = FontWeight.Bold, modifier = Modifier.padding(end = Space.s8))
         Icon(if (toPhone) Ico.phone else Ico.display, null, tint = pal.muted, modifier = Modifier.size(18.dp))
-        Text(to, fontWeight = FontWeight.SemiBold, color = pal.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 6.dp).weight(1f, false))
+        Text(to, fontWeight = FontWeight.SemiBold, color = pal.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = Space.s8).weight(1f, false))
     }
 }
 
@@ -639,7 +639,7 @@ fun MacSlider(value: Float, range: ClosedFloatingPointRange<Float>, steps: Int, 
     Row(verticalAlignment = Alignment.CenterVertically) {
         Slider(v, { v = it }, valueRange = range, steps = steps, onValueChangeFinished = { onDone(v) }, modifier = Modifier.width(170.dp),
             colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = pal.accent, inactiveTrackColor = pal.trackOff))
-        Text(format(v), color = pal.muted, fontSize = 13.sp, modifier = Modifier.width(52.dp), textAlign = TextAlign.End)
+        Text(format(v), color = pal.muted, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(52.dp), textAlign = TextAlign.End)
     }
 }
 
@@ -658,26 +658,26 @@ fun LayoutPicker(me: String, other: String, side: String, onPick: (String) -> Un
             else -> tr("Down arrow")
         }
         Box(
-            modifier.clip(RoundedCornerShape(8.dp))
+            modifier.clip(MaterialTheme.shapes.small)
                 .background(if (on) pal.accentSoft else Color.Transparent)
-                .border(BorderStroke(if (on) 2.dp else 1.dp, if (on) pal.accent else pal.faint.copy(alpha = 0.6f)), RoundedCornerShape(8.dp))
+                .border(BorderStroke(if (on) 2.dp else 1.dp, if (on) pal.accent else pal.faint.copy(alpha = 0.6f)), MaterialTheme.shapes.small)
                 .then(if (on) Modifier else Modifier.semantics { contentDescription = arrow })
                 .clickable(role = Role.Button) { onPick(s) },
             contentAlignment = Alignment.Center,
-        ) { if (on) Text(other, color = pal.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, textAlign = TextAlign.Center, modifier = Modifier.padding(4.dp)) }
+        ) { if (on) Text(other, color = pal.accent, fontSize = TypeSize.s12, fontWeight = FontWeight.SemiBold, maxLines = 2, textAlign = TextAlign.Center, modifier = Modifier.padding(Space.s4)) }
     }
-    Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxWidth().padding(Space.s16), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Space.s8)) {
         Slot("top", Modifier.width(150.dp).height(44.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(horizontalArrangement = Arrangement.spacedBy(Space.s8), verticalAlignment = Alignment.CenterVertically) {
             Slot("left", Modifier.width(90.dp).height(100.dp))
             Box(
-                Modifier.width(150.dp).height(100.dp).clip(RoundedCornerShape(8.dp)).background(pal.accent),
+                Modifier.width(150.dp).height(100.dp).clip(MaterialTheme.shapes.small).background(pal.accent),
                 contentAlignment = Alignment.Center,
-            ) { Text(me, color = Color.White, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, modifier = Modifier.padding(6.dp)) }
+            ) { Text(me, color = Color.White, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, modifier = Modifier.padding(Space.s8)) }
             Slot("right", Modifier.width(90.dp).height(100.dp))
         }
         Slot("bottom", Modifier.width(150.dp).height(44.dp))
         val where = mapOf("left" to tr("to the left of"), "right" to tr("to the right of"), "top" to tr("above"), "bottom" to tr("below"))[side]
-        Text(tr("{other} is {where} {me}. Tap a side to move it.", "other" to other, "where" to where, "me" to me), color = pal.muted, fontSize = 13.sp, textAlign = TextAlign.Center)
+        Text(tr("{other} is {where} {me}. Tap a side to move it.", "other" to other, "where" to where, "me" to me), color = pal.muted, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
     }
 }

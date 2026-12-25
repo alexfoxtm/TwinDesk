@@ -41,7 +41,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 
 // The vertical overflow the Material 3 (and One UI) menus use; Ico.more is the horizontal dots.
 internal val MoreVert: ImageVector = lineIcon("moreVert", "M10 4.5h.1 M10 10h.1 M10 15.5h.1")
@@ -55,9 +54,9 @@ internal fun SettingsGroup(
     action: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Column(modifier.padding(bottom = 16.dp)) {
+    Column(modifier.padding(bottom = Space.s16)) {
         if (title.isNotEmpty() || action != null) Row(
-            Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, bottom = 4.dp),
+            Modifier.fillMaxWidth().padding(start = Space.s16, end = Space.s4, bottom = Space.s4),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             // A group title is a heading, so TalkBack can jump between sections. An empty title
@@ -95,7 +94,7 @@ internal fun SettingsRow(
         supportingContent = if (hint.isNotEmpty()) ({ Text(hint) }) else null,
         trailingContent = if (trailing != null) ({
             Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(Space.s8),
                 verticalAlignment = Alignment.CenterVertically,
                 content = trailing,
             )
@@ -134,7 +133,7 @@ internal fun SettingsSwitchRow(
 @Composable
 private fun SettingsDivider(first: Boolean) {
     if (!first) HorizontalDivider(
-        modifier = Modifier.padding(start = 16.dp),
+        modifier = Modifier.padding(start = Space.s16),
         color = MaterialTheme.colorScheme.outlineVariant,
     )
 }
@@ -162,7 +161,7 @@ internal fun StatusChip(text: String, kind: String = "") {
             style = MaterialTheme.typography.labelLarge,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+            modifier = Modifier.padding(horizontal = Space.s8, vertical = Space.s4),
         )
     }
 }

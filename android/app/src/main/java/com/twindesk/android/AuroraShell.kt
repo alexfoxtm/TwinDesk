@@ -20,8 +20,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -47,6 +49,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.util.Locale
@@ -211,23 +214,23 @@ internal fun AuroraTopBar(peer: String, live: Boolean, waiting: Boolean, modifie
             .drawBehind {
                 drawLine(edge, Offset(0f, size.height), Offset(size.width, size.height), strokeWidth = 1.dp.toPx())
             }
-            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .padding(horizontal = Space.s16, vertical = Space.s8)
             .testTag("shell-top-bar"),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(Space.s12),
     ) {
         Spacer(Modifier.weight(1f))
         Row(
             Modifier.widthIn(max = 220.dp).heightIn(min = 32.dp)
-                .clip(RoundedCornerShape(20.dp))
-                .border(1.dp, pal.edge, RoundedCornerShape(20.dp))
-                .padding(horizontal = 10.dp, vertical = 4.dp),
+                .clip(CircleShape)
+                .border(1.dp, pal.edge, CircleShape)
+                .padding(horizontal = Space.s12, vertical = Space.s4),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Dot(when { live -> pal.good; waiting -> pal.warn; else -> pal.faint }, 6)
             Text(
-                peer, color = pal.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(start = 6.dp),
+                peer, color = pal.muted, fontSize = TypeSize.s12, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(start = Space.s8),
             )
         }
     }
@@ -240,7 +243,7 @@ internal fun AuroraCommandBar(
     content: @Composable RowScope.() -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(12.dp)
+    val shape = MaterialTheme.shapes.medium
     Row(
         modifier
             .shadow(6.dp, shape, ambientColor = Color.Black.copy(alpha = 0.08f), spotColor = Color.Black.copy(alpha = 0.16f))
@@ -248,21 +251,22 @@ internal fun AuroraCommandBar(
             .clip(shape)
             .background(Brush.horizontalGradient(AuroraStrip))
             .padding(1.dp)
-            .clip(RoundedCornerShape(11.dp))
+            .clip(RoundedCornerShape(11.dp)) /* optical: the bar's 12 less its 1 dp line */
             .background(pal.panel)
             .onFocusChanged { focused = it.isFocused }
             .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
             .heightIn(min = 48.dp)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
+            .padding(horizontal = Space.s12, vertical = Space.s8),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(Space.s12),
         content = content,
     )
 }
 
+// inset: a card's own 16 on the page, 12 in the sidebar, where its icon lines up with the pages' icons.
 @Composable
-internal fun AuroraDeviceCard(device: ShellDevice, modifier: Modifier = Modifier, onClick: (ShellDevice) -> Unit) {
-    val shape = RoundedCornerShape(13.dp)
+internal fun AuroraDeviceCard(device: ShellDevice, modifier: Modifier = Modifier, inset: Dp = Space.s16, onClick: (ShellDevice) -> Unit) {
+    val shape = MaterialTheme.shapes.medium
     val edge = pal.edge
     val accent = pal.accent
     val selectedEdge = androidx.compose.ui.graphics.lerp(edge, accent, 0.58f)
@@ -277,14 +281,14 @@ internal fun AuroraDeviceCard(device: ShellDevice, modifier: Modifier = Modifier
             .clickable(role = Role.Button, onClick = { onClick(device) })
             .onFocusChanged { focused = it.isFocused }
             .semantics { selected = device.connected }
-            .padding(horizontal = 12.dp, vertical = 9.dp),
+            .padding(horizontal = inset, vertical = Space.s8),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(if (device.phone) Ico.phone else Ico.display, null, tint = pal.text, modifier = Modifier.size(17.dp))
-        Column(Modifier.padding(start = 10.dp).weight(1f)) {
-            Text(device.name, color = pal.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Column(Modifier.padding(start = Space.s12).weight(1f)) {
+            Text(device.name, color = pal.text, fontSize = TypeSize.s14, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val sub = shellDeviceSubtitle(device)
-            if (sub.isNotEmpty()) Text(sub, color = pal.muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (sub.isNotEmpty()) Text(sub, color = pal.muted, fontSize = TypeSize.s11, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Dot(
             when {
@@ -304,23 +308,23 @@ internal fun AuroraPairCard(modifier: Modifier = Modifier, onClick: () -> Unit) 
     var focused by remember { mutableStateOf(false) }
     Row(
         modifier.fillMaxWidth().heightIn(min = 60.dp)
-            .clip(RoundedCornerShape(13.dp))
+            .clip(MaterialTheme.shapes.medium)
             .drawBehind {
                 drawRoundRect(
                     color = if (focused) accent else edge,
                     style = Stroke(width = 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 7f))),
-                    cornerRadius = CornerRadius(13.dp.toPx(), 13.dp.toPx()),
+                    cornerRadius = CornerRadius(Radius.r12.toPx(), Radius.r12.toPx()),
                 )
             }
             .clickable(role = Role.Button, onClick = onClick)
             .onFocusChanged { focused = it.isFocused }
-            .padding(horizontal = 12.dp, vertical = 9.dp),
+            .padding(horizontal = Space.s16, vertical = Space.s8),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(Ico.link, null, tint = pal.text, modifier = Modifier.size(17.dp))
         Text(
-            tr("Pair a device"), color = pal.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
-            modifier = Modifier.padding(start = 10.dp),
+            tr("Pair a device"), color = pal.text, fontSize = TypeSize.s14, fontWeight = FontWeight.SemiBold, maxLines = 1,
+            modifier = Modifier.padding(start = Space.s12),
         )
     }
 }
@@ -331,17 +335,17 @@ internal fun AuroraDeviceGrid(core: Core, version: Int, onConnection: Boolean, o
     val devices = shellDevicesFrom(core).filterNot { it.connected }
     val showAdd = auroraShowsPairCard(onConnection)
     if (devices.isEmpty() && !showAdd) return
-    Column(Modifier.padding(bottom = 16.dp)) {
-        Text(tr("Devices"), color = pal.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-        Spacer(Modifier.height(8.dp))
+    Column(Modifier.padding(bottom = Space.s16)) {
+        Text(tr("Devices"), color = pal.text, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(start = Space.s16))
+        Spacer(Modifier.height(Space.s8))
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val cols = auroraDeviceColumns(maxWidth.value)
             val extra = if (showAdd) 1 else 0
             val count = devices.size + extra
             val rows = (count + cols - 1) / cols
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(Space.s8)) {
                 for (row in 0 until rows) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.s8)) {
                         for (col in 0 until cols) {
                             val index = row * cols + col
                             Box(Modifier.weight(1f)) {
@@ -365,8 +369,8 @@ internal fun AuroraDeviceColumn(core: Core, version: Int, openOverview: () -> Un
     @Suppress("UNUSED_EXPRESSION") version
     val devices = shellDevicesFrom(core)
     if (devices.isEmpty()) return
-    Column(Modifier.padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        for (device in devices) AuroraDeviceCard(device) { activateShellDevice(core, it, openOverview) }
+    Column(Modifier.padding(bottom = Space.s12), verticalArrangement = Arrangement.spacedBy(Space.s8)) {
+        for (device in devices) AuroraDeviceCard(device, inset = Space.s12) { activateShellDevice(core, it, openOverview) }
     }
 }
 
@@ -375,11 +379,11 @@ internal fun AuroraSectionLabel(name: String) {
     Text(
         name.uppercase(Locale.forLanguageTag(I18n.lang)),
         color = pal.muted,
-        fontSize = 10.sp,
+        fontSize = TypeSize.s11,
         fontWeight = FontWeight.SemiBold,
         letterSpacing = 0.8.sp,
         maxLines = 1,
-        modifier = Modifier.padding(start = 9.dp, top = 11.dp, bottom = 3.dp),
+        modifier = Modifier.padding(start = Space.s12, top = Space.s12, bottom = Space.s4),
     )
 }
 
@@ -387,16 +391,16 @@ internal fun AuroraSectionLabel(name: String) {
 internal fun AuroraThisPhone(name: String, modifier: Modifier = Modifier) {
     Row(
         modifier.fillMaxWidth().heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(MaterialTheme.shapes.medium)
             .background(pal.panel)
-            .border(1.dp, pal.edge, RoundedCornerShape(12.dp))
-            .padding(horizontal = 9.dp, vertical = 8.dp),
+            .border(1.dp, pal.edge, MaterialTheme.shapes.medium)
+            .padding(horizontal = Space.s12, vertical = Space.s8),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(Ico.phone, null, tint = pal.text, modifier = Modifier.size(17.dp))
-        Column(Modifier.padding(start = 9.dp)) {
-            Text(name, color = pal.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(tr("This phone"), color = pal.muted, fontSize = 11.sp, maxLines = 1)
+        Column(Modifier.padding(start = Space.s12)) {
+            Text(name, color = pal.text, fontSize = TypeSize.s14, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(tr("This phone"), color = pal.muted, fontSize = TypeSize.s11, maxLines = 1)
         }
     }
 }
