@@ -55,3 +55,10 @@ This repository is alexfoxtm's fork (`github.com/alexfoxtm/TwinDesk`, GPL-3.0). 
 | Code areas and lessons | `docs/AREAS.md` · `docs/LESSONS.md` |
 | Releases and changes | `docs/RELEASES.md` · `CHANGELOG.md` |
 | User guide, security, and privacy | `docs/guide/` · `SECURITY.md` · `PRIVACY.md` |
+
+## Working rules
+
+- **Scoped reviews:** Keep every review role-based and scoped to the specific bug or invariant. Block only on real correctness, crash, security, or data-loss bugs; drop non-blocking nits and do not inflate small diffs for style.
+- **Stop stuck loops early:** If a fix hits more than 2 review/fix cycles or balloons the diff, discard the branch and start fresh with a minimal fix.
+- **Right-sized gates:** Reserve heavy security reviews for auth, pairing, billing, migrations, and data-deletion paths; move verified low-risk wins through fast.
+- **Minimalism & hygiene:** Prefer simple code over unnecessary wrappers, dead shims, impossible-case handlers, or tautological tests; on cleanup passes run an adversarial check proving something is unused before deleting it. Skip items touched in the last 7 days when closing stale issues/PRs and summarize before bulk closes. Keep checks and tool calls fast and parallelized.
