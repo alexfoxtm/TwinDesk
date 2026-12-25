@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -394,12 +395,12 @@ fun DeckPage(core: Core, v: Int) {
         return
     }
     androidx.compose.material3.Button(
-        onClick = { DeckActivity.open(ctx) }, shape = RoundedCornerShape(14.dp),
+        onClick = { DeckActivity.open(ctx) }, shape = MaterialTheme.shapes.large,
         colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = pal.accent, contentColor = Color.White),
-        modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp).height(52.dp),
+        modifier = Modifier.fillMaxWidth().padding(bottom = Space.s16).height(52.dp),
     ) {
         Icon(Ico.deck, null, modifier = Modifier.size(18.dp))
-        Text(tr("Open Deck"), fontSize = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 8.dp))
+        Text(tr("Open Deck"), fontSize = TypeSize.s16, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = Space.s8))
     }
     var pinned by remember { mutableStateOf(Tiles.has(core.store, "deck")) }
     MacCard(tr("Settings")) {
@@ -435,11 +436,11 @@ internal fun DeckEditor(core: Core, d: Deck) {
     val space = spaces.firstOrNull { it.optString("id") == spaceId } ?: spaces.first()
     val pageOf = remember { mutableStateMapOf<String, String>() }
     MacCard(tr("Tiles")) {
-        Column(Modifier.padding(12.dp)) {
-            if (spaces.size > 1) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(Modifier.padding(Space.s12)) {
+            if (spaces.size > 1) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = Space.s12), horizontalArrangement = Arrangement.spacedBy(Space.s8)) {
                 for (s in spaces) {
                     FilterChip(selected = s === space, onClick = { spaceId = s.optString("id") },
-                        label = { Text(s.str("name", 30), fontSize = 13.sp, maxLines = 1) })
+                        label = { Text(s.str("name", 30), maxLines = 1) })
                 }
             }
             TileSpace(core, d, space, pageOf, editing = true, full = false) { }
@@ -503,15 +504,15 @@ fun DeckFull(core: Core, start: String = "", close: () -> Unit) {
                     .graphicsLayer { val o = -nudge.value * 28.dp.toPx(); if (d.portrait) translationY = o else translationX = o }) {
                     if (space.optString("kind") == "windows") Column(Modifier.weight(1f)) { WindowSpace(d, space) }
                     else TileSpace(core, d, space, pageOf, editing = false, full = true, step = step, onPage = { flash = it }) { to -> spaces.firstOrNull { it.optString("id") == to }?.let(toSpace) }
-                    d.done?.second?.takeIf { it.isNotEmpty() && it != "busy" }?.let { Text(tr(it), color = pal.bad, fontSize = 12.sp, maxLines = 1, modifier = Modifier.padding(top = 4.dp)) }
+                    d.done?.second?.takeIf { it.isNotEmpty() && it != "busy" }?.let { Text(tr(it), color = pal.bad, fontSize = TypeSize.s12, maxLines = 1, modifier = Modifier.padding(top = Space.s4)) }
                 }
                 if (hint && win != null && space.optString("kind") != "windows") SwipeHint(d, win.str("name", 30).ifEmpty { tr("Windows") }, nudge, toWindows)
                 if (!folded) CloseButton(Modifier.align(Alignment.TopEnd).alpha(0.55f), close)
                 if (intro) DeckIntro(d) { tourSet(ctx, "intro"); intro = false; win?.let(show) }
                 else if (tour && space.optString("kind") == "windows") WindowTour { tourSet(ctx, "windows"); tour = false }
                 flash?.let {
-                    Box(Modifier.align(Alignment.Center).clip(RoundedCornerShape(14.dp)).background(Color.Black.copy(alpha = 0.7f)).padding(horizontal = 18.dp, vertical = 10.dp)) {
-                        Text(it, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                    Box(Modifier.align(Alignment.Center).clip(MaterialTheme.shapes.large).background(Color.Black.copy(alpha = 0.7f)).padding(horizontal = Space.s16, vertical = Space.s12)) {
+                        Text(it, color = Color.White, fontSize = TypeSize.s16, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -557,15 +558,15 @@ private fun BoxScope.SwipeHint(d: Deck, name: String, nudge: Animatable<Float, *
     }
     val t by rememberInfiniteTransition(label = "hint").animateFloat(0f, 1f, infiniteRepeatable(tween(1400, easing = LinearEasing)), label = "t")
     AnimatedVisibility(shown, Modifier.align(if (d.portrait) Alignment.BottomCenter else Alignment.CenterEnd), enter = fadeIn(), exit = fadeOut()) {
-        val shape = if (d.portrait) RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp) else RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp)
+        val shape = if (d.portrait) RoundedCornerShape(topStart = Radius.r16, topEnd = Radius.r16) else RoundedCornerShape(topStart = Radius.r16, bottomStart = Radius.r16)
         val inner: @Composable () -> Unit = {
             Fingers(t, d.portrait)
-            Text(name, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-            Text(if (d.portrait) "↓" else "›", color = Color.White, fontSize = 18.sp)
+            Text(name, color = Color.White, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            Text(if (d.portrait) "↓" else "›", color = Color.White, fontSize = TypeSize.s16)
         }
-        val m = Modifier.clip(shape).background(tourBlue.copy(alpha = 0.92f)).clickable { shown = false; go() }.padding(horizontal = 10.dp, vertical = 8.dp)
-        if (d.portrait) Row(m, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) { inner() }
-        else Column(m.width(84.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) { inner() }
+        val m = Modifier.clip(shape).background(tourBlue.copy(alpha = 0.92f)).clickable { shown = false; go() }.padding(horizontal = Space.s8, vertical = Space.s8)
+        if (d.portrait) Row(m, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s8)) { inner() }
+        else Column(m.width(84.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Space.s4)) { inner() }
     }
 }
 
@@ -580,37 +581,37 @@ private fun BoxScope.DeckIntro(d: Deck, go: () -> Unit) {
     Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.78f))
         .pointerInput(Unit) { awaitEachGesture { do { val e = awaitPointerEvent(); e.changes.forEach { it.consume() } } while (e.changes.any { it.pressed }) } }
         .threeFingerSwipe(true) { dx, dy -> if ((if (d.portrait) dy else dx) != 0) goNow() }, contentAlignment = Alignment.Center) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.padding(24.dp)) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Space.s16), modifier = Modifier.padding(Space.s24)) {
             // The tiles slide away, the window space slides in, three fingers sweep across.
-            BoxWithConstraints(Modifier.size(if (d.portrait) 150.dp else 260.dp, if (d.portrait) 240.dp else 150.dp).clip(RoundedCornerShape(16.dp)).background(Color(0xFF1C1C1E))) {
+            BoxWithConstraints(Modifier.size(if (d.portrait) 150.dp else 260.dp, if (d.portrait) 240.dp else 150.dp).clip(MaterialTheme.shapes.large).background(Color(0xFF1C1C1E))) {
                 val p = span(t, 0.2f, 0.7f)
                 val (W, H) = maxWidth to maxHeight
                 val sx = { k: Float -> if (d.portrait) 0.dp else W * k }
                 val sy = { k: Float -> if (d.portrait) H * k else 0.dp }
-                Box(Modifier.offset(sx(-p), sy(-p)).fillMaxSize().padding(10.dp)) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        for (r in 0..2) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            for (c in 0..3) Box(Modifier.size(if (d.portrait) 26.dp else 52.dp, 34.dp).clip(RoundedCornerShape(7.dp)).background(listOf(tourBlue, Color(0xFF30D158), Color(0xFFFF9F0A), Color(0xFFFF375F))[(r + c) % 4].copy(alpha = 0.8f)))
+                Box(Modifier.offset(sx(-p), sy(-p)).fillMaxSize().padding(Space.s8)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(Space.s8)) {
+                        for (r in 0..2) Row(horizontalArrangement = Arrangement.spacedBy(Space.s8)) {
+                            for (c in 0..3) Box(Modifier.size(if (d.portrait) 26.dp else 52.dp, 34.dp).clip(MaterialTheme.shapes.small).background(listOf(tourBlue, Color(0xFF30D158), Color(0xFFFF9F0A), Color(0xFFFF375F))[(r + c) % 4].copy(alpha = 0.8f)))
                         }
                     }
                 }
-                Box(Modifier.offset(sx(1 - p), sy(1 - p)).fillMaxSize().padding(10.dp)) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { for (c in tourApps) Box(Modifier.size(20.dp).clip(RoundedCornerShape(5.dp)).background(c)) }
-                        Row(Modifier.fillMaxSize().clip(RoundedCornerShape(8.dp)).background(Color(0xFF14213A)).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(5.dp)).background(tourApps[0].copy(alpha = 0.55f)))
-                            Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(5.dp)).background(tourApps[1].copy(alpha = 0.55f)))
+                Box(Modifier.offset(sx(1 - p), sy(1 - p)).fillMaxSize().padding(Space.s8)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(Space.s8)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(Space.s8)) { for (c in tourApps) Box(Modifier.size(20.dp).clip(RoundedCornerShape(Radius.r4)).background(c)) }
+                        Row(Modifier.fillMaxSize().clip(MaterialTheme.shapes.small).background(Color(0xFF14213A)).padding(Space.s4), horizontalArrangement = Arrangement.spacedBy(Space.s4)) {
+                            Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(Radius.r4)).background(tourApps[0].copy(alpha = 0.55f)))
+                            Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(Radius.r4)).background(tourApps[1].copy(alpha = 0.55f)))
                         }
                     }
                 }
                 Fingers(t, d.portrait, Modifier.align(Alignment.Center).graphicsLayer { scaleX = 1.6f; scaleY = 1.6f })
             }
-            Text(tr("Your computer’s windows are one swipe away"), color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+            Text(tr("Your computer’s windows are one swipe away"), color = Color.White, fontSize = TypeSize.s16, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
             Text(if (d.portrait) tr("Swipe up or down with three fingers to reach your windows") else tr("Swipe sideways with three fingers to reach your windows"),
-                color = Color.White.copy(alpha = 0.8f), fontSize = 14.sp, textAlign = TextAlign.Center)
+                color = Color.White.copy(alpha = 0.8f), fontSize = TypeSize.s14, textAlign = TextAlign.Center)
             Box(Modifier.height(44.dp), contentAlignment = Alignment.Center) {
-                if (ready) Box(Modifier.clip(RoundedCornerShape(50)).background(tourBlue).clickable { goNow() }.padding(horizontal = 20.dp, vertical = 10.dp)) {
-                        Text(tr("Take me there"), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                if (ready) Box(Modifier.clip(RoundedCornerShape(50)).background(tourBlue).clickable { goNow() }.padding(horizontal = Space.s20, vertical = Space.s12)) {
+                        Text(tr("Take me there"), color = Color.White, fontSize = TypeSize.s14, fontWeight = FontWeight.SemiBold)
                     }
             }
         }
@@ -633,15 +634,15 @@ private fun BoxScope.WindowTour(done: () -> Unit) {
     Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.8f))
         .pointerInput(Unit) { awaitEachGesture { do { val e = awaitPointerEvent(); e.changes.forEach { it.consume() } } while (e.changes.any { it.pressed }) } },
         contentAlignment = Alignment.Center) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.padding(24.dp).widthIn(max = 420.dp)) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Space.s16), modifier = Modifier.padding(Space.s24).widthIn(max = 420.dp)) {
             TourDemo(step, t, Modifier.size(280.dp, 170.dp))
-            Text(texts[step], color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(texts[step], color = Color.White, fontSize = TypeSize.s16, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center)
+            Row(horizontalArrangement = Arrangement.spacedBy(Space.s8)) {
                 for (i in texts.indices) Box(Modifier.size(7.dp).clip(CircleShape).background(if (i == step) Color.White else Color.White.copy(alpha = 0.3f)))
             }
             Box(Modifier.height(44.dp), contentAlignment = Alignment.Center) {
-                if (ready) Box(Modifier.clip(RoundedCornerShape(50)).background(tourBlue).clickable { if (step < texts.size - 1) step++ else done() }.padding(horizontal = 22.dp, vertical = 10.dp)) {
-                        Text(if (step < texts.size - 1) tr("Next") else tr("Start"), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                if (ready) Box(Modifier.clip(RoundedCornerShape(50)).background(tourBlue).clickable { if (step < texts.size - 1) step++ else done() }.padding(horizontal = Space.s20, vertical = Space.s12)) {
+                        Text(if (step < texts.size - 1) tr("Next") else tr("Start"), color = Color.White, fontSize = TypeSize.s14, fontWeight = FontWeight.SemiBold)
                     }
             }
         }
@@ -650,7 +651,7 @@ private fun BoxScope.WindowTour(done: () -> Unit) {
 
 // A little window space: three apps along the top, the display below, a fingertip doing the step.
 @Composable
-private fun TourDemo(step: Int, t: Float, m: Modifier) = BoxWithConstraints(m.clip(RoundedCornerShape(16.dp)).background(Color(0xFF1C1C1E)).padding(10.dp)) {
+private fun TourDemo(step: Int, t: Float, m: Modifier) = BoxWithConstraints(m.clip(MaterialTheme.shapes.large).background(Color(0xFF1C1C1E)).padding(10.dp)) {
     val W = maxWidth; val H = maxHeight
     val appS = 26.dp; val gap = 10.dp
     val appX = { i: Int -> (appS + gap) * i }
@@ -686,26 +687,26 @@ private fun TourDemo(step: Int, t: Float, m: Modifier) = BoxWithConstraints(m.cl
     // Apps.
     tourApps.forEachIndexed { i, c ->
         val n = picked.indexOf(i)
-        Box(Modifier.offset(appX(i), 0.dp).size(appS).clip(RoundedCornerShape(7.dp)).background(c).border(if (n >= 0) 2.dp else 0.dp, Color.White, RoundedCornerShape(7.dp)), contentAlignment = Alignment.Center) {
-            if (n >= 0 && step == 1) Text("${n + 1}", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        Box(Modifier.offset(appX(i), 0.dp).size(appS).clip(MaterialTheme.shapes.small).background(c).border(if (n >= 0) 2.dp else 0.dp, Color.White, MaterialTheme.shapes.small), contentAlignment = Alignment.Center) {
+            if (n >= 0 && step == 1) Text("${n + 1}", color = Color.White, fontSize = TypeSize.s11, fontWeight = FontWeight.Bold)
         }
     }
     // The display: or, while apps are picked, the ways they can sit.
-    Box(Modifier.offset(0.dp, dispY).size(W, dispH).clip(RoundedCornerShape(10.dp)).background(Color(0xFF14213A))) {
+    Box(Modifier.offset(0.dp, dispY).size(W, dispH).clip(MaterialTheme.shapes.medium).background(Color(0xFF14213A))) {
         val half = W / 2
         if (step == 2) {
-            Box(Modifier.size(half, dispH).padding(3.dp).alpha(lit).clip(RoundedCornerShape(7.dp)).background(tourBlue.copy(alpha = 0.5f)).border(2.dp, Color.White, RoundedCornerShape(7.dp)))
-            Box(Modifier.size(half, dispH).padding(3.dp).alpha(placed * (1 - span(t, 0.95f, 1f))).clip(RoundedCornerShape(7.dp)).background(tourApps[2].copy(alpha = 0.7f)))
+            Box(Modifier.size(half, dispH).padding(Space.s4).alpha(lit).clip(MaterialTheme.shapes.small).background(tourBlue.copy(alpha = 0.5f)).border(2.dp, Color.White, MaterialTheme.shapes.small))
+            Box(Modifier.size(half, dispH).padding(Space.s4).alpha(placed * (1 - span(t, 0.95f, 1f))).clip(MaterialTheme.shapes.small).background(tourApps[2].copy(alpha = 0.7f)))
         } else {
             val apps = if (step == 0) listOf(tourApps[0]) else listOf(tourApps[0], tourApps[1])
-            if (placed > 0f) Row(Modifier.fillMaxSize().padding(3.dp).alpha(placed * (1 - span(t, 0.95f, 1f))), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                if (step == 0) { Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(6.dp)).background(apps[0].copy(alpha = 0.7f))); Spacer(Modifier.weight(1f)) }
-                else for (c in apps) Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(6.dp)).background(c.copy(alpha = 0.7f)))
+            if (placed > 0f) Row(Modifier.fillMaxSize().padding(Space.s4).alpha(placed * (1 - span(t, 0.95f, 1f))), horizontalArrangement = Arrangement.spacedBy(Space.s4)) {
+                if (step == 0) { Box(Modifier.weight(1f).fillMaxHeight().clip(MaterialTheme.shapes.small).background(apps[0].copy(alpha = 0.7f))); Spacer(Modifier.weight(1f)) }
+                else for (c in apps) Box(Modifier.weight(1f).fillMaxHeight().clip(MaterialTheme.shapes.small).background(c.copy(alpha = 0.7f)))
             }
-            if (layouts > 0f) Row(Modifier.fillMaxSize().padding(8.dp).alpha(layouts), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                for (k in 0..2) Box(Modifier.weight(1f).aspectRatio(1.5f).graphicsLayer { scaleX = 0.8f + 0.2f * layouts; scaleY = scaleX }.clip(RoundedCornerShape(5.dp)).background(Color(0xFF2A3B5C))
-                    .border(if (k == 1) 1.5.dp else 0.dp, Color.White.copy(alpha = 0.6f), RoundedCornerShape(5.dp)).padding(3.dp)) {
-                    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            if (layouts > 0f) Row(Modifier.fillMaxSize().padding(Space.s8).alpha(layouts), horizontalArrangement = Arrangement.spacedBy(Space.s8), verticalAlignment = Alignment.CenterVertically) {
+                for (k in 0..2) Box(Modifier.weight(1f).aspectRatio(1.5f).graphicsLayer { scaleX = 0.8f + 0.2f * layouts; scaleY = scaleX }.clip(RoundedCornerShape(Radius.r4)).background(Color(0xFF2A3B5C))
+                    .border(if (k == 1) 1.5.dp else 0.dp, Color.White.copy(alpha = 0.6f), RoundedCornerShape(Radius.r4)).padding(Space.s4)) {
+                    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(Space.s2)) {
                         when (k) {
                             0 -> { Box(Modifier.weight(1f).fillMaxHeight().background(apps[0].copy(alpha = 0.7f))); if (apps.size > 1) Box(Modifier.weight(1f).fillMaxHeight().background(apps[1].copy(alpha = 0.7f))) }
                             1 -> { Box(Modifier.weight(1f).fillMaxHeight().background(apps[0].copy(alpha = 0.7f))); Box(Modifier.weight(1f).fillMaxHeight().background(apps.getOrNull(1)?.copy(alpha = 0.7f) ?: Color.White.copy(alpha = 0.08f))) }
@@ -717,7 +718,7 @@ private fun TourDemo(step: Int, t: Float, m: Modifier) = BoxWithConstraints(m.cl
         }
     }
     // The app being dragged, and the fingertip (a ring grows while it holds, step 2).
-    drag?.let { c -> Box(Modifier.offset(fx - 13.dp, fy - 13.dp).size(26.dp).alpha(0.9f).clip(RoundedCornerShape(7.dp)).background(c)) }
+    drag?.let { c -> Box(Modifier.offset(fx - 13.dp, fy - 13.dp).size(26.dp).alpha(0.9f).clip(MaterialTheme.shapes.small).background(c)) }
     val ring = if (step == 1 && t in 0.05f..0.35f) span(t, 0.05f, 0.3f) else 0f
     if (ring > 0f) Box(Modifier.offset(fx - 18.dp, fy - 18.dp).size(36.dp).alpha(1 - ring * 0.5f).graphicsLayer { scaleX = 0.6f + ring * 0.6f; scaleY = scaleX }.border(2.dp, Color.White, CircleShape))
     Box(Modifier.offset(fx - 11.dp, fy - 11.dp).size(22.dp).graphicsLayer { scaleX = 1f - press * 0.2f; scaleY = scaleX }.clip(CircleShape).background(Color.White.copy(alpha = 0.55f + press * 0.3f)))
@@ -839,10 +840,10 @@ private fun ColumnScope.TileSpace(core: Core, d: Deck, space: JSONObject, pageOf
     val toPage = { i: Int -> if (i in pages.indices) scope.launch { pager.animateScrollToPage(i) }; Unit }
 
     // The pages by name; editing: + adds one.
-    if (!full) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    if (!full) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = Space.s8), horizontalArrangement = Arrangement.spacedBy(Space.s8)) {
         pages.forEachIndexed { i, p ->
             FilterChip(selected = i == pager.currentPage, onClick = { toPage(i) },
-                label = { Text(p.str("name", 30), fontSize = 12.5.sp, maxLines = 1) })
+                label = { Text(p.str("name", 30), maxLines = 1) })
         }
         if (editing) AssistChip(onClick = {
             d.edit { l -> spaceIn(l, sid)?.optJSONArray("pages")?.put(JSONObject().put("id", newId("p")).put("name", tr("Page {n}", "n" to (pages.size + 1))).put("cols", 4).put("rows", 4).put("tiles", JSONArray())) }
@@ -881,7 +882,7 @@ private fun ColumnScope.TileSpace(core: Core, d: Deck, space: JSONObject, pageOf
                                 open = id
                             },
                         contentAlignment = Alignment.Center,
-                    ) { Text("+", color = pal.muted, fontSize = 20.sp) }
+                    ) { Text("+", color = pal.muted, fontSize = TypeSize.s22) }
                 }
                 for (t in tiles) TileView(d, t, cw, ch, gap, editing) {
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -910,12 +911,12 @@ private fun ColumnScope.TileSpace(core: Core, d: Deck, space: JSONObject, pageOf
         }
     }
     // Dots: where this page is among them.
-    if (pages.size > 1 && !full) Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.Center) {
-        pages.indices.forEach { i -> Box(Modifier.padding(3.dp).size(7.dp).clip(CircleShape).background(if (i == pager.currentPage) pal.text else pal.muted.copy(alpha = 0.4f))) }
+    if (pages.size > 1 && !full) Row(Modifier.fillMaxWidth().padding(top = Space.s4), horizontalArrangement = Arrangement.Center) {
+        pages.indices.forEach { i -> Box(Modifier.padding(Space.s4).size(7.dp).clip(CircleShape).background(if (i == pager.currentPage) pal.text else pal.muted.copy(alpha = 0.4f))) }
     }
     if (editing) {
         Text(tr("Tap a tile to set it up, or an empty place to add one. Move and resize tiles by dragging on {name}’s Deck page.", "name" to (core.host?.name ?: "")),
-            color = pal.muted, fontSize = 12.sp, modifier = Modifier.padding(top = 10.dp))
+            color = pal.muted, fontSize = TypeSize.s12, modifier = Modifier.padding(top = Space.s12))
         val cur = pages.getOrNull(pager.currentPage)
         if (cur != null && pages.size > 1) TextButton(onClick = {
             d.edit { l -> spaceIn(l, sid)?.optJSONArray("pages")?.removeWhere { it.optString("id") == cur.optString("id") } }
@@ -969,7 +970,7 @@ private fun TileView(d: Deck, t: JSONObject, cw: Dp, ch: Dp, gap: Dp, editing: B
             }.pointerInput(id + "tap") {
                 detectTapGestures { o -> d.set(id, (o.x / size.width).coerceIn(0f, 1f)); drag = null }
             } else Modifier.clickable(onClick = onTap))
-            .padding(if (w == 1 && h == 1) 6.dp else 12.dp),
+            .padding(if (w == 1 && h == 1) 6.dp else Space.s12),
     ) {
         TileFace(d, a, t, fg, w, h, slider, value, label, icon)
     }
@@ -995,17 +996,17 @@ private fun TileFace(d: Deck, a: JSONObject, t: JSONObject, fg: Color, w: Int, h
         val iconSize = if (w == 1 && h == 1) 24.dp else 28.dp
         if (w == 1) Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
             DeckGlyph(icon, fg, iconSize)
-            if (label.isNotEmpty()) KeyLabel(label, fg, 11.sp, d.lookText, lineHeight = 13.sp, maxLines = 2, fontWeight = FontWeight.SemiBold, align = TextAlign.Center, modifier = Modifier.padding(top = 4.dp))
-            if (sub.isNotEmpty() && h > 1) Text(sub, color = fg.copy(alpha = 0.72f), fontSize = 11.sp, maxLines = 1)
+            if (label.isNotEmpty()) KeyLabel(label, fg, 11.sp, d.lookText, lineHeight = 13.sp, maxLines = 2, fontWeight = FontWeight.SemiBold, align = TextAlign.Center, modifier = Modifier.padding(top = Space.s4))
+            if (sub.isNotEmpty() && h > 1) Text(sub, color = fg.copy(alpha = 0.72f), fontSize = TypeSize.s11, maxLines = 1)
         } else Column(Modifier.fillMaxSize(), verticalArrangement = if (h == 1) Arrangement.Center else Arrangement.SpaceBetween) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s8)) {
                 DeckGlyph(icon, fg, iconSize)
                 Column(Modifier.weight(1f)) {
                     KeyLabel(label, fg, 14.sp, d.lookText, maxLines = 1, fontWeight = FontWeight.SemiBold)
-                    if (sub.isNotEmpty()) Text(sub, color = fg.copy(alpha = 0.72f), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (sub.isNotEmpty()) Text(sub, color = fg.copy(alpha = 0.72f), fontSize = TypeSize.s12, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
-            if (a.optString("k") == "slider") Box(Modifier.padding(top = 8.dp).fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(fg.copy(alpha = 0.22f))) {
+            if (a.optString("k") == "slider") Box(Modifier.padding(top = Space.s8).fillMaxWidth().height(6.dp).clip(CircleShape).background(fg.copy(alpha = 0.22f))) {
                 Box(Modifier.fillMaxWidth(value ?: 0f).fillMaxHeight().background(fg.copy(alpha = 0.95f)))
             }
         }
@@ -1027,8 +1028,8 @@ private fun WidgetFace(d: Deck, a: JSONObject, fg: Color, w: Int, h: Int, id: St
             val time = android.text.format.DateFormat.getTimeFormat(ctx).format(date)
             val day = java.text.SimpleDateFormat(android.text.format.DateFormat.getBestDateTimePattern(java.util.Locale.getDefault(), if (big) "EEEEdMMMM" else "EEEdMMM"), java.util.Locale.getDefault()).format(date)
             Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                Text(time, color = fg, fontSize = if (h > 1 && w > 1) 40.sp else if (big) 28.sp else 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                Text(day, color = fg.copy(alpha = 0.75f), fontSize = if (big) 13.sp else 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(time, color = fg, fontSize = if (h > 1 && w > 1) TypeSize.s36 else if (big) TypeSize.s28 else TypeSize.s16, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                Text(day, color = fg.copy(alpha = 0.75f), fontSize = if (big) TypeSize.s12 else TypeSize.s11, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         "media" -> {
@@ -1039,23 +1040,23 @@ private fun WidgetFace(d: Deck, a: JSONObject, fg: Color, w: Int, h: Int, id: St
             }
             if (!big) Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                 DeckGlyph(if (playing) "pause" else "play", fg, 24.dp)
-                Text(n?.title ?: tr("Nothing playing"), color = fg, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+                Text(n?.title ?: tr("Nothing playing"), color = fg, fontSize = TypeSize.s11, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = Space.s4))
             } else Box(Modifier.fillMaxSize()) {
                 // The cover (#362): behind everything on a tall widget, beside the title on a flat one.
                 val art = remember(d.core.pcMedia.art) { d.core.pcMedia.art?.asImageBitmap() }
                 val tall = h > 1 && art != null
                 if (tall) {
-                    Image(art!!, null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize().padding(0.dp).clip(RoundedCornerShape(10.dp)).alpha(0.9f))
+                    Image(art!!, null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize().padding(0.dp).clip(MaterialTheme.shapes.medium).alpha(0.9f))
                     Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.75f)))))
                 }
                 val tint = if (tall) Color.White else fg
-            Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (!tall && art != null) Image(art, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxHeight().aspectRatio(1f).clip(RoundedCornerShape(8.dp)))
+            Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(Space.s8), verticalAlignment = Alignment.CenterVertically) {
+                if (!tall && art != null) Image(art, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxHeight().aspectRatio(1f).clip(MaterialTheme.shapes.small))
             Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = if (tall) Arrangement.Bottom else Arrangement.SpaceBetween) {
                 Column {
-                    Text(n?.title ?: tr("Nothing playing"), color = tint, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = if (h > 1) 2 else 1, overflow = TextOverflow.Ellipsis)
+                    Text(n?.title ?: tr("Nothing playing"), color = tint, fontSize = TypeSize.s14, fontWeight = FontWeight.SemiBold, maxLines = if (h > 1) 2 else 1, overflow = TextOverflow.Ellipsis)
                     val sub = listOfNotNull(n?.artist?.takeIf { it.isNotEmpty() }, n?.app?.takeIf { it.isNotEmpty() }).joinToString(" · ")
-                    if (sub.isNotEmpty()) Text(sub, color = tint.copy(alpha = 0.72f), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (sub.isNotEmpty()) Text(sub, color = tint.copy(alpha = 0.72f), fontSize = TypeSize.s12, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
                     btn("prev", "prev", tr("Previous"), 20.dp)
@@ -1082,11 +1083,11 @@ private fun WidgetFace(d: Deck, a: JSONObject, fg: Color, w: Int, h: Int, id: St
             // Busy or hot: amber past 70, red past 90.
             val bar = when { frac == null -> fg; frac > 0.9f -> Color(0xFFFF453A); frac > 0.7f -> Color(0xFFFF9F0A); else -> fg }
             Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s4)) {
                     DeckGlyph(DeckCatalog.symbolOf(a), fg, if (big) 20.dp else 16.dp)
-                    Text(label, color = fg.copy(alpha = 0.8f), fontSize = if (big) 13.sp else 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(label, color = fg.copy(alpha = 0.8f), fontSize = if (big) TypeSize.s12 else TypeSize.s11, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                Text(text, color = fg, fontSize = if (h > 1) 36.sp else if (big) 26.sp else 20.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                Text(text, color = fg, fontSize = if (h > 1) TypeSize.s36 else if (big) TypeSize.s26 else TypeSize.s22, fontWeight = FontWeight.SemiBold, maxLines = 1)
                 // Wide: the last few minutes as a graph (#362); narrow: the level as a bar.
                 val hist = d.perfHist[what]?.toList().orEmpty()
                 if (w > 1 && hist.size > 1) Canvas(Modifier.fillMaxWidth().weight(1f, fill = false).height(if (h > 1) 48.dp else 18.dp)) {
@@ -1098,7 +1099,7 @@ private fun WidgetFace(d: Deck, a: JSONObject, fg: Color, w: Int, h: Int, id: St
                     val fill = androidx.compose.ui.graphics.Path().apply { addPath(path); lineTo(size.width, size.height); lineTo(x0, size.height); close() }
                     drawPath(fill, Brush.verticalGradient(listOf(bar.copy(alpha = 0.35f), bar.copy(alpha = 0f))))
                     drawPath(path, bar, style = Stroke(width = 2.dp.toPx()))
-                } else Box(Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)).background(fg.copy(alpha = 0.22f))) {
+                } else Box(Modifier.fillMaxWidth().height(5.dp).clip(CircleShape).background(fg.copy(alpha = 0.22f))) {
                     Box(Modifier.fillMaxWidth((frac ?: 0f).coerceIn(0f, 1f)).fillMaxHeight().background(bar))
                 }
             }
@@ -1125,17 +1126,17 @@ private fun ListWidget(d: Deck, a: JSONObject, fg: Color, w: Int, h: Int, id: St
     val tool = a.optString("tool")
     val rows = h * 2 + if (h > 1) 1 else 0
     val dot = @Composable { c: Color -> Box(Modifier.size(8.dp).clip(CircleShape).background(c)) }
-    val muted = @Composable { text: String -> Text(text, color = fg.copy(alpha = 0.7f), fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis) }
-    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    val muted = @Composable { text: String -> Text(text, color = fg.copy(alpha = 0.7f), fontSize = TypeSize.s11, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(Space.s4)) {
         val title = when (what) {
             "mixer" -> tr("Volume mixer")
             "agents" -> agentNames[tool] ?: tr("Coding agents")
             "quota" -> tr("Agent usage")
             else -> a.optString("repo").substringAfter('/').ifEmpty { tr("Build status") }
         }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s4)) {
             DeckGlyph(DeckCatalog.symbolOf(a), fg, 16.dp)
-            Text(title, color = fg.copy(alpha = 0.85f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, color = fg.copy(alpha = 0.85f), fontSize = TypeSize.s12, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         when (what) {
             "mixer" -> {
@@ -1146,13 +1147,13 @@ private fun ListWidget(d: Deck, a: JSONObject, fg: Color, w: Int, h: Int, id: St
                     var drag by remember(id, name) { mutableStateOf<Float?>(null) }
                     val off = x.optBoolean("muted")
                     val lvl = drag ?: if (off) 0f else x.optDouble("level", 0.0).toFloat()
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.alpha(if (off) 0.55f else 1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s8), modifier = Modifier.alpha(if (off) 0.55f else 1f)) {
                         // The symbol mutes or unmutes it; the bar is its level to drag or tap.
                         TapTarget(label = "$name: " + if (off) tr("Muted") else tr("Volume"),
                             onClick = { d.muteApp(id, name, !off) }) { DeckGlyph(if (off) "mute" else "volume", fg, 16.dp) }
                         Column(Modifier.weight(1f)) {
-                            Text(name, color = fg, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Box(Modifier.padding(top = 3.dp).fillMaxWidth().height(14.dp)
+                            Text(name, color = fg, fontSize = TypeSize.s12, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Box(Modifier.padding(top = Space.s4).fillMaxWidth().height(14.dp)
                                 .pointerInput(id + name) {
                                     val at = { px: Float -> (px / size.width.coerceAtLeast(1)).coerceIn(0f, 1f) }
                                     detectHorizontalDragGestures(
@@ -1162,7 +1163,7 @@ private fun ListWidget(d: Deck, a: JSONObject, fg: Color, w: Int, h: Int, id: St
                                 }
                                 .pointerInput(id + name + "tap") { detectTapGestures { o -> d.setApp(id, name, (o.x / size.width).coerceIn(0f, 1f)) } },
                                 contentAlignment = Alignment.CenterStart) {
-                                Box(Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)).background(fg.copy(alpha = 0.22f))) {
+                                Box(Modifier.fillMaxWidth().height(5.dp).clip(CircleShape).background(fg.copy(alpha = 0.22f))) {
                                     Box(Modifier.fillMaxWidth(lvl.coerceIn(0f, 1f)).fillMaxHeight().background(fg.copy(alpha = 0.95f)))
                                 }
                             }
@@ -1178,12 +1179,12 @@ private fun ListWidget(d: Deck, a: JSONObject, fg: Color, w: Int, h: Int, id: St
                     val project = x.str("project", 80)
                     val name = x.str("title", 100).ifEmpty { project.ifEmpty { agentNames[x.optString("tool")] ?: "" } }
                     val word = when (state) { "working" -> tr("Working"); "waiting" -> tr("Your turn"); else -> tr("Idle") }
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s8)) {
                         dot(when (state) { "working" -> dotRun; "waiting" -> dotOk; else -> dotIdle })
                         Column(Modifier.weight(1f)) {
-                            Text(name, color = fg, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(name, color = fg, fontSize = TypeSize.s12, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(listOfNotNull(project.takeIf { it.isNotEmpty() && x.str("title", 100).isNotEmpty() }, word, if (state == "working") null else dur(x.optLong("ago"))).joinToString(", "),
-                                color = fg.copy(alpha = 0.7f), fontSize = 10.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                color = fg.copy(alpha = 0.7f), fontSize = TypeSize.s11, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -1195,10 +1196,10 @@ private fun ListWidget(d: Deck, a: JSONObject, fg: Color, w: Int, h: Int, id: St
                     val limited = x.optBoolean("limited")
                     val left = if (x.isNull("left")) null else x.optLong("left")
                     Column {
-                        Text("${agentNames[x.optString("tool")] ?: ""}, ${tr(x.str("label", 20))}", color = fg, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("${agentNames[x.optString("tool")] ?: ""}, ${tr(x.str("label", 20))}", color = fg, fontSize = TypeSize.s12, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         val line = when { left == null -> ""; limited -> tr("Limit reached, resets in {time}", "time" to dur(left)); else -> tr("Resets in {time}", "time" to dur(left)) }
-                        if (line.isNotEmpty()) Text(line, color = if (limited) dotBad else fg.copy(alpha = 0.7f), fontSize = 10.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (!x.isNull("used")) Box(Modifier.padding(top = 3.dp).fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)).background(fg.copy(alpha = 0.22f))) {
+                        if (line.isNotEmpty()) Text(line, color = if (limited) dotBad else fg.copy(alpha = 0.7f), fontSize = TypeSize.s11, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (!x.isNull("used")) Box(Modifier.padding(top = Space.s4).fillMaxWidth().height(4.dp).clip(CircleShape).background(fg.copy(alpha = 0.22f))) {
                             val u = x.optDouble("used", 0.0).toFloat().coerceIn(0f, 1f)
                             Box(Modifier.fillMaxWidth(u).fillMaxHeight().background(when { u >= 0.9f -> dotBad; u >= 0.7f -> Color(0xFFFF9F0A); else -> fg }))
                         }
@@ -1218,13 +1219,13 @@ private fun ListWidget(d: Deck, a: JSONObject, fg: Color, w: Int, h: Int, id: St
                         val done = b.optString("status") == "completed"
                         val c = if (done) b.optString("conclusion") else b.optString("status")
                         val word = when { !done -> tr("Running"); c == "success" -> tr("Passed"); c == "failure" -> tr("Failed"); c == "cancelled" -> tr("Cancelled"); else -> tr("Skipped") }
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s8)) {
                             dot(color(c))
-                            Text("$word, ${b.str("name", 60)}", color = fg, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("$word, ${b.str("name", 60)}", color = fg, fontSize = TypeSize.s12, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
-                        if (h > 1) Text(b.str("title", 100), color = fg.copy(alpha = 0.8f), fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Text(listOfNotNull(b.str("branch", 100).takeIf { it.isNotEmpty() }, if (b.has("ago")) dur(b.optLong("ago")) else null).joinToString(", "), color = fg.copy(alpha = 0.7f), fontSize = 10.5.sp, maxLines = 1)
-                        if (w > 1) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (h > 1) Text(b.str("title", 100), color = fg.copy(alpha = 0.8f), fontSize = TypeSize.s11, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(listOfNotNull(b.str("branch", 100).takeIf { it.isNotEmpty() }, if (b.has("ago")) dur(b.optLong("ago")) else null).joinToString(", "), color = fg.copy(alpha = 0.7f), fontSize = TypeSize.s11, maxLines = 1)
+                        if (w > 1) Row(horizontalArrangement = Arrangement.spacedBy(Space.s4)) {
                             val runs = b.optJSONArray("runs")
                             for (i in (0 until (runs?.length() ?: 0)).reversed()) dot(color(runs!!.optString(i)))
                         }
@@ -1370,7 +1371,7 @@ private fun WindowSpace(d: Deck, space: JSONObject) {
                     dragging = null
                 }
             }
-            .clip(RoundedCornerShape(14.dp)).background(if (n >= 0) pal.accentSoft else Color.Transparent)
+            .clip(MaterialTheme.shapes.medium).background(if (n >= 0) pal.accentSoft else Color.Transparent)
             .combinedClickable(onLongClick = { hold(k); choose() }) {
                 val z = armed
                 when {
@@ -1383,33 +1384,33 @@ private fun WindowSpace(d: Deck, space: JSONObject) {
             Box {
                 AppIcon(a, iconSize)
                 if (n >= 0) Box(Modifier.align(Alignment.TopEnd).offset(x = 6.dp, y = (-4).dp).size(18.dp).clip(CircleShape).background(pal.accent), contentAlignment = Alignment.Center) {
-                    Text("${n + 1}", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    Text("${n + 1}", color = Color.White, fontSize = TypeSize.s11, fontWeight = FontWeight.Bold)
                 } else if (inFront) Box(Modifier.align(Alignment.TopEnd).size(8.dp).clip(CircleShape).background(pal.accent))
             }
-            Text(win?.str("title", 40)?.ifEmpty { null } ?: a.str("name", 40), color = pal.text, fontSize = 10.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 3.dp))
+            Text(win?.str("title", 40)?.ifEmpty { null } ?: a.str("name", 40), color = pal.text, fontSize = TypeSize.s11, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 3.dp))
         }
     }
 
     // One row along the top: the apps showing, as big as the room allows, then past a line the
     // minimized windows; below, only when the picked app has more than one window, its windows.
     val bar: @Composable () -> Unit = {
-        BoxWithConstraints(Modifier.fillMaxWidth().padding(end = 40.dp)) {
+        BoxWithConstraints(Modifier.fillMaxWidth().padding(end = Space.s40)) {
             val itemW = (maxWidth / maxOf(1, showing.size + minWins.size)).coerceIn(62.dp, 96.dp)
             val iconSize = (itemW * 0.62f).coerceIn(38.dp, 58.dp)
             Column {
-                if (apps.isEmpty()) Text(tr("No windows open"), color = pal.muted, fontSize = 13.sp, modifier = Modifier.padding(8.dp))
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (apps.isEmpty()) Text(tr("No windows open"), color = pal.muted, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(Space.s8))
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Space.s4), verticalAlignment = Alignment.CenterVertically) {
                     for (a in showing) AppItem(a, itemW, iconSize, null)
                     if (minWins.isNotEmpty()) {
                         Box(Modifier.padding(horizontal = 6.dp).width(1.dp).height(iconSize + 14.dp).background(pal.muted.copy(alpha = 0.4f)))
                         for ((a, x) in minWins) AppItem(a, itemW, iconSize, x)
                     }
                 }
-                if (one != null && windows.size > 1) Row(Modifier.horizontalScroll(rememberScrollState()).padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (one != null && windows.size > 1) Row(Modifier.horizontalScroll(rememberScrollState()).padding(top = Space.s4), horizontalArrangement = Arrangement.spacedBy(Space.s8)) {
                     for (x in windows) {
                         val on = x === windowOf(one)
                         FilterChip(selected = on, onClick = { pref = pref + (one.optString("key") to x.optLong("wid")) },
-                            label = { Text(x.str("title", 40).ifEmpty { tr("Window") }, fontSize = 12.sp, maxLines = 1) },
+                            label = { Text(x.str("title", 40).ifEmpty { tr("Window") }, fontSize = TypeSize.s12, maxLines = 1) },
                             modifier = Modifier.alpha(if (x.optBoolean("min") && !on) 0.5f else 1f))
                     }
                 }
@@ -1419,21 +1420,21 @@ private fun WindowSpace(d: Deck, space: JSONObject) {
 
     // The displays, down the left side when there's more than one: which one the apps go on.
     val rail: @Composable () -> Unit = {
-        Column(Modifier.width(96.dp).fillMaxHeight().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.width(96.dp).fillMaxHeight().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Space.s8)) {
             for (x in displays) {
                 val on = x.optString("id") == shown
                 val ar = if (x.optInt("h") > 0) x.optInt("w").toFloat() / x.optInt("h") else 1.6f
-                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(if (on) pal.accentSoft else Color.Transparent).clickable { display = x.optString("id") }.padding(6.dp),
+                Column(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).background(if (on) pal.accentSoft else Color.Transparent).clickable { display = x.optString("id") }.padding(Space.s8),
                     horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(Modifier.fillMaxWidth().aspectRatio(ar.coerceIn(0.5f, 3f)).clip(RoundedCornerShape(4.dp)).background(Color(0xFF1C2A44))
-                        .border(if (on) 2.dp else 1.dp, if (on) pal.accent else pal.muted.copy(alpha = 0.5f), RoundedCornerShape(4.dp)))
-                    Text(x.str("name", 40).ifEmpty { tr("Display") }, color = if (on) pal.accent else pal.text, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
-                    if (x.optBoolean("main")) Text(tr("Main"), color = pal.muted, fontSize = 10.sp)
+                    Box(Modifier.fillMaxWidth().aspectRatio(ar.coerceIn(0.5f, 3f)).clip(RoundedCornerShape(Radius.r4)).background(Color(0xFF1C2A44))
+                        .border(if (on) 2.dp else 1.dp, if (on) pal.accent else pal.muted.copy(alpha = 0.5f), RoundedCornerShape(Radius.r4)))
+                    Text(x.str("name", 40).ifEmpty { tr("Display") }, color = if (on) pal.accent else pal.text, fontSize = TypeSize.s11, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = Space.s4))
+                    if (x.optBoolean("main")) Text(tr("Main"), color = pal.muted, fontSize = TypeSize.s11)
                 }
             }
             val win = one?.let(windowOf)
             if (win != null && shown != win.optString("display")) TextButton(onClick = { d.place(win.optLong("wid"), shown, null); clear() }) {
-                Text(tr("Move here"), color = pal.accent, fontSize = 12.sp)
+                Text(tr("Move here"), color = pal.accent, fontSize = TypeSize.s12)
             }
         }
     }
@@ -1441,7 +1442,7 @@ private fun WindowSpace(d: Deck, space: JSONObject) {
     // The display itself, as wide as the screen: its windows where they are now, the place under the
     // finger lit while an app is dragged; a tap places the picked app (or waits for one).
     val screen: @Composable (Modifier) -> Unit = { m ->
-        BoxWithConstraints(m.onGloballyPositioned { pad = it.boundsInRoot() }.clip(RoundedCornerShape(14.dp)).background(Color(0xFF14213A))
+        BoxWithConstraints(m.onGloballyPositioned { pad = it.boundsInRoot() }.clip(MaterialTheme.shapes.large).background(Color(0xFF14213A))
             .pointerInput(shown, sel, armed, pref) {
                 detectTapGestures { o ->
                     val z = snapZone(o.x / size.width, o.y / size.height) ?: return@detectTapGestures
@@ -1458,23 +1459,23 @@ private fun WindowSpace(d: Deck, space: JSONObject) {
                 val f = x.optJSONArray("f") ?: continue
                 val (fx, fy, fw, fh) = deckWindowPlace(f)
                 val lit = a.optString("key") in sel
-                Box(Modifier.offset(x = maxWidth * fx, y = maxHeight * fy).size(maxWidth * fw, maxHeight * fh).padding(2.dp)
-                    .clip(RoundedCornerShape(6.dp)).background(Color(0xFF2A3B5C))
-                    .border(if (lit) 2.dp else 1.dp, if (lit) Color(0xFF64D2FF) else Color.White.copy(alpha = 0.18f), RoundedCornerShape(6.dp)),
+                Box(Modifier.offset(x = maxWidth * fx, y = maxHeight * fy).size(maxWidth * fw, maxHeight * fh).padding(Space.s2)
+                    .clip(MaterialTheme.shapes.small).background(Color(0xFF2A3B5C))
+                    .border(if (lit) 2.dp else 1.dp, if (lit) Color(0xFF64D2FF) else Color.White.copy(alpha = 0.18f), MaterialTheme.shapes.small),
                     contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         AppIcon(a, 26.dp)
-                        Text(x.str("title", 60).ifEmpty { a.str("name", 40) }, color = Color.White.copy(alpha = 0.75f), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 6.dp))
+                        Text(x.str("title", 60).ifEmpty { a.str("name", 40) }, color = Color.White.copy(alpha = 0.75f), fontSize = TypeSize.s11, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 6.dp))
                     }
                 }
             }
             // Where it would go: under the dragged app, or the place tapped first.
             (hover ?: armed)?.let { z ->
-                Box(Modifier.offset(x = u * z.optInt("x"), y = v * z.optInt("y")).size(u * z.optInt("w"), v * z.optInt("h")).padding(4.dp)
-                    .clip(RoundedCornerShape(10.dp)).background(Color(0xFF0A84FF).copy(alpha = 0.5f)).border(2.dp, Color.White, RoundedCornerShape(10.dp)))
+                Box(Modifier.offset(x = u * z.optInt("x"), y = v * z.optInt("y")).size(u * z.optInt("w"), v * z.optInt("h")).padding(Space.s4)
+                    .clip(MaterialTheme.shapes.medium).background(Color(0xFF0A84FF).copy(alpha = 0.5f)).border(2.dp, Color.White, MaterialTheme.shapes.medium))
             }
-            if (dragging != null) Box(Modifier.fillMaxSize().border(1.dp, Color.White.copy(alpha = 0.15f), RoundedCornerShape(14.dp)))
-            Text(shownD?.str("name", 40) ?: "", color = Color.White.copy(alpha = 0.5f), fontSize = 11.sp, modifier = Modifier.align(Alignment.BottomStart).padding(8.dp))
+            if (dragging != null) Box(Modifier.fillMaxSize().border(1.dp, Color.White.copy(alpha = 0.15f), MaterialTheme.shapes.large))
+            Text(shownD?.str("name", 40) ?: "", color = Color.White.copy(alpha = 0.5f), fontSize = TypeSize.s11, modifier = Modifier.align(Alignment.BottomStart).padding(Space.s8))
         }
     }
 
@@ -1499,13 +1500,13 @@ private fun WindowSpace(d: Deck, space: JSONObject) {
                     for (c in rowC) {
                         val now = last?.let { it.first == sel && it.second == c.take(picked.size) } == true
                         Column(Modifier.width(bestW), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Box(Modifier.fillMaxWidth().aspectRatio(ratio).clip(RoundedCornerShape(12.dp))
-                                .border(if (now) 2.5.dp else 0.dp, if (now) pal.accent else Color.Transparent, RoundedCornerShape(12.dp))
+                            Box(Modifier.fillMaxWidth().aspectRatio(ratio).clip(MaterialTheme.shapes.medium)
+                                .border(if (now) 2.5.dp else 0.dp, if (now) pal.accent else Color.Transparent, MaterialTheme.shapes.medium)
                                 .semantics { contentDescription = names[c.toString()].orEmpty().ifEmpty { tr("Arrange…") } }
                                 .clickable { arrange(c) }) {
                                 Mini(c, picked, Modifier.fillMaxSize(), 48.dp)
                             }
-                            Text(names[c.toString()] ?: "", color = pal.muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.height(18.dp).padding(top = 3.dp))
+                            Text(names[c.toString()] ?: "", color = pal.muted, fontSize = TypeSize.s11, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.height(18.dp).padding(top = 3.dp))
                         }
                     }
                 }
@@ -1515,9 +1516,9 @@ private fun WindowSpace(d: Deck, space: JSONObject) {
 
     // Along the bottom: a hint, or what the picked apps can do: order turned round, Save, Clear.
     val row: @Composable () -> Unit = {
-        Row(Modifier.fillMaxWidth().height(48.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().height(48.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Space.s8), verticalAlignment = Alignment.CenterVertically) {
             if (picked.isEmpty()) Text(if (armed != null) tr("Now tap the app for that place") else tr("Tap an app to see where it can go, hold one to pick more. Or drag it onto the display."),
-                color = if (armed != null) pal.accent else pal.muted, fontSize = 12.sp, maxLines = 2, modifier = Modifier.padding(horizontal = 4.dp))
+                color = if (armed != null) pal.accent else pal.muted, fontSize = TypeSize.s12, maxLines = 2, modifier = Modifier.padding(horizontal = Space.s4))
             if (picked.size > 1) Chip(tr("Swap order")) { sel = sel.drop(1) + sel.first() }
             if (last != null && (sel.isEmpty() || last?.first == sel)) Chip(tr("Save"), accent = true) { saveSet() }
             if (picked.isNotEmpty()) Chip(tr("Clear")) { clear() }
@@ -1538,9 +1539,9 @@ private fun WindowSpace(d: Deck, space: JSONObject) {
         // At the right edge: the window's own buttons (the picked app's window, else the one in front)
         // in a thin bar, and the saved sets' shelf below it.
         val ctl = one?.let(windowOf) ?: apps.firstNotNullOfOrNull { a -> a.optJSONArray("windows").objs().firstOrNull { it.optLong("wid") == front } }
-        Column(Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(vertical = 24.dp), horizontalAlignment = Alignment.End,
-            verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically)) {
-            if (ctl != null && !shelf) Column(Modifier.width(48.dp).clip(RoundedCornerShape(topStart = 12.dp, bottomStart = 12.dp)).background(pal.card).padding(vertical = 4.dp),
+        Column(Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(vertical = Space.s24), horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(Space.s8, Alignment.CenterVertically)) {
+            if (ctl != null && !shelf) Column(Modifier.width(48.dp).clip(RoundedCornerShape(topStart = Radius.r12, bottomStart = Radius.r12)).background(pal.card).padding(vertical = Space.s4),
                 horizontalAlignment = Alignment.CenterHorizontally) {
                 val wd = ctl.optLong("wid")
                 @Composable fun btn(label: String, op: String, glyph: @Composable () -> Unit) =
@@ -1564,28 +1565,28 @@ private fun WindowSpace(d: Deck, space: JSONObject) {
 @Composable
 private fun shelfView(d: Deck, sets: List<JSONObject>, shelf: Boolean, setShelf: (Boolean) -> Unit, byKey: (String) -> JSONObject?, known: List<JSONObject>,
                       displays: List<JSONObject>, shown: String, dropSet: (String) -> Unit) {
-    if (!shelf) Box(Modifier.width(48.dp).height(96.dp).clip(RoundedCornerShape(topStart = 12.dp, bottomStart = 12.dp)).background(pal.card).clickable { setShelf(true) },
+    if (!shelf) Box(Modifier.width(48.dp).height(96.dp).clip(RoundedCornerShape(topStart = Radius.r12, bottomStart = Radius.r12)).background(pal.card).clickable { setShelf(true) },
         contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Icon(Ico.left, tr("Saved sets"), tint = pal.text, modifier = Modifier.size(14.dp))
-            if (sets.isNotEmpty()) Text("${sets.size}", color = pal.muted, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
+            if (sets.isNotEmpty()) Text("${sets.size}", color = pal.muted, fontSize = TypeSize.s11, modifier = Modifier.padding(top = Space.s4))
         }
-    } else Column(Modifier.width(220.dp).fillMaxHeight().clip(RoundedCornerShape(topStart = 14.dp, bottomStart = 14.dp)).background(pal.card).padding(10.dp)) {
+    } else Column(Modifier.width(220.dp).fillMaxHeight().clip(RoundedCornerShape(topStart = Radius.r12, bottomStart = Radius.r12)).background(pal.card).padding(Space.s12)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(tr("Saved sets"), color = pal.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            Text(tr("Saved sets"), color = pal.text, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
             TapTarget(onClick = { setShelf(false) }) { Icon(Ico.right, tr("Close"), tint = pal.muted, modifier = Modifier.size(14.dp)) }
         }
-        if (sets.isEmpty()) Text(tr("Pick apps, choose how they sit, then Save: they wait here, ready to arrange (and open) in one tap."), color = pal.muted, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (sets.isEmpty()) Text(tr("Pick apps, choose how they sit, then Save: they wait here, ready to arrange (and open) in one tap."), color = pal.muted, fontSize = TypeSize.s12, modifier = Modifier.padding(top = Space.s8))
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(top = Space.s8), verticalArrangement = Arrangement.spacedBy(Space.s8)) {
             for (s in sets) key(s.optString("id")) {
                 val items = s.optJSONArray("items").objs()
                 val look = { k: String -> byKey(k) ?: known.firstOrNull { it.optString("key") == k } }
-                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(pal.content.copy(alpha = 0.6f)).clickable {
+                Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).background(pal.content.copy(alpha = 0.6f)).clickable {
                     val to = s.optString("display").takeIf { id -> displays.any { it.optString("id") == id } } ?: shown
                     d.arrange(to, items.map { JSONObject().put("key", it.optString("key")).put("zone", it.optJSONObject("zone")) })
-                }.padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                }.padding(Space.s4), verticalAlignment = Alignment.CenterVertically) {
                     Mini(items.map { it.optJSONObject("zone") ?: JSONObject() }, items.map { look(it.optString("key")) }, Modifier.width(64.dp).aspectRatio(1.6f))
-                    Text(s.str("name", 60), color = pal.text, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(horizontal = 8.dp))
+                    Text(s.str("name", 60), color = pal.text, fontSize = TypeSize.s12, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(horizontal = Space.s8))
                     TapTarget(label = tr("Remove"), onClick = { dropSet(s.optString("id")) }) {
                         Icon(Ico.close, null, tint = pal.muted, modifier = Modifier.size(12.dp))
                     }
@@ -1607,13 +1608,13 @@ private fun Chip(text: String, accent: Boolean = false, onClick: () -> Unit) = A
 
 // A small picture of zones on a display, each with its app's icon (a zone with no app left free).
 @Composable
-private fun Mini(zones: List<JSONObject>, apps: List<JSONObject?>, m: Modifier, icon: Dp = 26.dp) = BoxWithConstraints(m.clip(RoundedCornerShape(8.dp)).background(Color(0xFF14213A))) {
+private fun Mini(zones: List<JSONObject>, apps: List<JSONObject?>, m: Modifier, icon: Dp = 26.dp) = BoxWithConstraints(m.clip(MaterialTheme.shapes.small).background(Color(0xFF14213A))) {
     val u = maxWidth / ZONE_GRID; val v = maxHeight / ZONE_GRID
     zones.forEachIndexed { i, z ->
         val a = apps.getOrNull(i)
         Box(Modifier.offset(x = u * z.optInt("x"), y = v * z.optInt("y")).size(u * z.optInt("w", 12), v * z.optInt("h", 12)).padding(1.5.dp)
-            .clip(RoundedCornerShape(4.dp)).background(if (i < apps.size) Color(0xFF0A84FF).copy(alpha = 0.4f) else Color.White.copy(alpha = 0.06f))
-            .border(1.dp, if (i < apps.size) Color(0xFF64D2FF) else Color.White.copy(alpha = 0.2f), RoundedCornerShape(4.dp)), contentAlignment = Alignment.Center) {
+            .clip(RoundedCornerShape(Radius.r4)).background(if (i < apps.size) Color(0xFF0A84FF).copy(alpha = 0.4f) else Color.White.copy(alpha = 0.06f))
+            .border(1.dp, if (i < apps.size) Color(0xFF64D2FF) else Color.White.copy(alpha = 0.2f), RoundedCornerShape(Radius.r4)), contentAlignment = Alignment.Center) {
             if (a != null) AppIcon(a, minOf(minOf(u * z.optInt("w", 12), v * z.optInt("h", 12)) * 0.6f, icon))
         }
     }
@@ -1732,38 +1733,38 @@ private fun TileEditor(core: Core, d: Deck, t: JSONObject, page: JSONObject, clo
         containerColor = pal.card,
         title = { Text(tr("Tile"), color = pal.text) },
         text = {
-            Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Space.s12)) {
                 // The action, and Change.
                 val e = DeckCatalog.entry(action)
-                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(pal.content).clickable { picking = true }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).background(pal.content).clickable { picking = true }.padding(Space.s12), verticalAlignment = Alignment.CenterVertically) {
                     DeckGlyph(DeckCatalog.symbolOf(action), pal.text, 22.dp)
-                    Column(Modifier.weight(1f).padding(start = 10.dp)) {
-                        Text(e?.let { tr(it.name(d.platform)) } ?: tr("Label only"), color = pal.text, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                        e?.let { Text(tr(it.desc(d.platform)), color = pal.muted, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                    Column(Modifier.weight(1f).padding(start = Space.s12)) {
+                        Text(e?.let { tr(it.name(d.platform)) } ?: tr("Label only"), color = pal.text, fontWeight = FontWeight.SemiBold, fontSize = TypeSize.s14)
+                        e?.let { Text(tr(it.desc(d.platform)), color = pal.muted, fontSize = TypeSize.s12, maxLines = 2, overflow = TextOverflow.Ellipsis) }
                     }
-                    Text(tr("Change"), color = pal.accent, fontSize = 13.sp)
+                    Text(tr("Change"), color = pal.accent, style = MaterialTheme.typography.bodyMedium)
                 }
                 ActionOptions(d, action, page) { kv -> put(*kv) }
-                if (e?.local == true || k == "macro") Text(tr("Set this one up on {name}’s Deck page.", "name" to (core.host?.name ?: "")), color = pal.muted, fontSize = 12.sp)
+                if (e?.local == true || k == "macro") Text(tr("Set this one up on {name}’s Deck page.", "name" to (core.host?.name ?: "")), color = pal.muted, fontSize = TypeSize.s12)
 
                 OutlinedTextField(label, { label = it.take(40) }, label = { Text(tr("Label")) }, placeholder = { Text(e?.let { tr(it.name(d.platform)) } ?: "") }, singleLine = true)
-                Text(tr("Symbol"), color = pal.muted, fontSize = 12.sp)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(tr("Symbol"), color = pal.muted, fontSize = TypeSize.s12)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.s8), verticalArrangement = Arrangement.spacedBy(Space.s8)) {
                     val auto = icon.isEmpty()
                     TapTarget(onClick = { icon = "" }) {
-                        Box(Modifier.size(34.dp).clip(RoundedCornerShape(8.dp)).background(if (auto) pal.accent else pal.content), contentAlignment = Alignment.Center) {
-                            Text(tr("Auto"), color = if (auto) Color.White else pal.text, fontSize = 9.sp)
+                        Box(Modifier.size(34.dp).clip(MaterialTheme.shapes.small).background(if (auto) pal.accent else pal.content), contentAlignment = Alignment.Center) {
+                            Text(tr("Auto"), color = if (auto) Color.White else pal.text, fontSize = TypeSize.s11)
                         }
                     }
                     for (s in DeckCatalog.SYMBOLS) TapTarget(label = tr("Symbol") + " " + s, onClick = { icon = s }) {
-                        Box(Modifier.size(34.dp).clip(RoundedCornerShape(8.dp)).background(if (icon == s) pal.accent else pal.content), contentAlignment = Alignment.Center) {
+                        Box(Modifier.size(34.dp).clip(MaterialTheme.shapes.small).background(if (icon == s) pal.accent else pal.content), contentAlignment = Alignment.Center) {
                             DeckGlyph(s, if (icon == s) Color.White else pal.text, 18.dp)
                         }
                     }
                 }
                 OutlinedTextField(if (DeckCatalog.symbol(icon) == null) icon else "", { icon = it.take(16) }, label = { Text(tr("Or an emoji")) }, singleLine = true)
-                Text(tr("Colour"), color = pal.muted, fontSize = 12.sp)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(tr("Colour"), color = pal.muted, fontSize = TypeSize.s12)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.s8), verticalArrangement = Arrangement.spacedBy(Space.s8)) {
                     for (c in DECK_COLORS) {
                         val on = c == color
                         TapTarget(
@@ -1775,15 +1776,15 @@ private fun TileEditor(core: Core, d: Deck, t: JSONObject, page: JSONObject, clo
                         }
                     }
                 }
-                Text(tr("Size"), color = pal.muted, fontSize = 12.sp)
-                Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(tr("Size"), color = pal.muted, fontSize = TypeSize.s12)
+                Row(horizontalArrangement = Arrangement.spacedBy(Space.s16), verticalAlignment = Alignment.CenterVertically) {
                     Stepper(tr("Wide"), w, 1..4, { fits(it, h) }) { w = it }
                     Stepper(tr("High"), h, 1..4, { fits(w, it) }) { h = it }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text(tr("In the Overview’s shortcuts"), color = pal.text, fontSize = 14.sp)
-                        Text(tr("Runs from the Overview too"), color = pal.muted, fontSize = 12.sp)
+                        Text(tr("In the Overview’s shortcuts"), color = pal.text, fontSize = TypeSize.s14)
+                        Text(tr("Runs from the Overview too"), color = pal.muted, fontSize = TypeSize.s12)
                     }
                     Switch(pinned, { pinned = it }, modifier = Modifier.semantics { contentDescription = tr("In the Overview’s shortcuts") })
                 }
@@ -1819,15 +1820,15 @@ private fun TileEditor(core: Core, d: Deck, t: JSONObject, page: JSONObject, clo
 
 @Composable
 private fun Stepper(name: String, value: Int, range: IntRange, ok: (Int) -> Boolean, set: (Int) -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(name, color = pal.text, fontSize = 13.sp)
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s8)) {
+        Text(name, color = pal.text, style = MaterialTheme.typography.bodyMedium)
         val less = value - 1; val more = value + 1
         TapTarget(label = "$name −", enabled = less in range, onClick = { set(less) }) {
             Box(Modifier.size(30.dp).clip(CircleShape).background(pal.content), contentAlignment = Alignment.Center) {
                 Text("−", color = if (less in range) pal.text else pal.faint)
             }
         }
-        Text("$value", color = pal.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        Text("$value", color = pal.text, fontSize = TypeSize.s14, fontWeight = FontWeight.SemiBold)
         val can = more in range && ok(more)
         TapTarget(label = "$name +", enabled = can, onClick = { set(more) }) {
             Box(Modifier.size(30.dp).clip(CircleShape).background(pal.content), contentAlignment = Alignment.Center) {
@@ -1846,14 +1847,14 @@ private fun ActionOptions(d: Deck, a: JSONObject, page: JSONObject, put: (Array<
     val s = d.state
     fun set(vararg kv: Pair<String, Any>) = put(kv)
     @Composable fun pick(opts: List<Pair<String, String>>, chosen: String, fn: (String) -> Unit) {
-        if (opts.isEmpty()) { Text(tr("Nothing to choose from yet"), color = pal.muted, fontSize = 12.sp); return }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (opts.isEmpty()) { Text(tr("Nothing to choose from yet"), color = pal.muted, fontSize = TypeSize.s12); return }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.s8), verticalArrangement = Arrangement.spacedBy(Space.s8)) {
             for ((id, name) in opts) FilterChip(selected = id == chosen, onClick = { fn(id) },
-                label = { Text(name, fontSize = 12.sp, maxLines = 1) })
+                label = { Text(name, fontSize = TypeSize.s12, maxLines = 1) })
         }
     }
     @Composable fun amount(name: String, key: String, def: Int, range: IntRange) {
-        Text("$name: ${a.optInt(key, def)}" + if (key == "level") "%" else "", color = pal.muted, fontSize = 12.sp)
+        Text("$name: ${a.optInt(key, def)}" + if (key == "level") "%" else "", color = pal.muted, fontSize = TypeSize.s12)
         Slider(a.optInt(key, def).toFloat(), { set(key to it.roundToInt()) }, valueRange = range.first.toFloat()..range.last.toFloat())
     }
     LaunchedEffect(k, w) { if (k == "mix" || (k == "slider" && w == "app")) d.askState(mix = true) else if (k in listOf("output", "input", "bt", "bright", "slider")) d.askState() else if (k == "obs") d.askState(obs = true) }
@@ -1865,11 +1866,11 @@ private fun ActionOptions(d: Deck, a: JSONObject, page: JSONObject, put: (Array<
     }
     when (k) {
         "keys" -> OutlinedTextField(a.optString("combo"), { set("combo" to it.trim()) }, label = { Text(tr("Shortcut, like Mod+Shift+KeyS")) }, singleLine = true,
-            supportingText = { Text(tr("Mod is ⌘ on a Mac and Ctrl elsewhere. Or record it on the computer’s Deck page."), fontSize = 11.sp) })
+            supportingText = { Text(tr("Mod is ⌘ on a Mac and Ctrl elsewhere. Or record it on the computer’s Deck page."), fontSize = TypeSize.s11) })
         "text" -> {
             OutlinedTextField(a.optString("text"), { set("text" to it.take(4000)) }, label = { Text(tr("Text")) })
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(tr("Press Return after it"), color = pal.text, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                Text(tr("Press Return after it"), color = pal.text, fontSize = TypeSize.s14, modifier = Modifier.weight(1f))
                 Switch(a.optBoolean("enter"), { set("enter" to it) })
             }
         }
@@ -1879,7 +1880,7 @@ private fun ActionOptions(d: Deck, a: JSONObject, page: JSONObject, put: (Array<
             val names = o?.optJSONArray(if (w == "scene") "scenes" else "inputs")?.let { arr -> (0 until arr.length()).map { arr.optString(it) }.filter { it.isNotEmpty() } } ?: emptyList()
             when {
                 o == null -> Text(tr("Loading…"), color = pal.muted)
-                !o.optBoolean("on") -> Text(tr("Open OBS Studio on the computer to choose. Its connection is set on the computer’s Deck page."), color = pal.muted, fontSize = 12.sp)
+                !o.optBoolean("on") -> Text(tr("Open OBS Studio on the computer to choose. Its connection is set on the computer’s Deck page."), color = pal.muted, fontSize = TypeSize.s12)
                 else -> pick((names + listOfNotNull(a.optString("name").takeIf { it.isNotEmpty() && it !in names })).map { it to it }, a.optString("name")) { set("name" to it) }
             }
         }
@@ -1899,7 +1900,7 @@ private fun ActionOptions(d: Deck, a: JSONObject, page: JSONObject, put: (Array<
         "volume" -> when (w) { "up", "down" -> amount(tr("Step"), "step", 6, 1..25); "set" -> amount(tr("Level"), "level", 50, 0..100) }
         "mix" -> appName()
         "spotify" -> if (w == "play") OutlinedTextField(a.optString("uri"), { set("uri" to it.trim().take(300)) }, label = { Text(tr("Playlist, album or song")) }, singleLine = true,
-            supportingText = { Text(tr("In Spotify: Share › Copy link, then paste it here."), fontSize = 11.sp) })
+            supportingText = { Text(tr("In Spotify: Share › Copy link, then paste it here."), fontSize = TypeSize.s11) })
         "bright", "slider" -> {
             if (k == "slider" && w == "app") appName()
             if (k == "bright" && w == "set") amount(tr("Level"), "level", 70, 0..100)
@@ -1927,23 +1928,23 @@ private fun ActionPicker(d: Deck, close: () -> Unit, choose: (DeckCatalog.Entry)
         text = {
             Column(Modifier.heightIn(max = 560.dp)) {
                 OutlinedTextField(q, { q = it }, placeholder = { Text(tr("Search")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(Space.s8))
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     val words = q.trim().lowercase()
                     for ((g, gname) in DeckCatalog.GROUPS) {
                         val list = DeckCatalog.ENTRIES.filter { it.group == g && (words.isEmpty() ||
                             tr(it.name(d.platform)).lowercase().contains(words) || tr(it.desc(d.platform)).lowercase().contains(words)) }
                         if (list.isEmpty()) continue
-                        Text(tr(gname), color = pal.muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 10.dp, bottom = 4.dp))
+                        Text(tr(gname), color = pal.muted, fontSize = TypeSize.s12, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = Space.s12, bottom = Space.s4))
                         for (e in list) {
                             val why = if (e.device) null else if (e.k !in d.can) "Not on this computer" else DeckCatalog.available(e, d.caps, d.platform)
-                            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable(enabled = why == null) { choose(e) }.alpha(if (why == null) 1f else 0.45f).padding(horizontal = 8.dp, vertical = 8.dp),
+                            Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).clickable(enabled = why == null) { choose(e) }.alpha(if (why == null) 1f else 0.45f).padding(horizontal = Space.s8, vertical = Space.s8),
                                 verticalAlignment = Alignment.CenterVertically) {
                                 DeckGlyph(DeckCatalog.symbolOf(e.action()), pal.text, 20.dp)
-                                Column(Modifier.weight(1f).padding(start = 10.dp)) {
-                                    Text(tr(e.name(d.platform)), color = pal.text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                                    Text(why?.let { tr(it) } ?: tr(e.desc(d.platform)), color = pal.muted, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                    if (e.local) Text(tr("Stays on this computer"), color = pal.accent, fontSize = 11.sp)
+                                Column(Modifier.weight(1f).padding(start = Space.s12)) {
+                                    Text(tr(e.name(d.platform)), color = pal.text, fontSize = TypeSize.s14, fontWeight = FontWeight.Medium)
+                                    Text(why?.let { tr(it) } ?: tr(e.desc(d.platform)), color = pal.muted, fontSize = TypeSize.s12, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    if (e.local) Text(tr("Stays on this computer"), color = pal.accent, fontSize = TypeSize.s11)
                                 }
                             }
                         }
