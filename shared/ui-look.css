@@ -204,7 +204,6 @@ html.big-text #deck { zoom: calc(1 / 1.15); }
 /* A feature's two directions in one card (UI.dirSection / UI.dirOne): main row, then a full-width Options row */
 .card.dir-one { padding: 0; }
 .dir-one > .dir-sec + .dir-sec { border-top: 1px solid var(--line, rgba(127,127,127,.18)); }
-.dir-sec > .row { padding-left: 16px; padding-right: 16px; }
 .dir-opts { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 8px;
   padding: 10px 16px; background: none; border: 0; border-top: 1px solid var(--line, rgba(127,127,127,.12));
   color: var(--muted, inherit); font: inherit; font-size: var(--text-body); cursor: pointer; text-align: left; }

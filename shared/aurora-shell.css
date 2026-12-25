@@ -30,7 +30,7 @@
   width: var(--au-side-w);
   min-width: 200px;
   overflow: hidden;
-  padding-bottom: 10px;
+  padding-bottom: var(--space-8);
   background-image: linear-gradient(170deg, transparent 40%, #8a5cff13);
 }
 .au-shell #sidebar > :not(#side-scroll) { flex: none; }
@@ -38,14 +38,14 @@
 .au-shell #sidebar[hidden] { display: none; }
 /* The traffic lights stay at the window's top-left while the sidebar is hidden: keep the toolbar's
    title and controls clear of them (they were clear because the sidebar was there). */
-.au-shell #sidebar[hidden] ~ #content .au-topbar { padding-inline-start: 78px; }
+.au-shell #sidebar[hidden] ~ #content .au-topbar { padding-inline-start: 78px; } /* optical: clear of the traffic lights */
 .au-shell #side-scroll {
   flex: 1 1 auto;
   min-height: 0;
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding-block: 5px 10px;
+  padding-block: var(--space-4) var(--space-8);
   -webkit-app-region: no-drag;
 }
 
@@ -74,7 +74,7 @@
 
 .au-shell #nav .nav-item {
   border-radius: var(--r-row);
-  padding-inline: 9px;
+  padding-inline: var(--space-8);
 }
 .au-shell #nav .nav-item.active {
   color: #fff;
@@ -93,7 +93,7 @@
 /* Group headings: a real heading, 11 pt bold, secondary, title case, never twice (#236 1.6, 1.7). */
 .au-shell #nav li.gap[data-au-label]:not([data-au-label=""]) {
   height: auto;
-  margin: 12px 9px 4px;
+  margin: var(--space-12) var(--space-8) var(--space-4);
   color: var(--muted);
 }
 .au-group-label {
@@ -107,20 +107,20 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.au-shell #nav li.gap:has(> .au-group-label) { margin-top: 14px; }
+.au-shell #nav li.gap:has(> .au-group-label) { margin-top: var(--space-12); }
 
 /* Device rows and the Devices section: one row shape and one selection highlight (#236 1.10). */
 .au-me, .au-dev {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-8);
   min-width: 0;
   text-align: start;
   color: var(--text);
 }
 .au-dev {
   min-height: 30px;
-  padding: 4px 9px;
+  padding: var(--space-4) var(--space-12);
   border: 1px solid transparent;
   border-radius: var(--r-row);
   background: none;
@@ -156,13 +156,13 @@
 .au-dev.selected .au-dot { background: #fff; }
 /* The sidebar's device tiles: a Devices section of compact rows with the same highlight as a section
    row (#236 1.10). No :focus-visible rule here: the windows' own rings stay. */
-.au-devices-heading { margin: 4px 9px 4px; }
-.au-shell #sidebar :is(#phones, #pcs, #webdevs) { gap: 2px; margin: 0 0 4px; }
+.au-devices-heading { margin: var(--space-4) var(--space-8); }
+.au-shell #sidebar :is(#phones, #pcs, #webdevs) { gap: var(--space-2); margin: 0 0 var(--space-4); }
 .au-shell #sidebar :is(#phones, #pcs, #webdevs):not(:empty) ~ :is(#pcs, #webdevs):not(:empty) { margin-top: 0; }
 .au-shell #sidebar .phone-tile {
   min-height: 28px;
-  padding: 3px 9px;
-  gap: 8px;
+  padding: var(--space-4) var(--space-8);
+  gap: var(--space-8);
   border-radius: var(--r-row);
   background: transparent;
   box-shadow: none;
@@ -221,7 +221,7 @@ button.au-dev:focus-visible, .au-command:focus-visible, .au-grip:focus-visible, 
   display: flex;
   flex-direction: column;
   background-image: var(--au-canvas);
-  scroll-padding-block: calc(var(--au-top-h) + 8px) 12px;
+  scroll-padding-block: calc(var(--au-top-h) + var(--space-8)) var(--space-12);
 }
 .au-shell #content > * { flex: none; }
 .au-shell #content > #pages { flex: 1 0 auto; width: 100%; }
@@ -233,7 +233,7 @@ button.au-dev:focus-visible, .au-command:focus-visible, .au-grip:focus-visible, 
   z-index: 5;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-8);
   height: var(--au-top-h);
   padding-inline: var(--page-gutter, 24px);
   background: var(--au-panel);
@@ -256,13 +256,13 @@ button.au-dev:focus-visible, .au-command:focus-visible, .au-grip:focus-visible, 
   flex: none;
   max-width: 40%;
   min-width: 0;
-  padding: 3px 9px;
+  padding: var(--space-4) var(--space-8);
   border-radius: var(--r-pill);
   border: 1px solid var(--au-edge);
   -webkit-app-region: no-drag;
 }
 .au-topbar #peer-text { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-subheadline); }
-.au-topbar .mesh-pill { flex: none; margin-left: 4px; font-size: var(--text-footnote); }
+.au-topbar .mesh-pill { flex: none; margin-left: var(--space-4); font-size: var(--text-footnote); }
 
 /* Search: a toolbar field at the trailing end (#236 1.12), not a floating dock over the page. It is as
    wide as its words; in a narrow window it shrinks and they end at a whole word (line-clamp). */
@@ -270,10 +270,10 @@ button.au-dev:focus-visible, .au-command:focus-visible, .au-grip:focus-visible, 
   flex: 0 1 auto;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-6);
   min-width: 96px;
   min-height: 26px;
-  padding: 2px 8px;
+  padding: var(--space-2) var(--space-8);
   border: 1px solid var(--control-line);
   border-radius: var(--r-control);
   color: var(--muted);
@@ -292,7 +292,7 @@ button.au-dev:focus-visible, .au-command:focus-visible, .au-grip:focus-visible, 
 }
 .au-command kbd {
   flex: none;
-  padding: 1px 5px;
+  padding: 1px var(--space-4);
   border: 1px solid var(--au-edge);
   border-radius: var(--r-mark);
   font: inherit;
@@ -301,7 +301,7 @@ button.au-dev:focus-visible, .au-command:focus-visible, .au-grip:focus-visible, 
 }
 .au-shell .search-overlay {
   align-items: flex-end;
-  padding: 0 12px 24px calc(var(--au-side-w) + 12px);
+  padding: 0 var(--space-12) var(--space-24) calc(var(--au-side-w) + var(--space-12));
 }
 .au-shell .search-pop {
   background: var(--au-canvas), var(--au-panel);
@@ -313,14 +313,15 @@ button.au-dev:focus-visible, .au-command:focus-visible, .au-grip:focus-visible, 
 .au-shell .search-bar { order: 1; border-bottom: 0; border-top: 1px solid var(--au-edge); }
 .au-shell .search-bar .search-input { border-radius: var(--r-control); }
 
-.au-home { margin: 8px 0 14px; }
-.au-home h2 { font-size: var(--text-headline); font-weight: 600; color: var(--muted); margin: 0 0 6px 9px; }
-.au-devs { display: flex; flex-direction: column; gap: 2px; }
+.au-home { margin: var(--space-8) 0 var(--space-12); }
+.au-home h2 { font-size: var(--text-headline); font-weight: 600; color: var(--muted); margin: 0 0 var(--space-6) calc(var(--space-12) + 1px); }
+.au-devs { display: flex; flex-direction: column; gap: var(--space-2); }
 
 /* The unified toolbar repeats no page title (#236 1.2): the h1's text is in the toolbar, its
    pills (phase, beta, device) stay on the page. */
 .au-shell #content:has(> .au-topbar:not([hidden])) .page-head h1 > span:first-child:not(.pill) { display: none; }
-.au-shell #content:has(> .au-topbar:not([hidden])) .page-head { padding-top: 10px; }
+.au-shell #content:has(> .au-topbar:not([hidden])) .page-head h1 > span:first-child:not(.pill) + .pill { margin-inline-start: 0; }
+.au-shell #content:has(> .au-topbar:not([hidden])) .page-head { padding-top: var(--space-8); }
 .au-shell #content:has(> .au-topbar:not([hidden])) .fa-hero h2.au-dup-title { display: none; }
 
 /* Increase Contrast: stronger lines, labels and selection edges (HIG › Accessibility). */
@@ -346,15 +347,15 @@ button.au-dev:focus-visible, .au-command:focus-visible, .au-grip:focus-visible, 
   .au-grip::after { background: ButtonText !important; }
 }
 
-.feedback-form { padding: 12px; }
+.feedback-form { padding: var(--space-12); }
 .feedback-form summary { cursor: pointer; font-weight: 600; }
-.feedback-form select, .feedback-form textarea, .feedback-form label, .feedback-actions { margin-top: 10px; }
+.feedback-form select, .feedback-form textarea, .feedback-form label, .feedback-actions { margin-top: var(--space-12); }
 .feedback-form textarea {
   display: block;
   box-sizing: border-box;
   width: 100%;
   resize: vertical;
-  padding: 9px;
+  padding: var(--space-8);
   font: inherit;
   color: var(--text);
   background: var(--card);
@@ -362,4 +363,4 @@ button.au-dev:focus-visible, .au-command:focus-visible, .au-grip:focus-visible, 
   border-radius: var(--r-control);
 }
 .feedback-form pre { white-space: pre-wrap; overflow-wrap: anywhere; }
-.feedback-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.feedback-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8); }

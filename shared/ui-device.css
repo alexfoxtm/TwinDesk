@@ -72,6 +72,8 @@
 
 .btn.link { background: none; border-color: transparent; color: var(--accent); box-shadow: none; }
 .btn.link:hover { text-decoration: underline; }
+/* No edge to see: its words, not its padding and border, end where the rows' controls end. */
+.card-title .actions > .btn.link:last-child { margin-inline-end: calc(-1 * var(--space-8) - 1px); }
 
 /* Apps */
 .papps-bar { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
@@ -119,11 +121,10 @@
   .btn:not(.primary):not(.link):hover { background: #37373b; }
 }
 .card { border-radius: var(--r-card); }
-.card-title { margin-bottom: 8px; font-size: var(--text-body); letter-spacing: 0.1px; }
-.row { min-height: 46px; padding: 9px 16px; }
-.row + .row::before { left: 16px; right: 16px; }
-.btn { border-radius: var(--r-control); padding: 5px 13px; transition: background-color 0.12s, filter 0.12s; }
-.btn.small { border-radius: var(--r-control); padding: 3px 10px; }
+.card-title { letter-spacing: 0.1px; }
+.row { min-height: 46px; padding: var(--space-8) var(--space-12); }
+.btn { padding: var(--space-4) var(--space-12); transition: background-color 0.12s, filter 0.12s; }
+.btn.small { padding: var(--space-4) var(--space-8); }
 .btn.primary:hover { filter: brightness(1.08); }
 .btn.danger.primary, .btn.primary.danger { background: var(--bad); border-color: var(--bad); color: #fff; }
 .page-head h1 { font-size: var(--text-title-1); letter-spacing: -0.3px; }

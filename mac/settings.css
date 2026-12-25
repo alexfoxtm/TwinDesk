@@ -12,21 +12,21 @@ body.settings { flex-direction: column; }
   align-items: center;
   justify-content: center;
   height: 52px;
-  padding: 0 20px;
+  padding: 0 var(--space-20);
   background: var(--content); /* the window's own colour, following the theme */
   -webkit-app-region: drag;
 }
 .settings-tabs {
   display: flex;
-  gap: 2px;
-  padding: 2px;
+  gap: var(--space-2);
+  padding: var(--space-2);
   border-radius: var(--r-row);
   background: var(--nav-hover);
   -webkit-app-region: no-drag;
 }
 .settings-tab {
   height: 27px;
-  padding: 0 13px;
+  padding: 0 var(--space-12);
   border: 0;
   border-radius: var(--r-control);
   background: none;
@@ -43,10 +43,10 @@ body.settings { flex-direction: column; }
 
 /* One scrolling area, as in System Settings: the toolbar stays, the pane scrolls. */
 body.settings #content { background: var(--content); }
-body.settings #pages { padding: 8px 28px 28px; max-width: none; }
+body.settings #pages { padding: var(--space-8) var(--space-24) var(--space-24); max-width: none; }
 .settings-pane { max-width: 620px; margin: 0 auto; }
 .settings-pane .sec-body { display: flex; flex-direction: column; }
-.settings-pane .card-wrap { margin-bottom: 18px; }
+.settings-pane .card-wrap { margin-bottom: var(--space-12); }
 .settings-pane .card-title { font-size: var(--text-callout); text-transform: none; }
 
 /* A turn-on or turn-off of Multi-device asks first: the app restarts. */
@@ -54,12 +54,12 @@ body.settings #pages { padding: 8px 28px 28px; max-width: none; }
   width: min(340px, calc(100vw - 48px));
   border: 0;
   border-radius: var(--r-card);
-  padding: 18px;
+  padding: var(--space-16);
   background: var(--card);
   color: var(--text);
   box-shadow: 0 20px 50px rgba(0, 0, 0, 0.3);
 }
 .settings-confirm::backdrop { background: rgba(0, 0, 0, 0.25); }
-.settings-confirm h2 { margin: 0 0 6px; font-size: var(--text-title-3); }
-.settings-confirm p { margin: 0 0 16px; color: var(--muted); }
-.settings-confirm .actions { display: flex; justify-content: flex-end; gap: 8px; }
+.settings-confirm h2 { margin: 0 0 var(--space-6); font-size: var(--text-title-3); }
+.settings-confirm p { margin: 0 0 var(--space-16); color: var(--muted); }
+.settings-confirm .actions { display: flex; justify-content: flex-end; gap: var(--space-8); }
