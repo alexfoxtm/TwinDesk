@@ -192,7 +192,7 @@
   $('b-close').onclick = () => { releaseAll(); TD.event('close'); };
   // The computer's Remote switch, turned on from here: our out is its in (pair.sync, its pairsync.js).
   // The note floats over the page: what is under it starts below it instead (remote.css, --note-room).
-  new ResizeObserver(() => {
+  if (typeof ResizeObserver === 'function') new ResizeObserver(() => {
     const h = $('note').offsetHeight;
     document.body.style.setProperty('--note-room', `${h ? h + 4 : 0}px`);
   }).observe($('note'));
