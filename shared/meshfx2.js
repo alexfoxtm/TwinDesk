@@ -34,6 +34,7 @@ class MeshFx2 {
     this.fx2.doneRecv = (id, hashes) => { const [v, raw] = route(id); if (v && v.doneRecv) v.doneRecv(raw, hashes); };
     this.fx2.failedRecv = (id, early, message) => { const [v, raw] = route(id); if (v && v.failedRecv) v.failedRecv(raw, early, message); };
     this.fx2.bytesRecv = (id, n) => { const [v, raw] = route(id); if (v && v.bytesRecv) v.bytesRecv(raw, n); };
+    this.fx2.rangeRecv = (id, i, hash) => { const [v, raw] = route(id); if (v && v.rangeRecv) v.rangeRecv(raw, i, hash); };
   }
 
   listen(tls) { this.fx2.listen(tls); }
@@ -52,7 +53,7 @@ class MeshFx2 {
     const fx2 = this.fx2;
     const v = {
       key,
-      want: null, doneRecv: null, failedRecv: null, bytesRecv: null, // FastFiles sets them
+      want: null, doneRecv: null, failedRecv: null, bytesRecv: null, rangeRecv: null, // FastFiles sets them
       plainPort: 0,
       get ready() { return fx2.ready; },
       get client() { return fx2.client; },
@@ -65,9 +66,9 @@ class MeshFx2 {
         if (t) m.tokens.set(key, t); else m.tokens.delete(key);
         m._syncTokens();
       },
-      serve: (id, file, size, onBytes) => fx2.serve(pre + id, file, size, onBytes),
-      put: (id, file, size, to, onBytes) => fx2.put(pre + id, file, size, to, onBytes),
-      pull: (id, file, size, to, onBytes) => fx2.pull(pre + id, file, size, to, onBytes),
+      serve: (id, file, size, onBytes, have) => fx2.serve(pre + id, file, size, onBytes, have),
+      put: (id, file, size, to, onBytes, have) => fx2.put(pre + id, file, size, to, onBytes, have),
+      pull: (id, file, size, to, onBytes, have) => fx2.pull(pre + id, file, size, to, onBytes, have),
       cancel: (id) => fx2.cancel(pre + id),
       // This session's files only (Fx2.reset would stop every session's).
       reset() {

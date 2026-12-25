@@ -510,6 +510,66 @@ async function arrived(to, id, p) {
     engine._reap();
     assert.ok(!engine.incoming.has('stale') && !engine.serving.has('s1'), 'idle entries reaped');
     assert.strictEqual(posts.filter((m) => m.ev === 'failed').length, 2, 'both reported failed');
+
+    // A PUT for range 0 queued before _target(id, path, [h0]) resolves: once _target records kept
+    // range 0 and subtracts it from f.left, the queued go() must reject with 409 and release busy/reqs
+    // without calling _takeRange or double-decrementing f.left.
+    const rsrc = crypto.randomBytes(9 * 1024 * 1024 + 5);
+    const rplan = plan(rsrc.length);
+    assert.strictEqual(rplan.length, 4, 'queued-resume fixture has 4 ranges');
+    const rhashes = rplan.map((r) => crypto.createHash('sha256').update(rsrc.subarray(r.off, r.off + r.len)).digest('hex'));
+    const putRange = (id, r) => new Promise((resolve, reject) => {
+      const req = https.request({
+        host: '127.0.0.1', port: engine.port, method: 'PUT', agent: false, rejectUnauthorized: false,
+        path: `${PATH}${id}?i=${r.i}&off=${r.off}&len=${r.len}&total=${rsrc.length}`,
+        headers: { [HEADER]: token, 'content-length': r.len },
+      }, (res) => {
+        res.resume();
+        res.on('end', () => resolve(res.statusCode));
+      });
+      req.on('error', reject);
+      req.end(rsrc.subarray(r.off, r.off + r.len));
+    });
+    const qTarget = path.join(dir, 'q0.bin');
+    fs.writeFileSync(qTarget, rsrc.subarray(0, rplan[1].off));
+    posts.length = 0;
+    const p0 = putRange('q0', rplan[0]);
+    await until(() => posts.some((m) => m.ev === 'want' && m.id === 'q0'), 'want posted for q0');
+    assert.strictEqual(engine.incoming.get('q0').queue.length, 1, 'range 0 queued before target');
+    engine.handle({ op: 'target', id: 'q0', path: qTarget, have: [rhashes[0]] });
+    assert.strictEqual(await p0, 409, 'queued range 0 already satisfied by kept gets 409');
+    const qf = engine.incoming.get('q0');
+    assert.ok(qf, 'q0 stays active waiting for ranges 1-3');
+    assert.strictEqual(qf.left, 3, 'f.left is not double-decremented');
+    assert.strictEqual(qf.busy.size, 0, 'busy released for duplicate queued range');
+    assert.strictEqual(qf.reqs.size, 0, 'reqs released for duplicate queued range');
+    assert.ok(!posts.some((m) => m.id === 'q0' && (m.ev === 'done' || m.ev === 'failed' || (m.ev === 'range' && m.i === 0))), 'no done, failed, or range 0 event');
+    assert.strictEqual(await putRange('q0', rplan[1]), 200, 'range 1 accepted');
+    assert.strictEqual(await putRange('q0', rplan[2]), 200, 'range 2 accepted');
+    assert.strictEqual(qf.left, 1, 'still waiting for range 3 (no premature completion)');
+    assert.ok(!posts.some((m) => m.id === 'q0' && m.ev === 'done'), 'done has not fired before range 3');
+    assert.strictEqual(await putRange('q0', rplan[3]), 200, 'range 3 accepted');
+    await until(() => posts.some((m) => m.ev === 'done' && m.id === 'q0'), 'q0 completes after range 3');
+    assert.deepStrictEqual(posts.find((m) => m.ev === 'done' && m.id === 'q0').hashes, rhashes, 'q0 hashes match');
+    assert.deepStrictEqual(posts.filter((m) => m.ev === 'range' && m.id === 'q0').map((m) => m.i).sort(), [1, 2, 3], 'range events only for 1-3');
+    assert.ok(fs.readFileSync(qTarget).equals(rsrc), 'q0 final file matches source');
+
+    // Same race with both range 0 (kept) and range 1 (needed) queued before _target resolves.
+    const qTarget2 = path.join(dir, 'q1.bin');
+    fs.writeFileSync(qTarget2, rsrc.subarray(0, rplan[1].off));
+    posts.length = 0;
+    const p1a = putRange('q1', rplan[0]);
+    const p1b = putRange('q1', rplan[1]);
+    await until(() => engine.incoming.has('q1') && engine.incoming.get('q1').queue.length === 2, 'ranges 0 and 1 queued for q1');
+    engine.handle({ op: 'target', id: 'q1', path: qTarget2, have: [rhashes[0]] });
+    assert.strictEqual(await p1a, 409, 'queued range 0 gets 409');
+    assert.strictEqual(await p1b, 200, 'queued range 1 succeeds');
+    assert.strictEqual(engine.incoming.get('q1').left, 2, 'f.left decremented only once for range 1');
+    assert.strictEqual(await putRange('q1', rplan[2]), 200);
+    assert.strictEqual(await putRange('q1', rplan[3]), 200);
+    await until(() => posts.some((m) => m.ev === 'done' && m.id === 'q1'), 'q1 completes');
+    assert.ok(fs.readFileSync(qTarget2).equals(rsrc), 'q1 final file matches source');
+
     engine.handle({ op: 'reset' });
     engine.server.close();
   }

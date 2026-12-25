@@ -324,6 +324,19 @@ class Engine {
     // 409s; when nothing of the file is left the file fails instead of wedging behind `incoming`.
     let taken = false;
     const go = () => {
+      if (this.incoming.get(id) !== f || f.fd === null) {
+        taken = true;
+        if (!res.writableEnded && !res.destroyed) { res.writeHead(410); res.end(); }
+        return;
+      }
+      if (f.hashes[r.i] !== undefined) {
+        taken = true;
+        f.reqs.delete(req);
+        f.busy.delete(r.i);
+        if (!res.writableEnded && !res.destroyed) { res.writeHead(409); res.end(); }
+        req.resume();
+        return;
+      }
       if (req.destroyed) return drop();
       taken = true;
       this._takeRange(id, f, r, req, () => { res.writeHead(200); res.end(); }, (code) => { res.writeHead(code); res.end(); });
