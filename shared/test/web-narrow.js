@@ -2,10 +2,12 @@
 // TwinDesk Web on a phone (DESIGN.md, section 5): every page at 390 and 320 px, in every language of
 // web/lang, drawn by the real web/ in headless Chrome with a stub computer. No control is cut by its
 // card or the window, no control covers its row's words, a segmented control, the accent swatches and
-// a text field sit under their label, and the tab bar's labels stay apart and inside the bar. At
+// a text field sit under their label, the Send screen panel grows with its words, and the tab bar's
+// labels stay apart and inside the bar. At
 // 768 px, where the sidebar leaves a narrow column, nothing is cut or covered either. The remote's note
 // (remote.html, which the phone apps show too) never lies over a button of the touchpad or the
-// presentation remote, and the page goes back when the note does.
+// presentation remote, and the page goes back when the note does. On a touch screen segmented and small
+// buttons, the accent swatches and the remote's key strip take touches 48 px high.
 // Run with: node shared/test/web-narrow.js (needs Chrome and a Node with WebSocket)
 'use strict';
 
@@ -92,6 +94,25 @@ function wrong() {
       if (innerWidth < 600 && c.matches('.seg, .swatches, .field') && r.top < Math.max(...words.map((l) => l.bottom)) - 1) out.push(`${name(c)} is beside its label`);
     }
   }
+  // Touched 48 high though drawn lower, except towards a control of its own group on the next line; and
+  // a control always gets the touches on what is drawn of it.
+  if (matchMedia('(pointer: coarse)').matches) {
+    const at = (x, y) => { const h = document.elementFromPoint(x, y); return h && h.closest(CONTROLS); };
+    for (const n of document.querySelectorAll('#root :is(.seg button, .btn.small, .swatches button)')) {
+      if (!shown(n) || n.disabled) continue;
+      n.scrollIntoView({ block: 'center' });
+      const r = box(n);
+      const x = r.left + r.width / 2;
+      if (at(x, r.top + 1) !== n || at(x, r.bottom - 1) !== n) out.push(`${name(n)} loses touches to a neighbour`);
+      const out48 = (48 - r.height) / 2 - 1;
+      const near = (above) => [...n.parentElement.children].some((o) => { const b = box(o); return o !== n && (above ? b.bottom <= r.top && b.bottom > r.top - 16 : b.top >= r.bottom && b.top < r.bottom + 16); });
+      if ((at(x, r.top - out48) !== n && !near(true)) || (at(x, r.bottom + out48) !== n && !near(false))) out.push(`${name(n)} is touched less than 48 px high`);
+    }
+  }
+  for (const p of document.querySelectorAll('.present-stage.idle')) {
+    const inset = parseFloat(getComputedStyle(p).paddingTop);
+    if ([...p.children].some((c) => box(c).top < box(p).top + inset - 1 || box(c).bottom > box(p).bottom - inset + 1)) out.push('the words of the Send screen panel touch its edge');
+  }
   const nav = document.querySelector('.nav');
   if (nav) {
     const labels = [...nav.querySelectorAll('button > span:last-child')].map((n) => box(n)).sort((a, b) => a.left - b.left);
@@ -137,6 +158,38 @@ const NOTE = (mode, state) => `(async () => {
   return { up: note.height > 0, covered, cut, back: first.getBoundingClientRect().top === before };
 })()`;
 
+// The viewer's display sheet: Mirror and Extend stand right on the list and leave the first display all its touches.
+const SHEET = `(() => {
+  const d = document.createElement('dialog');
+  d.className = 'viewer-displays';
+  d.innerHTML = '<div class="viewer-display-modes"><button class="btn small">Mirror</button><button class="btn small">Extend</button></div><div class="viewer-display-list"><section class="viewer-display-group"><button>Display 1</button></section></div>';
+  document.body.append(d);
+  d.showModal();
+  const mode = d.querySelector('.btn').getBoundingClientRect();
+  const first = d.querySelector('.viewer-display-group button');
+  const r = first.getBoundingClientRect();
+  let lost = 0;
+  for (let y = r.top + 0.5; y < r.bottom; y++) if (document.elementFromPoint(mode.left + mode.width / 2, y) !== first) lost++;
+  d.remove();
+  return lost;
+})()`;
+
+// The touchpad's key strip: each key is touched 48 high, and the strip still counts as 40 in the stack that
+// Remote.kt and Pages.swift add up, so the pad under it starts at 48 + 12 + 40 + 8.
+const KEYS = `(async () => {
+  tdRecv({ t: 'opts', mode: 'pad', name: 'Work Mac', connected: true });
+  tdRecv({ t: 'remote.state', allowed: true });
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  const low = [...document.querySelectorAll('#keys button')].filter((b) => {
+    b.scrollIntoView({ inline: 'center', block: 'nearest' });
+    const r = b.getBoundingClientRect();
+    const x = r.left + r.width / 2;
+    return r.height !== 40 || [r.top - 3.5, r.bottom + 3.5].some((y) => document.elementFromPoint(x, y) !== b);
+  }).map((b) => b.textContent);
+  const strip = document.getElementById('keys');
+  return { low, scrollsDown: strip.scrollHeight > strip.clientHeight, pad: document.getElementById('pad').getBoundingClientRect().top };
+})()`;
+
 async function remoteNote(inst) {
   const { targetId, sessionId: sid } = await cdp.newPage(inst.conn, 'about:blank');
   await inst.conn.send('Page.addScriptToEvaluateOnNewDocument', { source: APP }, sid);
@@ -145,6 +198,7 @@ async function remoteNote(inst) {
     const loaded = cdp.waitEvent(inst.conn, 'Page.loadEventFired', sid, 15000);
     await inst.conn.send('Page.navigate', { url: REMOTE }, sid);
     await loaded;
+    assert.deepEqual(await cdp.evaluate(inst.conn, sid, KEYS), { low: [], scrollsDown: false, pad: 108 }, `remote pad at ${width}x${height}: every key is touched 48 px high`);
     // A low window keeps the touchpad's keys in place: the pane heights in Remote.kt count on it.
     for (const mode of height < 480 ? ['present'] : ['present', 'pad']) {
       for (const state of [{ t: 'remote.state', allowed: false, off: true }, { t: 'remote.state', allowed: false, why: 'A longer reason, which takes more than one line on a phone that is held upright.' }]) {
@@ -168,13 +222,16 @@ async function main() {
       await inst.conn.send('Page.addScriptToEvaluateOnNewDocument', { source: stub(lang) }, sid);
       await inst.conn.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] }, sid);
       for (const width of WIDTHS) {
+        await inst.conn.send('Emulation.setTouchEmulationEnabled', { enabled: width < 600 }, sid);
         await inst.conn.send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: width < 600 }, sid);
         const loaded = cdp.waitEvent(inst.conn, 'Page.loadEventFired', sid, 15000);
         await inst.conn.send('Page.navigate', { url: `http://127.0.0.1:${server.address().port}/` }, sid);
         await loaded;
         const ready = await cdp.evaluate(inst.conn, sid, `(async () => { for (let i = 0; i < 100; i++) { if (document.querySelector('.identity .dot.good')) return true; await new Promise((r) => setTimeout(r, 50)); } return false; })()`);
         assert.ok(ready, `${lang} at ${width}: the paired page drew`);
+        assert.equal(await cdp.evaluate(inst.conn, sid, "matchMedia('(pointer: coarse)').matches"), width < 600, 'a phone has a touch screen');
         assert.equal(await cdp.evaluate(inst.conn, sid, 'document.documentElement.lang'), lang, 'the page is in the language asked for');
+        if (width < 600) assert.equal(await cdp.evaluate(inst.conn, sid, SHEET), 0, `${lang} at ${width}: Mirror takes touches of the first display`);
         let n = 0;
         for (; await cdp.evaluate(inst.conn, sid, OPEN(n)); n++) {
           const list = await cdp.evaluate(inst.conn, sid, `new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))).then(() => (${wrong})().map((w) => (document.querySelector('.page h1, .page h2') || {}).textContent + ': ' + w))`);
@@ -191,7 +248,7 @@ async function main() {
     server.close();
   }
   assert.equal(found.size, 0, `${found.size} faults on narrow pages:\n  ${[...found].map(([w, at]) => `${w} (${at.join(', ')})`).join('\n  ')}`);
-  console.log(`web-narrow: ok (${drawn} pages, ${LANGS.length} languages, ${WIDTHS.join(', ')} px; the remote's note covers no button)`);
+  console.log(`web-narrow: ok (${drawn} pages, ${LANGS.length} languages, ${WIDTHS.join(', ')} px; touches 48 px high; the remote's note covers no button)`);
 }
 
 main().catch((e) => { console.log(`FAIL ${e && e.message ? e.message : e}`); process.exitCode = 1; });

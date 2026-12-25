@@ -67,6 +67,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlin.math.ceil
 
 object Tiles {
     // A tile in the layout: its shortcut and size ("s" small, "w" wide, "b" large).
@@ -246,16 +247,19 @@ fun TilesCard(core: Core) {
             // more room than a phone-width four-across grid gives them.
             val scale = LocalDensity.current.fontScale.coerceIn(1f, 2f)
             val cell = (((maxWidth - gap * 3) / 4).coerceAtMost(120.dp)) * scale // four across on a phone
+            // As high as wide, but never too low for a small tile's badge and two lines of name (a line is
+            // laid out in whole pixels): beside the sidebar, half of a two-column page leaves a tile about 60 dp.
+            val tall = maxOf(cell, Space.s4 * 3 + 32.dp + with(LocalDensity.current) { (ceil(TILE_LINE.toPx()) * 2).toDp() })
             val placed = Tiles.pack(shown, layout.rows)
             val cols = (placed.maxOfOrNull { it.col + it.w } ?: 0)
             if (placed.isEmpty()) Text(if (editing) tr("Add shortcuts below.") else tr("No shortcuts. Tap Edit to add some."), color = pal.muted, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(Space.s8))
             else Box(Modifier.horizontalScroll(rememberScrollState())) {
-                Box(Modifier.width(cell * cols + gap * (cols - 1)).height(cell * layout.rows + gap * (layout.rows - 1))) {
+                Box(Modifier.width(cell * cols + gap * (cols - 1)).height(tall * layout.rows + gap * (layout.rows - 1))) {
                     for (p in placed) {
                         val d = byId[p.item.id] ?: continue
                         val available = d.has()
                         TileView(
-                            d, p, cell, gap, editing = editing, selected = sel == d.id, missing = !available,
+                            d, p, cell, tall, gap, editing = editing, selected = sel == d.id, missing = !available,
                             modifier = if (available && d.id in listOf("ring", "bluetooth", "dnd"))
                                 Modifier.overviewControl(core.dev) else Modifier,
                             onTap = { if (editing) sel = if (sel == d.id) null else d.id else d.run() },
@@ -319,10 +323,13 @@ fun TilesCard(core: Core) {
     }
 }
 
+// The line of a small tile's name.
+private val TILE_LINE = 13.sp
+
 // One tile: small (the icon over its name), wide (the icon beside its name and line) or large (the
 // icon big at the top, the name and its line at the bottom). On: the primary container behind it.
 @Composable
-private fun TileView(d: Def, p: Tiles.Placed, cell: Dp, gap: Dp, editing: Boolean, selected: Boolean, missing: Boolean, modifier: Modifier, onTap: () -> Unit, onRemove: () -> Unit) {
+private fun TileView(d: Def, p: Tiles.Placed, cell: Dp, tall: Dp, gap: Dp, editing: Boolean, selected: Boolean, missing: Boolean, modifier: Modifier, onTap: () -> Unit, onRemove: () -> Unit) {
     val dark = pal.text.luminance() > 0.5f
     val on = d.on()
     val scheme = MaterialTheme.colorScheme
@@ -330,10 +337,10 @@ private fun TileView(d: Def, p: Tiles.Placed, cell: Dp, gap: Dp, editing: Boolea
     val fg = if (on) scheme.onPrimaryContainer else pal.text
     val sub = if (on) scheme.onPrimaryContainer.copy(alpha = 0.8f) else pal.muted
     val w = cell * p.w + gap * (p.w - 1)
-    val h = cell * p.h + gap * (p.h - 1)
+    val h = tall * p.h + gap * (p.h - 1)
     val state = d.state()
     val removeLabel = tr("Remove {label}", "label" to d.label)
-    Box(Modifier.offset(x = (cell + gap) * p.col, y = (cell + gap) * p.row).size(w, h).then(modifier)) {
+    Box(Modifier.offset(x = (cell + gap) * p.col, y = (tall + gap) * p.row).size(w, h).then(modifier)) {
         Box(
             Modifier.fillMaxSize().clip(MaterialTheme.shapes.medium).background(bg)
                 .then(if (selected) Modifier.border(2.dp, pal.accent, MaterialTheme.shapes.medium) else Modifier)
@@ -343,7 +350,8 @@ private fun TileView(d: Def, p: Tiles.Placed, cell: Dp, gap: Dp, editing: Boolea
                 .semantics {
                     if (editing) customActions = listOf(CustomAccessibilityAction(removeLabel) { onRemove(); true })
                 }
-                .padding(if (p.w == 1) PaddingValues(Space.s4) else if (p.h == 1) PaddingValues(horizontal = Space.s12, vertical = Space.s8) else PaddingValues(Space.s16)),
+                // In a two-column page's 58 dp the sides give way first: a long word of the name needs them.
+                .padding(if (p.w == 1) PaddingValues(horizontal = if (cell < 64.dp) Space.s2 else Space.s4, vertical = Space.s4) else if (p.h == 1) PaddingValues(horizontal = Space.s12, vertical = Space.s8) else PaddingValues(Space.s16)),
         ) {
             val alpha = if (missing) 0.4f else 1f
             when {
@@ -351,7 +359,7 @@ private fun TileView(d: Def, p: Tiles.Placed, cell: Dp, gap: Dp, editing: Boolea
                     // Four across on a phone leaves about 70 dp: the smaller badge keeps two lines of name.
                     Badge(d, on, if (cell < 84.dp) 32 else 40, alpha)
                     Spacer(Modifier.height(Space.s4))
-                    Text(d.label, color = fg.copy(alpha = alpha), fontSize = TypeSize.s11, lineHeight = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    Text(d.label, color = fg.copy(alpha = alpha), fontSize = TypeSize.s11, lineHeight = TILE_LINE, maxLines = 2, overflow = TextOverflow.Ellipsis,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center, fontWeight = FontWeight.Medium)
                 }
                 p.h == 1 -> Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s12)) {

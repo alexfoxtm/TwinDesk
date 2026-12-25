@@ -84,6 +84,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -542,44 +543,62 @@ fun MacCard(title: String = "", modifier: Modifier = Modifier, action: (@Composa
     }
 }
 
-// A row: label and hint on the left, controls on the right; a hairline between rows. Controls too
-// wide to leave the label room (under ~half the row) go on their own line under it, at the right.
+// The compact rule (DESIGN.md, section 5): controls stay beside the text while they leave it nearly half
+// of the row and room for its longest word. Otherwise they go under it, on more lines if they need them.
+internal fun fitsBeside(width: Int, controls: Int, gap: Int, longestWord: Int) =
+    (width - controls - gap).let { it >= width * 0.45f && it >= longestWord }
+
+@Composable
+internal fun RowControls(content: @Composable RowScope.() -> Unit) = FlowRow(
+    horizontalArrangement = Arrangement.spacedBy(Space.s8, Alignment.End),
+    verticalArrangement = Arrangement.spacedBy(Space.s8),
+    itemVerticalAlignment = Alignment.CenterVertically,
+) { content() }
+
+@Composable
+internal fun TextAndControls(modifier: Modifier = Modifier, room: Dp = Space.s12, text: @Composable ColumnScope.() -> Unit, controls: @Composable RowScope.() -> Unit) = Layout(
+    content = {
+        Column(content = text)
+        RowControls(controls)
+    },
+    modifier = modifier,
+) { ms, c ->
+    val w = c.maxWidth
+    val ctl = ms[1].measure(Constraints(maxWidth = w))
+    val gap = if (ctl.width > 0) room.roundToPx() else 0
+    if (ctl.width == 0 || fitsBeside(w, ctl.width, gap, ms[0].minIntrinsicWidth(Constraints.Infinity))) {
+        val lbl = ms[0].measure(Constraints(maxWidth = w - ctl.width - gap))
+        val h = maxOf(lbl.height, ctl.height)
+        layout(w, h) {
+            lbl.placeRelative(0, (h - lbl.height) / 2)
+            ctl.placeRelative(w - ctl.width, (h - ctl.height) / 2)
+        }
+    } else {
+        val lbl = ms[0].measure(Constraints(maxWidth = w))
+        val v = Space.s8.roundToPx()
+        layout(w, lbl.height + v + ctl.height) {
+            lbl.placeRelative(0, 0)
+            ctl.placeRelative(w - ctl.width, lbl.height + v)
+        }
+    }
+}
+
+// A row: label and hint at the start, controls at the end; a hairline between rows.
 @Composable
 fun MacRow(label: String, hint: String = "", first: Boolean = false, onClick: (() -> Unit)? = null, modifier: Modifier = Modifier, controls: @Composable RowScope.() -> Unit = {}) {
     Column {
         if (!first) Box(Modifier.padding(start = Space.s16).fillMaxWidth().height(if (Modern.on) 0.5.dp else 1.dp).background(pal.line))
-        Layout(
-            content = {
-                Column {
-                    Text(label, color = pal.text, style = MaterialTheme.typography.bodyLarge)
-                    if (hint.isNotEmpty()) Text(hint, color = pal.muted, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = Space.s2))
-                }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s8), content = controls)
-            },
-            modifier = Modifier.fillMaxWidth()
+        TextAndControls(
+            Modifier.fillMaxWidth()
                 .let { if (onClick != null) it.clickable(role = Role.Button, onClick = onClick) else it }
                 .then(modifier)
                 .padding(Space.s16),
-        ) { ms, c ->
-            val w = c.maxWidth
-            val ctl = ms[1].measure(Constraints(maxWidth = w))
-            val gap = if (ctl.width > 0) Space.s12.roundToPx() else 0
-            if (w - ctl.width - gap >= w * 0.45f) {
-                val lbl = ms[0].measure(Constraints(maxWidth = w - ctl.width - gap))
-                val h = maxOf(lbl.height, ctl.height)
-                layout(w, h) {
-                    lbl.place(0, (h - lbl.height) / 2)
-                    ctl.place(w - ctl.width, (h - ctl.height) / 2)
-                }
-            } else {
-                val lbl = ms[0].measure(Constraints(maxWidth = w))
-                val v = Space.s8.roundToPx()
-                layout(w, lbl.height + v + ctl.height) {
-                    lbl.place(0, 0)
-                    ctl.place(w - ctl.width, lbl.height + v)
-                }
-            }
-        }
+            text = {
+                Text(label, color = pal.text, style = MaterialTheme.typography.bodyLarge)
+                if (hint.isNotEmpty()) Text(hint, color = pal.muted, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = Space.s2))
+            },
+            controls = controls,
+        )
     }
 }
 

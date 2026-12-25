@@ -120,7 +120,7 @@ A part inside a padded container uses the next smaller step, so the corners look
 |---|---|
 | Mac | [28×28 by default and never under 20×20](https://developer.apple.com/design/human-interface-guidelines/accessibility). Sidebar row 28, card row at least 36, toolbar 52, switch 38×22 (the last three **ours**). |
 | Android | [At least 48×48 dp to touch](https://developer.android.com/develop/ui/compose/accessibility/api-defaults). The drawing may be smaller; use `minimumInteractiveComponentSize`. |
-| Web | 48 px to touch, as on Android: `--big-h` 48, `--row-min` 52, `--btn-h` 40 with 8 px of free space around it (**ours**). For a pointer, [never under 24×24](https://www.w3.org/WAI/WCAG22/Understanding/target-size-minimum.html). |
+| Web | 48 px to touch, as on Android: `--big-h` 48, `--row-min` 52, `--btn-h` 40 with 8 px of free space around it (**ours**). Segmented and small buttons (32), the swatches and the remote's keys are drawn smaller and get a larger touch area from a pseudo-element. For a pointer, [never under 24×24](https://www.w3.org/WAI/WCAG22/Understanding/target-size-minimum.html). |
 | TV | A focused control must be the most visible thing on the screen. Focus is white, the chosen option is blue (`res/drawable/button.xml`). |
 
 [Apple suggests about 12 pt around a control with a visible edge and about 24 pt around one without](https://developer.apple.com/design/human-interface-guidelines/accessibility). Controls in one row group may sit 8 apart (**ours**).

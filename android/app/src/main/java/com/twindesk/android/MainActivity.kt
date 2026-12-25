@@ -800,7 +800,7 @@ private fun OverviewPage(core: Core, v: Int, connection: Boolean, openTab: (Tab)
                     } else {
                         Text(tr("Check that {name} shows the same code.", "name" to p.name), color = pal.text)
                         Text("${p.code.take(3)} ${p.code.drop(3)}", fontSize = 40.sp /* optical: the pairing code, read across a desk */, fontWeight = FontWeight.Bold, letterSpacing = 4.sp, color = pal.text)
-                        if (p.phase == "code") Row(horizontalArrangement = Arrangement.spacedBy(Space.s8)) {
+                        if (p.phase == "code") FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.s8), verticalArrangement = Arrangement.spacedBy(Space.s8)) {
                             Primary(tr("Codes match")) { link.confirmCode() }
                             Secondary(tr("Cancel")) { link.cancelPairing() }
                         } else Text(tr("Waiting for Allow on {name}…", "name" to p.name), color = pal.muted)
@@ -1871,12 +1871,12 @@ private fun CursorPage(core: Core, v: Int) {
         },
         if (adbMissing || viaPhone && !core.input.on || !core.pointer.allowed) "warn" else "info",
     )
-    if (viaPhone && !core.input.supported) Row(Modifier.padding(bottom = Space.s16), horizontalArrangement = Arrangement.spacedBy(Space.s8)) {
+    if (viaPhone && !core.input.supported) FlowRow(Modifier.padding(bottom = Space.s16), horizontalArrangement = Arrangement.spacedBy(Space.s8), verticalArrangement = Arrangement.spacedBy(Space.s8)) {
         if (!adbOn) Primary(tr("Turn on wireless debugging")) { core.adb.turnOn() }
         if (core.adb.setupNeeded) Secondary(tr("Set up")) { Guide.open.value = true }
     }
     else if (viaPhone && !core.input.on) Row(Modifier.padding(bottom = Space.s16)) { Primary(tr("Allow")) { core.input.openSettings() } }
-    else if (adbMissing || !viaPhone && core.adb.setupNeeded) Row(Modifier.padding(bottom = Space.s16), horizontalArrangement = Arrangement.spacedBy(Space.s8)) {
+    else if (adbMissing || !viaPhone && core.adb.setupNeeded) FlowRow(Modifier.padding(bottom = Space.s16), horizontalArrangement = Arrangement.spacedBy(Space.s8), verticalArrangement = Arrangement.spacedBy(Space.s8)) {
         if (adbMissing) Primary(tr("Turn on wireless debugging")) { core.adb.turnOn() }
         if (core.adb.setupNeeded) Secondary(tr("Set up")) { Guide.open.value = true }
     }
@@ -2980,19 +2980,18 @@ internal fun SessionSummary(core: Core, version: Int, showScreen: Boolean) {
     // Reached anyway (adb's TCP mode, on a direct Wi-Fi link): nothing to fix.
     // Over Bluetooth: greyed out, it only works over Wi-Fi.
     val adbBle = core.link.ble
-    if (host != null && !core.adb.paired && (adbBle || core.adb.setupNeeded || !core.adb.wifiDebugging)) Row(
+    if (host != null && !core.adb.paired && (adbBle || core.adb.setupNeeded || !core.adb.wifiDebugging)) TextAndControls(
         Modifier.fillMaxWidth().padding(start = Space.s16, end = Space.s16, bottom = Space.s16).clip(MaterialTheme.shapes.medium).background(if (adbBle) pal.line.copy(alpha = 0.35f) else pal.warn.copy(alpha = 0.12f)).padding(horizontal = Space.s12, vertical = Space.s8),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
+        room = 0.dp, // the text keeps its own 8, with a button or without
+        text = { Text(
             if (adbBle) tr("Wireless debugging requires Wi-Fi. You’re connected to {name} over Bluetooth.", "name" to host.name)
             else if (!core.adb.needed) tr("Wireless debugging isn’t in use. {name} shows and controls this screen through TwinDesk; set it up for phone apps in windows and the camera.", "name" to host.name)
             else if (core.adb.setupNeeded) tr("Wireless debugging isn’t set up. {name} uses it to show and control this screen.", "name" to host.name)
             else tr("Wireless debugging is off. {name} uses it to show and control this screen.", "name" to host.name),
-            color = if (adbBle) pal.muted else pal.text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f).padding(end = Space.s8),
-        )
-        if (!adbBle) { if (core.adb.setupNeeded) Secondary(tr("Set up")) { Guide.open.value = true } else Secondary(tr("Turn on")) { core.adb.turnOn() } }
-    }
+            color = if (adbBle) pal.muted else pal.text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(end = Space.s8),
+        ) },
+        controls = { if (!adbBle) { if (core.adb.setupNeeded) Secondary(tr("Set up")) { Guide.open.value = true } else Secondary(tr("Turn on")) { core.adb.turnOn() } } },
+    )
 }
 
 

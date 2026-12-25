@@ -12,6 +12,7 @@
   background: rgba(0, 0, 0, 0.42);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
+  container-type: size; /* the window, in the dialog's own px */
   animation: updater-fade-in 0.2s cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
 
@@ -21,8 +22,9 @@
 
 .updater-pop {
   position: relative;
-  width: min(540px, calc(100vw - 32px));
-  max-height: min(640px, calc(100vh - 48px));
+  /* Of the overlay and not vw and vh: those do not count the zoom of Bigger text. */
+  width: min(540px, 100% - 32px);
+  max-height: min(640px, 100% - 48px);
   background: var(--card);
   border: 1px solid var(--line);
   border-radius: var(--r-sheet);
@@ -222,6 +224,11 @@
   line-height: 1.5;
   color: var(--text);
   user-select: text;
+}
+
+/* Bigger text in a window near its minimum: the notes give way, never the buttons. */
+@container (max-height: 500px) {
+  .updater-notes { min-height: 64px; }
 }
 
 .updater-notes::-webkit-scrollbar {

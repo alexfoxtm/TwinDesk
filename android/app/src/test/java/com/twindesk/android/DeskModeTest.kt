@@ -11,6 +11,7 @@ import androidx.activity.compose.setContent
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import java.io.File
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -241,12 +242,25 @@ class DeskModeTest {
         }
     }
 
-    // The Open Deck label is small text: 3:1 is not enough, every accent needs 4.5:1.
-    @Test fun theAccentTextStaysReadableOnEverySelectableAccent() {
-        for (accent in Look.ACCENTS) {
-            val fill = Color(accent)
-            val ratio = contrast(DeskActions.onAccentText(fill), fill)
-            assertTrue("accent ${accent.toString(16)} is $ratio:1", ratio >= 4.5)
+    // Touchpad, Files and Open Deck are the same Material button: one colour for their labels, the
+    // scheme's own pair for primary. A label is small text: every accent needs 4.5:1.
+    @Test fun theButtonLabelsShareOneReadableColour() {
+        val screen = File(appDir(), "src/main/java/com/twindesk/android/DeskMode.kt").readText()
+        assertFalse("a Desk mode button picks its own label colour", screen.contains("buttonColors("))
+        for (accent in Look.ACCENTS) for (dark in listOf(false, true)) {
+            val scheme = seedScheme(Color(accent), dark)
+            val ratio = contrast(scheme.onPrimary, scheme.primary)
+            assertTrue("accent ${accent.toString(16)}, dark $dark, is $ratio:1", ratio >= 4.5)
         }
+    }
+
+    private fun appDir(): File {
+        var dir: File? = File(System.getProperty("user.dir") ?: "")
+        repeat(8) {
+            val current = dir ?: return@repeat
+            if (File(current, "proguard-rules.pro").isFile && File(current, "build.gradle.kts").isFile) return current
+            dir = current.parentFile
+        }
+        error("app module not found from ${System.getProperty("user.dir") ?: ""}")
     }
 }

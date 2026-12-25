@@ -4,7 +4,7 @@
 // both Mac windows, beside an Android phone, at the first and the smallest window size, in English
 // and German. The toolbar is measured too: the title, the status and the search field are not cut.
 // So are the buttons of the update dialog, where Update Now is the one it is there for, and of
-// Arrange the sidebar.
+// Arrange the sidebar. The update dialog stays inside the window with Bigger text too.
 // Run with: node shared/test/mac-row-controls.js (needs Chrome and a Node with WebSocket)
 'use strict';
 
@@ -63,14 +63,23 @@ const MEASURE = `(() => {
     if (n.scrollWidth > n.clientWidth) out.push('toolbar: "' + n.textContent + '" is cut in the middle of a word');
   }
   if (bar.scrollWidth > bar.clientWidth) out.push('toolbar: wider than the window');
-  UpdaterModal.show({ available: true, latest: '3.4.0', current: '3.3.4', canInstall: true, releaseUrl: 'https://example.com', releaseNotes: 'One change' });
-  const pop = document.querySelector('.updater-pop');
-  const inside = pop.getBoundingClientRect();
-  for (const b of pop.querySelectorAll('.updater-actions button')) {
-    const r = b.getBoundingClientRect();
-    if (shown(b) && (r.right > inside.right || r.left < inside.left)) out.push('update dialog: "' + b.textContent + '" is cut');
+  // The update dialog as it is tallest, with a file, an error and long notes; Bigger text zooms it.
+  for (const big of [false, true]) {
+    document.documentElement.classList.toggle('big-text', big);
+    UpdaterModal.show({ available: true, latest: '3.4.0', current: '3.3.4', canInstall: true, releaseUrl: 'https://example.com', releaseNotes: '- One change\\n'.repeat(40), download: { name: 'TwinDesk-3.4.0-arm64.dmg', size: 98000000 }, error: 'The download stopped.' });
+    const dialog = 'update dialog' + (big ? ', Bigger text' : '');
+    const pop = document.querySelector('.updater-pop');
+    const inside = pop.getBoundingClientRect();
+    if (inside.top < 20 || inside.bottom > innerHeight - 20) out.push(dialog + ': reaches the edge of the window');
+    for (const b of pop.querySelectorAll('.updater-actions button')) {
+      const r = b.getBoundingClientRect();
+      if (shown(b) && (r.right > inside.right || r.left < inside.left || r.bottom > inside.bottom)) out.push(dialog + ': "' + b.textContent + '" is cut');
+    }
+    const notes = pop.querySelector('.updater-notes');
+    if (notes.scrollHeight <= notes.clientHeight || notes.clientHeight < 60) out.push(dialog + ': the notes do not scroll');
+    UpdaterModal.hide();
   }
-  UpdaterModal.hide();
+  document.documentElement.classList.remove('big-text');
   UI.arrangeOpen();
   const arrange = document.querySelector('.arrange-pop').getBoundingClientRect();
   for (const b of document.querySelectorAll('.arrange-actions button')) {

@@ -39,4 +39,16 @@ class DesignTest {
             for (m in Regex("(?:setPadding|setMargins)\\([^;]*").findAll(line)) assertTrue(line, !Regex("(?<![\\w.])[1-9]\\d*").containsMatchIn(m.value.substringBefore(") }")))
         }
     }
+
+    // The remote scrolls only what holds the focus: a page without a button takes it itself, and Left
+    // still leads back to the page's own tab.
+    @Test
+    fun aPageWithoutButtonsCanBeScrolledAndLeft() {
+        val main = File("src/main/java/com/twindesk/tv/MainActivity.kt").readText()
+        assertTrue("OK goes into the page", "else (firstInBody() ?: scroller).requestFocus()" in main)
+        assertTrue("the page takes the focus", "if (firstInBody() == null) scroller.isFocusable = true" in main)
+        assertTrue("and gives it back", "scroller.isFocusable = false }" in main)
+        assertTrue("the way back goes to its tab, on either side", "scroller.nextFocusRightId = own else scroller.nextFocusLeftId = own" in main)
+        assertTrue("the focus shows", "setBackgroundResource(R.drawable.page_focus)" in main)
+    }
 }
