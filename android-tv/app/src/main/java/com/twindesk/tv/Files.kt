@@ -18,6 +18,7 @@ import android.webkit.MimeTypeMap
 import com.twindesk.android.Proto
 import com.twindesk.android.hex
 import com.twindesk.android.msg
+import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody
@@ -33,11 +34,16 @@ import java.util.concurrent.Executors
 private const val FILE_RESUME = "file.resume" // W->M {id, off}: the sender checked the proposed ranges
 
 class Files(private val tv: Tv) {
+    private enum class Disposition { NONE, PARK, ABORT }
+
     // uri: the MediaStore row (Android 10 and later); file: Downloads/TwinDesk/… itself on Android 8 and 9.
     private class Incoming(val id: String, val batch: String, val name: String, val rel: String, val from: String, val size: Long, val r: FileResume.Receive, val uri: Uri?, val file: java.io.File?) {
+        val lock = Any()
         @Volatile var pulling = false
         @Volatile var heldEnd: JSONObject? = null
-        @Volatile var stop: (() -> Unit)? = null
+        var cancelled = false
+        var disposition = Disposition.NONE
+        var stop: (() -> Unit)? = null
     }
     private class Outgoing(val id: String, val uri: Uri, val name: String, val size: Long) {
         @Volatile var state = "offered"
@@ -51,11 +57,14 @@ class Files(private val tv: Tv) {
     private val io = Executors.newSingleThreadExecutor { r -> Thread(r, "tv-files").apply { isDaemon = true } }
     private val pulls = Executors.newCachedThreadPool { r -> Thread(r, "tv-files-fx").apply { isDaemon = true } }
     private val incoming = ConcurrentHashMap<String, Incoming>()
+    // Active fast-file pulls removed from incoming (parked or aborted while pulling); io-only.
+    private val draining = HashMap<String, Incoming>()
     private val batches = ConcurrentHashMap<String, Batch>()
     private val outgoing = CopyOnWriteArrayList<Outgoing>()
     // Interrupted files that can go on: keyed by computer, rel and size, newest last (see park).
     private val partials = LinkedHashMap<String, Partial>()
     @Volatile private var fxBroken = false
+    internal var pullClient: (() -> Call.Factory?)? = null
     @Volatile var line = ""; private set // what the TV shows: "Receiving 2 files…", "Received photo.jpg"
     val busy get() = incoming.isNotEmpty() || outgoing.isNotEmpty()
 
@@ -71,8 +80,9 @@ class Files(private val tv: Tv) {
 
     fun onClosed() = io.execute {
         // A file with whole ranges at its start waits for the next offer instead of starting over.
-        for (f in incoming.values.toList()) { f.stop?.invoke(); park(f) }
+        for (f in incoming.values.toList()) park(f)
         incoming.clear()
+        draining.clear()
         batches.clear()
         outgoing.clear()
     }
@@ -84,7 +94,7 @@ class Files(private val tv: Tv) {
             Proto.T.FILE_END -> io.execute { end(m) }
             Proto.T.FILE_PULL -> io.execute { pull(m) }
             Proto.T.FILE_CANCEL -> cancelled(m.optString("id"), m.optBoolean("pause"))
-            FILE_RESUME -> io.execute { incoming[m.optString("id")]?.r?.resume(m.optLong("off", 0)) }
+            FILE_RESUME -> io.execute { incoming[m.optString("id")]?.takeIf { !it.pulling }?.r?.resume(m.optLong("off", 0)) }
             Proto.T.FILE_ACCEPT -> outgoing.find { it.id == m.optString("id") }?.let {
                 it.state = "accepted"
                 m.optJSONArray("resume")?.let { a -> it.resumeAsked = (0 until a.length()).map { i -> a.optString(i) } }
@@ -237,8 +247,22 @@ class Files(private val tv: Tv) {
     // Keeps an interrupted file's whole leading ranges (cut off after them) for a later offer of
     // the same computer, rel and size. Nothing whole: it is dropped.
     private fun park(f: Incoming) {
-        incoming.remove(f.id)
-        f.stop?.invoke()
+        incoming.remove(f.id, f)
+        val defer: Boolean
+        val cancel: (() -> Unit)?
+        synchronized(f.lock) {
+            f.cancelled = true
+            if (f.disposition == Disposition.NONE) f.disposition = Disposition.PARK
+            cancel = f.stop
+            defer = f.pulling
+        }
+        if (defer) draining[f.id] = f
+        cancel?.invoke()
+        if (defer) return
+        finishPark(f)
+    }
+
+    private fun finishPark(f: Incoming) {
         val kept = runCatching { f.r.park() }.getOrNull()
         if (kept == null || f.from.isEmpty()) { drop(f); return }
         runCatching { f.r.close() }
@@ -291,12 +315,27 @@ class Files(private val tv: Tv) {
     }
 
     private fun abort(id: String, why: String, tell: Boolean) {
-        val f = incoming.remove(id) ?: return
-        f.stop?.invoke()
+        val f = incoming.remove(id) ?: draining[id] ?: return
+        val defer: Boolean
+        val cancel: (() -> Unit)?
+        val alreadyAborted: Boolean
+        synchronized(f.lock) {
+            alreadyAborted = f.disposition == Disposition.ABORT
+            f.cancelled = true
+            f.disposition = Disposition.ABORT
+            cancel = f.stop
+            defer = f.pulling
+        }
+        if (defer) draining[f.id] = f
+        cancel?.invoke()
+        if (!alreadyAborted) {
+            if (tell) tv.send(msg(Proto.T.FILE_CANCEL, "id" to id))
+            Log.w("TwinDeskTV", "file ${f.name}: $why")
+            batches[f.batch]?.let { finished(it, false) }
+        }
+        if (defer) return
+        if (draining[f.id] === f) draining.remove(f.id)
         drop(f)
-        if (tell) tv.send(msg(Proto.T.FILE_CANCEL, "id" to id))
-        Log.w("TwinDeskTV", "file ${f.name}: $why")
-        batches[f.batch]?.let { finished(it, false) }
     }
 
     private fun finished(b: Batch, ok: Boolean) {
@@ -314,45 +353,88 @@ class Files(private val tv: Tv) {
         val f = incoming[id]
         val token = tv.link.fxToken
         val end = tv.link.endpoint()
-        val client = tv.link.https()
+        val client: Call.Factory? = pullClient?.invoke() ?: tv.link.https()
         // A file with kept ranges is not pulled from byte 0: {failed} makes the Mac send it as chunks from the offset.
         if (m.has("fx2") || f == null || fxBroken || token.isEmpty() || end == null || client == null || f.pulling || f.r.got > 0 || f.r.seq > 0 || f.r.pos > 0) {
             tv.send(msg(Proto.T.FILE_PULL, "id" to id, "failed" to true).apply { if (m.has("fx2")) put("fx2", 1) })
             return
         }
-        f.pulling = true
-        pulls.execute {
-            var error: String? = null
-            var wrote = false
-            try {
-                val h = if (end.first.contains(':')) "[${end.first}]" else end.first
-                val call = client.newCall(Request.Builder().url("https://$h:${end.second}${Proto.FX_PATH}${Uri.encode(f.id)}").header(Proto.FX_HEADER, token).build())
-                f.stop = { call.cancel() }
-                call.execute().use { res ->
-                    if (res.code != 200) throw IOException("HTTP ${res.code}")
-                    res.body.byteStream().use { s ->
-                        val buf = ByteArray(256 * 1024)
-                        while (true) {
-                            val n = s.read(buf)
-                            if (n < 0) break
-                            if (incoming[f.id] !== f) throw IOException("cancelled")
-                            if (f.r.pos + n > f.size) throw IOException("more than offered")
-                            wrote = true
-                            f.r.pulled(buf.copyOf(n))
+        synchronized(f.lock) {
+            f.pulling = true
+            f.cancelled = false
+            f.disposition = Disposition.NONE
+            f.stop = null
+        }
+        try {
+            pulls.execute {
+                var error: String? = null
+                var wrote = false
+                var completed = false
+                try {
+                    if (!synchronized(f.lock) { f.cancelled }) {
+                        val h = if (end.first.contains(':')) "[${end.first}]" else end.first
+                        val call = client.newCall(Request.Builder().url("https://$h:${end.second}${Proto.FX_PATH}${Uri.encode(f.id)}").header(Proto.FX_HEADER, token).build())
+                        val cancelNow = synchronized(f.lock) {
+                            f.stop = { call.cancel() }
+                            f.cancelled
+                        }
+                        if (cancelNow) {
+                            call.cancel()
+                        } else {
+                            call.execute().use { res ->
+                                if (res.code != 200) throw IOException("HTTP ${res.code}")
+                                res.body.byteStream().use { s ->
+                                    val buf = ByteArray(256 * 1024)
+                                    while (true) {
+                                        val n = s.read(buf)
+                                        if (n < 0) break
+                                        if (synchronized(f.lock) { f.cancelled } || incoming[f.id] !== f) throw IOException("cancelled")
+                                        if (f.r.pos + n > f.size) throw IOException("more than offered")
+                                        wrote = true
+                                        f.r.pulled(buf.copyOf(n))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    completed = true
+                } catch (e: Exception) {
+                    error = e.message ?: "transfer failed"
+                } finally {
+                    if (!completed && error == null) error = "transfer failed"
+                    io.execute {
+                        if (draining[f.id] === f) draining.remove(f.id)
+                        val disposition = synchronized(f.lock) {
+                            f.pulling = false
+                            f.stop = null
+                            f.disposition
+                        }
+                        when (disposition) {
+                            Disposition.PARK -> {
+                                f.heldEnd = null
+                                finishPark(f)
+                            }
+                            Disposition.ABORT -> {
+                                f.heldEnd = null
+                                drop(f)
+                            }
+                            Disposition.NONE -> {
+                                if (error != null) {
+                                    if (wrote) return@execute abort(f.id, error, true)
+                                    if (incoming[f.id] !== f) return@execute drop(f)
+                                    fxBroken = true
+                                    tv.send(msg(Proto.T.FILE_PULL, "id" to f.id, "failed" to true))
+                                    return@execute
+                                }
+                                f.heldEnd?.let { f.heldEnd = null; end(it) }
+                            }
                         }
                     }
                 }
-            } catch (e: Exception) { error = e.message ?: "transfer failed" }
-            io.execute {
-                f.pulling = false
-                if (error != null) {
-                    if (wrote || incoming[f.id] !== f) return@execute abort(f.id, error, true)
-                    fxBroken = true
-                    tv.send(msg(Proto.T.FILE_PULL, "id" to f.id, "failed" to true))
-                    return@execute
-                }
-                f.heldEnd?.let { f.heldEnd = null; end(it) }
             }
+        } catch (e: RuntimeException) {
+            synchronized(f.lock) { f.pulling = false }
+            throw e
         }
     }
 
