@@ -26,6 +26,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -46,26 +47,25 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 
-private val PAD = PaddingValues(horizontal = 14.dp, vertical = 0.dp)
+private val PAD = PaddingValues(horizontal = Space.s12, vertical = 0.dp)
 
 // The page's two buttons (MainActivity's Primary and Secondary are its own).
 @Composable
 private fun Strong(label: String, onClick: () -> Unit) = Button(onClick = onClick, colors = ButtonDefaults.buttonColors(containerColor = pal.accent, contentColor = Color.White),
-    shape = if (Modern.on) RoundedCornerShape(50) else RoundedCornerShape(8.dp), contentPadding = PAD, modifier = Modifier.height(if (Modern.on) 40.dp else 36.dp)) {
-    Text(label, fontSize = 14.sp, maxLines = 1, fontWeight = if (Modern.on) FontWeight.SemiBold else null)
+    shape = if (Modern.on) RoundedCornerShape(50) else MaterialTheme.shapes.small, contentPadding = PAD, modifier = Modifier.height(if (Modern.on) 40.dp else 36.dp)) {
+    Text(label, fontSize = TypeSize.s14, maxLines = 1, fontWeight = if (Modern.on) FontWeight.SemiBold else null)
 }
 
 @Composable
 internal fun LocalSendButton(label: String, enabled: Boolean = true, onClick: () -> Unit) =
     if (Modern.on) Button(onClick = onClick, enabled = enabled, shape = RoundedCornerShape(50), contentPadding = PAD, modifier = Modifier.height(40.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = pal.chip, contentColor = pal.text), elevation = null) { Text(label, fontSize = 14.sp, maxLines = 1, fontWeight = FontWeight.Medium) }
-    else OutlinedButton(onClick = onClick, enabled = enabled, shape = RoundedCornerShape(8.dp), contentPadding = PAD, modifier = Modifier.height(36.dp)) { Text(label, color = pal.text, fontSize = 14.sp, maxLines = 1) }
+        colors = ButtonDefaults.buttonColors(containerColor = pal.chip, contentColor = pal.text), elevation = null) { Text(label, fontSize = TypeSize.s14, maxLines = 1, fontWeight = FontWeight.Medium) }
+    else OutlinedButton(onClick = onClick, enabled = enabled, shape = MaterialTheme.shapes.small, contentPadding = PAD, modifier = Modifier.height(36.dp)) { Text(label, color = pal.text, fontSize = TypeSize.s14, maxLines = 1) }
 
 @Composable
 internal fun LocalSendField(value: String, placeholder: String, width: Int, type: KeyboardType, onValue: (String) -> Unit) = OutlinedTextField(
-    value, onValue, singleLine = true, placeholder = { Text(placeholder, color = pal.muted, fontSize = 14.sp) }, shape = RoundedCornerShape(10.dp),
+    value, onValue, singleLine = true, placeholder = { Text(placeholder, color = pal.muted, fontSize = TypeSize.s14) }, shape = MaterialTheme.shapes.medium,
     keyboardOptions = KeyboardOptions(keyboardType = type),
     colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = pal.accent, unfocusedBorderColor = pal.line, focusedTextColor = pal.text, unfocusedTextColor = pal.text),
     modifier = Modifier.width(width.dp),
@@ -138,11 +138,11 @@ fun LocalSendCards(core: Core, v: Int) {
                     // reason: Send and Cancel share a line in English (207 of 272 dp) but need 295 dp
                     // in Russian, so there they go one under the other instead of Cancel losing 23 dp.
                     if (ls.asksPin(t.id)) {
-                        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(Space.s8)) {
                             LocalSendField(pin, tr("PIN"), 110, KeyboardType.Text) { pin = it.take(64) }
                             FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(Space.s8, Alignment.End),
+                                verticalArrangement = Arrangement.spacedBy(Space.s8),
                             ) {
                                 LocalSendButton(tr("Send"), enabled = pin.isNotEmpty()) { ls.sendWithPin(t.id, pin) }
                                 if (t.live) LocalSendButton(tr("Cancel")) { ls.cancel(t.id) }
@@ -177,11 +177,11 @@ internal fun LocalSendDiscovery(peers: List<LsPeer>, scanning: Boolean, first: B
         !scanning && found == 0 -> tr("Open the app on the other device, on the same network")
         else -> ""
     }
-    if (!first) HorizontalDivider(Modifier.padding(horizontal = 20.dp), color = pal.line)
+    if (!first) HorizontalDivider(Modifier.padding(start = Space.s16), color = pal.line)
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp),
+        Modifier.fillMaxWidth().padding(Space.s16),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(Space.s12),
     ) {
         val color = when {
             scanning -> pal.accent
@@ -194,8 +194,8 @@ internal fun LocalSendDiscovery(peers: List<LsPeer>, scanning: Boolean, first: B
             else Box(Modifier.size(8.dp).background(color, CircleShape))
         }
         Column(Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }) {
-            Text(status, color = pal.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-            if (hint.isNotEmpty()) Text(hint, color = pal.muted, fontSize = 12.5.sp)
+            Text(status, color = pal.text, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+            if (hint.isNotEmpty()) Text(hint, color = pal.muted, style = MaterialTheme.typography.bodyMedium)
         }
     }
 }
