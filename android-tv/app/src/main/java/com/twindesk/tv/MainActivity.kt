@@ -470,9 +470,9 @@ class MainActivity : Activity() {
         row(*options.map { (id, name) -> button(name, "$label:$id") { pick(id) }.apply { isActivated = id == chosen } }.toTypedArray())
     }
 
-    private fun row(vararg views: View): LinearLayout {
-        val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        for (v in views) r.addView(v, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(0, px(Space.s4), px(Space.s8), px(Space.s4)) })
+    private fun row(vararg views: View): FlowRow {
+        val r = FlowRow(this)
+        for (v in views) r.addView(v, ViewGroup.MarginLayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(0, px(Space.s4), px(Space.s8), px(Space.s4)) })
         body.addView(r)
         return r
     }
