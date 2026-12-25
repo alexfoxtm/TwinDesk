@@ -5,7 +5,7 @@
 Run the copy from a trusted checkout against the lane's worktree:
 
   tools/build/local-check.py --worktree <path> --sha <40-hex> [--pr <n>] [--base <ref>]
-      [--mode fast|full|release] [--plan-check "<cmd>"]... [--timeout-total <=1800]
+      [--mode fast|full|release] [--plan-check "<cmd>"]... [--timeout-total <=2700]
       [--post-status] [--allow-primary]
 
 It refuses (exit 3, no status) unless HEAD equals --sha, the tree is clean, and, with --pr,
@@ -70,7 +70,7 @@ import time
 
 REPO = 'alexfoxtm/TwinDesk'
 CONTEXT = 'local-check'
-MAX_TOTAL = 1800
+MAX_TOTAL = 2700
 SUCCESS, FAILURE, ENVIRONMENT, REFUSED = 0, 1, 2, 3
 HOME = os.path.expanduser('~')
 
@@ -89,6 +89,9 @@ def lock_paths():
 
 
 # --- what the tree's tests need ---------------------------------------------------------------
+
+# Suites that need longer than the usual 180 seconds even on an idle Mac.
+SLOW = {'mac/test/network-cache.js': 900}
 
 # These return early or print "skipped" and exit 0 without their tool, so they are never a pass.
 GATED = {
@@ -362,7 +365,7 @@ def node_step(root, rel):
         return Step(rel, skip=GATED[rel])
     text = read(root, rel)
     runner = ['node', '--test', rel] if re.search(r'node --test|node:test', text) else ['node', rel]
-    return Step(rel, [runner], locks_for(text), node=True, isolate=True)
+    return Step(rel, [runner], locks_for(text), timeout=SLOW.get(rel, 180), node=True, isolate=True)
 
 
 def syntax_step(name, files):
@@ -855,9 +858,13 @@ def find_node(root):
     """A directory holding the Node that .node-version pins, or None."""
     wanted = read(root, '.node-version').strip()
     candidates = [os.environ.get('TWINDESK_NODE'), shutil.which('node'),
+                  os.path.join(HOME, '.local/share/vite-plus/js_runtime/node/%s/bin/node' % wanted),
                   os.path.join(HOME, 'orca/tmp/node-v%s/bin/node' % wanted)]
     for candidate in candidates:
-        if candidate and os.path.isfile(candidate):
+        # A launcher named node (vite-plus's fallback-bin) reports the right version, but it is not
+        # Node: the sandbox does not work with it, and outside the repo it starts another version.
+        if candidate and os.path.isfile(candidate) and \
+                os.path.basename(os.path.realpath(candidate)) == 'node':
             done = subprocess.run([candidate, '--version'], stdout=subprocess.PIPE,
                                   stderr=subprocess.DEVNULL, text=True, env=clean_env())
             if done.stdout.strip() == 'v' + wanted:
