@@ -223,11 +223,21 @@ class Link extends EventEmitter {
       : seen ? { ...host, address: seen.address, port: seen.port } : { ...host, address: at || host.address };
     this.dialled = target.address + ':' + target.port;
     this.opened = false;
-    const ws = new WebSocket(`wss://${target.address.includes(':') ? `[${target.address}]` : target.address}:${target.port}`, {
-      rejectUnauthorized: false, // self-signed; the fingerprint is pinned instead
-      maxPayload: P.MAX_PAYLOAD,
-      handshakeTimeout: 5000,
-    });
+    const addr = typeof target.address === 'string' ? target.address : '';
+    const dialHost = addr.includes(':') && !addr.startsWith('[') ? `[${addr}]` : addr;
+    let ws;
+    try {
+      ws = new WebSocket(`wss://${dialHost}:${target.port}`, {
+        rejectUnauthorized: false, // self-signed; the fingerprint is pinned instead
+        maxPayload: P.MAX_PAYLOAD,
+        handshakeTimeout: 5000,
+      });
+    } catch (err) {
+      this.ws = null;
+      this.lastError = (err && (err.code || err.message)) || 'Invalid address';
+      this._onClose();
+      return;
+    }
     this.ws = ws;
     let seenFp = '';
     ws.on('upgrade', (res) => { seenFp = P.normFingerprint(res.socket.getPeerCertificate().fingerprint256); });
