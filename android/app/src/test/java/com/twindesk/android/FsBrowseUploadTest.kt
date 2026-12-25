@@ -128,6 +128,18 @@ class FsBrowseUploadTest {
         }
     }
 
+    @Test fun aBadChecksumRemovesItsOwnPartial() = withRig {
+        put("Docs/report.txt", old)
+        val before = snapshot()
+        upload("b")
+        offer("1", "Docs/report.txt", new.size)
+        chunk("1", new.copyOf(new.size / 2))
+        assertTrue(File(dir, "Docs/report 2.txt").exists())
+        end("1", new)
+        assertEquals("checksum", frames(Proto.T.FILE_DONE).single().getString("error"))
+        assertEquals(before, snapshot())
+    }
+
     // Part of an upload arrives, its file is renamed aside and another takes the name; then it fails.
     private fun Rig.replacedMidUpload(fail: Rig.() -> Unit) {
         upload("b")
