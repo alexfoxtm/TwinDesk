@@ -62,6 +62,8 @@ function releasePath(key) {
   else reservedPaths.delete(key);
 }
 const MAX_NUMBERED_NAMES = 10000;
+const nextSuffix = new Map();
+const MAX_SUFFIX_HINTS = 256;
 const RANDOM_NAME_ATTEMPTS = 16;
 const NAME_MAX_BYTES = 255;
 // Each file has an ordered write queue. Ordinary writes are asynchronous, and fast files
@@ -119,7 +121,15 @@ function directoryKey(dir) {
 function uniquePath(dir, name, claim, stage = stagingDirs.get(directoryKey(dir)), owned) {
   const ext = path.extname(name);
   const base = name.slice(0, name.length - ext.length);
-  for (let i = 1; i <= MAX_NUMBERED_NAMES + RANDOM_NAME_ATTEMPTS; i++) {
+  const hint = path.join(dir, name);
+  const start = nextSuffix.get(hint) || 2;
+  // Always retry the original. Wrap around to holes before falling back to random names.
+  for (let attempt = 1; attempt <= MAX_NUMBERED_NAMES + RANDOM_NAME_ATTEMPTS; attempt++) {
+    let i = attempt;
+    if (attempt > 1 && attempt <= MAX_NUMBERED_NAMES) {
+      i = start + attempt - 2;
+      if (i > MAX_NUMBERED_NAMES) i -= MAX_NUMBERED_NAMES - 1;
+    }
     let candidate = i === 1 ? name : `${base} ${i}${ext}`;
     if (i > MAX_NUMBERED_NAMES) {
       const budget = NAME_MAX_BYTES - Buffer.byteLength(ext) - 1;
@@ -140,7 +150,13 @@ function uniquePath(dir, name, claim, stage = stagingDirs.get(directoryKey(dir))
     if ((reservedPaths.has(key) && !owned?.has(key)) ||
         (stage && fs.existsSync(path.join(stage.dir, path.basename(p))))) continue;
     try {
-      return claim(p);
+      const result = claim(p);
+      nextSuffix.delete(hint);
+      if (i > 1 && i < MAX_NUMBERED_NAMES) {
+        nextSuffix.set(hint, i + 1);
+        if (nextSuffix.size > MAX_SUFFIX_HINTS) nextSuffix.delete(nextSuffix.keys().next().value);
+      }
+      return result;
     } catch (e) {
       if (e.code !== 'EEXIST') throw e;
     }

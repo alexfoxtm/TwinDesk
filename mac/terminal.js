@@ -51,8 +51,26 @@ function readKeys() {
 
 // os.userInfo() throws when the process has no passwd entry (a sandbox, a removed account);
 // the terminal still works, it just has no user name to show.
+let username;
 function userName() {
-  try { return os.userInfo().username; } catch { return ''; }
+  try { return username ??= os.userInfo().username; } catch { return ''; }
+}
+
+// Cache only the display count. Writes and revocation always read the current lines.
+let keyCount;
+function installedKeys() {
+  try {
+    const { ino, mtimeMs, ctimeMs, size } = fs.statSync(AUTH_KEYS, { throwIfNoEntry: false }) || {};
+    if (ino != null) {
+      if (keyCount && keyCount.ino === ino && keyCount.mtimeMs === mtimeMs &&
+          keyCount.ctimeMs === ctimeMs && keyCount.size === size) return keyCount.installed;
+      const installed = fs.readFileSync(AUTH_KEYS, 'utf8').split('\n').filter(l => / alexfoxtm-twindesk:/.test(l)).length;
+      keyCount = { ino, mtimeMs, ctimeMs, size, installed };
+      return installed;
+    }
+  } catch { /* unavailable, retry on the next view */ }
+  keyCount = null;
+  return 0;
 }
 
 // A line without its insignificant end: a file edited or synced on Windows has \r before each
@@ -69,6 +87,7 @@ function writeKey(mark, line) {
   const tmp = `${AUTH_KEYS}.alexfoxtm-twindesk-tmp`;
   fs.writeFileSync(tmp, lines.length ? `${lines.join('\n')}\n` : '', { mode: 0o600 });
   fs.renameSync(tmp, AUTH_KEYS);
+  keyCount = null;
 }
 
 class Terminal extends EventEmitter {
@@ -205,8 +224,7 @@ class Terminal extends EventEmitter {
   }
 
   get view() {
-    const installed = readKeys().filter((l) => / alexfoxtm-twindesk:/.test(l)).length;
-    return { remoteLogin: this.remoteLogin, installed, user: userName() };
+    return { remoteLogin: this.remoteLogin, installed: installedKeys(), user: userName() };
   }
 }
 

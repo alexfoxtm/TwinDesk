@@ -33,7 +33,7 @@ class HistKeep {
     this.max = max;
     this.on = false;
     this.days = 7;
-    this.unlocked = null; // the items once unlocked this session
+    this.unlocked = null; // oldest first, so a live addition only touches its own key and the oldest
   }
 
   // The settings (settings.history), at start and when they change.
@@ -51,9 +51,15 @@ class HistKeep {
   // The public key (plain, in the key file); null when there's none yet.
   _pub() {
     try {
+      const { ino, mtimeMs, ctimeMs, size } = fs.statSync(this.keyFile);
+      const cached = this.publicKey;
+      if (cached && cached.ino === ino && cached.mtimeMs === mtimeMs &&
+          cached.ctimeMs === ctimeMs && cached.size === size) return cached.key;
       const k = JSON.parse(fs.readFileSync(this.keyFile, 'utf8'));
-      return crypto.createPublicKey({ key: Buffer.from(k.pub, 'base64'), format: 'der', type: 'spki' });
-    } catch (_) { return null; }
+      const key = crypto.createPublicKey({ key: Buffer.from(k.pub, 'base64'), format: 'der', type: 'spki' });
+      this.publicKey = { ino, mtimeMs, ctimeMs, size, key };
+      return key;
+    } catch (_) { this.publicKey = null; return null; }
   }
 
   _makeKeys() {
@@ -95,33 +101,63 @@ class HistKeep {
     try {
       const rec = { t: Math.max(...list.map((x) => Number(x.at))), ...this._seal(list) };
       fs.appendFileSync(this.file, JSON.stringify(rec) + '\n', { mode: 0o600 });
-      if (this.unlocked) this.unlocked = merge(list, this.unlocked, this.max);
+      if (!this.unlocked) return;
+      const x = list[0];
+      if (list.length === 1 && this.newestAt !== null && Number(x.at) >= this.newestAt) {
+        const key = itemKey(x);
+        this.unlocked.delete(key);
+        this.unlocked.set(key, x);
+        this.newestAt = Number(x.at);
+        if (this.unlocked.size > this.max) this.unlocked.delete(this.unlocked.keys().next().value);
+      } else {
+        this._index(merge(list, this._items(), this.max));
+      }
     } catch (_) { /* not kept this time */ }
+  }
+
+  _items() {
+    return Array.from(this.unlocked.values()).reverse();
+  }
+
+  _index(items, pins = false) {
+    // Clear preserves distinct page pins even when clipped text matches. Use normal merge on the next add.
+    this.newestAt = pins ? null : Number(items[0]?.at ?? -Infinity);
+    this.unlocked = new Map();
+    for (let i = items.length - 1; i >= 0; --i) {
+      const x = items[i];
+      this.unlocked.set(pins ? i : itemKey(x), x);
+    }
   }
 
   // Everything kept (newest first), reading the private key once a session; then the file is
   // written again as one line without what's older than days.
   unlock() {
     if (!this.on) return [];
-    if (this.unlocked) return this.unlocked.filter((x) => x.at >= Date.now() - this.days * DAY);
+    const since = Date.now() - this.days * DAY;
+    if (this.unlocked) return this._items().filter((x) => x.at >= since);
     let lines = [];
     try { lines = fs.readFileSync(this.file, 'utf8').split('\n').filter(Boolean); } catch (_) { /* none yet */ }
-    const since = Date.now() - this.days * DAY;
-    let items = [];
+    const newest = new Map();
     if (lines.length) {
       const k = JSON.parse(fs.readFileSync(this.keyFile, 'utf8'));
       const priv = crypto.createPrivateKey({ key: this.wrap.decrypt(Buffer.from(k.priv, 'base64')), format: 'der', type: 'pkcs8' });
-      for (const l of lines) {
+      // Equal times prefer the later line, then the first row within that line.
+      for (const l of lines.reverse()) {
         try {
           const rec = JSON.parse(l);
           if (Number(rec.t) < since) continue;
-          items = merge(this._open(rec, priv), items, Infinity);
+          const batch = this._open(rec, priv).map(x => ({ x, key: itemKey(x), at: Number(x.at) }));
+          for (const { x, key, at } of batch) {
+            if (!(at >= since) || (newest.has(key) && at <= Number(newest.get(key).at))) continue;
+            newest.delete(key); // a replacement takes this line's place among equal times
+            newest.set(key, x);
+          }
         } catch (_) { /* a broken line: skipped */ }
       }
     }
-    items = items.filter((x) => Number(x.at) >= since).slice(0, this.max);
-    this.unlocked = items;
-    this._compact();
+    const items = Array.from(newest.values()).sort((a, b) => Number(b.at) - Number(a.at)).slice(0, this.max);
+    this._index(items);
+    this._compact(items);
     return items;
   }
 
@@ -136,10 +172,10 @@ class HistKeep {
     } catch (_) { /* none */ }
   }
 
-  _compact() {
+  _compact(items) {
     try {
-      if (!this.unlocked.length) { fs.rmSync(this.file, { force: true }); return; }
-      const rec = { t: Math.max(...this.unlocked.map((x) => Number(x.at))), ...this._seal(this.unlocked) };
+      if (!items.length) { fs.rmSync(this.file, { force: true }); return; }
+      const rec = { t: Math.max(...items.map((x) => Number(x.at))), ...this._seal(items) };
       const tmp = this.file + '.tmp';
       fs.writeFileSync(tmp, JSON.stringify(rec) + '\n', { mode: 0o600 });
       fs.renameSync(tmp, this.file);
@@ -147,7 +183,8 @@ class HistKeep {
   }
 
   clear() {
-    this.unlocked = this.on ? [] : null;
+    if (this.on) this._index([]);
+    else this.unlocked = null;
     try { fs.rmSync(this.file, { force: true }); } catch (_) { /* gone */ }
   }
 
@@ -166,16 +203,22 @@ class HistKeep {
       this.add(pinned);
       return;
     }
-    this.unlocked = pinned.map((x) => ({ ...x }))
+    const items = pinned.map((x) => ({ ...x }))
       .sort((a, b) => Number(b.at) - Number(a.at)).slice(0, this.max);
-    this._compact();
+    this._index(items, true);
+    this._compact(items);
   }
 
   // Off: the saved history and the keys go.
   forget() {
     this.unlocked = null;
+    this.publicKey = null;
     for (const f of [this.file, this.keyFile]) { try { fs.rmSync(f, { force: true }); } catch (_) { /* gone */ } }
   }
+}
+
+function itemKey(x) {
+  return x.id ? 'i' + x.id : 't' + x.at + ':' + (x.text || x.title || '');
 }
 
 // Newest first, the same item (its id, else its time and text) once.
@@ -183,7 +226,7 @@ function merge(a, b, max) {
   const seen = new Set();
   const out = [];
   for (const x of [...a, ...b].sort((p, q) => Number(q.at) - Number(p.at))) {
-    const k = x.id ? 'i' + x.id : 't' + x.at + ':' + (x.text || x.title || '');
+    const k = itemKey(x);
     if (seen.has(k)) continue;
     seen.add(k);
     out.push(x);
