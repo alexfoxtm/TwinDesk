@@ -56,6 +56,13 @@
   }
   UI.arrangeHold(nav);
 
+  // Group membership is fixed when this window builds the sidebar. Visibility is live.
+  const gapTabs = new Map();
+  for (const v of views.values()) if (v.gap) {
+    if (!gapTabs.has(v.gap)) gapTabs.set(v.gap, []);
+    gapTabs.get(v.gap).push(v.navBtn);
+  }
+
   function finishPage(id) {
     const v = views.get(id);
     if (!v || v.built) return;
@@ -272,14 +279,10 @@
     });
     sidebarPart(() => {
       // A group with every tab hidden takes its gap with it.
-      for (const v of views.values()) if (v.gap) {
-        const gapHide = [...views.values()].every((x) => x.gap !== v.gap || !x.navBtn.parentElement || x.navBtn.parentElement.hidden);
-        if (v.gap.hidden !== gapHide) v.gap.hidden = gapHide;
-      }
-      const wdFirst = views.get('wd-overview'); // a web device's pages start the list: no gap above them
-      if (wdFirst && wdFirst.gap) {
-        const gapHide = wdFirst.gap.hidden || !!UI.webDev;
-        if (wdFirst.gap.hidden !== gapHide) wdFirst.gap.hidden = gapHide;
+      const webGap = UI.webDev && views.get('wd-overview')?.gap;
+      for (const [gap, tabs] of gapTabs) {
+        const hide = gap === webGap || tabs.every((btn) => !btn.parentElement || btn.parentElement.hidden);
+        if (gap.hidden !== hide) gap.hidden = hide;
       }
     });
     sidebarPart(() => {

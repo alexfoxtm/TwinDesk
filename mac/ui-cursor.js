@@ -31,7 +31,14 @@ UI.tab({
     const hotkeyCard = UI.card(I18n.t('Hotkey'), [hotkeyRow], { cls: 'keep-on' });
 
     // The crossing map: both computers' monitors; drag the other one where it is on the desk.
-    const map = KvmMapUI.create({ onMove: (side, along) => api.moveKvm({ side, along }), onIdentify: () => api.identifyDisplays() });
+    let mapKey = '';
+    const map = KvmMapUI.create({
+      onMove(side, along) {
+        mapKey = ''; // A drag paints optimistically. The host may send the old placement back.
+        return api.moveKvm({ side, along });
+      },
+      onIdentify: () => api.identifyDisplays(),
+    });
 
     const drive = UI.switch((v) => api.setKvm({ driveOther: v }), { label: I18n.t('Use here, control there') });
     const driven = UI.switch((v) => api.setKvm({ beDriven: v }), { label: I18n.t('Let it control this computer') });
@@ -138,9 +145,8 @@ UI.tab({
         bleInputRow.setHint(bleInputOn ? I18n.t('On: the pointer and keys go over Bluetooth whenever the session has it, the rest over Wi-Fi. Needs it on both computers')
           : I18n.t('For crowded Wi-Fi where the pointer stutters. Off: everything goes over Wi-Fi'));
       }
-      hotkey.set((s.keys && s.keys.hotkey) || 'AltRight');
       const k = s.kvm;
-      if (!k) return;
+      if (!k) { mapKey = ''; return; }
       emergencyKey.set((s.keys && s.keys.emergencyKeys) || 'Control+Alt+Command+Escape');
       const p = UI.peer(s);
       const [kind, text] = UI.kvmStatus(s);
@@ -149,7 +155,13 @@ UI.tab({
       lock.update(s);
       portals.update(s);
       const m = (s.input && s.input.map) || { mine: [], theirs: [], along: null };
-      map.update({ mine: m.mine, theirs: m.theirs, side: k.pcSide, along: m.along, me: p.me, them: p.Name });
+      // The SVG scales with its container and inherits theme colours from CSS.
+      const layout = { mine: m.mine, theirs: m.theirs, side: k.pcSide, along: m.along, me: p.me, them: p.Name };
+      const key = JSON.stringify([I18n.locale, s.client?.id, layout]);
+      if (key !== mapKey) {
+        map.update(layout);
+        mapKey = key;
+      }
       driven2.setHint(I18n.t('Double-tap the hotkey to take everything back'));
       drive.set(k.driveOther);
       driven.set(k.beDriven);
