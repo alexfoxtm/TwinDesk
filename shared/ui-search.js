@@ -75,6 +75,12 @@
     const empty = el('p', { class: 'hint search-empty', attrs: { role: 'status' } });
     let found = [];
     let at = 0;
+    // Result rows are kept and rewritten. A keystroke used to build a fresh list, so a search
+    // that stays on the same twelve rows still created hundreds of elements.
+    const pool = [];
+    let expandedNow = '';
+    let emptyMsg = '';
+    let activeId = '';
     const pick = (e) => {
       close();
       if (blocked()) return;
@@ -103,30 +109,50 @@
       const active = rows[at];
       if (active) {
         if (marked !== at) { active.classList.add('on'); active.setAttribute('aria-selected', 'true'); }
-        input.setAttribute('aria-activedescendant', active.id);
-        active.scrollIntoView({ block: 'nearest' });
-      } else input.removeAttribute('aria-activedescendant');
+        if (activeId !== active.id) { activeId = active.id; input.setAttribute('aria-activedescendant', active.id); }
+        if (marked !== at) active.scrollIntoView({ block: 'nearest' });
+      } else if (activeId) { activeId = ''; input.removeAttribute('aria-activedescendant'); }
       marked = active ? at : -1;
     };
     const draw = () => {
       const q = input.value.trim();
       found = q ? S.match(q, all, (e) => (own(e) ? e.t : t(e.t))).slice(0, 12) : all.filter((e) => e.suggested).slice(0, 6);
       at = 0;
-      list.replaceChildren(...found.map((e, i) => {
-        // Every option starts unselected, so a row that is never entered still reads as one
-        // to a screen reader; mark() then turns only the active row true.
-        const li = el('li', { id: `td-search-result-${i}`, class: 'search-item', attrs: { role: 'option', 'aria-selected': 'false' } }, [
-          el('span', { class: 'search-title', text: own(e) ? e.t : t(e.t), attrs: { 'data-literal': '' } }),
-          el('span', { class: 'search-where', text: e.isPage ? t('Page') : e.pageTitle, attrs: { 'data-literal': '' } }),
-        ]);
+      const before = list.children[marked];
+      if (before) { before.classList.remove('on'); before.setAttribute('aria-selected', 'false'); }
+      const rows = [];
+      for (let i = 0; i < found.length; i++) {
+        const e = found[i];
+        let li = pool[i];
+        if (!li) {
+          // Every option starts unselected, so a row that is never entered still reads as one
+          // to a screen reader; mark() then turns only the active row true.
+          li = el('li', { id: `td-search-result-${i}`, class: 'search-item', attrs: { role: 'option', 'aria-selected': 'false' } }, [
+            el('span', { class: 'search-title', attrs: { 'data-literal': '' } }),
+            el('span', { class: 'search-where', attrs: { 'data-literal': '' } }),
+          ]);
+          pool[i] = li;
+        }
+        const title = own(e) ? e.t : t(e.t);
+        const where = e.isPage ? t('Page') : e.pageTitle;
+        const titleEl = li.children[0];
+        const whereEl = li.children[1];
+        if (titleEl.textContent !== title) titleEl.textContent = title;
+        if (whereEl.textContent !== where) whereEl.textContent = where;
         li.onmousemove = () => { if (at !== i) { at = i; mark(); } };
         li.onclick = () => pick(e);
-        return li;
-      }));
-      empty.hidden = !!found.length;
-      input.setAttribute('aria-expanded', String(!!found.length));
-      empty.textContent = q ? t('Nothing found') : t('Try “share pc audio to phone”, “dark mode” or “send a file”');
-      marked = -1; // the rows are new
+        rows.push(li);
+      }
+      // Spare rows stay in the pool. Dropping them when a keystroke matches less would build
+      // the same twelve options again on the next keystroke that matches more.
+      list.replaceChildren(...rows);
+      const expanded = found.length ? 'true' : 'false';
+      if (expandedNow !== expanded) { expandedNow = expanded; input.setAttribute('aria-expanded', expanded); }
+      const hideEmpty = !!found.length;
+      if (empty.hidden !== hideEmpty) empty.hidden = hideEmpty;
+      const msg = q ? t('Nothing found') : t('Try “share pc audio to phone”, “dark mode” or “send a file”');
+      if (emptyMsg !== msg) { emptyMsg = msg; empty.textContent = msg; }
+      marked = -1; // the selection starts again on the first row
       mark();
     };
     input.addEventListener('input', draw);
