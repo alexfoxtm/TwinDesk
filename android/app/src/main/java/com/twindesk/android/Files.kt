@@ -162,7 +162,38 @@ class Files(core: Core) : Feature(core) {
     private val kept = ConcurrentHashMap<String, Kept>()
     private fun keptKey(host: String, rel: String, size: Long) = "$host\n$rel\n$size"
     private val expected = ConcurrentHashMap<String, Target>() // batch (fclip id) -> where a paste we asked for goes
-    private val outgoing = java.util.concurrent.ConcurrentLinkedQueue<Outgoing>()
+    // Only accepted files need a place in the pump's FIFO. Keep offered, sending and
+    // ended files indexed until their own terminal event. No I/O while holding this lock.
+    internal class OutgoingQueue {
+        private val outgoingById = ConcurrentHashMap<String, Outgoing>()
+        private val ready = LinkedHashSet<Outgoing>()
+
+        operator fun get(id: String) = outgoingById[id]
+        fun contains(file: Outgoing) = outgoingById[file.id] === file
+        @Synchronized fun add(file: Outgoing) { check(outgoingById.putIfAbsent(file.id, file) == null) }
+        @Synchronized fun snapshot() = outgoingById.values.toList()
+
+        @Synchronized fun accept(file: Outgoing): Boolean {
+            if (!contains(file) || file.state != "offered") return false
+            file.state = "accepted"
+            return ready.add(file)
+        }
+
+        @Synchronized fun next(): Outgoing? {
+            val file = ready.firstOrNull() ?: return null
+            ready.remove(file)
+            file.state = "sending"
+            return file
+        }
+
+        @Synchronized fun remove(file: Outgoing): Boolean {
+            if (!outgoingById.remove(file.id, file)) return false
+            ready.remove(file)
+            return true
+        }
+    }
+
+    private val outgoing = OutgoingQueue()
     private val outBatches = ConcurrentHashMap<String, OutBatch>()
     private val photoOut = Any() // the photo's offer, bytes, replies and cancellation are ordered on its socket
     private val syncLock = Any() // a folder-sync file's cancel and its file.end are ordered on this
@@ -305,7 +336,7 @@ class Files(core: Core) : Feature(core) {
             keepRest(batchId, true)
             outBatches.remove(batchId, b)
         }
-        val files = outgoing.filter { it.batch == batchId }
+        val files = outgoing.snapshot().filter { it.batch == batchId }
         for (f in files) {
             outgoing.remove(f) // its upload thread sees it gone and stops
             core.send(msg(Proto.T.FILE_CANCEL, "id" to f.id, "pause" to true))
@@ -344,7 +375,7 @@ class Files(core: Core) : Feature(core) {
             var changed = waiting.removeIf { it.host == id }
             for (b in outBatches.values.filter { it.ownerId == id }) {
                 if (outBatches.remove(b.id, b)) {
-                    for (f in outgoing.filter { it.batch == b.id }) outgoing.remove(f)
+                    for (f in outgoing.snapshot().filter { it.batch == b.id }) outgoing.remove(f)
                     forgetOut(b.id)
                     retired.add(b)
                     changed = true
@@ -430,7 +461,7 @@ class Files(core: Core) : Feature(core) {
         core.folderSync.onCancel()
         val stopped = ArrayList<OutBatch>()
         synchronized(syncLock) {
-            for (f in outgoing.filter { it.folderSync }) {
+            for (f in outgoing.snapshot().filter { it.folderSync }) {
                 val b = outBatches[f.batch]
                 if (!dropSync(f)) continue
                 if (b != null) stopped.add(b)
@@ -453,7 +484,7 @@ class Files(core: Core) : Feature(core) {
         if (batchId.isEmpty()) return
         val out = outBatches[batchId]
         if (out != null && out.photoSocket == null && synchronized(out) { outBatches.remove(batchId, out) }) {
-            val files = outgoing.filter { it.photoSocket == null && it.batch == batchId }
+            val files = outgoing.snapshot().filter { it.photoSocket == null && it.batch == batchId }
             for (f in files) outgoing.remove(f) // the upload thread sees it gone and stops
             val pending = offered.filterValues { it.first == batchId }.keys
             val ids = (files.map { it.id } + pending).toSet().ifEmpty { setOfNotNull(out.cancelId) }
@@ -510,7 +541,7 @@ class Files(core: Core) : Feature(core) {
         }
         val batch = if (t == Proto.T.FILES_DONE) outBatches[m.optString("batch")] else null
         val id = m.optString("id")
-        val outgoingFile = outgoing.find { it.id == id && it.route != null }
+        val outgoingFile = outgoing[id]
         val owner = batch?.route ?: outgoingFile?.route ?: offered[id]?.let { outBatches[it.first]?.route }
         if (owner != null && (route == null || !owner.matches(route.marker, route.id, route.fp) || !core.link.accepts(owner))) return true
         if (t == Proto.T.FILE_CANCEL && m.opt("batch") is String && m.optString("batch").isNotEmpty()) {
@@ -538,19 +569,19 @@ class Files(core: Core) : Feature(core) {
                 abort(m.optString("id"), "cancelled", false); cancelOut(m.optString("id"))
             }
             Proto.T.FILE_ACCEPT -> {
-                outgoing.find { it.photoSocket == null && it.id == m.optString("id") }?.let { f ->
+                val f = outgoing[m.optString("id")]
+                if (f != null && f.photoSocket == null) {
                     // The computer kept some leading ranges of this file: check them before skipping.
                     if (!f.folderSync) Fx2.strings(m.optJSONArray("resume"))?.let { f.resume = it }
                     // A late acceptance of a cancelled sync file must not queue an upload.
-                    if (f.folderSync) synchronized(syncLock) { if (outgoing.contains(f) && f.state == "offered") f.state = "accepted" }
-                    else if (f.state == "offered") f.state = "accepted"
+                    val accepted = if (f.folderSync) synchronized(syncLock) { outgoing.accept(f) } else outgoing.accept(f)
+                    if (accepted) pump.execute { pumpNext() }
                 }
-                pump.execute { pumpNext() }
             }
             Proto.T.FILE_REFUSE -> cancelOut(m.optString("id"), m.optString("why"))
             Proto.T.FILE_DONE -> {
                 val id = m.optString("id")
-                val sync = outgoing.find { it.folderSync && it.id == id }
+                val sync = outgoing[id]?.takeIf { it.folderSync }
                 if (sync != null) {
                     if (dropSync(sync)) {
                         if (!m.optBoolean("ok")) folderSyncRefused?.invoke(id, m.optString("error"))
@@ -621,9 +652,8 @@ class Files(core: Core) : Feature(core) {
                 Notify.cancelFiles(core.ctx, b.key)
             }
         }
-        for (b in outBatches.keys.toList()) forgetOut(b)
-        outgoing.removeIf { it.photoSocket == null }
-        outBatches.entries.removeIf { it.value.photoSocket == null }
+        for (b in outBatches.values) if (b.photoSocket == null && outBatches.remove(b.id, b)) forgetOut(b.id)
+        for (f in outgoing.snapshot()) if (f.photoSocket == null) outgoing.remove(f)
         awake.release()
         core.changed()
     }
@@ -1211,6 +1241,21 @@ class Files(core: Core) : Feature(core) {
     // rel: where it goes, folders kept (FsBrowse's folders); empty: the name alone.
     data class Item(val uri: Uri, val name: String, val size: Long, val rel: String = "")
 
+    // Keys include generated names too, so a literal "photo 2.jpg" reserves its slot.
+    internal class OfferNames {
+        private val next = HashMap<String, Int>()
+
+        fun unique(name: String): String {
+            var i = next.putIfAbsent(name, 2) ?: return name
+            val stem = name.substringBeforeLast('.')
+            val ext = name.substringAfterLast('.', "").let { if (it.isEmpty()) "" else ".$it" }
+            var candidate: String
+            do { candidate = "$stem ${i++}$ext" } while (next.putIfAbsent(candidate, 2) != null)
+            next[name] = i
+            return candidate
+        }
+    }
+
     private fun outgoingName(raw: String): String {
         val name = sanitizeSegment(raw)
         if (name.length <= 200) return name
@@ -1273,8 +1318,8 @@ class Files(core: Core) : Feature(core) {
             core.changed()
             return true
         }
-        val seen = mutableSetOf<String>()
-        val unique = items.map { if (it.rel.contains('/')) return@map it; var n = it.name; var i = 2; while (!seen.add(n)) { n = it.name.substringBeforeLast('.') + " ${i++}" + it.name.substringAfterLast('.', "").let { e -> if (e.isEmpty()) "" else ".$e" } }; it.copy(name = n) }
+        val names = OfferNames()
+        val unique = items.map { if ('/' in it.rel) it else it.copy(name = names.unique(it.name)) }
         val bytes = unique.sumOf { it.size }
         val tops = unique.map { it.rel.ifEmpty { it.name }.substringBefore('/') }.toSet()
         val out = OutBatch(batch, kind, if (tops.size == 1) tops.first() else trCount(tops.size, "item"), unique.size, bytes, photoSocket, destination?.route, destination?.name,
@@ -1313,6 +1358,12 @@ class Files(core: Core) : Feature(core) {
                     if (out.cancelId == null) out.cancelId = id
                     outgoing.add(file)
                     offered[id] = batch to rel
+                    // Forget and disconnect can retire this batch while the offer is built.
+                    if (outBatches[batch] !== out) {
+                        outgoing.remove(file)
+                        offered.remove(id)
+                        return false
+                    }
                     sendOutgoing(file, offer)
                 }
                 if (!sent && destination != null) {
@@ -1323,6 +1374,7 @@ class Files(core: Core) : Feature(core) {
             } else synchronized(photoOut) {
                 if (photoGrant == null || photoGrant !== core.hub.photoSaveGrant || !core.link.photoRoute(photoSocket)
                     || outBatches.putIfAbsent(batch, out) != null) return false
+                out.cancelId = id
                 outgoing.add(file)
                 if (!core.link.sendPhoto(offer, photoSocket)) {
                     abortPhoto(out, tell = false)
@@ -1349,13 +1401,12 @@ class Files(core: Core) : Feature(core) {
     fun onPhotoReply(t: String, m: JSONObject, source: okhttp3.WebSocket): Boolean {
         if (t != Proto.T.FILE_ACCEPT && t != Proto.T.FILE_REFUSE && t != Proto.T.FILE_CANCEL && t != Proto.T.FILES_DONE) return false
         return synchronized(photoOut) {
-            val file = if (t == Proto.T.FILES_DONE) null else outgoing.find { it.photoSocket != null && it.id == m.optString("id") }
+            val file = if (t == Proto.T.FILES_DONE) null else outgoing[m.optString("id")]?.takeIf { it.photoSocket != null }
             val b = (if (t == Proto.T.FILES_DONE) outBatches[m.optString("batch")] else file?.photoBatch) ?: return false
             val socket = b.photoSocket ?: return false
             if (socket !== source || !core.link.photoRoute(source)) return true
             when (t) {
-                Proto.T.FILE_ACCEPT -> if (file?.state == "offered") {
-                    file.state = "accepted"
+                Proto.T.FILE_ACCEPT -> if (file != null && outgoing.accept(file)) {
                     pump.execute { pumpNext() }
                 }
                 Proto.T.FILE_REFUSE, Proto.T.FILE_CANCEL -> {
@@ -1391,7 +1442,7 @@ class Files(core: Core) : Feature(core) {
     private fun removePhoto(b: OutBatch, tell: Boolean): Boolean {
         val socket = b.photoSocket ?: return false
         if (!outBatches.remove(b.id, b)) return false
-        val file = outgoing.find { it.photoBatch === b }
+        val file = b.cancelId?.let { outgoing[it] }?.takeIf { it.photoBatch === b }
         if (file != null) {
             outgoing.remove(file)
             if (tell) core.link.sendPhoto(msg(Proto.T.FILE_CANCEL, "id" to file.id), socket)
@@ -1425,9 +1476,7 @@ class Files(core: Core) : Feature(core) {
 
     private fun pumpNext() {
         while (true) {
-            val f = outgoing.firstOrNull { it.state == "accepted" } ?: return
-            if (f.folderSync && !outgoing.contains(f)) continue // cancelled before it was queued
-            f.state = "sending"
+            val f = outgoing.next() ?: return
             // Save As uses only chunks on the socket that requested it.
             val fx = if (fxBroken || f.photoSocket != null || f.route != null) null else core.link.fx()
             val port2 = fx?.let { if (it.plain != null && it.plain.fx2Port > 0) it.plain.fx2Port else it.fx2Port } ?: 0
@@ -1728,7 +1777,7 @@ class Files(core: Core) : Feature(core) {
     private fun failRouted(batchId: String) {
         val batch = outBatches[batchId] ?: return
         if (batch.route == null || !outBatches.remove(batchId, batch)) return
-        for (file in outgoing.filter { it.batch == batchId }) {
+        for (file in outgoing.snapshot().filter { it.batch == batchId }) {
             outgoing.remove(file)
             sendOutgoing(file, msg(Proto.T.FILE_CANCEL, "id" to file.id))
         }
@@ -1738,23 +1787,22 @@ class Files(core: Core) : Feature(core) {
 
     private fun cancelOut(id: String, why: String = "") {
         offered.remove(id)
-        val sync = outgoing.find { it.folderSync && it.id == id }
-        if (sync != null) {
-            if (dropSync(sync)) {
+        val file = outgoing[id]?.takeIf { it.photoSocket == null } ?: return
+        if (file.folderSync) {
+            if (dropSync(file)) {
                 if (why.isNotEmpty()) folderSyncRefused?.invoke(id, why)
                 folderSyncHook?.invoke(id, false, false)
             }
             return
         }
-        val file = outgoing.find { it.photoSocket == null && it.id == id }
-        if (file?.route != null) failRouted(file.batch)
-        else outgoing.removeIf { it.photoSocket == null && it.id == id }
+        if (file.route != null) failRouted(file.batch)
+        else outgoing.remove(file)
     }
 
     // FolderSync withdrew its grant or left the window: stop the sync files on their way for it,
     // so their upload threads send no more file.end. Manual transfers are untouched.
     fun cancelFolderSync(grant: String) {
-        for (file in outgoing.toList()) {
+        for (file in outgoing.snapshot()) {
             if (!file.folderSync || file.syncGrant != grant) continue
             if (dropSync(file)) sendSyncCancel(file)
         }
@@ -1766,7 +1814,7 @@ class Files(core: Core) : Feature(core) {
     // already released, and a newer pass under the same grant keeps its own files.
     fun cancelSyncOffer(id: String) {
         if (id.isEmpty()) return
-        val sync = outgoing.find { it.folderSync && it.id == id } ?: return
+        val sync = outgoing[id]?.takeIf { it.folderSync } ?: return
         val b = outBatches[sync.batch]
         if (dropSync(sync)) {
             sendSyncCancel(sync)
@@ -1780,7 +1828,7 @@ class Files(core: Core) : Feature(core) {
     private fun outDone(m: JSONObject) {
         val b = outBatches[m.optString("batch")] ?: return
         if (b.photoSocket != null || !synchronized(b) { outBatches.remove(b.id, b) }) return
-        outgoing.removeIf { it.photoSocket == null && it.batch == b.id }
+        for (f in outgoing.snapshot()) if (f.photoSocket == null && f.batch == b.id) outgoing.remove(f)
         forgetOut(b.id)
         outDone(m, b)
     }
@@ -1801,6 +1849,11 @@ class Files(core: Core) : Feature(core) {
         private const val KEPT_MAX = 8
         private const val NAMES_MAX = 10_000
 
+        private data class Hint(val next: Int, val modified: java.nio.file.attribute.FileTime)
+        private val hints = object : LinkedHashMap<Triple<File, String, String>, Hint>(128, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Triple<File, String, String>, Hint>) = size > 128
+        }
+
         // A new, empty file at dir/rel, open for writing. A name already taken (file, folder or
         // link) gets " 2", " 3"…: CREATE_NEW is atomic, so nothing there is opened or truncated.
         // The parent folders are made, and must stay inside dir.
@@ -1808,22 +1861,35 @@ class Files(core: Core) : Feature(core) {
             if (rel.isEmpty() || rel.any { s -> s.isEmpty() || s == "." || s == ".." || s.any { it == '/' || it == '\\' || it < ' ' } })
                 throw IOException("invalid path")
             if (!dir.isDirectory) throw IOException("target missing")
-            val base = dir.canonicalFile.toPath()
-            val parent = if (rel.size == 1) dir else File(dir, rel.dropLast(1).joinToString("/"))
-            fun inside() = parent.canonicalFile.toPath().startsWith(base)
-            if (!inside()) throw IOException("outside the folder") // before mkdirs: a link must not lead it out
-            parent.mkdirs()
-            if (!parent.isDirectory) throw IOException("not a folder")
-            if (!inside()) throw IOException("outside the folder")
+            val base = dir.canonicalFile
+            val canonical = if (rel.size == 1) base else {
+                val parent = File(dir, rel.dropLast(1).joinToString("/"))
+                if (!parent.canonicalFile.toPath().startsWith(base.toPath())) throw IOException("outside the folder")
+                if (!parent.isDirectory) parent.mkdirs()
+                if (!parent.isDirectory) throw IOException("not a folder")
+                parent.canonicalFile.also { if (!it.toPath().startsWith(base.toPath())) throw IOException("outside the folder") }
+            }
             val name = rel.last()
             val dot = name.lastIndexOf('.')
             val (stem, ext) = if (dot > 0) name.substring(0, dot) to name.substring(dot) else name to ""
-            for (i in 1..NAMES_MAX) {
+            val key = Triple(canonical, stem, ext)
+            // A directory change can mean a hole. Even with coarse timestamps or racing
+            // writers, try the original first and wrap once through every numbered slot.
+            val hint = synchronized(hints) { hints[key] }
+            fun modified() = runCatching { java.nio.file.Files.getLastModifiedTime(canonical.toPath()) }.getOrNull()
+            val start = if (hint != null && hint.modified == modified()) hint.next else 2
+            for (probe in 0 until NAMES_MAX) {
+                val i = if (probe == 0) 1 else 2 + (start - 2 + probe - 1) % (NAMES_MAX - 1)
                 val end = " $i$ext"
-                val candidate = File(parent, if (i == 1) name else cutBytes(stem, FILE_NAME_BYTES - end.toByteArray().size) + end)
+                val candidate = File(canonical, if (i == 1) name else cutBytes(stem, FILE_NAME_BYTES - end.toByteArray().size) + end)
+                // A positive probe only skips a collision. Only CREATE_NEW can claim a name.
+                if (i == 1 && hint != null && java.nio.file.Files.exists(candidate.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) continue
                 try {
-                    return candidate to java.nio.channels.FileChannel.open(candidate.toPath(),
+                    val channel = java.nio.channels.FileChannel.open(candidate.toPath(),
                         java.nio.file.StandardOpenOption.CREATE_NEW, java.nio.file.StandardOpenOption.WRITE)
+                    val stamp = modified()
+                    if (stamp != null) synchronized(hints) { hints[key] = Hint(if (i == NAMES_MAX) 2 else i + 1, stamp) }
+                    return candidate to channel
                 } catch (e: java.nio.file.FileAlreadyExistsException) { // kotlin.io's is another class
                     continue
                 }
