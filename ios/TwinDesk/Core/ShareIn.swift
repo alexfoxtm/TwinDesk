@@ -42,6 +42,7 @@ final class ShareIn: Feature {
 
     private final class Session {
         var buf = Data()
+        var scanned = 0 // bytes of the current incomplete line already checked for LF
         var file: (handle: FileHandle, url: URL, left: Int64)?
         var files: [URL] = []
         var texts: [String] = []
@@ -98,7 +99,11 @@ final class ShareIn: Feature {
                     } else { s.file = (f.handle, f.url, left); return true }
                     continue
                 }
-                guard let i = s.buf.firstIndex(of: 10) else { return s.buf.count < 1 << 20 }
+                guard let i = s.buf[(s.buf.startIndex + s.scanned)...].firstIndex(of: 10) else {
+                    s.scanned = s.buf.count
+                    return s.buf.count < 1 << 20
+                }
+                s.scanned = 0
                 let line = s.buf[s.buf.startIndex..<i]
                 s.buf = Data(s.buf[(i + 1)...])
                 guard let o = (try? JSONSerialization.jsonObject(with: line)) as? JSON else { return false }
