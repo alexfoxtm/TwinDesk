@@ -67,6 +67,8 @@ func portalChordHeldReplyFields(
 /// autorepeats, keyboard-sharing-off, layout changes, and other sessions' injected keys.
 struct PhysicalKeyState {
   private(set) var downKeys = Set<UInt16>()
+  // Command, Control, Alt, Shift. Refreshed when the key set changes, read on every pointer sample.
+  private var modifierMask: UInt8 = 0
 
   static let trackedVirtualKeys: [UInt16] = Array(Set(KeyCodes.toMac.values)).sorted()
 
@@ -87,11 +89,20 @@ struct PhysicalKeyState {
 
   var modifierFlags: CGEventFlags {
     var flags: CGEventFlags = []
-    if !downKeys.isDisjoint(with: Self.commandVKs) { flags.insert(.maskCommand) }
-    if !downKeys.isDisjoint(with: Self.controlVKs) { flags.insert(.maskControl) }
-    if !downKeys.isDisjoint(with: Self.alternateVKs) { flags.insert(.maskAlternate) }
-    if !downKeys.isDisjoint(with: Self.shiftVKs) { flags.insert(.maskShift) }
+    if modifierMask & 1 != 0 { flags.insert(.maskCommand) }
+    if modifierMask & 2 != 0 { flags.insert(.maskControl) }
+    if modifierMask & 4 != 0 { flags.insert(.maskAlternate) }
+    if modifierMask & 8 != 0 { flags.insert(.maskShift) }
     return flags
+  }
+
+  private mutating func refreshModifierMask() {
+    var mask: UInt8 = 0
+    if !downKeys.isDisjoint(with: Self.commandVKs) { mask |= 1 }
+    if !downKeys.isDisjoint(with: Self.controlVKs) { mask |= 2 }
+    if !downKeys.isDisjoint(with: Self.alternateVKs) { mask |= 4 }
+    if !downKeys.isDisjoint(with: Self.shiftVKs) { mask |= 8 }
+    modifierMask = mask
   }
 
   /// Replaces the cached state from an authoritative hardware HID snapshot (`.hidSystemState`) at
@@ -121,10 +132,12 @@ struct PhysicalKeyState {
       if next.isDisjoint(with: fam.vks) { next.insert(fam.left) }
     }
     downKeys = next
+    refreshModifierMask()
   }
 
   mutating func recordKey(_ vk: UInt16, down: Bool) {
     if down { downKeys.insert(vk) } else { downKeys.remove(vk) }
+    refreshModifierMask()
   }
 
   mutating func recordFlags(keyCode vk: UInt16, flags: CGEventFlags) {
@@ -140,10 +153,24 @@ struct PhysicalKeyState {
     if !flags.contains(.maskControl) { downKeys.subtract(Self.controlVKs) }
     if !flags.contains(.maskAlternate) { downKeys.subtract(Self.alternateVKs) }
     if !flags.contains(.maskShift) { downKeys.subtract(Self.shiftVKs) }
+    refreshModifierMask()
   }
 
   func satisfies(modifiers: [String], key: UInt16?) -> Bool {
-    portalReturnAllowed(modifiers: modifiers, key: key, flags: modifierFlags, down: downKeys)
+    for name in modifiers {
+      let bit: UInt8
+      switch name {
+      case "": continue
+      case "Command": bit = 1
+      case "Control": bit = 2
+      case "Alt": bit = 4
+      case "Shift": bit = 8
+      default: return false
+      }
+      if modifierMask & bit == 0 { return false }
+    }
+    if let key { return downKeys.contains(key) }
+    return true
   }
 
   /// Returns the first chord id in rule order currently held on this Mac's physical keyboard.

@@ -3,18 +3,61 @@
 // where to land the pointer, and clamping moves to the desktop. Global CG coordinates
 // (top-left origin, points).
 import AppKit
+import os
 
 enum Screens {
-  private struct Snapshot {
-    var rects: [CGRect] = [] // desktop geometry excludes mirrors
-    var active: [CGRect] = [] // in CG order, including mirrors, for fullscreen detection
-    var byID: [CGDirectDisplayID: CGRect] = [:]
+  // One published value. A pointer sample retains this instead of copying a dictionary of rects.
+  private final class Snapshot {
+    let rects: [CGRect] // desktop geometry excludes mirrors
+    let active: [CGRect] // in CG order, including mirrors, for fullscreen detection
+    let ids: [CGDirectDisplayID]
+    let idRects: [CGRect]
+
+    init() {
+      rects = []
+      active = []
+      ids = []
+      idRects = []
+    }
+
+    init<S: Sequence>(displayIDs: S) where S.Element == CGDirectDisplayID {
+      var ids: [CGDirectDisplayID] = []
+      var idRects: [CGRect] = []
+      var rects: [CGRect] = []
+      var active: [CGRect] = []
+      for id in displayIDs {
+        let rect = CGDisplayBounds(id)
+        ids.append(id)
+        idRects.append(rect)
+        active.append(rect)
+        if CGDisplayMirrorsDisplay(id) == kCGNullDirectDisplay { rects.append(rect) }
+      }
+      self.ids = ids
+      self.idRects = idRects
+      self.rects = rects
+      self.active = active
+    }
+
+    // Last match wins, matching the dictionary this list replaced.
+    func bounds(of id: CGDirectDisplayID) -> CGRect? {
+      var found: CGRect?
+      var i = 0
+      let n = ids.count
+      while i < n {
+        if ids[i] == id { found = idRects[i] }
+        i += 1
+      }
+      return found
+    }
   }
 
-  private static let lock = NSLock()
-  private static var cache: Snapshot?
-  private static var revision: UInt64 = 0
-  static var generation: UInt64 { lock.withLock { revision } }
+  private struct Store {
+    var cache: Snapshot?
+    var revision: UInt64 = 0
+  }
+
+  private static let lock = OSAllocatedUnfairLock(initialState: Store())
+  static var generation: UInt64 { lock.withLock { $0.revision } }
 
   private static let observe: Void = {
     if CGDisplayRegisterReconfigurationCallback({ _, _, _ in Screens.invalidate() }, nil) != .success {
@@ -24,27 +67,46 @@ enum Screens {
   }()
 
   static func invalidate() {
-    lock.withLock {
-      revision &+= 1
-      cache = nil
+    lock.withLock { state in
+      state.revision &+= 1
+      state.cache = nil
     }
   }
 
-  static func displays() -> [CGRect] { snapshot().rects }
-  static func activeDisplays() -> [CGRect] { snapshot().active }
-  static func bounds(of id: CGDirectDisplayID) -> CGRect? { snapshot().byID[id] }
+  static func displays() -> [CGRect] {
+    _ = observe
+    if let rects = lock.withLock({ $0.cache?.rects }) { return rects }
+    return snapshot().rects
+  }
+
+  static func activeDisplays() -> [CGRect] {
+    _ = observe
+    if let active = lock.withLock({ $0.cache?.active }) { return active }
+    return snapshot().active
+  }
+
+  static func bounds(of id: CGDirectDisplayID) -> CGRect? {
+    _ = observe
+    let hit: CGRect?? = lock.withLock { state in
+      guard let cache = state.cache else { return nil }
+      return .some(cache.bounds(of: id))
+    }
+    if let hit { return hit }
+    return snapshot().bounds(of: id)
+  }
+
   static func isActive(_ id: CGDirectDisplayID) -> Bool { bounds(of: id) != nil }
 
   private static func snapshot() -> Snapshot {
     _ = observe
     while true {
-      let (cached, version) = lock.withLock { (cache, revision) }
+      let (cached, version) = lock.withLock { ($0.cache, $0.revision) }
       if let cached { return cached }
       // Never hold the lock across CG calls. Discard a read raced by a reconfiguration.
       guard let fresh = readDisplays() else { return Snapshot() }
-      if lock.withLock({ () -> Bool in
-        guard version == revision else { return false }
-        cache = fresh
+      if lock.withLock({ state -> Bool in
+        guard version == state.revision else { return false }
+        state.cache = fresh
         return true
       }) { return fresh }
     }
@@ -55,14 +117,7 @@ enum Screens {
     guard CGGetActiveDisplayList(0, nil, &count) == .success, count > 0 else { return nil }
     var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
     guard CGGetActiveDisplayList(count, &ids, &count) == .success, count > 0 else { return nil }
-    var result = Snapshot()
-    for id in ids.prefix(Int(count)) {
-      let rect = CGDisplayBounds(id)
-      result.byID[id] = rect
-      result.active.append(rect)
-      if CGDisplayMirrorsDisplay(id) == kCGNullDirectDisplay { result.rects.append(rect) }
-    }
-    return result
+    return Snapshot(displayIDs: ids.prefix(Int(count)))
   }
 
   static func union(_ ds: [CGRect] = displays()) -> CGRect {
