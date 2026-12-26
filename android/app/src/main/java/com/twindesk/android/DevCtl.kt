@@ -491,9 +491,8 @@ class DevCtl(core: Core) : Feature(core) {
         val now = System.currentTimeMillis()
         val stats = usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, now - 7 * 86_400_000L, now) ?: return null
         val pm = ctx.packageManager
-        return stats.groupBy { it.packageName }.mapValues { (_, v) -> v.sumOf { it.totalTimeInForeground } }
-            .filter { (p, t) -> t > 60_000 && p != ctx.packageName && pm.getLaunchIntentForPackage(p) != null }
-            .entries.sortedByDescending { it.value }.take(8).map { it.key }
+        val totals = stats.groupBy { it.packageName }.mapValues { (_, v) -> v.sumOf { it.totalTimeInForeground } }
+        return topApps(totals, ctx.packageName) { pm.getLaunchIntentForPackage(it) != null }
     }
 
     private fun launchablePackages(): Set<String> = runCatching {
@@ -596,6 +595,11 @@ class DevCtl(core: Core) : Feature(core) {
         }
     }
 }
+
+// Rank first (stable for ties) so PackageManager only sees candidates up to the eighth hit.
+internal fun topApps(totals: Map<String, Long>, ownPackage: String, launchable: (String) -> Boolean): List<String> =
+    totals.entries.filter { it.value > 60_000 && it.key != ownPackage }
+        .sortedByDescending { it.value }.asSequence().map { it.key }.filter(launchable).take(8).toList()
 
 internal fun shouldSendDeviceState(owner: Any, current: Any?, previous: String, next: String, ask: Boolean): Boolean =
     owner === current && (ask || previous != next)

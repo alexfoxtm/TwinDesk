@@ -20,6 +20,16 @@ import java.io.ByteArrayOutputStream
 import org.json.JSONArray
 import org.json.JSONObject
 
+internal fun listenerEnabled(flat: String, component: String): Boolean {
+    var start = 0
+    while (true) {
+        val end = flat.indexOf(':', start).let { if (it < 0) flat.length else it }
+        if (end - start == component.length && flat.startsWith(component, start)) return true
+        if (end == flat.length) return false
+        start = end + 1
+    }
+}
+
 class Notifs(core: Core) : Feature(core) {
     @Volatile var peerAccepts = false; private set
     // The computer shows pictures and progress bars that fill in place (its notif.policy says rich):
@@ -106,13 +116,13 @@ class Notifs(core: Core) : Feature(core) {
     // The standard build (what people download) has no notification listener: Play Protect blocks
     // sideloaded apps with one. The computer installs the full build over it (adb, not checked).
     val supported get() = BuildConfig.NOTIF_LISTENER
+    private val listenerName by lazy { ComponentName(core.ctx, NotifListener::class.java).flattenToString() }
 
     val hasAccess: Boolean
         get() {
             if (!supported) return false
             val flat = Settings.Secure.getString(core.ctx.contentResolver, "enabled_notification_listeners") ?: return false
-            val me = ComponentName(core.ctx, NotifListener::class.java).flattenToString()
-            return flat.split(':').any { it == me }
+            return listenerEnabled(flat, listenerName)
         }
 
     fun sendPolicy() {

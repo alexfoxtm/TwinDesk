@@ -49,6 +49,12 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
+// UTF-8 needs one to three bytes per UTF-16 unit (four for a pair). Keep the
+// platform encoder's exact replacement behavior when the bounds overlap the cap.
+internal fun peerClipFits(text: String): Boolean =
+    text.length <= Proto.CLIP_MAX_BYTES / 3 ||
+        (text.length <= Proto.CLIP_MAX_BYTES && text.toByteArray().size <= Proto.CLIP_MAX_BYTES)
+
 class Peer(val core: Core) : PeerServer.Handler, Link.Events {
     private val ctx = core.ctx
     private val store = core.store
@@ -728,14 +734,14 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
 
     // From Clip.sendText too (the share sheet, the tile).
     fun clipOut(text: String) {
-        if (!connected || !clipOn || text.isEmpty() || text == clipLastIn || text == clipLastOut || text.toByteArray().size > Proto.CLIP_MAX_BYTES) return
+        if (!connected || !clipOn || text.isEmpty() || text == clipLastIn || text == clipLastOut || !peerClipFits(text)) return
         clipLastOut = text
         if (send(msg("clip", "text" to text))) recordActivity(peerId, "clip", tr("Copied here"), text, "out")
     }
 
     private fun clipIn(m: JSONObject) {
         val text = m.optString("text")
-        if (!clipOn || text.isEmpty() || text.toByteArray().size > Proto.CLIP_MAX_BYTES) return
+        if (!clipOn || text.isEmpty() || !peerClipFits(text)) return
         clipLastIn = text
         recordActivity(peerId, "clip", tr("Copied on {name}", "name" to peerName), text, "in")
         main.post { runCatching { (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("TwinDesk", text)) } }
