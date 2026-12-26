@@ -497,6 +497,9 @@
     if (m) m.href = `/manifest.webmanifest?h=${encodeURIComponent(frag)}`;
   }
 
+  // Progress usually arrives in a run for one file. Appends preserve the first
+  // matching item, but snapshots, deletions and pairing changes can replace it.
+  let lastDownload;
   function resetPairingData() {
     clearTimeout(progT);
     progT = null;
@@ -504,6 +507,7 @@
     S.uploads.clear();
     blobs.clear();
     S.chat = [];
+    lastDownload = null;
     S.notifs = [];
     S.notifsOn = false;
     S.paused = '';
@@ -790,14 +794,15 @@
         else currentPage()?.pong?.();
         break;
       case 'clip': S.clip = { text: m.text || '', at: m.at, from: m.from, history: m.history || S.clip.history }; refresh('clipboard', 'overview'); if (copyWant) copyLatest(); break;
-      case 'chat.all': S.chat = m.items || []; refresh('files', 'drop', 'overview'); break;
+      case 'chat.all': S.chat = m.items || []; lastDownload = null; refresh('files', 'drop', 'overview'); break;
       case 'chat.add':
         S.chat = [...S.chat, m.item];
         if (m.item.from === 'pc' && !document.hidden && cur !== 'drop' && cur !== 'files') toast(m.item.file ? tr('{name} sent {file}', { name: pcName(), file: m.item.file.name }) : `${pcName()}: ${String(m.item.text).slice(0, 60)}`);
         refresh('files', 'drop', 'overview');
         break;
       case 'chat.state': {
-        const x = S.chat.find((i) => i.id === m.id);
+        if (!lastDownload || lastDownload.id !== m.id) lastDownload = S.chat.find((i) => i.id === m.id);
+        const x = lastDownload;
         if (x && x.file) {
           const saved = x.file.saved || 0;
           x.file.got = m.got || 0;
@@ -807,14 +812,20 @@
         }
         break;
       }
-      case 'chat.gone': S.chat = S.chat.filter((x) => x.id !== m.id); refresh('files', 'drop', 'overview'); break;
+      case 'chat.gone': S.chat = S.chat.filter((x) => x.id !== m.id); lastDownload = null; refresh('files', 'drop', 'overview'); break;
       case 'notifs.all': S.notifs = m.items || []; S.notifsOn = true; refresh('notifications', 'overview'); break;
-      case 'notif':
-        S.notifs = [m.item, ...S.notifs.filter((x) => x.id !== m.item.id)].slice(0, 100);
+      case 'notif': {
+        const next = [m.item];
+        for (const x of S.notifs) {
+          if (x.id !== m.item.id) next.push(x);
+          if (next.length === 100) break;
+        }
+        S.notifs = next;
         if (cur !== 'notifications') S.unseen++;
         currentPage()?.notify?.();
         paintBadge();
         break;
+      }
       case 'screen.state':
         S.screen = { ...m, status: m.status || 'off', on: !!m.on, why: m.why || '', touch: m.touch === true };
         toFrame('viewer', { t: 'screen.state', on: S.screen.on, touch: S.screen.touch });
@@ -2117,11 +2128,15 @@
     page.ondrop = (e) => { e.preventDefault(); if (e.dataTransfer.files.length) upload([...e.dataTransfer.files], true, 'drop'); };
     page.append(top, thread, form);
     const uploads = uploadRows(page, thread, 'drop');
-    const messages = rowList(thread, (item) => {
-      if (!(item instanceof Date)) return bubble(item);
-      const today = item.toDateString() === new Date().toDateString();
-      return el('div', { class: 'day', text: today ? tr('Today') : item.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' }) });
-    });
+    const dayOptions = { weekday: 'short', month: 'short', day: 'numeric' };
+    let dayFormat;
+    const dayLabel = (date) => {
+      if (date.toDateString() === new Date().toDateString()) return tr('Today');
+      if (typeof Intl === 'undefined' || !Intl.DateTimeFormat || isNaN(date.getTime())) return date.toLocaleDateString([], dayOptions);
+      if (!dayFormat) dayFormat = new Intl.DateTimeFormat([], dayOptions);
+      return dayFormat.format(date);
+    };
+    const messages = rowList(thread, (item) => item instanceof Date ? el('div', { class: 'day', text: dayLabel(item) }) : bubble(item));
     const empty = el('div', { class: 'empty' }, [tile('drop', PAGE.drop.c, 54), el('div', { text: tr('No messages yet. Send a note, link or photo to {name}.', { name: pcName() }) })]);
     let shown;
     return () => {
@@ -2134,13 +2149,15 @@
         let day = '';
         for (const x of S.chat) {
           if (x.kind === 'files') continue;
-          const d = new Date(x.at).toDateString();
+          const date = new Date(x.at);
+          const d = date.toDateString();
           if (d !== day) {
             day = d;
-            items.push(new Date(x.at));
+            items.push(date);
           }
           items.push(x);
         }
+        dayFormat = null; // Read the current locale and time zone again for this paint.
         messages(items);
       }
       const sending = uploads();
@@ -2726,7 +2743,12 @@
   }
 
   window.TDHost = {
-    tr: (text, vars) => { let v = {}; try { v = JSON.parse(vars || '{}'); } catch (_) {} return tr(text, v); },
+    tr(text, vars) {
+      // The viewer and remote pass '{}' for every label without substitutions.
+      if (!vars || vars === '{}') return tr(text, {});
+      try { vars = JSON.parse(vars); } catch (_) { vars = {}; }
+      return tr(text, vars);
+    },
     ready(kind, win) {
       if (kind === 'viewer' && (overlay?.kind !== 'viewer' || overlay.frame.contentWindow !== win)) return;
       frames[kind] = win;
