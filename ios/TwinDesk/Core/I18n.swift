@@ -79,7 +79,8 @@ final class I18n: ObservableObject {
     func text(_ key: String) -> String {
         lock.lock(); let v = messages[key]; lock.unlock()
         if let v { return v }
-        guard let bar = key.firstIndex(of: "|") else { return key }
+        // Most English keys have no delimiter. Keep Character boundaries for marked-up keys.
+        guard key.utf8.contains(UInt8(ascii: "|")), let bar = key.firstIndex(of: "|") else { return key }
         return String(key[key.index(after: bar)...])
     }
 

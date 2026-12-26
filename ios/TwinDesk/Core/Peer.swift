@@ -453,25 +453,35 @@ final class Peer: NSObject, LinkEvents, PeerServerHandler {
         init(_ id: String, _ url: URL, _ name: String, _ size: Int64, _ batch: String) { self.id = id; self.url = url; self.name = name; self.size = size; self.batch = batch } }
     private struct ReservedFile {
         let url: URL
+        let pathKey: String
         let dev: dev_t
         let ino: ino_t
     }
     private final class InFile {
         let id: String, name: String, size: Int64, batch: String, url: URL
+        let pathKey: String
         let dev: dev_t, ino: ino_t
         var ownsPlaceholder = true
         var active = true
         var putStarted = false
         var putFinished = false
         var task: URLSessionTask?
-        init(_ id: String, _ name: String, _ size: Int64, _ batch: String, _ url: URL, dev: dev_t, ino: ino_t) {
-            self.id = id; self.name = name; self.size = size; self.batch = batch; self.url = url
-            self.dev = dev; self.ino = ino
+        init(_ id: String, _ name: String, _ size: Int64, _ batch: String, _ reserved: ReservedFile) {
+            self.id = id; self.name = name; self.size = size; self.batch = batch; self.url = reserved.url
+            self.pathKey = reserved.pathKey; self.dev = reserved.dev; self.ino = reserved.ino
         }
     }
     private let fileLock = NSLock()
     private var outFiles: [String: OutFile] = [:]
     private var inFiles: [String: InFile] = [:]
+    // Updated with inFiles under fileLock, even if a placeholder disappears during transfer.
+    private var reservedPaths = Set<String>()
+
+    private func removeIncomingLocked(_ f: InFile) {
+        inFiles.removeValue(forKey: f.id)
+        reservedPaths.remove(f.pathKey)
+    }
+
     private var finishedInFiles: Set<String> = []
     private var finishedInFileOrder: [String] = []
     private(set) var batches: [String: Batch] = [:]
@@ -531,6 +541,12 @@ final class Peer: NSObject, LinkEvents, PeerServerHandler {
     }
 
     private func clean(_ s: String) -> String {
+        // An ordinary ASCII component already fits the character limit and needs no cleanup.
+        let bytes = s.utf8
+        if (1...200).contains(bytes.count), bytes.first != UInt8(ascii: " "), bytes.last != UInt8(ascii: " "),
+           s != ".", s != "..", bytes.allSatisfy({
+               (32...126).contains($0) && $0 != UInt8(ascii: "/") && $0 != UInt8(ascii: ":") && $0 != UInt8(ascii: "\\")
+           }) { return s }
         var n = s.replacingOccurrences(of: "[\\u0000-\\u001f/:\\\\]", with: "_", options: .regularExpression)
             .trimmingCharacters(in: .whitespacesAndNewlines)
         if n.isEmpty || n == "." || n == ".." { n = "file" }
@@ -597,7 +613,7 @@ final class Peer: NSObject, LinkEvents, PeerServerHandler {
                     var st = stat()
                     let ok = Darwin.fstat(fd, &st) == 0 && (st.st_mode & S_IFMT) == S_IFREG
                     Darwin.close(fd)
-                    if ok { return ReservedFile(url: candidate, dev: st.st_dev, ino: st.st_ino) }
+                    if ok { return ReservedFile(url: candidate, pathKey: key, dev: st.st_dev, ino: st.st_ino) }
                     _ = Darwin.unlink(candidate.path)
                     return nil
                 }
@@ -699,15 +715,15 @@ final class Peer: NSObject, LinkEvents, PeerServerHandler {
         }
         fileLock.lock()
         guard inFiles[id] == nil else { fileLock.unlock(); return }
-        let reservedPaths = Set(inFiles.values.map { $0.url.standardizedFileURL.path })
         guard let reserved = Self.reserveIncomingURL(rel, reservedPaths: reservedPaths) else {
             fileLock.unlock()
             send(msg("f.cancel", ["id": id]))
             finished(bid, false)
             return
         }
-        let f = InFile(id, rel.last!, size, bid, reserved.url, dev: reserved.dev, ino: reserved.ino)
+        let f = InFile(id, rel.last!, size, bid, reserved)
         inFiles[id] = f
+        reservedPaths.insert(f.pathKey)
         if finishedInFiles.remove(id) != nil { finishedInFileOrder.removeAll { $0 == id } }
         fileLock.unlock()
         send(msg("f.accept", ["id": id]))
@@ -729,7 +745,7 @@ final class Peer: NSObject, LinkEvents, PeerServerHandler {
                 if self.inFiles[id] === f {
                     match = true
                     if ok {
-                        self.inFiles.removeValue(forKey: id)
+                        self.removeIncomingLocked(f)
                         self.rememberFinishedLocked(id)
                     }
                 } else {
@@ -754,7 +770,7 @@ final class Peer: NSObject, LinkEvents, PeerServerHandler {
     private func inDone(_ f: InFile) {
         fileLock.lock()
         guard inFiles[f.id] === f else { fileLock.unlock(); return }
-        inFiles.removeValue(forKey: f.id)
+        removeIncomingLocked(f)
         f.active = false
         f.ownsPlaceholder = false
         f.putFinished = true
@@ -766,8 +782,8 @@ final class Peer: NSObject, LinkEvents, PeerServerHandler {
 
     private func inFailed(_ id: String, matching expected: InFile? = nil) {
         fileLock.lock()
-        guard let cur = inFiles[id], expected == nil || cur === expected else { fileLock.unlock(); return }
-        let f = inFiles.removeValue(forKey: id)!
+        guard let f = inFiles[id], expected == nil || f === expected else { fileLock.unlock(); return }
+        removeIncomingLocked(f)
         f.active = false
         Self.removeOwnedPlaceholderLocked(f)
         fileLock.unlock()
