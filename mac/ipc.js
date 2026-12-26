@@ -504,10 +504,17 @@ function setupIpc(ctx) {
       const peer = ctx.server.current;
       const rules = Portals.normalize(value);
       if (!peer || !rules || ctx.kvm.mode !== 'home') return;
-      const previous = Portals.normalize((settings.kvm.portalsByPeer || {})[peer.deviceId]) || [];
       // Keep an unchanged missing-display rule while removing another; never add or edit an invalid one.
-      if (rules.some((r) => (!Portals.usableSource(ctx.kvm.map.mine, r) || !Portals.usableTarget(ctx.kvm.map.theirs, r.target)) &&
-        !previous.some((p) => JSON.stringify(p) === JSON.stringify(r)))) return;
+      let previous;
+      for (const r of rules) {
+        if (Portals.usableSource(ctx.kvm.map.mine, r) && Portals.usableTarget(ctx.kvm.map.theirs, r.target)) continue;
+        if (!previous) {
+          const saved = Portals.normalize((settings.kvm.portalsByPeer || {})[peer.deviceId]) || [];
+          previous = new Map(saved.map(p => [p.id, p])); // normalize requires unique IDs
+        }
+        const old = previous.get(r.id);
+        if (!old || JSON.stringify(old) !== JSON.stringify(r)) return;
+      }
       settings.kvm.portalsByPeer = { ...(settings.kvm.portalsByPeer || {}), [peer.deviceId]: rules };
       save();
       ctx.kvm.config();
@@ -564,7 +571,12 @@ function setupIpc(ctx) {
     },
     // Send files (paths from the drop zone or the Choose… dialog).
     sendFiles(paths) {
-      const list = (Array.isArray(paths) ? paths : []).filter((p) => typeof p === 'string' && p.startsWith('/')).slice(0, 1000);
+      if (!Array.isArray(paths)) return;
+      const list = [];
+      for (const p of paths) {
+        if (typeof p === 'string' && p.startsWith('/')) list.push(p);
+        if (list.length === 1000) break;
+      }
       if (list.length) ctx.fileSend.send(list); // now, or when the device is back (shared/outbox.js)
     },
     pauseSend(batch) { if (typeof batch === 'string') ctx.fileSend.pause(batch); },
