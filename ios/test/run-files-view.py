@@ -61,10 +61,10 @@ def extract(lines, anchor):
 
 
 def extract_i18n(lines):
-    """The production tr/trVar/plain, from the regex declaration through plain()'s brace."""
-    start = next((i for i, line in enumerate(lines) if line.startswith("private let trVar")), None)
+    """The production placeholder scan, tr and plain, through plain()'s brace."""
+    start = next((i for i, line in enumerate(lines) if line.startswith("private func placeholderWord")), None)
     if start is None:
-        sys.exit("I18n.swift no longer declares trVar.")
+        sys.exit("I18n.swift no longer declares placeholderWord.")
     plain = next((i for i in range(start, len(lines)) if lines[i].startswith("private func plain(")), None)
     if plain is None:
         sys.exit("I18n.swift no longer declares plain().")
@@ -113,7 +113,7 @@ final class I18n {
     }
 }
 
-// The production tr, trVar and plain, extracted from ios/TwinDesk/Core/I18n.swift.
+// The production placeholder scan, tr and plain, extracted from ios/TwinDesk/Core/I18n.swift.
 __TR__
 
 // The production shape of Files.Batch, with a recording cancel and a counted name.
