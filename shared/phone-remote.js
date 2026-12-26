@@ -84,7 +84,13 @@ class PhoneRemote {
     // Characters no key types here (Cyrillic, accents…): typed as they are. Control characters don't go.
     on(T.REMOTE_TEXT, (m) => {
       if (!this.canType || typeof m.text !== 'string') return;
-      const text = [...m.text.replace(/\p{Cc}/gu, '')].slice(0, 64).join('');
+      let text = m.text.replace(/\p{Cc}/gu, '');
+      if (text.length > 64) {
+        // Count only the first 64 code points, without expanding a whole paste.
+        let end = 0;
+        for (let i = 0; i < 64 && end < text.length; i++) end += text.codePointAt(end) > 0xffff ? 2 : 1;
+        text = text.slice(0, end);
+      }
       if (text && this._take(m.voice === true)) this.helper.send('type', { text });
     });
     on(T.REMOTE_PAD, (m) => this.padProc && this._take() && this.padProc.stdin.write(padBytes(m)));

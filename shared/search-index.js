@@ -190,18 +190,36 @@ function direction(q) {
   return a === 'c' ? 'c2p' : 'p2c';
 }
 
+// A search keeps the same entries across keystrokes. Let them go when it closes, and
+// rebuild an entry if its text or translation changes while the search is open.
+const index = new WeakMap();
+function entryWords(e, title) {
+  const { t, k } = e;
+  const translated = title(e);
+  const page = e.pageTitle || '';
+  const prev = index.get(e);
+  if (prev && prev.t === t && prev.k === k && prev.translated === translated && prev.page === page) return prev;
+  const label = tokens(translated);
+  const tk = [...tokens(t), ...tokens(k), ...label, ...tokens(page)];
+  const bag = new Set(tk.map((x) => x.w));
+  const all = new Set(bag);
+  for (const x of tk) all.add(x.raw);
+  const item = { t, k, translated, page, bag, all: [...all], prefix: label.map((x) => x.w).join(' ') };
+  index.set(e, item);
+  return item;
+}
+
 // The entries for a query, best first: each word found (a word that starts one, less), all words
 // needed but one in a long query; the way it goes counts too.
 function match(q, entries, title = (e) => e.t) {
   const qt = tokens(q).filter((x, i, a) => a.findIndex((y) => y.w === x.w) === i);
   const qs = qt.map((x) => x.w);
   if (!qs.length) return [];
+  const phrase = qs.join(' ');
   const dir = direction(q);
   const out = [];
   entries.forEach((e, i) => {
-    const tk = [...tokens(e.t), ...tokens(e.k), ...tokens(title(e)), ...tokens(e.pageTitle || '')];
-    const bag = new Set(tk.map((x) => x.w));
-    const all = [...bag, ...tk.map((x) => x.raw)];
+    const { bag, all, translated, prefix } = entryWords(e, title);
     let s = 0;
     let most = 0;
     for (const { w, raw } of qt) {
@@ -214,7 +232,8 @@ function match(q, entries, title = (e) => e.t) {
     let score = s / most;
     if (score < (qs.length >= 3 ? 0.6 : 0.5)) return;
     if (dir && e.dir) score += e.dir === dir ? 0.3 : -0.3;
-    if (words(title(e)).join(' ').startsWith(qs.join(' '))) score += 0.2;
+    const name = title(e);
+    if ((name === translated ? prefix : words(name).join(' ')).startsWith(phrase)) score += 0.2;
     out.push({ e, score, i });
   });
   return out.sort((a, b) => b.score - a.score || a.i - b.i).map((x) => x.e);
