@@ -73,8 +73,6 @@ struct LaptopPowerTests {
             p.now = { LaptopPowerTests.now }
             return p
         }
-
-        func resetSink() { sink.reset() }
     }
 
     static func main() {
