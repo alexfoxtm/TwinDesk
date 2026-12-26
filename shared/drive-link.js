@@ -61,6 +61,19 @@ const same = (a, b) => {
 };
 const plainAddr = (a) => String(a || '').replace(/^::ffff:/, '');
 
+function stage(tmp) {
+  const out = fs.createWriteStream(tmp, { flags: 'wx', mode: 0o600 });
+  let opened = false;
+  out.once('open', () => { opened = true; });
+  const discard = () => {
+    // An abort can race the open. Never remove a file that refused our exclusive create.
+    const remove = () => { if (opened) fs.rm(tmp, { force: true }, () => {}); };
+    out.destroy();
+    if (out.closed) remove(); else out.once('close', remove);
+  };
+  return { out, discard };
+}
+
 class DriveLink {
   constructor({ drive, send, session, peerName = () => '', onChange = () => {}, folder = '', memory = {}, canStart = () => true, partGapMs = PART_GAP_MS, stableMs = STABLE_MS }) {
     Object.assign(this, { drive, session, peerName, onChange, memory, canStart, partGapMs, stableMs });
@@ -348,14 +361,12 @@ class DriveLink {
   _get(pull, s, current) {
     return new Promise((resolve) => {
       const tmp = this.drive.tempPath();
-      const out = fs.createWriteStream(tmp);
+      let file;
       let finished = false;
       const fail = () => {
         if (finished) return;
         finished = true;
-        const rm = () => fs.rm(tmp, { force: true }, () => {});
-        out.destroy();
-        if (out.closed) rm(); else out.once('close', rm); // cut while it was still being created
+        file?.discard();
         this.drive.release(pull);
         resolve(false);
       };
@@ -363,11 +374,12 @@ class DriveLink {
       let req;
       try { req = this._request(s, 'GET', PATH + 'f?' + q); } catch { return fail(); }
       req.on('response', (res) => {
-        if (res.statusCode !== 200) { res.resume(); return fail(); }
+        if (finished || res.statusCode !== 200) { res.resume(); return fail(); }
+        file = stage(tmp);
         res.setTimeout(IDLE_MS, () => res.destroy());
         let got = 0;
         res.on('data', (b) => { if ((got += b.length) > pull.s) res.destroy(); }); // more than its index said
-        pipeline(res, out, (err) => {
+        pipeline(res, file.out, (err) => {
           if (err || !current()) return fail();
           if (finished) return;
           finished = true;
@@ -464,16 +476,15 @@ class DriveLink {
       w.started = true;
       clearTimeout(w.timer);
       const tmp = this.drive.tempPath();
-      const out = fs.createWriteStream(tmp);
+      const file = stage(tmp);
       req.setTimeout(IDLE_MS, () => req.destroy());
       const through = this._track(s, () => req.destroy());
       let got = 0;
       req.on('data', (b) => { if ((got += b.length) > w.pull.s) req.destroy(); }); // more than its index said
-      pipeline(req, out, (err) => {
+      pipeline(req, file.out, (err) => {
         through();
         if (err || this.wants.get(id) !== w) {
-          const rm = () => fs.rm(tmp, { force: true }, () => {});
-          if (out.closed) rm(); else out.once('close', rm); // cut while it was still being created
+          file.discard();
           this._wantDone(id, w, false);
           return deny(500);
         }

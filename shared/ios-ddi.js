@@ -16,6 +16,7 @@ const fs = require('fs');
 const path = require('path');
 const https = require('https');
 const crypto = require('crypto');
+const { pipeline } = require('stream/promises');
 const P = require('./protocol.js');
 const { outboundOf } = require('./hub-route.js');
 
@@ -218,19 +219,35 @@ class IosDdi {
 
 function download(url, to, hops = 5) {
   return new Promise((resolve, reject) => {
+    let body;
     https.get(url, { timeout: 60000 }, (res) => {
       if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && hops > 0) {
         res.resume();
         return resolve(download(new URL(res.headers.location, url).href, to, hops - 1));
       }
       if (res.statusCode !== 200) { res.resume(); return reject(new Error(`${url}: ${res.statusCode}`)); }
-      const out = fs.createWriteStream(to);
-      res.pipe(out);
-      out.on('finish', resolve);
-      out.on('error', reject);
-      res.on('error', reject);
-    }).on('error', reject).on('timeout', function () { this.destroy(new Error('timed out')); });
+      body = res;
+      resolve(save(res, to));
+    }).on('error', (err) => body ? body.destroy(err) : reject(err))
+      .on('timeout', function () { this.destroy(new Error('timed out')); });
   });
+}
+
+async function save(res, to) {
+  const tmp = `${to}.${crypto.randomBytes(8).toString('hex')}.part`;
+  const out = fs.createWriteStream(tmp, { flags: 'wx', mode: 0o600 });
+  let opened = false;
+  out.once('open', () => { opened = true; });
+  try {
+    await pipeline(res, out);
+    if (res.complete === false) throw new Error('incomplete download');
+    fs.renameSync(tmp, to);
+  } catch (err) {
+    // The response can fail even before the exclusive open has settled.
+    if (!out.closed) await new Promise((resolve) => out.once('close', resolve));
+    if (opened) fs.rmSync(tmp, { force: true });
+    throw err;
+  }
 }
 
 module.exports = { IosDdi, XCODE, MIRROR };

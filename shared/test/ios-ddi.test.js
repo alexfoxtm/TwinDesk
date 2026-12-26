@@ -7,8 +7,10 @@
 
 const assert = require('assert');
 const fs = require('fs');
+const https = require('https');
 const os = require('os');
 const path = require('path');
+const { PassThrough } = require('stream');
 const { test } = require('node:test');
 
 const P = require('../protocol.js');
@@ -32,6 +34,55 @@ function mesh() {
 }
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'td-ddi-'));
+
+test('mirror files appear only when complete, and an abort leaves the destination alone', async (t) => {
+  const root = tmp(), dir = path.join(root, 'ios-ddi'), staging = dir + '.part-mirror';
+  const ddi = new IosDdi({ hub: mesh().make('local', P.OS.MAC), dir, xcode: () => '' });
+  const name = 'BuildManifest.plist', to = path.join(staging, name);
+  const rm = fs.rmSync;
+  t.after(() => rm(root, { recursive: true, force: true }));
+  // Inspect the failed download before the mirror discards the whole directory.
+  let remaining;
+  t.mock.method(fs, 'rmSync', (file, opts) => {
+    if (file === staging && fs.existsSync(file)) {
+      remaining = fs.readdirSync(file).map((f) => [f, fs.readFileSync(path.join(file, f), 'utf8')]);
+    }
+    rm(file, opts);
+  });
+  const writes = t.mock.method(fs, 'createWriteStream');
+  let manifest;
+  t.mock.method(https, 'get', (url, opts, respond) => {
+    const res = Object.assign(new PassThrough(), { statusCode: 200 });
+    queueMicrotask(() => respond(res));
+    if (url.endsWith(name)) { manifest = res; res.write('half'); }
+    else res.end('image');
+    return new PassThrough();
+  });
+
+  for (const attempt of ['new', 'replace', 'complete']) {
+    const index = writes.mock.callCount();
+    const pending = ddi.ensure();
+    if (attempt !== 'new') fs.writeFileSync(to, 'old');
+    await t.waitFor(() => assert.strictEqual(writes.mock.calls[index]?.result.bytesWritten, 4));
+    const [file, opts] = writes.mock.calls[index].arguments;
+    assert.strictEqual(opts.flags, 'wx');
+    assert.strictEqual(path.dirname(file), staging);
+    const part = fs.statSync(file);
+    assert.strictEqual(part.mode & 0o777, 0o600);
+    if (attempt === 'new') assert.ok(!fs.existsSync(to));
+    else assert.strictEqual(fs.readFileSync(to, 'utf8'), 'old');
+    if (attempt !== 'complete') {
+      manifest.destroy();
+      assert.strictEqual(await pending, '');
+      assert.deepStrictEqual(remaining, attempt === 'new' ? [] : [[name, 'old']]);
+    } else {
+      manifest.end('half');
+      assert.strictEqual(await pending, dir);
+      assert.strictEqual(fs.statSync(path.join(dir, name)).ino, part.ino);
+      assert.strictEqual(fs.readFileSync(path.join(dir, name), 'utf8'), 'halfhalf');
+    }
+  }
+});
 
 test('a Mac with Xcode sends its copy; it is kept, as it is, and used from then on', async () => {
   const xcode = tmp();
