@@ -3,6 +3,7 @@ package com.twindesk.android
 
 import android.os.Environment
 import okhttp3.WebSocket
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -11,10 +12,14 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.io.File
+import java.nio.file.Files.createSymbolicLink
+import java.nio.file.Files.isSymbolicLink
 import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.TimeUnit
+import kotlin.io.path.ExperimentalPathApi
+import kotlin.io.path.deleteRecursively
 
 // An upload into a phone folder (Files on the computer, FsBrowse.expect) never truncates, replaces
 // or deletes a file already there, at any depth: each file gets a name nothing else has.
@@ -59,8 +64,15 @@ class FsBrowseUploadTest {
         }
 
         fun put(path: String, bytes: ByteArray) = File(dir, path).apply { parentFile!!.mkdirs(); writeBytes(bytes) }
+
+        // Model /sdcard behind a symlink, with the outside fixtures still in this test's sandbox.
+        fun browse(root: File): FsBrowse {
+            val via = createSymbolicLink(top.resolve("via").toPath(), root.parentFile!!.toPath())
+            return FsBrowse(core).apply { write("root", via.resolve(root.name).toFile()) }
+        }
     }
 
+    @OptIn(ExperimentalPathApi::class)
     private fun withRig(block: Rig.() -> Unit) {
         val core = core(RuntimeEnvironment.getApplication())
         val top = File(Environment.getExternalStorageDirectory(), "up-${UUID.randomUUID()}")
@@ -70,7 +82,7 @@ class FsBrowseUploadTest {
             Rig(core, socket, top).block()
         } finally {
             dispose(core)
-            top.deleteRecursively()
+            top.toPath().deleteRecursively()
         }
     }
 
@@ -86,6 +98,57 @@ class FsBrowseUploadTest {
         core.bg.shutdownNow()
         core.timers.shutdownNow()
         (Link::class.java.getDeclaredField("exec").apply { isAccessible = true }.get(core.link) as ExecutorService).shutdownNow()
+    }
+
+    @Test fun saveSkipsLinksAndDeleteUnlinksOnlyTheLinks() = withRig {
+        val root = dir.resolve("shared").apply { mkdir() }
+        val browse = browse(root)
+        val docs = root.resolve("Docs").apply { mkdir() }
+        docs.resolve("note").writeBytes(new)
+        val outside = put("outside/sentinel", old)
+        createSymbolicLink(docs.resolve("file").toPath(), outside.toPath())
+        createSymbolicLink(docs.resolve("folder").toPath(), outside.parentFile!!.toPath())
+        val direct = createSymbolicLink(root.resolve("direct").toPath(), outside.parentFile!!.toPath())
+
+        val paths = JSONArray().put("Docs").put("direct")
+        browse.save(paths)
+        assertEquals(listOf("Docs/note"), frames(Proto.T.FILE_OFFER).map { it.getString("rel") })
+        val result = browse.act(JSONObject().put("a", "delete").put("paths", paths))
+        assertTrue(result.getBoolean("ok"))
+        assertFalse(docs.exists())
+        assertFalse(isSymbolicLink(direct))
+        assertArrayEquals(old, outside.readBytes())
+    }
+
+    @Test fun refusesLinkedSegmentsAndDanglingDestinationsBelowStorage() = withRig {
+        val root = dir.resolve("shared").apply { mkdir() }
+        val browse = browse(root)
+        fun act(action: String, path: String, name: String) =
+            browse.act(JSONObject().put("a", action).put("path", path).put("name", name).put("to", name))
+        assertTrue(act("mkdir", "", "Docs").getBoolean("ok"))
+        val docs = root.resolve("Docs")
+        docs.resolve("sub").mkdir()
+        root.resolve("note").writeBytes(old)
+        createSymbolicLink(root.resolve("alias").toPath(), docs.toPath())
+        val dangling = createSymbolicLink(docs.resolve("note").toPath(), dir.resolve("missing").toPath())
+        val items = browse.list(JSONObject()).getJSONArray("items")
+        assertEquals(setOf("Docs", "note"), (0 until items.length()).map { items.getJSONObject(it).getString("name") }.toSet())
+        assertTrue(browse.list(JSONObject().put("path", "alias/sub")).has("error"))
+        for (result in listOf(act("mkdir", "alias/sub", "new"), act("move", "note", "alias/sub"),
+                act("move", "alias/sub", ""), act("rename", "alias/sub", "other"))) {
+            assertFalse(result.getBoolean("ok"))
+            assertEquals("Not on this phone’s storage", result.getString("error"))
+        }
+        assertFalse(browse.act(JSONObject().put("a", "delete").put("paths", JSONArray().put("alias/sub"))).getBoolean("ok"))
+        assertTrue(docs.resolve("sub").isDirectory)
+        for (result in listOf(act("mkdir", "Docs", "note"), act("rename", "Docs/sub", "note"), act("move", "note", "Docs"))) {
+            assertFalse(result.getBoolean("ok"))
+            assertEquals("note is already there", result.getString("error"))
+        }
+        assertTrue(isSymbolicLink(dangling))
+        browse.expect("blocked", "alias/sub")
+        browse.expect("allowed", "Docs/sub")
+        assertEquals(setOf("allowed"), (core.files.read("expected") as Map<*, *>).keys)
     }
 
     @Test fun aNestedCollisionArrivesUnderTheNextNumber() = withRig {
