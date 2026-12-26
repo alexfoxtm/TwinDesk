@@ -887,8 +887,7 @@ class LocalSend extends EventEmitter {
     // fingerprint or address it gives, and it is never a known one.
     const cert = clientFingerprint(req.socket);
     const alias = clip(info.alias, 64) || ip;
-    const names = [];
-    for (const f of files) { const top = f.folder[0] || f.name; if (!names.includes(top)) names.push(top); }
+    const names = [...new Set(files.map((f) => f.folder[0] || f.name))];
     const offer = {
       id: token(), ip, alias, deviceModel: clip(info.deviceModel, 64), deviceType: DEVICE_TYPES.includes(info.deviceType) ? info.deviceType : 'desktop',
       fingerprint: cert, verified: !!cert, known: !!cert && this._known.has(cert), imitates: this._imitates(alias, cert),
@@ -949,7 +948,7 @@ class LocalSend extends EventEmitter {
     const entries = dto && dto.files && typeof dto.files === 'object' && !Array.isArray(dto.files) ? Object.entries(dto.files) : [];
     const bad = () => { this._reply(res, 400, { message: 'Invalid body' }); return null; };
     if (!dto || !dto.info || typeof dto.info !== 'object' || !entries.length || entries.length > MAX_FILES) return bad();
-    const files = [];
+    const sorted = [];
     const ids = new Set();
     let total = 0;
     for (const [key, f] of entries) {
@@ -960,15 +959,16 @@ class LocalSend extends EventEmitter {
       const { folder, name } = splitName(f.fileName);
       total += f.size;
       if (!Number.isSafeInteger(total)) return bad();
-      files.push({
+      const file = {
         id, name, folder, size: f.size, type: clip(f.fileType, 128), token: token(),
         sha256: isFp(f.sha256) ? f.sha256.toLowerCase() : '', // the sender's hash, when it gave a well-formed one
         text: typeof f.preview === 'string' && /^text\//.test(String(f.fileType)) ? clip(f.preview, 2000) : '', // a message: shown with the question
         state: 'waiting',
-      });
+      };
+      sorted.push({ path: [...folder, name].join('/'), file });
     }
-    files.sort((a, b) => [...a.folder, a.name].join('/').localeCompare([...b.folder, b.name].join('/')));
-    return { info: dto.info, files, total };
+    sorted.sort((a, b) => a.path.localeCompare(b.path));
+    return { info: dto.info, files: sorted.map((entry) => entry.file), total };
   }
 
   // The person's answer to an offer. → whether there was such an offer.

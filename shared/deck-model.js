@@ -672,6 +672,16 @@
       if (s.pages.some(put)) return;
       if (s.pages.length < MAX_PAGES) s.pages.push({ ...p, id: newId('p'), name: `Page ${s.pages.length + 1}`, tiles: [{ ...tile, x: 0, y: 0, w: 1, h: 1 }] });
     };
+    // Each unique tile id maps to its page. A missing key means absent, null means ambiguous.
+    const locations = (l) => {
+      const byId = new Map();
+      for (const s of l.spaces || []) for (const p of s.pages || []) for (const x of p.tiles || []) {
+        byId.set(x.id, byId.has(x.id) ? null : p);
+      }
+      return byId;
+    };
+    // This pass only adds tiles. Check misses against the live layout for earlier recoveries.
+    const placed = locations(out);
     // A tile normalize() dropped after the merge (two tiles on one cell, or one off the grid)
     // is put back on its page instead of being lost.
     out.spaces.forEach((s, i) => {
@@ -679,7 +689,7 @@
       const raw = rs && Array.isArray(rs.pages) ? rs.pages : [];
       (s.pages || []).forEach((p, j) => {
         for (const tile of raw[j] && Array.isArray(raw[j].tiles) ? raw[j].tiles : []) {
-          if (!tile || typeof tile !== 'object' || where(out, tile.id)) continue;
+          if (!tile || typeof tile !== 'object' || placed.has(tile.id) || where(out, tile.id)) continue;
           const alts = [b, m, t].map((l) => find(l, tile.id)).filter(Boolean);
           if (settle(p, tile, alts)) p.tiles.push(tile);
           else spare(s, p, tile);
@@ -690,29 +700,28 @@
     // page, the move is a delete on the old page and an add on the new, so the other side's edit
     // of it would be lost, and the tile itself when its new page was deleted. Only ids that are
     // unique in every side (two tiles can share an id on two pages) and that changed page.
-    const count = (l) => { const n = new Map(); for (const s of l.spaces || []) for (const p of s.pages || []) for (const x of p.tiles || []) n.set(x.id, (n.get(x.id) || 0) + 1); return n; };
-    const cb = count(b), cm = count(m), ct = count(t);
+    const cb = locations(b), cm = locations(m), ct = locations(t);
     const pageIn = (l, id) => { for (const s of l.spaces || []) for (const p of s.pages || []) if (p.id === id) return p; return null; };
-    for (const id of cb.keys()) {
-      if (cb.get(id) !== 1 || (cm.get(id) || 0) > 1 || (ct.get(id) || 0) > 1) continue;
-      const at = [b, m, t].map((l) => where(l, id));
-      if (!at[0]) continue;
+    for (const [id, basePage] of cb) {
+      const minePage = cm.get(id), theirPage = ct.get(id);
+      if (!basePage || minePage === null || theirPage === null || Number.isNaN(id)) continue;
       // Deleted on a side whose page is still there: stays deleted, even when the other side
       // moved it to another page (page by page, the move is an add there and would keep it).
       // A page deleted takes its tiles with it, but a tile the other side moved is kept below.
-      if ([m, t].some((l, i) => !at[i + 1] && pageIn(l, at[0].page.id))) {
+      if ((!minePage && pageIn(m, basePage.id)) || (!theirPage && pageIn(t, basePage.id))) {
         for (const had of whereAll(out, id)) had.page.tiles = had.page.tiles.filter((x) => x.id !== id);
         continue;
       }
-      if (at.some((x) => !x) || (at[0].page.id === at[1].page.id && at[1].page.id === at[2].page.id)) continue;
-      const tile = one(find(b, id), find(m, id), find(t, id));
+      if (!minePage || !theirPage || (basePage.id === minePage.id && minePage.id === theirPage.id)) continue;
+      const alts = [basePage, minePage, theirPage].map((p) => p.tiles.find((v) => v.id === id));
+      const tile = one(...alts);
       if (tile === undefined) continue; // deleted on a side: stays deleted
-      const to = pageIn(out, one(at[0].page.id, at[1].page.id, at[2].page.id)) || pageIn(out, at[0].page.id) || out.spaces.flatMap((s) => s.pages || [])[0];
+      const to = pageIn(out, one(basePage.id, minePage.id, theirPage.id)) || pageIn(out, basePage.id) || out.spaces.flatMap((s) => s.pages || [])[0];
       if (!to) continue;
       // Every copy goes, not just the first page's: the tile can be on two pages (both sides
       // moved it), and one is left to settle.
       for (const had of whereAll(out, id)) had.page.tiles = had.page.tiles.filter((x) => x.id !== id);
-      if (settle(to, tile, at.map((x) => x.page.tiles.find((v) => v.id === id)))) to.tiles.push(tile);
+      if (settle(to, tile, alts)) to.tiles.push(tile);
       else spare(out.spaces.find((s) => (s.pages || []).includes(to)) || out.spaces[0], to, tile);
     }
     return normalize(out);
