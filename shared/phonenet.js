@@ -10,10 +10,7 @@
 //   - Here: 127.0.0.1:<port>, HTTP (CONNECT and plain requests) and SOCKS5 on the same port. Each
 //     connection is one TCP connection the phone opens (PhoneNet.kt): the names are looked up there,
 //     so a VPN's private names and addresses work.
-//   - The system proxy: Windows (the user's Internet settings, through the helper), Linux with
-//     GNOME's settings (gsettings: GNOME, Cinnamon, Budgie, Pantheon, Unity). What was there is
-//     kept in a file and put back when it stops, when the phone goes, or at the next start after a
-//     crash. Elsewhere (the Mac, KDE, others) the card gives the address to set by hand.
+//   - On the Mac, the card gives the proxy address to set by hand.
 //   - The phone's relay listens on its own networks; a connection proves it knows the session's
 //     secret for that very host and port, once (a nonce): TDN1 <nonce> <host> <port> <HMAC>.
 //     Apps that ignore the system proxy (some games, UDP) keep this computer's own network.
@@ -38,85 +35,12 @@ const PORTS = [31480, 31481, 31482, 0]; // this computer's proxy: the same one e
 const CONNECT_MS = 12_000;
 const STATES = ['off', 'on', 'error'];
 const embeddedRoute = (ctx) => !!ctx && (ctx.embeddedPeer || ctx.embedded || ctx.transport === 'embedded-tailnet');
-// Local addresses stay direct: Windows' Internet settings take wildcards, GNOME's CIDR ranges.
-const BYPASS = ['localhost', '127.0.0.1', '::1', '*.local', '10.*', '192.168.*', '172.16.*', '169.254.*'];
-const BYPASS_GNOME = ['localhost', '127.0.0.0/8', '::1', '*.local', '10.0.0.0/8', '192.168.0.0/16', '172.16.0.0/12', '169.254.0.0/16'];
 const str = (v, n = 200) => (typeof v === 'string' ? v.slice(0, n) : '');
 const mac = (key, s) => crypto.createHmac('sha256', key).update(s).digest('hex');
 const HOST_RE = /^[A-Za-z0-9._:\-[\]]{1,253}$/;
 
-// ---- the system proxy ----
-
-// What sets it here: {set(port) -> saved, restore(saved), manual} or null (by hand).
-// winHelper: the Windows helper's request(cmd) -> reply (sysProxyGet / sysProxySet).
-function systemProxy({ platform = process.platform, winHelper = null, run = null } = {}) {
-  if (platform === 'win32' && winHelper) {
-    return {
-      async set(port) {
-        const r = await winHelper({ cmd: 'sysProxyGet' });
-        const prev = r && r.proxy;
-        if (!prev) throw new Error('This TwinDesk helper can’t set the proxy (update TwinDesk)');
-        await winHelper({ cmd: 'sysProxySet', enable: true, server: `127.0.0.1:${port}`, bypass: BYPASS.join(';') + ';<local>', pac: '' });
-        return { win: prev };
-      },
-      async restore(saved) {
-        const p = saved && saved.win;
-        if (!p) return;
-        await winHelper({ cmd: 'sysProxySet', enable: !!p.enable, server: str(p.server, 2000), bypass: str(p.bypass, 4000), pac: str(p.pac, 2000) });
-      },
-    };
-  }
-  if (platform === 'linux' && run && process.env.XDG_CURRENT_DESKTOP && !/KDE|LXQt/i.test(process.env.XDG_CURRENT_DESKTOP)) {
-    const KEYS = [
-      ['org.gnome.system.proxy', 'mode'], ['org.gnome.system.proxy', 'ignore-hosts'],
-      ['org.gnome.system.proxy.http', 'host'], ['org.gnome.system.proxy.http', 'port'],
-      ['org.gnome.system.proxy.https', 'host'], ['org.gnome.system.proxy.https', 'port'],
-      ['org.gnome.system.proxy.socks', 'host'], ['org.gnome.system.proxy.socks', 'port'],
-    ];
-    const get = async (s, k) => {
-      const r = await run('gsettings', ['get', s, k]);
-      if (!r || r.code !== 0) throw new Error('gsettings isn’t there');
-      return String(r.out || '').trim();
-    };
-    const put = (s, k, v) => run('gsettings', ['set', s, k, v]);
-    return {
-      async set(port) {
-        const prev = {};
-        for (const [s, k] of KEYS) prev[`${s} ${k}`] = await get(s, k);
-        const hosts = '[' + BYPASS_GNOME.map((h) => `'${h}'`).join(', ') + ']';
-        for (const s of ['org.gnome.system.proxy.http', 'org.gnome.system.proxy.https']) { await put(s, 'host', "'127.0.0.1'"); await put(s, 'port', String(port)); }
-        await put('org.gnome.system.proxy.socks', 'host', "''"); // HTTP is enough; a SOCKS line here makes some apps skip HTTPS's
-        await put('org.gnome.system.proxy', 'ignore-hosts', hosts);
-        await put('org.gnome.system.proxy', 'mode', "'manual'");
-        return { gs: prev };
-      },
-      async restore(saved) {
-        const p = saved && saved.gs;
-        if (!p) return;
-        for (const [s, k] of KEYS) {
-          const v = p[`${s} ${k}`];
-          if (typeof v === 'string' && v.length < 4000) await put(s, k, v);
-        }
-      },
-    };
-  }
-  return null;
-}
-
-// A command now, for gsettings: quick, and done before the app quits (no promise left behind).
-function runSync(cmd, args) {
-  try {
-    const out = require('child_process').execFileSync(cmd, args, { timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'] });
-    return { code: 0, out: out.toString() };
-  } catch {
-    return { code: 1, out: '' };
-  }
-}
-
-// ---- the relay ----
-
 class PhoneNet extends EventEmitter {
-  // hub: phonehub.js (settings, save, phone, server). sysProxy: systemProxy() or null.
+  // hub: phonehub.js (settings, save, phone, server). sysProxy: { set(port), restore(saved) } or null.
   // stateFile: where the system proxy as it was is kept while it's changed.
   constructor(hub, { sysProxy = null, stateFile = '', log = (s) => console.log(`[phonenet] ${s}`) } = {}) {
     super();
@@ -475,4 +399,4 @@ class PhoneNet extends EventEmitter {
   }
 }
 
-module.exports = { PhoneNet, systemProxy, runSync, T, mac };
+module.exports = { PhoneNet, T, mac };
