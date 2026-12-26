@@ -19,9 +19,12 @@ const REQUIRED = new Map([
   ['shared/aurora-shell.css', ['button.au-dev', '.au-command']],
   ['mac/settings.css', ['.settings-tab']],
 ]);
-// shared/ui-look.css is read for .swatch only, not added to FILES: its other soft rings, .sec-link
-// and .tab-btn, are not rendered by mac/settings.html, so the Settings window does not need them.
-const SETTINGS_RINGS = [['mac/settings.css', '.settings-tab'], ['shared/ui-look.css', '.swatch']];
+const PAGE_FILES = ['mac/control-pages.css', 'mac/mesh/control-pages.css'];
+const PAGE_RINGS = [
+  '.tl-search', '.tl-chips button', 'input[type="text"]', '#page-clipboard .clip-sort',
+  '.hist-item[tabindex]', '#page-files .hist-item[tabindex]', '#page-clipboard .clip-row',
+  'body > .clip-menu .clip-menu-item',
+];
 const FORCED = /@media\s*\(forced-colors:\s*active\)\s*\{(?:[^{}]*\{[^{}]*\})*\s*\}/g;
 // The active row is filled with the accent itself, so the ordinary accent ring is invisible on it.
 // Its own :focus-visible rule must draw a color other than the fill, still inside the row (#292).
@@ -148,15 +151,43 @@ for (const [selector, color] of [
   }
 }
 
-for (const [rel, base] of SETTINGS_RINGS) {
+// Check the page controls separately from the general Files shadow (ui-files-focus.js).
+// Only .swatch in ui-look.css is rendered by the Settings window.
+for (const [rel, controls] of [
+  ['mac/settings.css', ['.settings-tab']], ['shared/ui-look.css', ['.swatch']],
+  ...PAGE_FILES.map((file) => [file, PAGE_RINGS]),
+]) {
   const css = stylesheet(rel);
-  const forced = forcedCss(css);
-  const ring = (text) => rules(text).filter((rule) => rule.parts.includes(`${base}:focus-visible`));
-  if (!ring(css.replace(FORCED, '')).some((rule) => /^2px solid var\(--accent(, AccentColor)?\)$/.test(lastOutline(rule)))) {
-    problems.push(`${rel}: ${base}:focus-visible has no 2px solid accent outline`);
+  const normal = rules(css.replace(FORCED, ''));
+  const forced = rules(forcedCss(css));
+  const ring = (list, base) => list.findLast((rule) => rule.parts.includes(`${base}:focus-visible`) && lastOutline(rule));
+  for (const base of controls) {
+    const regular = ring(normal, base);
+    const highContrast = ring(forced, base);
+    if (!regular || !/^2px solid var\(--accent(, AccentColor)?\)$/.test(lastOutline(regular))) {
+      problems.push(`${rel}: ${base}:focus-visible has no 2px solid accent outline`);
+    } else if ((base.includes('.hist-item') || base.endsWith('.clip-row')) && !(outlineOffset(regular) <= -2)) {
+      problems.push(`${rel}: ${base}:focus-visible needs an inset outline inside its scrolling table`);
+    }
+    if (!highContrast || lastOutline(highContrast) !== '2px solid Highlight') {
+      problems.push(`${rel}: ${base}:focus-visible has no Highlight outline under forced-colors: active`);
+    }
   }
-  if (!ring(forced).some((rule) => lastOutline(rule) === '2px solid Highlight')) {
-    problems.push(`${rel}: ${base}:focus-visible has no Highlight outline under forced-colors: active`);
+  if (!PAGE_FILES.includes(rel)) continue;
+  const selected = '#page-clipboard .clip-row[aria-selected="true"]';
+  const fill = forced.findLast((rule) => rule.parts.includes(selected));
+  if (!fill || !fill.decls.some(([p, v]) => p === 'background' && v === 'Highlight')) {
+    problems.push(`${rel}: selected clipboard row needs a Highlight fill in forced colors`);
+  }
+  for (const [list, color] of [[normal, '#fff'], [forced, 'HighlightText']]) {
+    const row = ring(list, selected);
+    const button = ring(list, `${selected} .btn`);
+    if (!row || lastOutline(row) !== `2px solid ${color}` || !(outlineOffset(row) < -2)) {
+      problems.push(`${rel}: selected clipboard row needs an inset ${color} ring with fill on both sides`);
+    }
+    if (!button || lastOutline(button) !== `2px solid ${color}`) {
+      problems.push(`${rel}: selected clipboard row actions need a ${color} ring`);
+    }
   }
 }
 // The selected swatch's own ring is a box-shadow out to 4px in its color, which is also the accent.
@@ -173,4 +204,4 @@ if (!selected.some((rule) => outlineOffset(rule) > 4)) {
 }
 
 assert.equal(problems.length, 0, 'the Mac focus ring is missing or a soft tint again:\n' + problems.join('\n'));
-console.log(`mac-focus-ring: ok (${FILES.length} stylesheets, ${[...REQUIRED.values()].flat().length} required controls)`);
+console.log(`mac-focus-ring: ok (${FILES.length} window stylesheets, ${PAGE_FILES.length} page stylesheets, Settings swatches)`);
