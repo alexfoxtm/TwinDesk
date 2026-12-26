@@ -311,8 +311,9 @@ function pushState() {
     }
     const { helper, displays, stream, clipboard: clip, kvm } = svc || {};
     state.helper.running = !!(helper && helper.running);
+    const inventory = displays && displays.list();
+    const target = displays && displays.target(inventory);
     if (displays) {
-      const target = displays.target();
       state.sharing = {
         on: !!settings.sharing.on,
         audio: !!settings.sharing.audio,
@@ -323,7 +324,7 @@ function pushState() {
         displayId: settings.sharing.displayId,
         bitrateMbps: settings.bitrateMbps,
         streamMaxHeight: settings.streamMaxHeight,
-        displays: displays.list(),
+        displays: inventory,
         targetId: target ? target.id : null,
         virtual: { ...settings.virtual, active: displays.virtualId !== null, error: displays.virtualError },
       };
@@ -333,7 +334,7 @@ function pushState() {
       state.audio = { ...settings.audio, ...svc.audio.view, screen: stream.audio, mic: svc.mic ? svc.mic.view() : null, own: svc.ownSound ? svc.ownSound.view() : null };
     }
     state.streamInput = settings.streamInput !== false;
-    state.displayMode = displayMode();
+    state.displayMode = displayMode(target);
     state.kvm = settings.kvm;
     state.keys = settings.keys;
     state.clipboard = clip ? { ...settings.clipboard, ...clip.view } : null;
@@ -417,7 +418,9 @@ const rttSend = new RttSend((m) => {
 });
 function pushRtt(ctx) {
   const c = (ctx && ctx.deviceId ? ctx : null) || (peer && peer.current);
-  const ph = svc && svc.phone && svc.phone.view.connected;
+  // A live pong already carries the phone's reading. For a late pong ask the current phone.
+  const phone = svc && svc.phone;
+  const ph = phone && (c && c === peer?.current ? (phone.connected ? c : null) : phone.view.connected);
   const lane = peer && peer.lane ? peer.lane() : null;
   rttSend.push(c ? c.rttMs : null, ph ? ph.rttMs : null, c ? c.deviceId : '', lane && typeof lane.rttMs === 'number' ? Math.round(lane.rttMs) : null);
 }
@@ -455,8 +458,10 @@ function sendScreenState() {
   const Spaces = require('../shared/mac-spaces.js');
   const spaces = Spaces.offerSpaces(look, viewed);
   const held = appsHeld();
-  const offer = Spaces.catalogOffer(svc.displays.list(), { remote: settings.sharing.remote !== false, held });
-  const msg = { t: P.T.SCREEN_STATE, on: !!settings.sharing.on, mode: displayMode(), remote: settings.sharing.remote !== false, modes: ['extend', 'mirror'], extendFill: true, spaces, ...Pick.stateFields(svc.displays.list(), svc.displays.target(), settings.sharing.remote !== false && !held) };
+  const inventory = svc.displays.list();
+  const target = svc.displays.target(inventory);
+  const offer = Spaces.catalogOffer(inventory, { remote: settings.sharing.remote !== false, held });
+  const msg = { t: P.T.SCREEN_STATE, on: !!settings.sharing.on, mode: displayMode(target), remote: settings.sharing.remote !== false, modes: ['extend', 'mirror'], extendFill: true, spaces, ...Pick.stateFields(inventory, target, settings.sharing.remote !== false && !held) };
   // The Apps row exists on this viewer only while it is still the selected, authenticated Android
   // viewer on its primary socket with the live picture, grant, Deck surface and accepted policy.
   if (svc.deckApps && svc.deckApps.sync) svc.deckApps.sync();
@@ -531,8 +536,7 @@ function shareAs(mode) {
   if (!settings.sharing.on) actions.setSharing(true);
 }
 
-function displayMode() {
-  const t = svc && svc.displays.target();
+function displayMode(t = svc && svc.displays.target()) {
   if (!t) return 'custom';
   if (t.virtual) return svc.displays.fallbackOnly() ? 'mirror' : 'extend';
   return t.primary && !settings.virtual.enabled ? 'mirror' : 'custom';

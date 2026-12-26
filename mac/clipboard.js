@@ -381,21 +381,23 @@ class Clipboard extends EventEmitter {
       this.lastSent = text; // don't retry this item
       return this._skip('skipped a password (concealed item)');
     }
-    if (Buffer.byteLength(text, 'utf8') > c.maxKB * 1024 || !P.clipAllowed(text)) {
+    // All three reads above yield strings. Count once for both limits and Recent.
+    const size = Buffer.byteLength(text, 'utf8');
+    if (size > c.maxKB * 1024 || size > P.CLIP_MAX_BYTES) {
       this.lastSent = text;
-      return this._skip(`skipped ${Math.round(Buffer.byteLength(text, 'utf8') / 1024)} KB (over ${c.maxKB} KB)`);
+      return this._skip(`skipped ${Math.round(size / 1024)} KB (over ${c.maxKB} KB)`);
     }
     if (this._refused(info.changeCount)) return;
     this.images.text();
-    return this._keepSentText(ctx, text);
+    return this._keepSentText(ctx, text, size);
   }
 
   // A text copy that reached the other device is named in Recent. One that did not is not a row.
-  _keepSentText(ctx, text) {
+  _keepSentText(ctx, text, size = Buffer.byteLength(text, 'utf8')) {
     if (!this.server.send(ctx, { t: P.T.CLIP, text })) return this._skip('the copy didn’t reach the device');
     this.lastSent = text;
     this.lastReceived = null;
-    this._remember('out', text, undefined, [ctx.name]);
+    this._remember('out', { text, size }, undefined, [ctx.name]);
     this.lastSkip = '';
     this.emit('change');
   }
