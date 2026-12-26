@@ -245,8 +245,13 @@ class Chats {
   _requestMatches(force = false) {
     const dev = this.who();
     if (!dev || !this.live || !this.want() || !this.socket || !this.chatSocket || this.socket() !== this.chatSocket) return;
-    const items = Object.values(this.phones[dev] || {}).filter((c) => MESSAGING.test(c.app))
-      .flatMap((c) => c.items).filter((i) => i.match).sort((a, b) => b.at - a.at).slice(0, 120)
+    const candidates = [];
+    for (const c of Object.values(this.phones[dev] || {})) {
+      if (!MESSAGING.test(c.app)) continue;
+      const rows = Array.isArray(c.items) ? c.items : [c.items];
+      rows.forEach((i) => { if (i.match) candidates.push(i); });
+    }
+    const items = candidates.sort((a, b) => b.at - a.at).slice(0, 120)
       .map(({ id, at, match }) => ({ id, at, match }));
     if (!items.length && !this.matchRequest) return;
     const key = JSON.stringify(items);
@@ -377,12 +382,15 @@ class Chats {
       if (!convs || typeof convs !== 'object') continue;
       for (const [key, c] of Object.entries(convs)) {
         if (!c || !Array.isArray(c.items)) continue;
-        const kept = c.items.filter((i) => {
-          if (!i) return false;
-          const at = Number(i.at);
-          return !Number.isFinite(at) || at >= cutoff;
-        });
-        if (kept.length === c.items.length) continue;
+        // Most reads expire nothing. Copy the prefix only at the first dropped note.
+        let kept;
+        for (let i = 0; i < c.items.length; i++) {
+          const item = c.items[i];
+          const at = item && Number(item.at);
+          if (!item || (Number.isFinite(at) && at < cutoff)) kept ??= c.items.slice(0, i);
+          else if (kept) kept.push(item);
+        }
+        if (!kept) continue;
         changed = true;
         if (!kept.length && !this._messageReply(key)) delete convs[key];
         else c.items = kept;

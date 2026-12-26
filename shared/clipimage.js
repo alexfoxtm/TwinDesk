@@ -124,7 +124,7 @@ class ImageIn {
     c.got++;
     if (c.got < c.parts) return null;
     this.cur = null;
-    const png = Buffer.concat(c.bufs, c.size);
+    const png = c.parts === 1 ? b : Buffer.concat(c.bufs, c.size);
     return png.length === c.bytes && isPng(png) ? { id: c.id, w: c.w, h: c.h, png, shot: c.shot, ...(c.o ? { ts: c.ts, o: c.o } : {}) } : null;
   }
 
