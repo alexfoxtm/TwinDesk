@@ -17,10 +17,16 @@ class PcmPlayer extends AudioWorkletProcessor {
   push(f) {
     const frames = f.length >> 1;
     const cap = this.buf.length >> 1;
-    for (let i = 0; i < frames; i++) {
-      this.buf[this.w * 2] = f[i * 2];
-      this.buf[this.w * 2 + 1] = f[i * 2 + 1];
-      this.w = (this.w + 1) % cap;
+    // Most packets fit in one run. Handle wraps and an unpaired sample without allocating views.
+    if (this.w + frames <= cap && frames * 2 === f.length) {
+      this.buf.set(f, this.w * 2);
+      this.w = (this.w + frames) % cap;
+    } else {
+      for (let i = 0; i < frames; i++) {
+        this.buf[this.w * 2] = f[i * 2];
+        this.buf[this.w * 2 + 1] = f[i * 2 + 1];
+        this.w = (this.w + 1) % cap;
+      }
     }
     this.n = Math.min(cap, this.n + frames);
     const max = 5760; // 120 ms
@@ -33,19 +39,21 @@ class PcmPlayer extends AudioWorkletProcessor {
 
   process(_inputs, outputs) {
     const [l, r] = outputs[0];
-    const cap = this.buf.length >> 1;
     if (!this.primed && this.n >= 960) this.primed = true; // start once 20 ms is queued
-    for (let i = 0; i < l.length; i++) {
-      if (this.primed && this.n > 0) {
-        l[i] = this.buf[this.r * 2];
-        if (r) r[i] = this.buf[this.r * 2 + 1];
-        this.r = (this.r + 1) % cap;
-        this.n--;
-      } else {
-        l[i] = 0;
-        if (r) r[i] = 0;
-        if (this.n === 0) this.primed = false;
-      }
+    const count = this.primed ? Math.min(this.n, l.length) : 0;
+    let pos = this.r * 2;
+    for (let i = 0; i < count; i++) {
+      l[i] = this.buf[pos];
+      if (r) r[i] = this.buf[pos + 1];
+      pos += 2;
+      if (pos === this.buf.length) pos = 0;
+    }
+    this.r = pos >> 1;
+    this.n -= count;
+    if (count < l.length) {
+      l.fill(0, count);
+      if (r) r.fill(0, count);
+      if (this.n === 0) this.primed = false;
     }
     return true;
   }
