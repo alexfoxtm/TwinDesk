@@ -33,7 +33,7 @@ const { FolderShare } = require('../foldershare.js');
 
   // Through the handler: delete the link, the folder it pointed to stays.
   fsh.capture = { owner: {}, deviceId: 'PHONE', address: '1.2.3.4', token: fsh.token, roots: [{ name: 'Mine', real: mine }], virtual: false, closers: new Set() };
-  fsh._currentCapture = () => true;
+  fsh._validCapture = () => true;
   fsh._allowed = () => true;
   const call = (method, url) => new Promise((resolve) => {
     const req = new EventEmitter();

@@ -128,13 +128,17 @@ class FolderShare extends EventEmitter {
     }) };
   }
 
-  // Every request retains this token, socket, assignment and canonical root identity.
+  // Cheap between batches. host() and session teardown revoke all requests on the old capture.
   _currentCapture(capture) {
     const ctx = this._ctx();
     return !!capture && !!ctx && !!capture.owner && this.capture === capture && ctx.authed !== false && ctx.released !== true && ctx.ws === capture.owner && ctx.deviceId === capture.deviceId
       && (capture.owner.readyState === undefined || capture.owner.readyState === 1)
-      && ctx.address === capture.address && !!ctx.embeddedPeer === capture.embedded
-      && JSON.stringify(this._roots()) === capture.key;
+      && ctx.address === capture.address && !!ctx.embeddedPeer === capture.embedded;
+  }
+
+  // Recheck canonical root identities at request boundaries and on the shared watcher.
+  _validCapture(capture) {
+    return this._currentCapture(capture) && JSON.stringify(this._roots()) === capture.key;
   }
 
   _revokeCapture() {
@@ -214,7 +218,7 @@ class FolderShare extends EventEmitter {
   // Cable in or out moves the session (a new address): the phone sends its offer again then; this
   // only notices a volume ejected in the file manager.
   async _watch() {
-    if (this.capture && !this._currentCapture(this.capture)) void this.host().catch(() => {});
+    if (this.capture && !this._validCapture(this.capture)) void this.host().catch(() => {});
     if (!this.mountPath || this.busy) return;
     if (!(await this.mounter.mountedAt(this.mountPort, this.mountHost))) {
       this.mountPath = '';
@@ -381,7 +385,7 @@ class FolderShare extends EventEmitter {
       return this._serve(false);
     }
     const key = JSON.stringify(snapshot);
-    if (!this._currentCapture(this.capture)) {
+    if (!this._currentCapture(this.capture) || this.capture.key !== key) {
       this._revokeCapture();
       this.capture = {
         owner: ctx.ws, deviceId: ctx.deviceId, address: ctx.address, embedded: !!ctx.embeddedPeer,
@@ -404,7 +408,7 @@ class FolderShare extends EventEmitter {
         return;
       }
       await this._serve(true);
-      if (sequence !== this.hostSequence || !this._currentCapture(capture)) return;
+      if (sequence !== this.hostSequence || !this._validCapture(capture)) return;
       let port = this.port;
       if (isLoopback(ctx.address)) {
         const serial = this.serialOf && this.serialOf(ctx.deviceId);
@@ -412,7 +416,7 @@ class FolderShare extends EventEmitter {
         if (!result || result.err) throw new Error('adb reverse didn’t work through the cable');
         port = this.port;
       }
-      if (sequence !== this.hostSequence || !this._currentCapture(capture)) return;
+      if (sequence !== this.hostSequence || !this._validCapture(capture)) return;
       this.serveError = '';
       this.hub.server.sendToClient({ t: P.T.SHARE_HOST, on: true, serve: true, port, token: capture.token, name, ...(capture.virtual ? { virtual: true } : {}) });
     } catch (e) {
@@ -525,16 +529,14 @@ class FolderShare extends EventEmitter {
       res.writeHead(code, { 'Content-Type': type, 'Content-Length': Buffer.byteLength(body) });
       res.end(body);
     };
-    const allowed = () => this._currentCapture(capture) &&
+    const allowed = () => this._validCapture(capture) &&
       (embedded ? embedded.allowed() : !capture.embedded && this._allowed(req.socket.remoteAddress));
     if (!allowed()) return req.socket.destroy();
     const t = Buffer.from(String(token || '')), mine = Buffer.from(capture.token);
     if (t.length !== mine.length || !crypto.timingSafeEqual(t, mine)) return done(404);
     const close = () => { req.destroy(); res.destroy(); };
     capture.closers.add(close);
-    const guard = setInterval(() => { if (!allowed()) close(); }, 100);
-    guard.unref();
-    res.once('close', () => { clearInterval(guard); capture.closers.delete(close); });
+    res.once('close', () => capture.closers.delete(close));
     const parts = String(u.searchParams.get('p') || '').split('/').filter(p => p && p !== '.');
     if (parts.some(p => p === '..' || /[\u0000-\u001f\\]/.test(p))) return done(400);
     if (capture.virtual && !parts.length) {
@@ -568,18 +570,28 @@ class FolderShare extends EventEmitter {
     if (!allowed()) return close();
     switch (`${req.method} ${op}`) {
       case 'GET list': {
-        const names = await fsp.readdir(p).catch(() => null);
-        if (!names) return done(404);
+        const entries = await fsp.readdir(p, { withFileTypes: true }).catch(() => null);
+        if (!entries) return done(404);
         const items = [];
-        for (const n of names) {
-          if (n === '.DS_Store' || n.startsWith('._') || /^(desktop\.ini|Thumbs\.db)$/i.test(n)) continue;
-          const real = await fsp.realpath(path.join(p, n)).catch(() => '');
-          if (!real || !(real === root || real.startsWith(root + path.sep))) continue; // a link out of the folder
-          const st = await fsp.stat(real).catch(() => null);
-          if (st && (st.isDirectory() || st.isFile())) items.push(entry(path.join(p, n), st));
+        const describe = async dirent => {
+          const n = dirent.name;
+          if (n === '.DS_Store' || n.startsWith('._') || /^(desktop\.ini|Thumbs\.db)$/i.test(n)) return;
+          const file = path.join(p, n);
+          const real = dirent.isSymbolicLink() ? await fsp.realpath(file).catch(() => null) : file;
+          if (!real || !(real === root || real.startsWith(root + path.sep))) return;
+          // Never follow a link swapped in after readdir or realpath.
+          const st = await fsp.lstat(real).catch(() => null);
+          if (st && (st.isDirectory() || st.isFile())) return entry(file, st);
+        };
+        for (let i = 0; i < entries.length; i += 32) {
+          if (res.destroyed || !this._currentCapture(capture)) return close();
+          const batch = await Promise.all(entries.slice(i, i + 32).map(describe));
+          for (const item of batch) if (item) items.push(item);
         }
         let free = 0;
         try { const s = await fsp.statfs(p); free = s.bavail * s.bsize; } catch {}
+        // The directory itself (or an ancestor) may have become a link since _local.
+        if (p !== root && await fsp.realpath(p).catch(() => null) !== p) return done(404);
         if (!allowed()) return close();
         return done(200, JSON.stringify({ items, free }));
       }

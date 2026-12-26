@@ -105,6 +105,34 @@ test('assigned virtual folders browse and edit through direct, USB and embedded 
   }
 });
 
+test('large listings keep directory order and report only reachable files and links', async t => {
+  const f = await setup(t, false);
+  const folder = f.folders[0];
+  const names = ['one.txt', 'album', 'alias'];
+  fs.mkdirSync(path.join(folder, 'album'));
+  fs.symlinkSync('one.txt', path.join(folder, 'alias'));
+  fs.symlinkSync('missing', path.join(folder, 'dangling'));
+  for (const name of ['.DS_Store', '._photo', 'Desktop.ini', 'Thumbs.db']) fs.writeFileSync(path.join(folder, name), '');
+  for (let i = 0; i < 300; i++) {
+    const name = `photo-${i}.jpg`;
+    fs.writeFileSync(path.join(folder, name), String(i));
+    names.push(name);
+  }
+  const list = await f.request('list', 'Photos');
+  assert.equal(list.code, 200);
+  const { items, free } = JSON.parse(list.body);
+  assert.ok(Number.isFinite(free));
+  assert.deepEqual(items, names.sort().map(name => {
+    const st = fs.statSync(path.join(folder, name));
+    return { name, dir: st.isDirectory(), size: st.isDirectory() ? 0 : st.size, mtime: Math.floor(st.mtimeMs) };
+  }));
+});
+
+async function waitFor(predicate) {
+  for (let i = 0; i < 200 && !predicate(); i++) await new Promise(resolve => setTimeout(resolve, 10));
+  assert.ok(predicate());
+}
+
 test('uploads own their temporary file and interrupted writes preserve the previous file', async t => {
   const f = await setup(t, false);
   const target = path.join(f.folders[0], 'one.txt');
@@ -120,10 +148,6 @@ test('uploads own their temporary file and interrupted writes preserve the previ
     path: `/${f.offer().token}/file?p=Photos%2Fone.txt`, headers: { 'Content-Length': 128 } });
   upload.on('error', () => {}); // aborted below
   upload.write('partial');
-  const waitFor = async predicate => {
-    for (let i = 0; i < 200 && !predicate(); i++) await new Promise(resolve => setTimeout(resolve, 10));
-    assert.ok(predicate());
-  };
   await waitFor(() => fs.statSync(tmp, { throwIfNoEntry: false })?.size === 7);
   assert.equal(fs.statSync(tmp).mode & 0o777, 0o600);
   upload.destroy();
@@ -134,19 +158,23 @@ test('uploads own their temporary file and interrupted writes preserve the previ
   assert.equal(fs.readFileSync(target, 'utf8'), 'replacement');
 });
 
-test('GET and HEAD reject a link installed after path resolution', async t => {
+test('GET, HEAD and directory listings reject a link installed after path resolution', async t => {
   const f = await setup(t, false);
   const local = f.share._local.bind(f.share);
   t.mock.method(f.share, '_local', async (...args) => {
     const file = await local(...args);
-    fs.unlinkSync(file);
-    fs.symlinkSync(path.join(f.folders[2], 'private.txt'), file);
+    const directory = fs.statSync(file).isDirectory();
+    if (directory) fs.rmdirSync(file);
+    else fs.unlinkSync(file);
+    fs.symlinkSync(directory ? f.folders[2] : path.join(f.folders[2], 'private.txt'), file);
     return file;
   });
   for (const method of ['GET', 'HEAD']) {
     fs.writeFileSync(path.join(f.folders[0], method), 'original');
     assert.equal((await f.request('file', 'Photos/' + method, method)).code, 404);
   }
+  fs.mkdirSync(path.join(f.folders[0], 'album'));
+  assert.equal((await f.request('list', 'Photos/album')).code, 404);
 });
 
 test('revoked assignments and replacement owners reject old capabilities and abort deferred uploads', async t => {
@@ -162,16 +190,20 @@ test('revoked assignments and replacement owners reject old capabilities and abo
       uploading.on('response', res => { res.resume(); resolve(res.statusCode); });
     });
     uploading.write('partial');
-    await new Promise(resolve => setTimeout(resolve, 30));
+    const staged = () => fs.readdirSync(f.folders[0]).some(name => name.startsWith('blocked.txt.twindesk-part'));
+    await waitFor(staged);
+    const capture = f.share.capture;
+    assert.equal(capture.closers.size, 1);
     f.settings.sharedFolders = f.settings.sharedFolders.filter(x => x.id !== 'first');
-    await f.share.host();
+    const hosting = f.share.host();
+    assert.equal(capture.closers.size, 0, 'host revokes the active upload synchronously');
+    await hosting;
     assert.notEqual(f.offer().token, old);
-    await ended;
+    assert.equal(await ended, 'aborted');
     assert.equal(fs.existsSync(path.join(f.folders[0], 'blocked.txt')), false);
     const stale = await f.request('file', 'Photos/one.txt', 'GET', undefined, { token: old }).catch(() => ({ code: 0 }));
     assert.ok([0, 403, 404].includes(stale.code), 'old token cannot read another mount');
-    await new Promise(resolve => setTimeout(resolve, 20));
-    assert.equal(fs.readdirSync(f.folders[0]).some(name => name.startsWith('blocked.txt.twindesk-part')), false);
+    await waitFor(() => !staged() && !f.share.live.size);
     const current = f.offer().token;
     f.replace({ deviceId: 'galaxy', address: '127.0.0.1', transport: 'ip', ws: { readyState: 1 } });
     await f.share.host();
