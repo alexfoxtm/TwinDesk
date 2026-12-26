@@ -94,7 +94,7 @@ with tempfile.TemporaryDirectory(prefix='td-ios-files-', dir=scratch) as folder:
     (work / 'Files.swift').write_text(source)
     (work / 'Boundaries.swift').write_text(stubs)
     executable = work / 'files-received'
-    subprocess.run(['swiftc', '-swift-version', '5',
+    subprocess.run(['swiftc', '-whole-module-optimization', '-Onone', '-swift-version', '5',
                     str(repo / 'ios/TwinDesk/Core/Proto.swift'),
                     str(repo / 'ios/TwinDesk/Core/FileShareTarget.swift'),
                     str(repo / 'ios/TwinDesk/Core/Fx2.swift'),

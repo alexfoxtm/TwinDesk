@@ -67,5 +67,5 @@ with tempfile.TemporaryDirectory(prefix='td-ios-drop-file-', dir=scratch) as fol
     (work / 'Proto.swift').write_text(proto)
     (work / 'Boundaries.swift').write_text(stubs)
     executable = work / 'file-picture'
-    subprocess.run(['swiftc', '-swift-version', '5', str(work / 'Proto.swift'), str(work / 'Boundaries.swift'), str(work / 'Drop.swift'), str(repo / 'ios/TwinDesk/Core/DropPolicy.swift'), str(repo / 'ios/test/drop-file-picture.swift'), '-o', str(executable)], check=True)
+    subprocess.run(['swiftc', '-whole-module-optimization', '-Onone', '-swift-version', '5', str(work / 'Proto.swift'), str(work / 'Boundaries.swift'), str(work / 'Drop.swift'), str(repo / 'ios/TwinDesk/Core/DropPolicy.swift'), str(repo / 'ios/test/drop-file-picture.swift'), '-o', str(executable)], check=True)
     subprocess.run([str(executable), str(work / 'storage')], check=True)

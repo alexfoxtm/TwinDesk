@@ -375,7 +375,7 @@ def main():
         harness.write_text(build_runtime_harness(), encoding="utf-8")
         exe = work / "qr-pair-confirm"
         subprocess.run(
-            ["swiftc", "-swift-version", "5",
+            ["swiftc", "-whole-module-optimization", "-Onone", "-swift-version", "5",
              str(PAIR_LINK), str(PAIR_RUN), str(harness), str(FIXTURE),
              "-o", str(exe)],
             check=True,
