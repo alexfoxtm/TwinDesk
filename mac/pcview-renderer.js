@@ -57,6 +57,8 @@ function applyPacing() {
 
 function setFrameGen(on) {
   btn('b-fg').classList.toggle('on', !!on);
+  // Settings can arrive while the window is waiting for the next offer.
+  if (session === null) return;
   if (on && !fg && window.FrameGen && 'requestVideoFrameCallback' in HTMLVideoElement.prototype) {
     try {
       fg = new window.FrameGen(video, document.getElementById('fg'));
@@ -66,11 +68,14 @@ function setFrameGen(on) {
       console.error('frame generation unavailable: ' + e.message);
       fg = null;
     }
-  } else if (!on && fg) {
-    fg.stop();
-    fg = null;
-    document.body.classList.remove('fg');
-  }
+  } else if (!on) stopFrameGen();
+}
+
+function stopFrameGen() {
+  if (!fg) return;
+  fg.stop();
+  fg = null;
+  document.body.classList.remove('fg');
 }
 
 // Toolbar: the other computer's screen.state decides what it shows.
@@ -102,11 +107,23 @@ btn('b-full').onclick = () => api.ctl({ fullScreen: true });
 btn('b-pin').onclick = () => api.ctl({ pin: true });
 showRemote(null); // until the other computer says what it can do
 let barTimer = null;
+let barUntil = 0;
+function hideBar() {
+  const left = barUntil - performance.now();
+  if (left > 0) {
+    barTimer = setTimeout(hideBar, Math.ceil(left));
+    return;
+  }
+  barTimer = null;
+  if (!bar.matches(':hover')) bar.classList.remove('show');
+}
 function pokeBar(y) {
   if (y > 48 && !bar.matches(':hover')) return;
+  // Raw pointer samples extend the deadline without rearming a timer at mouse rate.
+  barUntil = performance.now() + 2000;
+  if (barTimer !== null) return;
   bar.classList.add('show');
-  clearTimeout(barTimer);
-  barTimer = setTimeout(() => !bar.matches(':hover') && bar.classList.remove('show'), 2000);
+  barTimer = setTimeout(hideBar, 2000);
 }
 bar.addEventListener('mouseleave', () => pokeBar(0));
 // Clicks on the toolbar stay here (never sent to the other computer).
@@ -176,8 +193,10 @@ async function onOffer(m) {
     if (my !== pc) return;
     api.send({ t: T.RTC2_ANSWER, session: m.session, sdp: my.localDescription.sdp });
     for (const c of queue) await my.addIceCandidate(c).catch(() => {});
-    if (my === pc) pending = null;
-    statsTimer = setInterval(() => stats(my).catch(() => {}), 1000);
+    if (my !== pc) return;
+    pending = null;
+    // Only the screen viewer consumes stats. PC app windows share this renderer.
+    if (m.stats) statsTimer = setInterval(() => stats(my).catch(() => {}), 1000);
   } catch (e) {
     if (my === pc) {
       setOverlay('Could not show the screen: {error}', { error: e.message });
@@ -198,6 +217,7 @@ video.addEventListener('resize', () => report(undefined, { size: { width: video.
 async function stats(my) {
   if (my !== pc) return;
   const rep = await my.getStats();
+  if (my !== pc) return;
   let inb = null;
   const byId = new Map();
   rep.forEach((r) => {
@@ -311,6 +331,7 @@ api.on((m) => {
     case 'stop':
       releaseButtons();
       closePc();
+      stopFrameGen();
       session = null;
       if (m.whyKey) setOverlay(m.whyKey, m.whyVars);
       else {

@@ -187,7 +187,7 @@
     try { paintFrame(heldFrame); } finally { releaseHeldFrame(); }
   }
 
-  window.addEventListener('beforeunload', () => { videoEpoch++; releaseHeldFrame(); stopKeyRetry(); });
+  window.addEventListener('beforeunload', () => { videoEpoch++; releaseHeldFrame(); stopKeyRetry(); endPinch(); });
   function configureDecoder(codec) {
     decoder.configure({ codec, optimizeForLatency: true, hardwareAcceleration: hwDecode ? 'prefer-hardware' : 'prefer-software' });
   }
@@ -559,13 +559,26 @@
   // Scroll, and pinch (Chromium turns a trackpad pinch into ctrl+wheel): two fingers around the
   // pointer, moving apart or together, lifted when the pinch stops.
   let pinch = null;
+  const PINCH_IDLE = 160;
+  function endPinch() {
+    if (!pinch) return;
+    clearTimeout(pinch.timer);
+    api.send({ t: 'touch', action: ACTION.UP, pointer: 0, x: pinch.cx - pinch.d, y: pinch.cy });
+    api.send({ t: 'touch', action: ACTION.UP, pointer: 1, x: pinch.cx + pinch.d, y: pinch.cy });
+    pinch = null;
+  }
+  function checkPinch() {
+    const left = pinch.until - performance.now();
+    if (left > 0) pinch.timer = setTimeout(checkPinch, Math.ceil(left));
+    else endPinch();
+  }
   let phoneScroll = null;
   onAndroidPointer('wheel', (e) => {
     e.preventDefault();
-    const p = at(e);
     if (e.ctrlKey) {
       const w = (size && size.width) || canvas.width;
       if (!pinch) {
+        const p = at(e);
         pinch = { cx: p.x, cy: p.y, d: w * 0.08 };
         api.send({ t: 'touch', action: ACTION.DOWN, pointer: 0, x: pinch.cx - pinch.d, y: pinch.cy });
         api.send({ t: 'touch', action: ACTION.DOWN, pointer: 1, x: pinch.cx + pinch.d, y: pinch.cy });
@@ -573,24 +586,21 @@
       pinch.d = Math.max(10, Math.min(w * 0.45, pinch.d * Math.exp(-e.deltaY / 60)));
       api.send({ t: 'touch', action: ACTION.MOVE, pointer: 0, x: pinch.cx - pinch.d, y: pinch.cy });
       api.send({ t: 'touch', action: ACTION.MOVE, pointer: 1, x: pinch.cx + pinch.d, y: pinch.cy });
-      clearTimeout(pinch.timer);
-      pinch.timer = setTimeout(() => {
-        api.send({ t: 'touch', action: ACTION.UP, pointer: 0, x: pinch.cx - pinch.d, y: pinch.cy });
-        api.send({ t: 'touch', action: ACTION.UP, pointer: 1, x: pinch.cx + pinch.d, y: pinch.cy });
-        pinch = null;
-      }, 160);
+      // Keep one wakeup for the gesture. Only the last event decides when to lift.
+      pinch.until = performance.now() + PINCH_IDLE;
+      if (pinch.timer == null) pinch.timer = setTimeout(checkPinch, PINCH_IDLE);
       return;
     }
     // A controlled iPhone (phoneOS=ios, screenOS unset) swipes on this event. Android waits
     // until a pixel notch crosses one phone step (shared/phone-scroll.js). A line is one notch.
     if (q.get('phoneOS') === 'ios') {
       const k = e.deltaMode === 1 ? 1 : 1 / 40;
-      api.send({ t: 'scroll', ...p, hs: -e.deltaX * k, vs: -e.deltaY * k });
+      api.send({ t: 'scroll', ...at(e), hs: -e.deltaX * k, vs: -e.deltaY * k });
       return;
     }
     phoneScroll = phoneScroll || new window.PhoneScroll();
     const moved = phoneScroll.wheel(e.deltaX, e.deltaY, e.deltaMode, 1 / 40);
-    if (moved.hs || moved.vs) api.send({ t: 'scroll', ...p, hs: moved.hs, vs: moved.vs });
+    if (moved.hs || moved.vs) api.send({ t: 'scroll', ...at(e), hs: moved.hs, vs: moved.vs });
   }, { passive: false });
 
   // Keys go to the phone; ⌘W closes the window like any other. Return in a chat app and the
@@ -634,6 +644,7 @@
   }
   window.addEventListener('blur', () => {
     if (iosScreen) return;
+    endPinch();
     if (rightDown) {
       if (rightDragging) api.send({ t: 'touch', action: ACTION.UP, pointer: FINGER, x: 0, y: 0 });
       rightDown = false;
