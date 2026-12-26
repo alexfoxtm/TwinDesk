@@ -3,6 +3,7 @@
 // cancelled without leaving a hidden pending row behind. The row's name has only whole characters.
 package com.twindesk.android
 
+import android.app.Notification
 import android.content.ContentProvider
 import android.content.ContentUris
 import android.content.ContentValues
@@ -15,13 +16,17 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
+import java.net.InetAddress
+import java.net.ServerSocket
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.TimeUnit
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -34,12 +39,16 @@ import org.robolectric.shadows.ShadowContentResolver
 @Config(sdk = [34], manifest = Config.NONE)
 class PeerIncomingFileTest {
     // MediaStore's Downloads collection, kept small: an insert adds a pending row, delete removes it.
-    private class Downloads(private val dir: File? = null) : ContentProvider() {
+    private class Downloads(
+        private val dir: File? = null,
+        private val onOpen: (() -> Unit)? = null,
+    ) : ContentProvider() {
         val rows = LinkedHashMap<Uri, ContentValues>()
         val files = LinkedHashMap<Uri, File>()
         val names = ArrayList<String>() // of every row asked for, also those deleted since
         val folders = ArrayList<String>() // the same rows' folders
         private var next = 1L
+        private var openedOnce = false
         override fun onCreate() = true
         override fun insert(uri: Uri, values: ContentValues?): Uri {
             val row = ContentUris.withAppendedId(uri, next++)
@@ -52,7 +61,12 @@ class PeerIncomingFileTest {
         override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor? {
             val root = dir ?: return null
             val f = files.getOrPut(uri) { File(root, "dl-${uri.lastPathSegment}.bin") }
-            return ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_READ_WRITE or ParcelFileDescriptor.MODE_TRUNCATE)
+            val pfd = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_READ_WRITE or ParcelFileDescriptor.MODE_TRUNCATE)
+            if (!openedOnce && onOpen != null) {
+                openedOnce = true
+                onOpen.invoke()
+            }
+            return pfd
         }
         override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int {
             files.remove(uri)?.delete()
@@ -267,6 +281,338 @@ class PeerIncomingFileTest {
         assertTrue((core.peer.read("inFiles") as Map<*, *>).isEmpty())
         assertTrue((core.peer.read("batches") as Map<*, *>).isEmpty())
         assertNull(core.peer.busyLine)
+    }
+
+    // A failing stale guest get(f) must not send f.cancel or delete a newer InFile that reused the same id.
+    @Test fun aStaleGetFailureDoesNotCancelOrDeleteReusedOfferId() {
+        val app = RuntimeEnvironment.getApplication()
+        val dir = File(app.cacheDir, "peer-incoming-get-${System.nanoTime()}").apply { mkdirs() }
+        val downloads = Downloads(dir)
+        downloads.attachInfo(app, ProviderInfo().apply { authority = MediaStore.AUTHORITY })
+        ShadowContentResolver.registerProviderInternal(MediaStore.AUTHORITY, downloads)
+        val core = core(app)
+        val server = ServerSocket(0, 2, InetAddress.getByName("127.0.0.1"))
+        try {
+            val socket = RecordingSocket()
+            core.peer.link.write("ws", socket)
+            core.peer.link.write("state", "connected")
+            core.peer.link.write("host", Host("phone-a", "Phone", "android", "127.0.0.1", server.localPort, "0".repeat(64), "tok", 0L))
+            @Suppress("UNCHECKED_CAST")
+            (core.peer.link.read("endOf") as MutableMap<Any, Any>)[socket] = "127.0.0.1" to server.localPort
+            core.peer.write("role", "guest")
+            core.peer.write("peerId", "phone-a")
+            core.peer.write("key", "session-key")
+
+            @Suppress("UNCHECKED_CAST")
+            val inFiles = core.peer.read("inFiles") as MutableMap<String, Peer.InFile>
+            @Suppress("UNCHECKED_CAST")
+            val batches = core.peer.read("batches") as MutableMap<String, Peer.Batch>
+
+            val uri1 = app.contentResolver.insert(
+                MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, "old.txt")
+                    put(MediaStore.Downloads.IS_PENDING, 1)
+                },
+            )!!
+            val out1 = app.contentResolver.openOutputStream(uri1)!!
+            val f1 = Peer.InFile("shared-id", "old.txt", 12, "batch-old", uri1, out1)
+            batches["batch-old"] = Peer.Batch("batch-old", 1, 12, false, "old.txt")
+            inFiles["shared-id"] = f1
+
+            val getMethod = Peer::class.java.getDeclaredMethod("get", Peer.InFile::class.java).apply { isAccessible = true }
+            var getErr: Throwable? = null
+            val staleThread = Thread {
+                try {
+                    getMethod.invoke(core.peer, f1)
+                } catch (e: Throwable) {
+                    getErr = e
+                }
+            }
+            staleThread.start()
+
+            // Wait until get(f1) has passed the entry guard and connected to the host socket.
+            server.soTimeout = 5_000
+            val accepted = server.accept()
+
+            // Replace the old offer under the same id before the stale fetch fails.
+            inFiles.remove("shared-id", f1)
+            batches.remove("batch-old")
+            val uri2 = app.contentResolver.insert(
+                MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, "new.txt")
+                    put(MediaStore.Downloads.IS_PENDING, 1)
+                },
+            )!!
+            val out2 = app.contentResolver.openOutputStream(uri2)!!
+            val f2 = Peer.InFile("shared-id", "new.txt", 12, "batch-new", uri2, out2)
+            batches["batch-new"] = Peer.Batch("batch-new", 1, 12, false, "new.txt")
+            inFiles["shared-id"] = f2
+            socket.frames.clear()
+
+            // Fail the stale fetch by closing the accepted connection mid-handshake.
+            accepted.close()
+            staleThread.join(5_000)
+            assertNull("stale get(f1) threw: $getErr", getErr)
+
+            assertTrue(
+                "stale get(f1) sent f.cancel for reused id: ${socket.frames}",
+                socket.frames.none { JSONObject(it).optString("t") == "f.cancel" },
+            )
+            assertSame("newer InFile was removed by stale get(f1)", f2, inFiles["shared-id"])
+            assertTrue("newer MediaStore row was deleted by stale get(f1)", downloads.rows.containsKey(uri2))
+            assertTrue("newer batch was removed by stale get(f1)", batches.containsKey("batch-new"))
+
+            // Positive control: a failing active get(f2) does cancel and delete its own entry.
+            var activeErr: Throwable? = null
+            val activeThread = Thread {
+                try {
+                    getMethod.invoke(core.peer, f2)
+                } catch (e: Throwable) {
+                    activeErr = e
+                }
+            }
+            activeThread.start()
+            server.accept().close()
+            activeThread.join(5_000)
+            assertNull("active get(f2) threw: $activeErr", activeErr)
+
+            assertTrue(
+                "active get(f2) failure should send f.cancel",
+                socket.frames.any {
+                    val m = JSONObject(it)
+                    m.optString("t") == "f.cancel" && m.optString("id") == "shared-id"
+                },
+            )
+            assertFalse("active InFile should be removed on failure", inFiles.containsKey("shared-id"))
+            assertFalse("active MediaStore row should be deleted on failure", downloads.rows.containsKey(uri2))
+            assertFalse("active batch should be removed on failure", batches.containsKey("batch-new"))
+            runCatching { out1.close() }
+        } finally {
+            runCatching { server.close() }
+            (core.peer.read("work") as ExecutorService).shutdownNow()
+            (core.peer.read("xfer") as ExecutorService).shutdownNow()
+            (core.peer.link.read("exec") as ExecutorService).shutdownNow()
+            (core.link.read("exec") as ExecutorService).shutdownNow()
+            core.bg.shutdownNow()
+            core.timers.shutdownNow()
+            dir.deleteRecursively()
+        }
+    }
+
+    // An f.offer queued on work right before onClose executes after disconnect/replacement
+    // and must leave no Batch, InFile, pending MediaStore row, or wire message behind.
+    @Test fun aQueuedOfferAfterDisconnectOrReplacementLeavesNoState() = withHost { core, ws, downloads ->
+        val work = core.peer.read("work") as ExecutorService
+        val started = CountDownLatch(2)
+        val release = CountDownLatch(1)
+        repeat(2) {
+            work.execute {
+                started.countDown()
+                release.await(5, TimeUnit.SECONDS)
+            }
+        }
+        assertTrue("work threads never started", started.await(5, TimeUnit.SECONDS))
+
+        core.peer.onText(
+            ws,
+            JSONObject()
+                .put("t", "f.offer")
+                .put("id", "queued-1")
+                .put("name", "late.txt")
+                .put("rel", "late.txt")
+                .put("size", 12)
+                .put("batch", "batch-late")
+                .put("count", 3)
+                .put("bytes", 36)
+                .toString(),
+        )
+
+        val nextWs = peerSocket()
+        core.peer.onClose(ws)
+        core.peer.write("hostWs", nextWs)
+        core.peer.write("role", "host")
+
+        release.countDown()
+        work.shutdown()
+        assertTrue("timed out waiting for work executor", work.awaitTermination(5, TimeUnit.SECONDS))
+
+        assertTrue("stale queued offer inserted a MediaStore row", downloads.rows.isEmpty())
+        assertTrue("stale queued offer leaked a batch", (core.peer.read("batches") as Map<*, *>).isEmpty())
+        assertTrue("stale queued offer leaked an InFile", (core.peer.read("inFiles") as Map<*, *>).isEmpty())
+        assertNull("stale queued offer left busyLine set", core.peer.busyLine)
+        assertTrue(ws.sentMessages().none { it.optString("t") in setOf("f.accept", "f.cancel") })
+        assertTrue("replacement session received messages from old offer", nextWs.sentMessages().isEmpty())
+    }
+
+    // Disconnecting (and even replacing the session) mid-setup after MediaStore insert/open
+    // cleans up the pending row and leaves no Batch, InFile, or wire message behind.
+    @Test fun aDisconnectMidOfferSetupCleansUpPendingRowAndLeavesNoBatch() {
+        val app = RuntimeEnvironment.getApplication()
+        val dir = File(app.cacheDir, "peer-incoming-mid-${System.nanoTime()}").apply { mkdirs() }
+        val ws = peerSocket()
+        val nextWs = peerSocket()
+        lateinit var core: Core
+        val downloads = Downloads(dir) {
+            core.peer.onClose(ws)
+            core.peer.write("hostWs", nextWs)
+            core.peer.write("role", "host")
+        }
+        downloads.attachInfo(app, ProviderInfo().apply { authority = MediaStore.AUTHORITY })
+        ShadowContentResolver.registerProviderInternal(MediaStore.AUTHORITY, downloads)
+        core = core(app)
+        try {
+            core.peer.write("hostWs", ws)
+            core.peer.write("role", "host")
+            core.peer.write("peerId", "phone-a")
+            core.peer.write("key", "session-key")
+
+            core.peer.onText(
+                ws,
+                JSONObject()
+                    .put("t", "f.offer")
+                    .put("id", "mid-1")
+                    .put("name", "part1.txt")
+                    .put("rel", "part1.txt")
+                    .put("size", 12)
+                    .put("batch", "batch-mid")
+                    .put("count", 3)
+                    .put("bytes", 36)
+                    .toString(),
+            )
+
+            val work = core.peer.read("work") as ExecutorService
+            work.shutdown()
+            assertTrue("timed out waiting for work executor", work.awaitTermination(5, TimeUnit.SECONDS))
+
+            assertEquals("expected insert/openFile to run before disconnect", listOf("part1.txt"), downloads.names)
+            assertTrue("pending MediaStore row was left behind", downloads.rows.isEmpty())
+            assertTrue("backing file was left behind", downloads.files.isEmpty())
+            assertTrue("mid-setup disconnect leaked a batch", (core.peer.read("batches") as Map<*, *>).isEmpty())
+            assertTrue("mid-setup disconnect leaked an InFile", (core.peer.read("inFiles") as Map<*, *>).isEmpty())
+            assertNull("mid-setup disconnect left busyLine set", core.peer.busyLine)
+            assertTrue(ws.sentMessages().none { it.optString("t") in setOf("f.accept", "f.cancel") })
+            assertTrue("replacement session received messages from old offer", nextWs.sentMessages().isEmpty())
+        } finally {
+            (core.peer.read("work") as ExecutorService).shutdownNow()
+            (core.peer.read("xfer") as ExecutorService).shutdownNow()
+            (core.link.read("exec") as ExecutorService).shutdownNow()
+            core.bg.shutdownNow()
+            core.timers.shutdownNow()
+            dir.deleteRecursively()
+        }
+    }
+
+    // An in-flight moved() that already looked up Batch must not re-post an ongoing progress
+    // notification after ended() cancels the batch.
+    @Test fun movedRacingEndedDoesNotRepostProgressNotification() = withHost { core, ws, _ ->
+        Notify.channels(core.ctx)
+        val inOffer = Peer::class.java.getDeclaredMethod("inOffer", JSONObject::class.java).apply { isAccessible = true }
+        inOffer.invoke(
+            core.peer,
+            JSONObject()
+                .put("t", "f.offer")
+                .put("id", "incoming-1")
+                .put("name", "part1.txt")
+                .put("rel", "part1.txt")
+                .put("size", 12)
+                .put("batch", "batch-3")
+                .put("count", 3)
+                .put("bytes", 36),
+        )
+        val batches = core.peer.read("batches") as Map<*, *>
+        val b = batches["batch-3"] as Peer.Batch
+
+        val putOut = ByteArrayOutputStream()
+        core.peer.onRequest(
+            "PUT",
+            "/peer/f/incoming-1",
+            mapOf(Peer.HDR to "session-key"),
+            ByteArrayInputStream("hello world!".toByteArray()),
+            putOut,
+            ws.sock,
+        )
+        assertTrue(putOut.toString().startsWith("HTTP/1.1 200 OK"))
+        (core.peer.read("work") as ExecutorService).submit {}.get(5, TimeUnit.SECONDS)
+        assertTrue(Notify.nm(core.ctx).activeNotifications.any { it.id == 1000 + b.key })
+
+        // Reset throttle so moved() would post a progress notification if not blocked by closure.
+        b.last = 0L
+        val movedMethod = Peer::class.java.getDeclaredMethod("moved", String::class.java, Long::class.javaPrimitiveType).apply { isAccessible = true }
+        var movedErr: Throwable? = null
+        val t = Thread {
+            try {
+                movedMethod.invoke(core.peer, "batch-3", 1L)
+            } catch (e: Throwable) {
+                movedErr = e
+            }
+        }
+        synchronized(b) {
+            t.start()
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (t.state != Thread.State.BLOCKED && System.nanoTime() < deadline) Thread.yield()
+            assertEquals("moved() should synchronize on Batch", Thread.State.BLOCKED, t.state)
+            core.peer.onClose(ws)
+        }
+        t.join(5_000)
+        assertNull("moved() threw: $movedErr", movedErr)
+        assertTrue(batches.isEmpty())
+        assertTrue(
+            "stale moved() re-posted progress notification after ended()",
+            Notify.nm(core.ctx).activeNotifications.none { it.id == 1000 + b.key },
+        )
+    }
+
+    // An in-flight moved() that already looked up Batch must not overwrite the final completed
+    // notification after finished() completes the batch.
+    @Test fun movedRacingFinishedDoesNotOverwriteCompletedNotification() = withHost { core, _, downloads ->
+        Notify.channels(core.ctx)
+        val inOffer = Peer::class.java.getDeclaredMethod("inOffer", JSONObject::class.java).apply { isAccessible = true }
+        inOffer.invoke(
+            core.peer,
+            JSONObject()
+                .put("t", "f.offer")
+                .put("id", "incoming-1")
+                .put("name", "note.txt")
+                .put("rel", "note.txt")
+                .put("size", 12)
+                .put("batch", "batch-1")
+                .put("count", 1)
+                .put("bytes", 12),
+        )
+        val batches = core.peer.read("batches") as Map<*, *>
+        val b = batches["batch-1"] as Peer.Batch
+        val uri = downloads.rows.keys.single()
+        b.last = 0L
+
+        val movedMethod = Peer::class.java.getDeclaredMethod("moved", String::class.java, Long::class.javaPrimitiveType).apply { isAccessible = true }
+        val finishedMethod = Peer::class.java.getDeclaredMethod("finished", String::class.java, Boolean::class.javaPrimitiveType, Pair::class.java).apply { isAccessible = true }
+        var movedErr: Throwable? = null
+        val t = Thread {
+            try {
+                movedMethod.invoke(core.peer, "batch-1", 6L)
+            } catch (e: Throwable) {
+                movedErr = e
+            }
+        }
+        synchronized(b) {
+            t.start()
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (t.state != Thread.State.BLOCKED && System.nanoTime() < deadline) Thread.yield()
+            assertEquals("moved() should synchronize on Batch", Thread.State.BLOCKED, t.state)
+            finishedMethod.invoke(core.peer, "batch-1", true, uri to "text/plain")
+        }
+        t.join(5_000)
+        assertNull("moved() threw: $movedErr", movedErr)
+        assertTrue(batches.isEmpty())
+        val finalNotif = Notify.nm(core.ctx).activeNotifications.singleOrNull { it.id == 1000 + b.key }
+        assertNotNull("expected completed notification to remain posted", finalNotif)
+        assertEquals(
+            "stale moved() overwrote completed notification with an ongoing progress notification",
+            0,
+            finalNotif!!.notification.flags and Notification.FLAG_ONGOING_EVENT,
+        )
     }
 
     private fun withHost(block: (Core, PeerServer.Ws, Downloads) -> Unit) {
