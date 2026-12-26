@@ -23,7 +23,20 @@ object FileResume {
     private const val ALIGN = 1024L * 1024
     private const val READ = 1024 * 1024
 
-    private val HEX64 = Regex("^[0-9a-f]{64}$", RegexOption.IGNORE_CASE)
+    // hashesOf and a resume seed each used to zero a fresh 1 MiB buffer.
+    // initialValue, not withInitial: TV 7 has no ThreadLocal.withInitial (API 26).
+    private val scratch = object : ThreadLocal<ByteArray>() {
+        override fun initialValue() = ByteArray(READ)
+    }
+
+    internal fun isSha256Hex(s: String): Boolean {
+        if (s.length != 64) return false
+        for (i in 0 until 64) {
+            val c = s[i]
+            if (c !in '0'..'9' && c !in 'a'..'f' && c !in 'A'..'F') return false
+        }
+        return true
+    }
 
     // [{i, off, len}] for a file of size bytes, as the Mac's engine plans it (the same on both sides).
     fun plan(size: Long): List<Range> {
@@ -45,9 +58,9 @@ object FileResume {
     // bytes are not there (a shorter file, or a read that failed).
     fun hashesOf(read: (Long, ByteArray, Int) -> Int, ranges: List<Range>, k: Int): List<String>? {
         val out = ArrayList<String>(k)
-        val buf = ByteArray(READ)
+        val buf = scratch.get()
+        val md = MessageDigest.getInstance("SHA-256")
         for (i in 0 until k) {
-            val md = MessageDigest.getInstance("SHA-256")
             if (!update(md, read, buf, ranges[i].off, ranges[i].len)) return null
             out.add(md.digest().hex())
         }
@@ -76,7 +89,7 @@ object FileResume {
         if (actual != size) return from0
         val ranges = plan(size)
         if (resume == null || resume.isEmpty() || resume.size >= ranges.size) return from0
-        if (resume.any { !HEX64.matches(it) }) return from0
+        if (resume.any { !isSha256Hex(it) }) return from0
         val hashes = hashesOf(read, ranges, resume.size) ?: return from0
         for (i in hashes.indices) if (!resume[i].equals(hashes[i], ignoreCase = true)) return from0
         return Checked(ranges[hashes.size].off, hashes)
@@ -172,7 +185,7 @@ object FileResume {
         private fun seed() {
             if (seeded) return
             seeded = true
-            update(whole, sink::read, ByteArray(READ), 0, off)
+            update(whole, sink::read, scratch.get(), 0, off)
         }
 
         fun complete(): Boolean = pos == size
