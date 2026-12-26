@@ -27,7 +27,6 @@ final class Unlock: Feature {
     private(set) var states: [String: State] = [:] // computer id → what it said (main thread)
     private(set) var pending: Pending?
     private(set) var note = ""
-    private var said = Set<String>()
     private var hostId = ""
     private var hostName = ""
     private var staged: [String: Staged] = [:]
@@ -50,7 +49,6 @@ final class Unlock: Feature {
         set {
             core.store.setFlag("unlock", newValue)
             if !newValue { pending = nil }
-            said = []
             hi(hostId)
             core.changed()
         }
@@ -114,7 +112,6 @@ final class Unlock: Feature {
             self.hostId = host.id
             self.hostName = host.name
             self.states = [:]
-            self.said = []
             self.pending = nil
             self.keepOwnKey(host)
             // A reconnect of the same pair keeps a staged key: the computer may have saved it
@@ -154,7 +151,7 @@ final class Unlock: Feature {
     }
 
     override func onClosed() {
-        DispatchQueue.main.async { self.states = [:]; self.said = []; self.pending = nil; self.core.changed() }
+        DispatchQueue.main.async { self.states = [:]; self.pending = nil; self.core.changed() }
     }
 
     // To the connected computer only: an iPhone unlocks no other computer of its mesh.

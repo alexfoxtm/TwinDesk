@@ -47,7 +47,6 @@ class Unlock(core: Core) : Feature(core) {
         private const val CH = "unlock"
         private const val NOTE_ID = 31
         private const val WRAP_SECONDS = 10
-        private val KEY_ID = Regex("^[A-Za-z0-9_-]{8,64}$")
     }
 
     // What the connected computer says (unlock.state).
@@ -61,7 +60,6 @@ class Unlock(core: Core) : Feature(core) {
     // generation and commits only while that is still the one this phone is paired under.
     private val run = PairRun()
     private val states = java.util.concurrent.ConcurrentHashMap<String, State>() // computer id → what it said
-    private val said = java.util.Collections.synchronizedSet(HashSet<String>()) // the mesh's computers told our key this session
     @Volatile var pending: Pending? = null; private set
     @Volatile var note: String = ""; private set
     private var hostId = ""
@@ -79,7 +77,7 @@ class Unlock(core: Core) : Feature(core) {
 
     var on: Boolean
         get() = core.store.flag("unlock", false)
-        set(v) { core.store.setFlag("unlock", v); if (!v) { pending = null; dismiss() }; said.clear(); hi(hostId); core.changed() }
+        set(v) { core.store.setFlag("unlock", v); if (!v) { pending = null; dismiss() }; hi(hostId); core.changed() }
 
     // Whether this phone can do it at all: a strong biometric and a screen lock.
     fun supported(): Boolean = runCatching {
@@ -155,7 +153,6 @@ class Unlock(core: Core) : Feature(core) {
         hostId = host.id
         hostName = host.name
         states.clear()
-        said.clear()
         hi(hostId)
     }
 
@@ -170,7 +167,6 @@ class Unlock(core: Core) : Feature(core) {
         if (key.isNotEmpty()) delete(key)
         staged.forget(id)
         states.remove(id)
-        said.remove(id)
         refusals.remove(id)
         quietUntil.remove(id)
         if (pending?.host == id) { pending = null; cancel?.cancel(); dismiss() }
@@ -198,7 +194,6 @@ class Unlock(core: Core) : Feature(core) {
 
     override fun onClosed() {
         states.clear()
-        said.clear()
         pending = null
         dismiss()
     }
