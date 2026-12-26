@@ -110,7 +110,7 @@ function plainName(v) {
 // Only a real bundle id that the Deck's own picker lists is eligible, so no window title, path,
 // process id or editable tile label ever becomes an approval. A running row keeps the process id
 // of its own window witness (never on the wire): activating it must name the same process again.
-function project(catalog, limits = LIMITS) {
+function selectRows(catalog, limits) {
   const c = catalog || {};
   const picker = new Map();
   for (const a of (Array.isArray(c.apps) ? c.apps : []).slice(0, 400)) {
@@ -163,21 +163,27 @@ function project(catalog, limits = LIMITS) {
     .filter((k) => picker.has(k) && !seen.has(k) && !dormantSeen.has(k))
     .map((key) => ({ key, running: false, front: false, pid: 0 }));
   const reserved = Math.min(dormant.length, Math.floor(limits.apps / 2));
-  const out = [...running.slice(0, limits.apps - reserved), ...dormant, ...defaults]
+  return [...running.slice(0, limits.apps - reserved), ...dormant, ...defaults]
     .slice(0, limits.apps)
     .map((x) => ({ key: x.key, name: picker.get(x.key).name, icon: picker.get(x.key).icon, running: x.running, front: x.running && x.front, pid: x.running ? x.pid : 0 }));
-  // One icon at a time is bounded before anything decodes it; a bad one becomes none, the name stays.
+}
+
+function project(catalog, limits = LIMITS) {
+  const out = selectRows(catalog, limits);
+  // Only a listing sends icons. Activation rechecks the same rows without decoding them.
   for (const r of out) if (r.icon && !png(r.icon, limits.iconBytes, limits.pngSide)) r.icon = '';
   return out;
 }
 
 // The whole encoded answer within the total budget: icons go from the end, never a row or name.
-function fit(answer, limits) {
-  while (Buffer.byteLength(JSON.stringify(answer), 'utf8') > limits.totalBytes) {
-    let i = answer.apps.length - 1;
-    while (i >= 0 && !answer.apps[i].icon) i--;
-    if (i < 0) break;
-    answer.apps[i].icon = '';
+function fit(answer, entries, limits) {
+  // Start with empty icons. Validated PNG URLs are ASCII with no JSON escapes,
+  // so their lengths are the exact extra wire bytes. Keep the longest prefix.
+  let bytes = Buffer.byteLength(JSON.stringify(answer), 'utf8');
+  for (let i = 0; i < entries.length; i++) {
+    bytes += entries[i].icon.length;
+    if (bytes > limits.totalBytes) break;
+    answer.apps[i].icon = entries[i].icon;
   }
 }
 
@@ -245,12 +251,12 @@ class DeckApps {
       const apps = entries.map((e) => {
         const handle = uuid();
         rows.set(handle, { key: e.key, running: e.running, pid: e.pid });
-        return { handle, name: e.name, icon: e.icon, running: e.running, front: e.front };
+        return { handle, name: e.name, icon: '', running: e.running, front: e.front };
       });
       const snapshot = uuid();
       this.snapshot = { id: snapshot, generation: gen, session, viewGen, deadline: this.now() + this.limits.snapshotMs, still: () => ctx.still(), rows };
       const answer = { t: T.SCREEN_APPS_RESULT, ...echo(req), ok: true, snapshot, apps };
-      fit(answer, this.limits);
+      fit(answer, entries, this.limits);
       ctx.send(answer);
     } catch (_) {
       // A read that failed or ran past its deadline answers nothing.
@@ -287,7 +293,7 @@ class DeckApps {
       try { fresh = await this._read(() => alive() ? ctx.fresh() : null, deadline); } catch (_) { fresh = null; }
       if (!alive()) return;
       if (!fresh) { ctx.send(refusal(T.SCREEN_APP_ACTIVATE_RESULT, req)); return; }
-      const still = project(fresh, this.limits).find((e) => e.key === row.key);
+      const still = selectRows(fresh, this.limits).find((e) => e.key === row.key);
       if (!still) { ctx.send(refusal(T.SCREEN_APP_ACTIVATE_RESULT, req)); return; }
       if (row.running) {
         // Only the very process the listing witnessed: never a relaunch, never a replacement.

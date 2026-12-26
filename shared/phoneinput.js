@@ -58,7 +58,11 @@ class PhoneInput {
       const now = Date.now();
       const wait = MOVE_MS - (now - this.lastMove);
       if (wait > 0) {
-        this.pendingMove = { x, y, owner: this._owner() };
+        const owner = this._owner();
+        const move = this.pendingMove || (this.pendingMove = {});
+        move.x = x;
+        move.y = y;
+        move.owner = owner;
         if (!this.moveTimer) {
           this.moveTimer = setTimeout(() => {
             this.moveTimer = null;

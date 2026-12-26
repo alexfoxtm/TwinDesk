@@ -106,6 +106,26 @@ test('a viewer that pulls gets the size, the parameter sets, then frames from a 
   assert.deepStrictEqual(packets(res.chunks).slice(-1), [['key', 'k2']]);
 });
 
+test('queued large frames keep their own headers and share the source bytes until written', () => {
+  const { h, b, s } = host();
+  b.fire(T.IOS_SCREEN_WANT, { on: true, id: 'ios-usb-1', key: KEY, pull: true }, 'ryzen');
+  const res = sink();
+  h.request({ url: PULL, method: 'GET', headers: { [HEADER]: KEY } }, res);
+  const queued = [];
+  res.write = (chunk) => { queued.push(chunk); return false; };
+  const key = Buffer.alloc(65536, 1), delta = Buffer.alloc(4096, 2);
+  s.emit('video', { key: true, pts: 123, data: key });
+  s.emit('video', { key: false, pts: 456, data: delta });
+  h.dropFrom('ryzen');
+  s.emit('video', { key: true, pts: 789, data: key });
+  assert.strictEqual(queued[1], key);
+  assert.strictEqual(queued[3], delta);
+  assert.deepStrictEqual(Buffer.concat(queued), Buffer.concat([
+    Buffer.from('200000000000007b00010000', 'hex'), key,
+    Buffer.from('00000000000001c800001000', 'hex'), delta,
+  ]));
+});
+
 test('a viewer that comes while the session runs gets its kept parameter sets first', () => {
   const { h, b, s } = host();
   s.config = Buffer.from('KEPT'); // sent once, before this viewer
