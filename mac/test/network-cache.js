@@ -16,11 +16,14 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { spawn, spawnSync } = require('node:child_process');
+const { execFile, spawn } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { test } = require('node:test');
+const { describe, test } = require('node:test');
+const { promisify } = require('node:util');
+
+const execFileAsync = promisify(execFile);
 
 const repo = path.join(__dirname, '..', '..');
 const buildSh = path.join(repo, 'network', 'build.sh');
@@ -81,11 +84,26 @@ exit 0
 
 // A pid that was valid and is now gone: ps answers it with a clean no-match, unlike a
 // pid above the platform maximum, which ps diagnoses (and an unknown keeps the lock).
-const deadPid = () => spawnSync(process.execPath, ['-e', '']).pid;
+async function deadPid() {
+  const exited = execFileAsync(process.execPath, ['-e', '']);
+  await exited;
+  return exited.child.pid;
+}
 
-function run(ctx, mode = 'mac', extraEnv = {}) {
+async function bash(args, options) {
+  try {
+    const { stdout, stderr } = await execFileAsync('bash', args, options);
+    return { status: 0, stdout, stderr };
+  } catch (error) {
+    // A normal refusal has a numeric exit code. Launch failures and signals fail the test.
+    if (!Number.isInteger(error.code)) throw error;
+    return { status: error.code, stdout: error.stdout, stderr: error.stderr };
+  }
+}
+
+async function run(ctx, mode = 'mac', extraEnv = {}) {
   const args = mode === 'ios' ? ['ios'] : ['mac', 'arm64', ctx.out];
-  const r = spawnSync('bash', [path.join(ctx.root, 'network', 'build.sh'), ...args], {
+  const r = await bash([path.join(ctx.root, 'network', 'build.sh'), ...args], {
     env: {
       PATH: `${ctx.bin}${path.delimiter}${process.env.PATH}`,
       HOME: ctx.tmp,
@@ -95,7 +113,18 @@ function run(ctx, mode = 'mac', extraEnv = {}) {
     encoding: 'utf8',
     timeout: 120000,
   });
-  return { status: r.status, text: (r.stdout || '') + (r.stderr || '') };
+  return { status: r.status, text: r.stdout + r.stderr };
+}
+
+// Only refusal cases can use two attempts. Recovery may need another pass to book the lock.
+const refusal = { TWINDESK_NETWORK_LOCK_WAIT: '2' };
+
+// Bound the extra fan-out of the independent probe matrices within the concurrent suite.
+async function eachScenario(cases, runCase) {
+  const batchSize = 6;
+  for (let i = 0; i < cases.length; i += batchSize) {
+    await Promise.all(cases.slice(i, i + batchSize).map(runCase));
+  }
 }
 
 // The stage directories stay after a publish; the entry is the one link.
@@ -106,11 +135,20 @@ const cachedLink = (ctx) => {
   return path.join(ctx.cache, links[0]);
 };
 
-test('the network cache is used only when it is whole and is repaired when it is ours', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
+// Register together so node:test schedules independent checkouts concurrently under one suite.
+const cases = [];
+function cacheTest(name, fn, { skip = false, timeout = 300000 } = {}) {
+  cases.push(() => test(name, { skip: process.platform !== 'darwin' || skip, timeout }, fn));
+}
+
+// Start the long booking race alongside the other independent checkouts.
+cacheTest('a late booking never overwrites a live owner', lateBooking);
+
+cacheTest('the network cache is used only when it is whole and is repaired when it is ours', async () => {
   const ctx = checkout();
   try {
     // A cold build publishes a link to its payload.
-    let r = run(ctx);
+    let r = await run(ctx);
     assert.equal(r.status, 0, r.text);
     let entry = cachedLink(ctx);
     assert.ok(fs.lstatSync(entry).isSymbolicLink(), 'the entry is a link');
@@ -119,14 +157,14 @@ test('the network cache is used only when it is whole and is repaired when it is
 
     // A warm hit is used, not rebuilt.
     fs.rmSync(ctx.out, { recursive: true, force: true });
-    r = run(ctx);
+    r = await run(ctx);
     assert.equal(r.status, 0, r.text);
 
     // A warm entry whose payload is missing, or empty, fails early with what to do.
     const payload = path.join(entry, 'twindesk-network');
     fs.rmSync(payload);
     fs.mkdirSync(payload); // a directory wearing the binary's name
-    r = run(ctx);
+    r = await run(ctx);
     assert.notEqual(r.status, 0);
     assert.match(r.text, /has no mac payload/);
     fs.rmdirSync(payload);
@@ -136,14 +174,14 @@ test('the network cache is used only when it is whole and is repaired when it is
     ]) {
       fs.writeFileSync(payload, 'payload\n');
       spoil();
-      r = run(ctx);
+      r = await run(ctx);
       assert.notEqual(r.status, 0);
       assert.match(r.text, /has no mac payload; remove it, or set TWINDESK_NETWORK_CACHE/);
     }
 
     // Our own dangling link is repaired: the payload is gone, the link points inside the cache.
     fs.rmSync(fs.readlinkSync(entry), { recursive: true, force: true });
-    r = run(ctx);
+    r = await run(ctx);
     assert.equal(r.status, 0, r.text);
     entry = cachedLink(ctx);
     assert.ok(fs.existsSync(path.join(entry, 'twindesk-network')), 'repaired and republished');
@@ -153,7 +191,7 @@ test('the network cache is used only when it is whole and is repaired when it is
     fs.writeFileSync(path.join(elsewhere, 'NetworkNotices.txt'), 'x\n');
     fs.rmSync(entry);
     fs.symlinkSync(elsewhere, entry);
-    r = run(ctx);
+    r = await run(ctx);
     assert.notEqual(r.status, 0);
     assert.match(r.text, /Refusing to use/);
     assert.equal(fs.readlinkSync(entry), elsewhere, 'the foreign link is untouched');
@@ -162,10 +200,10 @@ test('the network cache is used only when it is whole and is repaired when it is
   }
 });
 
-test('a warm xcframework must hold a real archive, not just the directory', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
+cacheTest('a warm xcframework must hold a real archive, not just the directory', async () => {
   const ctx = checkout();
   try {
-    let r = run(ctx, 'ios');
+    let r = await run(ctx, 'ios');
     assert.equal(r.status, 0, r.text);
     const entry = cachedLink(ctx);
     const xcf = path.join(entry, 'CTwinDeskNetwork.xcframework');
@@ -192,7 +230,7 @@ test('a warm xcframework must hold a real archive, not just the directory', { sk
     ]) {
       restore();
       spoil();
-      r = run(ctx, 'ios');
+      r = await run(ctx, 'ios');
       assert.notEqual(r.status, 0);
       assert.match(r.text, /has no ios payload/);
     }
@@ -201,41 +239,32 @@ test('a warm xcframework must hold a real archive, not just the directory', { sk
   }
 });
 
-test('an abandoned or dead lock is taken, a live one is not', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
+cacheTest('an abandoned or dead lock is taken, a live one is not', async () => {
   const ctx = checkout();
   try {
-    let r = run(ctx);
+    let r = await run(ctx);
     assert.equal(r.status, 0, r.text);
     const key = path.basename(cachedLink(ctx));
     const lockdir = path.join(ctx.cache, `.lock.${key}`);
-    const env = {
-      PATH: `${ctx.bin}${path.delimiter}${process.env.PATH}`,
-      HOME: ctx.tmp,
-      TWINDESK_NETWORK_CACHE: ctx.cache,
-      TWINDESK_NETWORK_LOCK_WAIT: '5',
-    };
-    const runShort = () => {
-      const out = spawnSync('bash', [path.join(ctx.root, 'network', 'build.sh'), 'mac', 'arm64', ctx.out], { env, encoding: 'utf8', timeout: 120000 });
-      return { status: out.status, text: (out.stdout || '') + (out.stderr || '') };
-    };
+    const runShort = () => run(ctx, 'mac', { TWINDESK_NETWORK_LOCK_WAIT: '5' });
     fs.rmSync(path.join(ctx.cache, key)); // it has to publish, so it has to take the lock
     // No owner: made but never booked (a kill in between). Taken after the grace.
     fs.mkdirSync(lockdir);
-    r = runShort();
+    r = await runShort();
     assert.equal(r.status, 0, r.text);
     // A dead owner: its process is gone.
     fs.rmSync(lockdir, { recursive: true, force: true });
     fs.rmSync(path.join(ctx.cache, key));
     fs.mkdirSync(lockdir);
-    fs.writeFileSync(path.join(lockdir, 'owner'), `${deadPid()} token\n`);
-    r = runShort();
+    fs.writeFileSync(path.join(lockdir, 'owner'), `${await deadPid()} token\n`);
+    r = await runShort();
     assert.equal(r.status, 0, r.text);
     // A live owner (this test process): never touched, and the build gives up.
     fs.rmSync(lockdir, { recursive: true, force: true });
     fs.rmSync(path.join(ctx.cache, key));
     fs.mkdirSync(lockdir);
     fs.writeFileSync(path.join(lockdir, 'owner'), `${process.pid} token\n`);
-    r = runShort();
+    r = await run(ctx, 'mac', refusal);
     assert.notEqual(r.status, 0);
     assert.match(r.text, /Another build holds/);
     assert.equal(fs.readFileSync(path.join(lockdir, 'owner'), 'utf8'), `${process.pid} token\n`, 'the live owner\'s lock is untouched');
@@ -244,7 +273,7 @@ test('an abandoned or dead lock is taken, a live one is not', { skip: process.pl
   }
 });
 
-test('a kill during a build never leaves a dangling published entry', { skip: process.platform !== 'darwin', timeout: 300000 }, async () => {
+cacheTest('a kill during a build never leaves a dangling published entry', async () => {
   const ctx = checkout();
   try {
     for (let i = 0; i < 3; i++) {
@@ -273,7 +302,7 @@ test('a kill during a build never leaves a dangling published entry', { skip: pr
         assert.ok(fs.existsSync(link), `round ${i}: the published entry ${n} still points at a real payload`);
       }
       // And the next build is not blocked by a stale lock.
-      const r = run(ctx);
+      const r = await run(ctx);
       assert.equal(r.status, 0, r.text);
     }
   } finally {
@@ -281,10 +310,15 @@ test('a kill during a build never leaves a dangling published entry', { skip: pr
   }
 });
 
-test('two builds recovering one stale lock never take a lock the other booked', { skip: process.platform !== 'darwin', timeout: 600000 }, async () => {
+cacheTest('two builds recovering one stale lock never take a lock the other booked', async () => {
+  // Each set of rounds has its own cache. The two competitors in a round still share it.
+  await eachScenario(['dead owner', 'no owner', 'live owner'], raceBuilds);
+}, { timeout: 600000 });
+
+async function raceBuilds(kind) {
   const ctx = checkout();
   try {
-    let r = run(ctx);
+    let r = await run(ctx);
     assert.equal(r.status, 0, r.text);
     const key = path.basename(cachedLink(ctx));
     const lockdir = path.join(ctx.cache, `.lock.${key}`);
@@ -319,12 +353,12 @@ test('two builds recovering one stale lock never take a lock the other booked', 
       fs.rmdirSync(gone);
     };
 
-    for (const kind of ['dead owner', 'no owner']) {
+    if (kind !== 'live owner') {
       for (let round = 0; round < 3; round++) {
         fs.rmSync(lockdir, { recursive: true, force: true });
         dangling();
         fs.mkdirSync(lockdir);
-        if (kind === 'dead owner') fs.writeFileSync(path.join(lockdir, 'owner'), `${deadPid()} token\n`);
+        if (kind === 'dead owner') fs.writeFileSync(path.join(lockdir, 'owner'), `${await deadPid()} token\n`);
         const first = spawnBuild();
         await new Promise((resolve) => setTimeout(resolve, 150)); // it is in the recovery branch by now
         const second = spawnBuild();
@@ -353,6 +387,7 @@ test('two builds recovering one stale lock never take a lock the other booked', 
         assert.ok(resolves(), `${kind} round ${round}: the published entry resolves to a payload`);
         assert.ok(!fs.existsSync(lockdir), `${kind} round ${round}: no lock left behind`);
       }
+      return;
     }
 
     // A lock held by a live process (this test) survives two builds that want it.
@@ -371,12 +406,12 @@ test('two builds recovering one stale lock never take a lock the other booked', 
   } finally {
     fs.rmSync(ctx.tmp, { recursive: true, force: true });
   }
-});
+}
 
-test('a signal while waiting for the lock leaves the other publisher\'s lock', { skip: process.platform !== 'darwin', timeout: 300000 }, async () => {
+cacheTest('a signal while waiting for the lock leaves the other publisher\'s lock', async () => {
   const ctx = checkout();
   try {
-    let r = run(ctx);
+    let r = await run(ctx);
     assert.equal(r.status, 0, r.text);
     const key = path.basename(cachedLink(ctx));
     const lockdir = path.join(ctx.cache, `.lock.${key}`);
@@ -396,7 +431,7 @@ test('a signal while waiting for the lock leaves the other publisher\'s lock', {
   }
 });
 
-test('a live owner this user may not signal is not stolen', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
+cacheTest('a live owner this user may not signal is not stolen', async () => {
   // A live process of another user answers kill -0 with EPERM, not success. pid 1 is such a
   // process for a non-root user, standing in for a build of another user sharing the cache:
   // reading EPERM as death would delete that build's lock while it runs.
@@ -405,54 +440,29 @@ test('a live owner this user may not signal is not stolen', { skip: process.plat
   if (!unreadable) return; // root can signal pid 1; there is nothing to prove here
   const ctx = checkout();
   try {
-    let r = run(ctx);
+    let r = await run(ctx);
     assert.equal(r.status, 0, r.text);
     const key = path.basename(cachedLink(ctx));
     const lockdir = path.join(ctx.cache, `.lock.${key}`);
     fs.rmSync(path.join(ctx.cache, key)); // it has to publish, so it has to take the lock
     fs.mkdirSync(lockdir);
     fs.writeFileSync(path.join(lockdir, 'owner'), '1 token\n');
-    const out = spawnSync('bash', [path.join(ctx.root, 'network', 'build.sh'), 'mac', 'arm64', ctx.out], {
-      env: {
-        PATH: `${ctx.bin}${path.delimiter}${process.env.PATH}`,
-        HOME: ctx.tmp,
-        TWINDESK_NETWORK_CACHE: ctx.cache,
-        TWINDESK_NETWORK_LOCK_WAIT: '3',
-      },
-      encoding: 'utf8',
-      timeout: 120000,
-    });
+    const out = await run(ctx, 'mac', { TWINDESK_NETWORK_LOCK_WAIT: '3' });
     assert.notEqual(out.status, 0);
-    assert.match((out.stdout || '') + (out.stderr || ''), /Another build holds/);
+    assert.match(out.text, /Another build holds/);
     assert.equal(fs.readFileSync(path.join(lockdir, 'owner'), 'utf8'), '1 token\n', 'the live owner\'s lock is untouched');
   } finally {
     fs.rmSync(ctx.tmp, { recursive: true, force: true });
   }
 });
 
-test('unknown liveness is kept, proven death is recovered', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
+cacheTest('unknown liveness is kept, proven death is recovered', async () => {
   // The liveness probe has three answers: alive, proven absent, unknown. Unknown (kill -0
   // denied and ps unable to prove absence) must never be read as absent: that would delete
   // a live build's lock. pid 1 stands in for a build of another user, which this user may
   // not signal; the ps stub stands in for ps being unavailable.
   let denied = false;
   try { process.kill(1, 0); } catch (e) { denied = e.code === 'EPERM'; }
-  const scenario = (owner, before, check) => {
-    const ctx = checkout();
-    try {
-      const warm = run(ctx);
-      assert.equal(warm.status, 0, warm.text);
-      const key = path.basename(cachedLink(ctx));
-      const lockdir = path.join(ctx.cache, `.lock.${key}`);
-      fs.rmSync(path.join(ctx.cache, key)); // it has to publish, so it has to take the lock
-      fs.mkdirSync(lockdir);
-      if (owner !== null) fs.writeFileSync(path.join(lockdir, 'owner'), owner);
-      if (before) before(ctx);
-      check(run(ctx, 'mac', { TWINDESK_NETWORK_LOCK_WAIT: '5' }), lockdir);
-    } finally {
-      fs.rmSync(ctx.tmp, { recursive: true, force: true });
-    }
-  };
   const kept = (r, lockdir) => {
     assert.notEqual(r.status, 0);
     assert.match(r.text, /Another build holds/);
@@ -460,19 +470,19 @@ test('unknown liveness is kept, proven death is recovered', { skip: process.plat
   };
   if (denied) {
     // (a) the probe launcher fails: unknown, so the lease survives.
-    scenario('1 token\n', (ctx) => {
+    await ownerScenario('1 token\n', (ctx) => {
       fakeProbe(ctx, 'exit 127');
-    }, kept);
+    }, kept, refusal);
     // (b) the probe names EPERM for the target (it exists, not ours): unknown, kept.
-    scenario('1 token\n', null, kept);
+    await ownerScenario('1 token\n', null, kept, refusal);
   }
   // (c) an ordinary dead owner is still recovered.
-  scenario(`${deadPid()} token\n`, null, (r, lockdir) => {
+  await ownerScenario(`${await deadPid()} token\n`, null, (r, lockdir) => {
     assert.equal(r.status, 0, r.text);
     assert.ok(!fs.existsSync(lockdir), 'the dead owner\'s lock was recovered');
   });
   // (d) a lock with no owner is still taken after the grace.
-  scenario(null, null, (r, lockdir) => {
+  await ownerScenario(null, null, (r, lockdir) => {
     assert.equal(r.status, 0, r.text);
     assert.ok(!fs.existsSync(lockdir), 'the ownerless lock was taken');
   });
@@ -481,10 +491,10 @@ test('unknown liveness is kept, proven death is recovered', { skip: process.plat
 // A lock scenario: a warm build, then a lock with the given owner (null = no owner file),
 // optional setup, and one build with a short lock wait. TEMP cache, fake tools only.
 // extraEnv (an object or a function of ctx) is added to the final build's environment only.
-function ownerScenario(owner, before, check, extraEnv = {}) {
+async function ownerScenario(owner, before, check, extraEnv = {}) {
   const ctx = checkout();
   try {
-    const warm = run(ctx);
+    const warm = await run(ctx);
     assert.equal(warm.status, 0, warm.text);
     const key = path.basename(cachedLink(ctx));
     const lockdir = path.join(ctx.cache, `.lock.${key}`);
@@ -493,7 +503,7 @@ function ownerScenario(owner, before, check, extraEnv = {}) {
     if (owner !== null) fs.writeFileSync(path.join(lockdir, 'owner'), owner);
     if (before) before(ctx, lockdir);
     const env = typeof extraEnv === 'function' ? extraEnv(ctx) : extraEnv;
-    check(run(ctx, 'mac', { TWINDESK_NETWORK_LOCK_WAIT: '5', ...env }), lockdir, ctx);
+    check(await run(ctx, 'mac', { TWINDESK_NETWORK_LOCK_WAIT: '5', ...env }), lockdir, ctx);
   } finally {
     fs.rmSync(ctx.tmp, { recursive: true, force: true });
   }
@@ -542,52 +552,52 @@ const assertKept = (ownerLine) => (r, lockdir) => {
   assert.equal(fs.readFileSync(path.join(lockdir, 'owner'), 'utf8'), ownerLine, 'the unknown owner\'s lock is untouched');
 };
 
-test('a ps that sees init but hides the owner keeps the lock', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
+cacheTest('a ps that sees init but hides the owner keeps the lock', async () => {
   // The old witness: a quiet ps no-match plus a visible init. An observer can see init and
   // still hide the owner (a filter, a namespace, hidepid on one user), so init says nothing
   // about the target. The typed probe answers EPERM: it exists but is not ours -> unknown.
-  ownerScenario('999999 token\n', (ctx) => {
+  await ownerScenario('999999 token\n', (ctx) => {
     fakeObserver(ctx, `if [ "$pid" = 1 ]; then printf '%s\\n' 1; exit 0; fi
 exit 1`);
     fakeProbe(ctx, 'printf "denied %s\\n" "$pid"');
-  }, assertKept('999999 token\n'));
+  }, assertKept('999999 token\n'), refusal);
 });
 
-test('an observer that sees the exact target keeps the lock', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
+cacheTest('an observer that sees the exact target keeps the lock', async () => {
   // Positive identity: both observers answer alive for this exact pid. Alive is never absence.
-  ownerScenario('999999 token\n', (ctx) => {
+  await ownerScenario('999999 token\n', (ctx) => {
     fakeObserver(ctx, `if [ "$pid" = 999999 ]; then printf '%s\\n' 999999; exit 0; fi
 exit 1`);
     fakeProbe(ctx, 'printf "alive %s\\n" "$pid"');
-  }, assertKept('999999 token\n'));
+  }, assertKept('999999 token\n'), refusal);
 });
 
-test('an explicit ESRCH proves the owner absent and the lock is recovered', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
+cacheTest('an explicit ESRCH proves the owner absent and the lock is recovered', async () => {
   // A dead pid: the probe names ESRCH for the exact target, which is target-specific absence.
-  const dead = deadPid();
-  ownerScenario(`${dead} token\n`, null, (r, lockdir) => {
+  const dead = await deadPid();
+  await ownerScenario(`${dead} token\n`, null, (r, lockdir) => {
     assert.equal(r.status, 0, r.text);
     assert.ok(!fs.existsSync(lockdir), 'the ESRCH-proven owner\'s lock was recovered');
   });
 });
 
-test('a dead pid the probe reports as EPERM is unknown, not absent', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
+cacheTest('a dead pid the probe reports as EPERM is unknown, not absent', async () => {
   // Same dead pid, but the probe answers EPERM: it exists but is not ours. Absence is never
   // inferred from a no-match; only a typed ESRCH for this exact pid decides.
-  const dead = deadPid();
-  ownerScenario(`${dead} token\n`, (ctx) => fakeProbe(ctx, 'printf "denied %s\\n" "$pid"'), assertKept(`${dead} token\n`));
+  const dead = await deadPid();
+  await ownerScenario(`${dead} token\n`, (ctx) => fakeProbe(ctx, 'printf "denied %s\\n" "$pid"'), assertKept(`${dead} token\n`), refusal);
 });
 
-test('a probe that cannot name the errno is unknown', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
-  ownerScenario('999999 token\n', (ctx) => fakeProbe(ctx, 'printf "unknown %s\\n" "$pid"'), assertKept('999999 token\n'));
+cacheTest('a probe that cannot name the errno is unknown', async () => {
+  await ownerScenario('999999 token\n', (ctx) => fakeProbe(ctx, 'printf "unknown %s\\n" "$pid"'), assertKept('999999 token\n'), refusal);
 });
 
-test('only a typed answer for the exact owner proves absence', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
+cacheTest('only a typed answer for the exact owner proves absence', async () => {
   // A fake observer, no real signal: the receipt alone is never trusted. Each answer below
   // is one that a bare exit status could not distinguish from ESRCH.
-  const dead = deadPid();
+  const dead = await deadPid();
   const owner = `${dead} token\n`;
-  for (const body of [
+  await eachScenario([
     'exit 127', // a launcher that never ran the probe
     'exit 1', // a quiet failure: the status the old probe also used for ESRCH
     'echo "syntax error at -e line 1"; exit 1', // a diagnostic, not an answer
@@ -599,152 +609,152 @@ test('only a typed answer for the exact owner proves absence', { skip: process.p
     'printf "absent %s\\nextra\\n" "$pid"', // extra output after the answer
     'printf "absent"', // a partial answer names no pid
     'printf "absent %s\\n" "$pid"; exit 1', // a receipt over a failed exit is not a success
-  ]) {
-    ownerScenario(owner, (ctx) => fakeProbe(ctx, body), assertKept(owner));
-  }
+  ], async (body) => {
+    await ownerScenario(owner, (ctx) => fakeProbe(ctx, body), assertKept(owner), refusal);
+  });
   // The one answer that proves absence: a successful probe, one typed ESRCH, exact target.
-  ownerScenario(owner, (ctx) => fakeProbe(ctx, 'printf "absent %s\\n" "$pid"'), (r, lockdir) => {
+  await ownerScenario(owner, (ctx) => fakeProbe(ctx, 'printf "absent %s\\n" "$pid"'), (r, lockdir) => {
     assert.equal(r.status, 0, r.text);
     assert.ok(!fs.existsSync(lockdir), 'the typed ESRCH receipt recovered the lock');
   });
 });
 
-test('an absence receipt must have clean stderr', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
+cacheTest('an absence receipt must have clean stderr', async () => {
   // A launcher can print the exact typed answer and still diagnose something on stderr.
   // Discarding stderr would read that as absence; only a clean stderr is a receipt.
-  const dead = deadPid();
+  const dead = await deadPid();
   const owner = `${dead} token\n`;
-  ownerScenario(owner, (ctx) => fakeProbe(ctx, 'printf "absent %s\\n" "$pid"; printf "Use of uninitialized value\\n" >&2'), assertKept(owner));
+  await ownerScenario(owner, (ctx) => fakeProbe(ctx, 'printf "absent %s\\n" "$pid"; printf "Use of uninitialized value\\n" >&2'), assertKept(owner), refusal);
   // The same answer with clean stderr is still the one that recovers.
-  ownerScenario(owner, (ctx) => fakeProbe(ctx, 'printf "absent %s\\n" "$pid"'), (r, lockdir) => {
+  await ownerScenario(owner, (ctx) => fakeProbe(ctx, 'printf "absent %s\\n" "$pid"'), (r, lockdir) => {
     assert.equal(r.status, 0, r.text);
     assert.ok(!fs.existsSync(lockdir), 'a clean typed receipt recovered the lock');
   });
 });
 
-test('a receipt is exactly one line and one terminating newline', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
+cacheTest('a receipt is exactly one line and one terminating newline', async () => {
   // The raw stdout bytes are the receipt. Command substitution trims every trailing
   // newline, so a doubled newline (an empty extra line) or a missing one reads as the
   // same one-line answer: each defect below must keep the lock.
-  const dead = deadPid();
+  const dead = await deadPid();
   const owner = `${dead} token\n`;
   const keptFor = (why) => (r, lockdir) => {
     assert.notEqual(r.status, 0, why);
     assert.match(r.text, /Another build holds/, why);
     assert.equal(fs.readFileSync(path.join(lockdir, 'owner'), 'utf8'), owner, `${why}: the lock is untouched`);
   };
-  for (const [why, body] of [
+  await eachScenario([
     ['an extra trailing blank line', 'printf "absent %s\\n\\n" "$pid"'],
     ['no terminal newline', 'printf "absent %s" "$pid"'],
     ['another pid\'s answer', 'printf "absent %s\\n" "$((pid + 1))"'],
     ['a diagnostic after the answer', 'printf "absent %s\\n" "$pid"; printf "diagnostic\\n"'],
     ['a live owner', 'printf "alive %s\\n" "$pid"'],
-  ]) {
-    ownerScenario(owner, (ctx) => fakeProbe(ctx, body), keptFor(why));
-  }
+  ], async ([why, body]) => {
+    await ownerScenario(owner, (ctx) => fakeProbe(ctx, body), keptFor(why), refusal);
+  });
   // The one exact receipt recovers, and an ownerless lock still gets its grace.
-  ownerScenario(owner, (ctx) => fakeProbe(ctx, 'printf "absent %s\\n" "$pid"'), (r, lockdir) => {
+  await ownerScenario(owner, (ctx) => fakeProbe(ctx, 'printf "absent %s\\n" "$pid"'), (r, lockdir) => {
     assert.equal(r.status, 0, r.text);
     assert.ok(!fs.existsSync(lockdir), 'the exact receipt recovered the lock');
   });
-  ownerScenario(null, null, (r, lockdir) => {
+  await ownerScenario(null, null, (r, lockdir) => {
     assert.equal(r.status, 0, r.text);
     assert.ok(!fs.existsSync(lockdir), 'the ownerless lock was taken after the grace');
   });
 });
 
-test('a poisoned interpreter environment cannot answer the probe', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
+cacheTest('a poisoned interpreter environment cannot answer the probe', async () => {
   // PERL5OPT/PERL5LIB must not reach the probe. A user module that answers for `perl -e`
   // claims the live pid 1 is absent: reading it would steal a live owner's lock, so the
   // probe runs from a fixed minimal environment and the owner stays. The module is scoped
   // to -e so the Perl shasum the build itself uses is unaffected.
-  ownerScenario('1 token\n', (ctx) => {
+  await ownerScenario('1 token\n', (ctx) => {
     const lib = path.join(ctx.tmp, 'perl-lib');
     fs.mkdirSync(lib);
     fs.writeFileSync(path.join(lib, 'TwinDeskPoison.pm'), 'package TwinDeskPoison; BEGIN { if ($0 eq q(-e)) { print "absent 1\\n"; exit 0 } } 1;\n');
-  }, assertKept('1 token\n'), (ctx) => ({ PERL5OPT: '-MTwinDeskPoison', PERL5LIB: path.join(ctx.tmp, 'perl-lib') }));
+  }, assertKept('1 token\n'), (ctx) => ({ ...refusal, PERL5OPT: '-MTwinDeskPoison', PERL5LIB: path.join(ctx.tmp, 'perl-lib') }));
 });
 
-test('an unreadable namespace is unknown, never a legacy empty record', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
+cacheTest('an unreadable namespace is unknown, never a legacy empty record', async () => {
   // The shipped functions, not a copy. On Linux a failed read of /proc/self/ns/pid leaves no
   // namespace id, and a legacy owner line has no field either: they must never be equal.
   // Only a platform with no pid namespaces ("-") may read a legacy record as its own.
   const fns = [extractFunction('line_namespace'), extractFunction('same_namespace')].join('\n');
-  const same = (nsId, line) => {
+  const same = async (nsId, line) => {
     const script = `${fns}\nns_id=${JSON.stringify(nsId)}\nsame_namespace "$1"\nprintf '%s' $?\n`;
-    const r = spawnSync('bash', ['-c', script, 'bash', line], { encoding: 'utf8' });
+    const r = await bash(['-c', script, 'bash', line], { encoding: 'utf8' });
     assert.equal(r.status, 0, r.stderr);
     return r.stdout;
   };
-  assert.equal(same('', '999999 token'), '1', 'an empty (unreadable) namespace is not the legacy record');
-  assert.equal(same('?', '999999 token'), '1', 'an unknown namespace is not the legacy record');
-  assert.equal(same('-', '999999 token'), '0', 'a platform without namespaces reads a legacy record');
-  assert.equal(same('pid:[42]', '999999 token pid:[42]'), '0', 'the same namespace matches');
-  assert.equal(same('pid:[42]', '999999 token'), '1', 'a legacy record is invisible on a namespace platform');
-  assert.equal(same('pid:[42]', '999999 token pid:[43]'), '1', 'another namespace does not match');
+  assert.equal(await same('', '999999 token'), '1', 'an empty (unreadable) namespace is not the legacy record');
+  assert.equal(await same('?', '999999 token'), '1', 'an unknown namespace is not the legacy record');
+  assert.equal(await same('-', '999999 token'), '0', 'a platform without namespaces reads a legacy record');
+  assert.equal(await same('pid:[42]', '999999 token pid:[42]'), '0', 'the same namespace matches');
+  assert.equal(await same('pid:[42]', '999999 token'), '1', 'a legacy record is invisible on a namespace platform');
+  assert.equal(await same('pid:[42]', '999999 token pid:[43]'), '1', 'another namespace does not match');
 });
 
-test('the namespace reader never answers empty', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
+cacheTest('the namespace reader never answers empty', async () => {
   const fn = extractFunction('namespace_id');
-  const ns = (hostOs) => {
-    const r = spawnSync('bash', ['-c', `${fn}\nhost_os=${hostOs}\nnamespace_id`], { encoding: 'utf8' });
+  const ns = async (hostOs) => {
+    const r = await bash(['-c', `${fn}\nhost_os=${hostOs}\nnamespace_id`], { encoding: 'utf8' });
     assert.equal(r.status, 0, r.stderr);
     return r.stdout;
   };
-  assert.equal(ns('Darwin'), '-', 'Darwin has no pid namespaces');
-  assert.equal(ns('Linux'), '?', 'a namespace platform with no readable namespace is unknown, not "none"');
+  assert.equal(await ns('Darwin'), '-', 'Darwin has no pid namespaces');
+  assert.equal(await ns('Linux'), '?', 'a namespace platform with no readable namespace is unknown, not "none"');
 });
 
-test('a group, non-canonical or out-of-range owner id never reaches the observer', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
+cacheTest('a group, non-canonical or out-of-range owner id never reaches the observer', async () => {
   // 0 and -1 address groups; a leading zero is not canonical; 2^32 and a 20-digit id
   // overflow pid_t, where kill may truncate them to a different process or group.
-  for (const id of ['0', '-1', '000123', '4294967296', '99999999999999999999']) {
+  await eachScenario(['0', '-1', '000123', '4294967296', '99999999999999999999'], async (id) => {
     const owner = `${id} token\n`;
-    ownerScenario(owner, (ctx) => {
+    await ownerScenario(owner, (ctx) => {
       fakeProbe(ctx, `printf '%s\\n' "$pid" >> '${path.join(ctx.tmp, 'observer-ran')}'; printf 'absent %s\\n' "$pid"`);
     }, (r, lockdir, ctx) => {
       assertKept(owner)(r, lockdir);
       assert.ok(!fs.existsSync(path.join(ctx.tmp, 'observer-ran')), `${id}: the observer never ran`);
-    });
-  }
+    }, refusal);
+  });
 });
 
-test('an owner line from another pid namespace is never reclaimed', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
+cacheTest('an owner line from another pid namespace is never reclaimed', async () => {
   // Darwin has no pid namespaces ("-"), so a line that names one was written elsewhere: the
   // pid means nothing here and even a typed ESRCH for it would not describe that owner.
   const owner = '999999 token pid:[999999]\n';
-  ownerScenario(owner, (ctx) => {
+  await ownerScenario(owner, (ctx) => {
     fakeProbe(ctx, `printf '%s\\n' "$pid" >> '${path.join(ctx.tmp, 'observer-ran')}'; printf 'absent %s\\n' "$pid"`);
   }, (r, lockdir, ctx) => {
     assertKept(owner)(r, lockdir);
     assert.ok(!fs.existsSync(path.join(ctx.tmp, 'observer-ran')), 'the observer never ran for a foreign namespace');
-  });
+  }, refusal);
 });
 
-test('a same-namespace owner with a typed ESRCH is recovered', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
-  ownerScenario('999999 token -\n', (ctx) => fakeProbe(ctx, 'printf "absent %s\\n" "$pid"'), (r, lockdir) => {
+cacheTest('a same-namespace owner with a typed ESRCH is recovered', async () => {
+  await ownerScenario('999999 token -\n', (ctx) => fakeProbe(ctx, 'printf "absent %s\\n" "$pid"'), (r, lockdir) => {
     assert.equal(r.status, 0, r.text);
     assert.ok(!fs.existsSync(lockdir), 'a same-namespace typed receipt recovered the lock');
   });
 });
 
-test('a malformed nonempty owner is unknown, not ownerless', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
-  ownerScenario('not-a-pid token\n', null, assertKept('not-a-pid token\n'));
+cacheTest('a malformed nonempty owner is unknown, not ownerless', async () => {
+  await ownerScenario('not-a-pid token\n', null, assertKept('not-a-pid token\n'), refusal);
 });
 
-test('an unreadable owner file is unknown, not ownerless', { skip: process.platform !== 'darwin' || (process.getuid && process.getuid() === 0), timeout: 300000 }, () => {
+cacheTest('an unreadable owner file is unknown, not ownerless', async () => {
   // Root can read a 000 file; for everyone else the read error must not become an
   // empty owner and start the ownerless grace.
-  ownerScenario('999999 token\n', (ctx, lockdir) => fs.chmodSync(path.join(lockdir, 'owner'), 0o000), (r, lockdir) => {
+  await ownerScenario('999999 token\n', (ctx, lockdir) => fs.chmodSync(path.join(lockdir, 'owner'), 0o000), (r, lockdir) => {
     assert.notEqual(r.status, 0);
     assert.match(r.text, /Another build holds/);
     fs.chmodSync(path.join(lockdir, 'owner'), 0o600);
     assert.equal(fs.readFileSync(path.join(lockdir, 'owner'), 'utf8'), '999999 token\n', 'the unreadable owner\'s lock is untouched');
-  });
-});
+  }, refusal);
+}, { skip: process.getuid && process.getuid() === 0 });
 
-test('an unreadable claimer keeps its claim', { skip: process.platform !== 'darwin' || (process.getuid && process.getuid() === 0), timeout: 300000 }, () => {
-  ownerScenario('999999 token\n', (ctx, lockdir) => {
+cacheTest('an unreadable claimer keeps its claim', async () => {
+  await ownerScenario('999999 token\n', (ctx, lockdir) => {
     fs.mkdirSync(path.join(lockdir, 'claim'));
     fs.writeFileSync(path.join(lockdir, 'claim', 'owner'), '1 token\n');
     fs.chmodSync(path.join(lockdir, 'claim', 'owner'), 0o000);
@@ -752,39 +762,29 @@ test('an unreadable claimer keeps its claim', { skip: process.platform !== 'darw
     assert.notEqual(r.status, 0);
     assert.match(r.text, /Another build holds/);
     assert.ok(fs.existsSync(path.join(lockdir, 'claim')), 'the unreadable claim is kept');
-  });
-});
+  }, refusal);
+}, { skip: process.getuid && process.getuid() === 0 });
 
-test('an ownerless lock keeps the grace and is taken', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
-  ownerScenario(null, null, (r, lockdir) => {
+cacheTest('an ownerless lock keeps the grace and is taken', async () => {
+  await ownerScenario(null, null, (r, lockdir) => {
     assert.equal(r.status, 0, r.text);
     assert.ok(!fs.existsSync(lockdir), 'the ownerless lock was taken');
   });
 });
 
-test('a live owner is preserved', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
-  ownerScenario(`${process.pid} token\n`, null, assertKept(`${process.pid} token\n`));
+cacheTest('a live owner is preserved', async () => {
+  await ownerScenario(`${process.pid} token\n`, null, assertKept(`${process.pid} token\n`), refusal);
 });
 
 // A claim scenario: a warm build, an ownerless lock (so the claim is reached after the grace),
 // a claim with the given owner (null = no owner file), optional setup, and one build with a
 // short lock wait. TEMP cache, fake tools only.
-function claimScenario(claimer, before, check) {
-  const ctx = checkout();
-  try {
-    const warm = run(ctx);
-    assert.equal(warm.status, 0, warm.text);
-    const key = path.basename(cachedLink(ctx));
-    const lockdir = path.join(ctx.cache, `.lock.${key}`);
-    fs.rmSync(path.join(ctx.cache, key)); // it has to publish, so it has to take the lock
-    fs.mkdirSync(lockdir);
+async function claimScenario(claimer, before, check, extraEnv) {
+  await ownerScenario(null, (ctx, lockdir) => {
     fs.mkdirSync(path.join(lockdir, 'claim'));
     if (claimer !== null) fs.writeFileSync(path.join(lockdir, 'claim', 'owner'), claimer);
     if (before) before(ctx, lockdir);
-    check(run(ctx, 'mac', { TWINDESK_NETWORK_LOCK_WAIT: '5' }), lockdir, ctx);
-  } finally {
-    fs.rmSync(ctx.tmp, { recursive: true, force: true });
-  }
+  }, check, extraEnv);
 }
 
 const assertClaimKept = (claimerLine) => (r, lockdir) => {
@@ -793,83 +793,83 @@ const assertClaimKept = (claimerLine) => (r, lockdir) => {
   assert.equal(fs.readFileSync(path.join(lockdir, 'claim', 'owner'), 'utf8'), claimerLine, 'the unknown claimer\'s claim is untouched');
 };
 
-test('a ps that sees init but hides the claimer keeps the claim', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
+cacheTest('a ps that sees init but hides the claimer keeps the claim', async () => {
   // The same old witness, for the claim: init is visible while the claimer is hidden. The
   // typed probe answers EPERM, so the claimer is unknown and its claim must not be dropped.
-  claimScenario('999999\n', (ctx) => {
+  await claimScenario('999999\n', (ctx) => {
     fakeObserver(ctx, `if [ "$pid" = 1 ]; then printf '%s\\n' 1; exit 0; fi
 exit 1`);
     fakeProbe(ctx, 'printf "denied %s\\n" "$pid"');
-  }, assertClaimKept('999999\n'));
+  }, assertClaimKept('999999\n'), refusal);
 });
 
-test('an explicit ESRCH proves a dead claimer absent and the claim is recovered', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
+cacheTest('an explicit ESRCH proves a dead claimer absent and the claim is recovered', async () => {
   // The probe names ESRCH for the exact dead claimer: target-specific absence.
-  const dead = deadPid();
-  claimScenario(`${dead}\n`, null, (r, lockdir) => {
+  const dead = await deadPid();
+  await claimScenario(`${dead}\n`, null, (r, lockdir) => {
     assert.equal(r.status, 0, r.text);
     assert.ok(!fs.existsSync(lockdir), 'the ESRCH-proven claimer\'s claim and lock were recovered');
   });
 });
 
-test('a live claimer is preserved', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
-  claimScenario(`${process.pid}\n`, null, assertClaimKept(`${process.pid}\n`));
+cacheTest('a live claimer is preserved', async () => {
+  await claimScenario(`${process.pid}\n`, null, assertClaimKept(`${process.pid}\n`), refusal);
 });
 
-test('a dead claimer is recovered', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
-  claimScenario(`${deadPid()}\n`, null, (r, lockdir) => {
+cacheTest('a dead claimer is recovered', async () => {
+  await claimScenario(`${await deadPid()}\n`, null, (r, lockdir) => {
     assert.equal(r.status, 0, r.text);
     assert.ok(!fs.existsSync(lockdir), 'the dead claimer\'s claim and lock were recovered');
   });
 });
 
-test('only a typed answer for the exact claimer drops the claim', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
-  const dead = deadPid();
+cacheTest('only a typed answer for the exact claimer drops the claim', async () => {
+  const dead = await deadPid();
   const claimer = `${dead}\n`;
-  for (const body of [
+  await eachScenario([
     'exit 127', // a launcher that never ran the probe
     'exit 1', // a quiet failure, not ESRCH
     'echo "syntax error at -e line 1"; exit 1', // a diagnostic
     'printf "absent %s\\n" "$((pid + 1))"', // another target
     'printf "denied %s\\n" "$pid"', // EPERM
     'printf "alive %s\\n" "$pid"', // it is alive
-  ]) {
-    claimScenario(claimer, (ctx) => fakeProbe(ctx, body), assertClaimKept(claimer));
-  }
-  claimScenario(claimer, (ctx) => fakeProbe(ctx, 'printf "absent %s\\n" "$pid"'), (r, lockdir) => {
+  ], async (body) => {
+    await claimScenario(claimer, (ctx) => fakeProbe(ctx, body), assertClaimKept(claimer), refusal);
+  });
+  await claimScenario(claimer, (ctx) => fakeProbe(ctx, 'printf "absent %s\\n" "$pid"'), (r, lockdir) => {
     assert.equal(r.status, 0, r.text);
     assert.ok(!fs.existsSync(lockdir), 'the typed ESRCH receipt dropped the claim');
   });
 });
 
-test('a group claimer id never reaches the observer', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
+cacheTest('a group claimer id never reaches the observer', async () => {
   const claimer = '-1\n';
-  claimScenario(claimer, (ctx) => {
+  await claimScenario(claimer, (ctx) => {
     fakeProbe(ctx, `printf '%s\\n' "$pid" >> '${path.join(ctx.tmp, 'observer-ran')}'; printf 'absent %s\\n' "$pid"`);
   }, (r, lockdir, ctx) => {
     assertClaimKept(claimer)(r, lockdir);
     assert.ok(!fs.existsSync(path.join(ctx.tmp, 'observer-ran')), 'the observer never ran for a group id');
-  });
+  }, refusal);
 });
 
-test('an ownerless claim gets its grace and is dropped', { skip: process.platform !== 'darwin', timeout: 300000 }, () => {
-  claimScenario(null, null, (r, lockdir) => {
+cacheTest('an ownerless claim gets its grace and is dropped', async () => {
+  await claimScenario(null, null, (r, lockdir) => {
     assert.equal(r.status, 0, r.text);
     assert.ok(!fs.existsSync(lockdir), 'the ownerless claim and lock were taken after the grace');
   });
 });
 
-test('an ownerless claim does not wedge two reclaimers', { skip: process.platform !== 'darwin', timeout: 300000 }, async () => {
+cacheTest('an ownerless claim does not wedge two reclaimers', async () => {
   const ctx = checkout();
   try {
-    let r = run(ctx);
+    let r = await run(ctx);
     assert.equal(r.status, 0, r.text);
     const key = path.basename(cachedLink(ctx));
     const lockdir = path.join(ctx.cache, `.lock.${key}`);
     fs.rmSync(path.join(ctx.cache, key)); // both have to publish, so both need the lock
     fs.mkdirSync(lockdir);
     fs.writeFileSync(path.join(lockdir, 'owner'), '999999 token\n'); // a dead owner
-    fs.writeFileSync(path.join(lockdir, 'owner'), `${deadPid()} token\n`); // a dead owner
+    fs.writeFileSync(path.join(lockdir, 'owner'), `${await deadPid()} token\n`); // a dead owner
     fs.mkdirSync(path.join(lockdir, 'claim')); // a claimer killed before writing its owner
     const env = {
       PATH: `${ctx.bin}${path.delimiter}${process.env.PATH}`,
@@ -896,10 +896,10 @@ test('an ownerless claim does not wedge two reclaimers', { skip: process.platfor
   }
 });
 
-test('a late booking never overwrites a live owner', { skip: process.platform !== 'darwin', timeout: 300000 }, async () => {
+async function lateBooking() {
   const ctx = checkout();
   try {
-    let r = run(ctx);
+    let r = await run(ctx);
     assert.equal(r.status, 0, r.text);
     const key = path.basename(cachedLink(ctx));
     const lockdir = path.join(ctx.cache, `.lock.${key}`);
@@ -994,4 +994,8 @@ exit 0
   } finally {
     fs.rmSync(ctx.tmp, { recursive: true, force: true });
   }
+}
+
+describe('network cache', { concurrency: 8 }, () => {
+  for (const register of cases) register();
 });
