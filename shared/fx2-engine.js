@@ -59,6 +59,7 @@ const same = (a, b) => {
   return x.length === y.length && crypto.timingSafeEqual(x, y);
 };
 
+const countKey = (id, dir) => `${id}\0${dir}`;
 const normFp = (fp) => String(fp || '').replace(/:/g, '').toLowerCase();
 
 // The hashes a resumed file already has: complete leading ranges, at most all but the last (a whole
@@ -288,8 +289,9 @@ class Engine {
       }
     });
     if (!rs) return res.end();
+    const key = countKey(id, 'send');
     rs.on('error', gone);
-    rs.on('data', (b) => { hash.update(b); s.sent += b.length; s.touched = Date.now(); this._count(id, 'send', b.length); });
+    rs.on('data', (b) => { hash.update(b); s.sent += b.length; s.touched = Date.now(); this._count(key, b.length); });
     rs.pipe(res);
   }
 
@@ -400,6 +402,7 @@ class Engine {
   // The body of a range (a PUT's or a GET response's) into the file at its offset.
   _takeRange(id, f, r, src, ok, refuse) {
     if (this.incoming.get(id) !== f && this.pulls.get(id) !== f) return refuse && refuse(410);
+    const key = countKey(id, 'recv');
     const w = new RangeWriter(f.fd, r.off, r.len, src, f.stage);
     src.on('data', (b) => {
       if (!w.push(b)) {
@@ -409,7 +412,7 @@ class Engine {
       if (f.stage && w.err) return this._failed(id, 'recv', w.err);
       f.got += b.length;
       f.touched = Date.now();
-      this._count(id, 'recv', b.length);
+      this._count(key, b.length);
     });
     src.on('error', () => {});
     src.on('close', () => { if (!src.complete && !w.done) this._failed(id, 'recv', new Error('the transfer stopped'), f.got === 0); });
@@ -469,6 +472,7 @@ class Engine {
     const o = { reqs: new Set(), hashes: new Array(ranges.length), left: ranges.length - have.length, sent: 0 };
     for (let i = 0; i < have.length; i++) o.hashes[i] = have[i];
     this.outgoing.set(m.id, o);
+    const key = countKey(m.id, 'send');
     for (const r of ranges.slice(have.length)) {
       const req = this._req(m.to, 'PUT', m.id, r, m.size);
       o.reqs.add(req);
@@ -494,7 +498,7 @@ class Engine {
         if (!r.len) return req.end();
         const rs = fs.createReadStream(m.path, { start: r.off, end: r.off + r.len - 1, highWaterMark: READ_BYTES });
         o.reqs.add(rs);
-        rs.on('data', (b) => { hash.update(b); o.sent += b.length; this._count(m.id, 'send', b.length); });
+        rs.on('data', (b) => { hash.update(b); o.sent += b.length; this._count(key, b.length); });
         rs.on('error', (e) => { req.destroy(); this._failed(m.id, 'send', e); });
         rs.pipe(req);
       }, !!m.to.plain);
@@ -534,8 +538,7 @@ class Engine {
 
   // ---- the rest ----
 
-  _count(id, dir, n) {
-    const k = `${id}\0${dir}`;
+  _count(k, n) {
     this.counts.set(k, (this.counts.get(k) || 0) + n);
     if (this.countTimer) return;
     this.countTimer = setTimeout(() => {
@@ -549,7 +552,7 @@ class Engine {
   }
 
   _flushCount(id, dir) {
-    const k = `${id}\0${dir}`;
+    const k = countKey(id, dir);
     const v = this.counts.get(k);
     if (!v) return;
     this.counts.delete(k);
@@ -577,7 +580,7 @@ class Engine {
   _failed(id, dir, err, isEarly = false) {
     const had = this._stop(id, dir);
     if (!had) return;
-    this.counts.delete(`${id}\0${dir}`);
+    this.counts.delete(countKey(id, dir));
     this.post({ ev: 'failed', id, dir, early: !!(isEarly || (err && err.early)), message: (err && err.message) || 'failed' });
   }
 
@@ -615,8 +618,8 @@ class Engine {
 
   _cancel(id) {
     this._stop(id, null);
-    this.counts.delete(`${id}\0send`);
-    this.counts.delete(`${id}\0recv`);
+    this.counts.delete(countKey(id, 'send'));
+    this.counts.delete(countKey(id, 'recv'));
   }
 
   _reset() {
