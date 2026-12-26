@@ -376,7 +376,7 @@ func eligibleMac(peer *ipnstate.PeerStatus) bool {
 	return peer != nil && peer.InNetworkMap && !peer.Expired &&
 		!peer.ShareeNode && !peer.PublicKey.IsZero() &&
 		(peer.Tags == nil || peer.Tags.Len() == 0) &&
-		hostName.MatchString(peer.HostName) && strings.HasPrefix(peer.HostName, "twindesk-mac-")
+		strings.HasPrefix(peer.HostName, "twindesk-mac-") && hostName.MatchString(peer.HostName)
 }
 
 func pickTarget(st *ipnstate.Status, id tailcfg.StableNodeID) (target, bool) {
