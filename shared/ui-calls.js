@@ -156,9 +156,10 @@ UI.tab({
     };
     UI.hubOn('contacts', (m) => {
       if (m.q) return; // only the whole list is asked for
+      const compareNames = new Intl.Collator(undefined, { sensitivity: 'base' }).compare;
       contacts = (m.items || []).filter((p) => p && Array.isArray(p.numbers) && p.numbers.length)
         .map((p) => ({ name: String(p.name || p.numbers[0].n), starred: !!p.starred, numbers: p.numbers.filter((x) => x && x.n).map((x) => ({ n: String(x.n), label: String(x.label || '') })) }))
-        .sort((a, b) => (b.starred - a.starred) || a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+        .sort((a, b) => (b.starred - a.starred) || compareNames(a.name, b.name));
       showContacts();
       typed();
     });
