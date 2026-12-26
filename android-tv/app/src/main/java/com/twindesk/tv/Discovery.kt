@@ -17,10 +17,21 @@ import java.net.NetworkInterface
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.concurrent.thread
 
-data class Found(val id: String, val name: String, val os: String, val address: String, val port: Int, val fp: String, val lastSeen: Long, val invited: Boolean) {
+data class Found(val id: String, val name: String, val os: String, val address: String, val port: Int, val fp: String, @Volatile var lastSeen: Long, val invited: Boolean) {
     // Most beacons just refresh lastSeen. Fold the name only if a sort compares it.
     @Volatile private var lowerName: String? = null
     internal val sortName: String get() = lowerName ?: name.lowercase().also { lowerName = it }
+}
+
+// A repeat beacon keeps the host (and the folded name). Anything a person could see replaces it.
+internal fun foldBeacon(found: MutableMap<String, Found>, id: String, name: String, os: String, address: String, port: Int, fp: String, invite: Boolean, now: Long): Found {
+    val old = found[id]
+    val invited = old?.invited == true || invite
+    if (old != null && old.name == name && old.os == os && old.address == address && old.port == port && old.fp == fp && old.invited == invited) {
+        old.lastSeen = now
+        return old
+    }
+    return Found(id, name, os, address, port, fp, now, invited).also { found[id] = it }
 }
 
 class Discovery(
@@ -145,14 +156,11 @@ class Discovery(
         if (t == Proto.T.BEACON && m.optString("role", "host") != "host") return
         val id = m.getString("id")
         val old = found[id]
-        val d = Found(
-            id, m.optString("name").take(100).ifEmpty { when (os) { "mac" -> "Mac"; "linux" -> "Linux"; else -> "PC" } }, os, address,
-            m.optInt("port", Proto.PORT).takeIf { it in 1..65535 } ?: Proto.PORT, Proto.normFingerprint(m.optString("fp")),
-            System.currentTimeMillis(), (old?.invited ?: false) || t == Proto.T.INVITE,
-        )
-        found[id] = d
+        val name = m.optString("name").take(100).ifEmpty { when (os) { "mac" -> "Mac"; "linux" -> "Linux"; else -> "PC" } }
+        val hostPort = m.optInt("port", Proto.PORT).takeIf { it in 1..65535 } ?: Proto.PORT
+        val d = foldBeacon(found, id, name, os, address, hostPort, Proto.normFingerprint(m.optString("fp")), t == Proto.T.INVITE, System.currentTimeMillis())
         if (t == Proto.T.INVITE) onInvite(d)
-        if (old == null || old.name != d.name || old.address != d.address || old.invited != d.invited) onChange()
+        if (d !== old && (old == null || old.name != d.name || old.address != d.address || old.invited != d.invited)) onChange()
     }
 
     private fun prune() {

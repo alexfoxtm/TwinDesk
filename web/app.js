@@ -25,8 +25,32 @@
   document.documentElement.lang = LANG;
   document.documentElement.dir = LANG === 'he' ? 'rtl' : 'ltr';
   function tr(text, vars) {
-    const s = MESSAGES[text] || text.replace(/^[^|]*\|/, '');
-    return vars ? s.replace(/\{(\w+)\}/g, (x, k) => (k in vars ? String(vars[k]) : x)) : s;
+    // A paint calls this for every label. English usually misses the table and has no
+    // '|' or '{name}', and String#replace still builds a result for a miss.
+    let s = MESSAGES[text];
+    if (!s) {
+      const bar = text.indexOf('|');
+      s = bar < 0 ? text : text.slice(bar + 1);
+    }
+    if (!vars) return s;
+    let out = '';
+    let i = 0;
+    for (;;) {
+      const open = s.indexOf('{', i);
+      if (open < 0) return i === 0 ? s : out + s.slice(i);
+      const close = s.indexOf('}', open + 1);
+      if (close < 0) return out + s.slice(i);
+      let word = close > open + 1;
+      for (let j = open + 1; word && j < close; j++) {
+        const c = s.charCodeAt(j);
+        word = (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95;
+      }
+      if (!word) { out += s.slice(i, open + 1); i = open + 1; continue; }
+      const k = s.slice(open + 1, close);
+      out += s.slice(i, open);
+      out += k in vars ? String(vars[k]) : s.slice(open, close + 1);
+      i = close + 1;
+    }
   }
   // A sentence with elements in it (a link, a name in bold): its parts, in this language's order.
   function trNodes(text, nodes) {
@@ -2129,6 +2153,34 @@
     return paint;
   };
 
+  // One calendar day per message, kept until the time zone offset changes. A new
+  // note used to allocate a Date for every older message just to find the day headers.
+  function dropItems(chat, state) {
+    const offset = new Date().getTimezoneOffset();
+    if (state.offset !== offset) {
+      state.offset = offset;
+      state.days = new WeakMap();
+    }
+    const days = state.days;
+    const items = [];
+    let day = '';
+    for (let i = 0; i < chat.length; i++) {
+      const x = chat[i];
+      if (x.kind === 'files') continue;
+      let stamp = days.get(x);
+      if (stamp == null) {
+        stamp = new Date(x.at).toDateString();
+        days.set(x, stamp);
+      }
+      if (stamp !== day) {
+        day = stamp;
+        items.push(new Date(x.at));
+      }
+      items.push(x);
+    }
+    return items;
+  }
+
   // ---- Drop ----
   BUILD.drop = (page) => {
     page.className = 'page flush';
@@ -2157,6 +2209,7 @@
     };
     const messages = rowList(thread, (item) => item instanceof Date ? el('div', { class: 'day', text: dayLabel(item) }) : bubble(item));
     const empty = el('div', { class: 'empty' }, [tile('drop', PAGE.drop.c, 54), el('div', { text: tr('No messages yet. Send a note, link or photo to {name}.', { name: pcName() }) })]);
+    const dayState = {};
     let shown;
     return () => {
       hd.desc(tr('Messages, links and files shared with {name}.', { name: pcName() }));
@@ -2164,20 +2217,8 @@
       const atEnd = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 60;
       if (shown !== S.chat) {
         shown = S.chat;
-        const items = [];
-        let day = '';
-        for (const x of S.chat) {
-          if (x.kind === 'files') continue;
-          const date = new Date(x.at);
-          const d = date.toDateString();
-          if (d !== day) {
-            day = d;
-            items.push(date);
-          }
-          items.push(x);
-        }
         dayFormat = null; // Read the current locale and time zone again for this paint.
-        messages(items);
+        messages(dropItems(S.chat, dayState));
       }
       const sending = uploads();
       if (empty.parentNode) empty.remove();
