@@ -115,8 +115,6 @@ final class Injector {
     return true
   }
 
-  private func point(_ ev: [String: Any], _ bounds: CGRect) -> CGPoint { Self.point(ev, in: bounds) }
-
   /// Where an event's picture point (0...1) lands on the display at `bounds` (also a tap's, for textFocus).
   static func point(_ ev: [String: Any], in bounds: CGRect) -> CGPoint {
     let x = min(max((ev["x"] as? NSNumber)?.doubleValue ?? 0, 0), 1)
@@ -130,7 +128,8 @@ final class Injector {
     if remoteOverview { return }
     guard let t = ev["t"] as? String else { return }
     // At a window's copy over there: the hidden pointer stays where we put it (Capture.injectedPointer).
-    if t == "in.mm" || t == "in.md" || t == "in.mu" { Capture.shared.injectedPointer(at: point(ev, bounds)) }
+    lazy var location = Self.point(ev, in: bounds)
+    if t == "in.mm" || t == "in.md" || t == "in.mu" { Capture.shared.injectedPointer(at: location) }
     if let p = ev["pen"] as? [String: Any] {
       guard pen.arrive(p) else { return } // out of range: its proximity ended
       pen.current = p
@@ -138,18 +137,17 @@ final class Injector {
     defer { pen.current = nil }
     switch t {
     case "in.mm":
-      let p = point(ev, bounds)
       if let b = heldButtons.min() {
         let type: CGEventType = b == 0 ? .leftMouseDragged : b == 1 ? .rightMouseDragged : .otherMouseDragged
-        mouse(type, at: p, button: b, clickState: clickCount[b])
+        mouse(type, at: location, button: b, clickState: clickCount[b])
       } else {
-        mouse(.mouseMoved, at: p, button: 0)
+        mouse(.mouseMoved, at: location, button: 0)
       }
     case "in.md", "in.mu":
-      let posted = button((ev["b"] as? NSNumber)?.intValue ?? 0, down: t == "in.md", at: point(ev, bounds))
+      let posted = button((ev["b"] as? NSNumber)?.intValue ?? 0, down: t == "in.md", at: location)
       tapRelease.injected(ev, posted: posted)
     case "in.wh":
-      let at = ev["x"] != nil && ev["y"] != nil ? point(ev, bounds) : nil
+      let at = ev["x"] != nil && ev["y"] != nil ? location : nil
       scroll(dx: (ev["dx"] as? NSNumber)?.doubleValue ?? 0, dy: (ev["dy"] as? NSNumber)?.doubleValue ?? 0, lines: false, at: at)
     case "in.kd", "in.ku":
       guard let code = ev["code"] as? String else { return }
