@@ -30,14 +30,15 @@ import kotlin.math.hypot
 
 class InputService : AccessibilityService() {
     companion object {
+        private const val RETAINED_POINTS = 128
         @Volatile var running: InputService? = null; private set
     }
 
     override fun onServiceConnected() { running = this; Tv.get(this).inputChanged() }
-    override fun onDestroy() { hidePointer(); if (running === this) running = null; Tv.get(this).inputChanged(); super.onDestroy() }
-    override fun onUnbind(intent: Intent?): Boolean { hidePointer(); if (running === this) running = null; Tv.get(this).inputChanged(); return super.onUnbind(intent) }
+    override fun onDestroy() { cancelTouch(); hidePointer(); if (running === this) running = null; Tv.get(this).inputChanged(); super.onDestroy() }
+    override fun onUnbind(intent: Intent?): Boolean { cancelTouch(); hidePointer(); if (running === this) running = null; Tv.get(this).inputChanged(); return super.onUnbind(intent) }
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
-    override fun onInterrupt() {}
+    override fun onInterrupt() = cancelTouch()
 
     // ---- the arrow ----
 
@@ -85,30 +86,40 @@ class InputService : AccessibilityService() {
 
     // ---- touch ----
 
-    private val path = ArrayList<FloatArray>()
+    // Main-thread only. Keep 1 KiB between gestures. Longer drags need all points until
+    // release because the sampling step depends on the final count.
+    private var points = FloatArray(2 * RETAINED_POINTS)
+    private var pointCount = 0
     private var downAt = 0L
+
+    internal fun cancelTouch() {
+        pointCount = 0
+        if (points.size > 2 * RETAINED_POINTS) points = FloatArray(2 * RETAINED_POINTS)
+    }
 
     fun touch(a: String, x: Float, y: Float) {
         when (a) {
-            "d" -> { path.clear(); path.add(floatArrayOf(x, y)); downAt = System.currentTimeMillis() }
-            "m" -> if (path.isNotEmpty()) path.add(floatArrayOf(x, y))
-            "u" -> {
-                if (path.isEmpty()) return
-                path.add(floatArrayOf(x, y))
-                val held = (System.currentTimeMillis() - downAt).coerceIn(1, 10000)
-                val first = path.first()
-                val far = path.any { hypot(it[0] - first[0], it[1] - first[1]) > 12 }
-                val p = Path().apply { moveTo(first[0], first[1]) }
-                if (far) {
-                    val step = maxOf(1, path.size / 40)
-                    for (i in step until path.size step step) p.lineTo(path[i][0], path[i][1])
-                    p.lineTo(path.last()[0], path.last()[1])
-                }
-                val dur = if (far) held.coerceIn(80, 3000) else if (held > 450) held.coerceAtMost(3000) else 40L
-                path.clear()
-                gesture(p, dur)
-            }
+            "d" -> { cancelTouch(); downAt = System.currentTimeMillis() }
+            "m", "u" -> if (pointCount == 0) return
+            else -> return
         }
+        if (2 * pointCount == points.size) points = points.copyOf(points.size * 2)
+        points[2 * pointCount] = x
+        points[2 * pointCount + 1] = y
+        pointCount++
+        if (a != "u") return
+
+        val held = (System.currentTimeMillis() - downAt).coerceIn(1, 10000)
+        val far = (1 until pointCount).any { hypot(points[2 * it] - points[0], points[2 * it + 1] - points[1]) > 12 }
+        val p = Path().apply { moveTo(points[0], points[1]) }
+        if (far) {
+            val step = maxOf(1, pointCount / 40)
+            for (i in step until pointCount step step) p.lineTo(points[2 * i], points[2 * i + 1])
+            p.lineTo(x, y)
+        }
+        val dur = if (far) held.coerceIn(80, 3000) else if (held > 450) held.coerceAtMost(3000) else 40L
+        cancelTouch()
+        gesture(p, dur)
     }
 
     fun scroll(x: Float, y: Float, h: Double, v: Double) {

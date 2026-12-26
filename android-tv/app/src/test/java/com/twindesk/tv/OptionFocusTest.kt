@@ -29,6 +29,40 @@ class OptionFocusTest {
         @Implementation fun shown(on: Boolean) {}
     }
 
+    @Test fun burstsOfChangesRedrawTheCurrentPage() {
+        Robolectric.buildActivity(MainActivity::class.java).setup().use { controller ->
+            val tv = Tv.get(controller.get())
+            val main = shadowOf(Looper.getMainLooper())
+            main.idle()
+            var draws = 0
+            val count: () -> Unit = { draws++ }
+            tv.watch(count)
+            try {
+                allocations("20 bursts of 8 changes with MainActivity") {
+                    draws = 0
+                    repeat(20) {
+                        repeat(8) { tv.changed() }
+                        main.idle()
+                    }
+                }
+                println("redraws=$draws")
+                assertTrue(draws >= 20)
+            } finally { tv.unwatch(count) }
+        }
+    }
+
+    @Test fun changeDuringRedrawStillQueuesTheNextRedraw() {
+        val tv = Tv.get(org.robolectric.RuntimeEnvironment.getApplication())
+        var draws = 0
+        val watcher: () -> Unit = { if (++draws == 1) tv.changed() }
+        tv.watch(watcher)
+        try {
+            repeat(8) { tv.changed() }
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(2, draws)
+        } finally { tv.unwatch(watcher) }
+    }
+
     @Test
     fun changingAnOptionKeepsOneCopyOfThePageAndFocusOnTheChoice() {
         Robolectric.buildActivity(MainActivity::class.java).setup().use { controller ->

@@ -252,7 +252,8 @@ class Screen(private val tv: Tv) {
                 if (wantStart) startIfNeeded()
                 tv.changed()
             }
-            "rtc.offer" -> host?.post(JSONObject(m.toString()).put("viewerGeneration", ++generation))
+            // Link parses a fresh object per message. This branch alone consumes the offer.
+            "rtc.offer" -> host?.post(m.put("viewerGeneration", ++generation))
             "stream.info" -> { lastInfo = m; host?.post(m) }
             "stream.stop" -> { playing = false; host?.post(m); tv.changed() }
             "rtc.ice", "stream.input" -> host?.post(m)
