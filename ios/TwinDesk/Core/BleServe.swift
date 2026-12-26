@@ -329,11 +329,12 @@ final class BleServe: NSObject, CBPeripheralManagerDelegate {
             guard p.sock === s, p.gen == gen else { return }
             if let data = data, !data.isEmpty {
                 let max = Swift.max(20, Swift.min(512, p.central.maximumUpdateValueLength))
-                var i = 0
-                while i < data.count {
-                    let n = Swift.min(max, data.count - i)
-                    self.notes.append((d, data.subdata(in: (data.startIndex + i)..<(data.startIndex + i + n)), p.central, p, gen))
-                    i += n
+                // Slices keep this bounded socket read alive while notifications are queued.
+                var i = data.startIndex
+                while i < data.endIndex {
+                    let end = Swift.min(i + max, data.endIndex)
+                    self.notes.append((d, data[i..<end], p.central, p, gen))
+                    i = end
                 }
                 self.flush()
             }
