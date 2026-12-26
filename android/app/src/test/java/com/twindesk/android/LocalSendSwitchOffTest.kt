@@ -48,9 +48,14 @@ class LocalSendSwitchOffTest {
             receiver.start()
             val peer = sender.probe("127.0.0.1", receiver.port)
             val data = ByteArray(1 shl 20) { (it % 251).toByte() }
-            sender.send(peer.id, listOf(LsSource("big.bin", data.size.toLong(), "application/octet-stream") { SlowStream(data) }))
-            assertTrue("the upload never started", sink.firstWrite.await(10, TimeUnit.SECONDS))
-            receiver.stop()
+            val stopped = CountDownLatch(1)
+            try {
+                sender.send(peer.id, listOf(LsSource("big.bin", data.size.toLong(), "application/octet-stream") { GatedStream(data, stopped) }))
+                assertTrue("the upload never started", sink.firstWrite.await(10, TimeUnit.SECONDS))
+                receiver.stop()
+            } finally {
+                stopped.countDown()
+            }
             assertTrue("the part was not discarded", sink.discarded.await(10, TimeUnit.SECONDS))
             assertFalse("the part was committed after the switch went off", sink.committed.get())
         } finally {
@@ -92,9 +97,14 @@ class LocalSendSwitchOffTest {
             receiver.start()
             val peer = sender.probe("127.0.0.1", receiver.port)
             val data = ByteArray(1 shl 20) { (it % 251).toByte() }
-            sender.send(peer.id, listOf(LsSource("big.bin", data.size.toLong(), "application/octet-stream") { SlowStream(data) }))
-            assertTrue("the upload never started", sink.firstWrite.await(10, TimeUnit.SECONDS))
-            sender.stop()
+            val stopped = CountDownLatch(1)
+            try {
+                sender.send(peer.id, listOf(LsSource("big.bin", data.size.toLong(), "application/octet-stream") { GatedStream(data, stopped) }))
+                assertTrue("the upload never started", sink.firstWrite.await(10, TimeUnit.SECONDS))
+                sender.stop()
+            } finally {
+                stopped.countDown()
+            }
             assertTrue("the sender did not end the transfer as cancelled", waitForState(states, "cancelled"))
             assertTrue("the part was not discarded", sink.discarded.await(10, TimeUnit.SECONDS))
             assertFalse("the part was committed after the switch went off", sink.committed.get())
@@ -258,21 +268,21 @@ private class SinkState(private val failWith: IOException? = null) : LsSink {
     }
 }
 
-// Bytes that arrive slowly, so a transfer is still running when the switch goes off.
-private class SlowStream(private val data: ByteArray, private val chunk: Int = 8192, private val pauseMs: Long = 20) : InputStream() {
+// Send enough to flush the buffered TLS output, then hold the rest until stop() returns.
+private class GatedStream(private val data: ByteArray, private val stopped: CountDownLatch) : InputStream() {
     private var pos = 0
 
     override fun read(): Int {
         if (pos >= data.size) return -1
-        Thread.sleep(pauseMs)
+        if (pos >= data.size / 2) check(stopped.await(15, TimeUnit.SECONDS)) { "stop timed out" }
         return data[pos++].toInt() and 0xff
     }
 
     override fun read(b: ByteArray, off: Int, len: Int): Int {
         if (pos >= data.size) return -1
         if (len == 0) return 0
-        Thread.sleep(pauseMs)
-        val n = minOf(len, chunk, data.size - pos)
+        if (pos >= data.size / 2) check(stopped.await(15, TimeUnit.SECONDS)) { "stop timed out" }
+        val n = minOf(len, 8192, data.size - pos)
         System.arraycopy(data, pos, b, off, n)
         pos += n
         return n

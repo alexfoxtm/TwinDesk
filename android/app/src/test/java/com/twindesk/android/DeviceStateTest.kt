@@ -4,9 +4,11 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.robolectric.annotation.experimental.LazyApplication
 
 @org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
 @org.robolectric.annotation.Config(sdk = [34], manifest = org.robolectric.annotation.Config.NONE)
+@LazyApplication(LazyApplication.LazyLoad.ON)
 class DeviceStateTest {
     @Test fun currentSnapshotSendsOnlyChangesOrAsks() {
         val session = Any()

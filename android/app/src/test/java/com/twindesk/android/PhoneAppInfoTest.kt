@@ -9,9 +9,11 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.experimental.LazyApplication
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], manifest = Config.NONE)
+@LazyApplication(LazyApplication.LazyLoad.ON)
 class PhoneAppInfoTest {
     @Test fun requestBuildsOnlyTheAppDetailsIntent() {
         val intent = requireNotNull(phoneAppInfoIntent("com.example.Notes_2"))
