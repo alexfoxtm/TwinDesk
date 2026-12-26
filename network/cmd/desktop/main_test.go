@@ -53,10 +53,23 @@ func TestDesktopStatusLine(t *testing.T) {
 			t.Fatalf("json id %d parsed as %d", id, call.ID)
 		}
 	}
-	for _, raw := range []string{`{"id":01,"request":{"op":"status"}}`, `{"id":-1,"request":{"op":"status"}}`, `{"id":1.0,"request":{"op":"status"}}`, ""} {
+	for _, raw := range []string{
+		`{"id":01,"request":{"op":"status"}}`,
+		`{"id":-1,"request":{"op":"status"}}`,
+		`{"id":1.0,"request":{"op":"status"}}`,
+		`{"id":18446744073709551616,"request":{"op":"status"}}`,
+		`{"id":21000000000000000000,"request":{"op":"status"}}`,
+		`{"id":30000000000000000000,"request":{"op":"status"}}`,
+		`{"id":99999999999999999999,"request":{"op":"status"}}`,
+		"",
+	} {
 		if _, ok := desktopStatusID([]byte(raw)); ok {
 			t.Fatalf("accepted %s", raw)
 		}
+	}
+	var overflow bytes.Buffer
+	if err := dispatchDesktopLine(json.NewEncoder(&overflow), []byte(`{"id":21000000000000000000,"request":{"op":"status"}}`)); err != nil || overflow.Len() != 0 {
+		t.Fatalf("overflow id wrote %q, %v", overflow.Bytes(), err)
 	}
 }
 

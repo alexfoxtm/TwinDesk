@@ -20,6 +20,7 @@ func getReplyBuf() *[]byte {
 	n := len(replyFree.list)
 	if n > 0 {
 		bp := replyFree.list[n-1]
+		replyFree.list[n-1] = nil
 		replyFree.list = replyFree.list[:n-1]
 		replyFree.Unlock()
 		return bp
@@ -29,10 +30,11 @@ func getReplyBuf() *[]byte {
 	return &b
 }
 
-func putReplyBuf(bp *[]byte) {
-	if cap(*bp) > 64*1024 {
+func putReplyBuf(bp *[]byte, buf []byte) {
+	if cap(buf) > 64*1024 {
 		return
 	}
+	*bp = buf[:0]
 	replyFree.Lock()
 	if len(replyFree.list) < 8 {
 		replyFree.list = append(replyFree.list, bp)
@@ -44,8 +46,7 @@ func marshalReply(r reply) string {
 	bp := getReplyBuf()
 	buf := appendReply((*bp)[:0], r)
 	out := string(buf)
-	*bp = buf
-	putReplyBuf(bp)
+	putReplyBuf(bp, buf)
 	return out
 }
 

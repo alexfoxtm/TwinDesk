@@ -60,8 +60,7 @@ func EncodeDesktopReply(out *json.Encoder, id uint64, raw string) error {
 		ID    uint64          `json:"id"`
 		Reply json.RawMessage `json:"reply"`
 	}{ID: id, Reply: buf})
-	*bp = buf
-	putReplyBuf(bp)
+	putReplyBuf(bp, buf)
 	return err
 }
 

@@ -39,16 +39,20 @@ func desktopStatusID(line []byte) (uint64, bool) {
 	if len(digits) == 0 || len(digits) > 20 || digits[0] == '0' {
 		return 0, false
 	}
+	const (
+		maxUint64Div10 = ^uint64(0) / 10
+		maxUint64Mod10 = ^uint64(0) % 10
+	)
 	var id uint64
 	for _, c := range digits {
 		if c < '0' || c > '9' {
 			return 0, false
 		}
-		next := id*10 + uint64(c-'0')
-		if next < id {
+		d := uint64(c - '0')
+		if id > maxUint64Div10 || (id == maxUint64Div10 && d > maxUint64Mod10) {
 			return 0, false
 		}
-		id = next
+		id = id*10 + d
 	}
 	return id, true
 }
