@@ -31,6 +31,12 @@
   // screen reader for a change and announced again (the same rule as UI.row's hint).
   const setText = (n, v) => { v = String(v); if (n.textContent !== v) n.textContent = v; };
   const setAttr = (n, k, v) => { v = String(v); if (n.getAttribute(k) !== v) n.setAttribute(k, v); };
+  const setHidden = (n, v) => { if (n.hidden !== v) n.hidden = v; };
+  const setChecked = (n, v) => { if (n.checked !== !!v) n.checked = !!v; };
+  const setDisabled = (n, v) => { if (n.disabled !== v) n.disabled = v; };
+  const setFill = (input, fill) => {
+    if (input.style.getPropertyValue?.('--fill') !== fill) input.style.setProperty('--fill', fill);
+  };
   // A speaker control's name: the translated action, then the speaker it acts on
   // ("Volume: Desk speakers"), so a screen reader tells the tick, sliders and gear apart.
   const spoken = (action, name) => (name ? action + ': ' + name : action);
@@ -53,7 +59,7 @@
     const paint = () => {
       setText(out, pct(input.value));
       setAttr(input, 'aria-valuetext', out.textContent);
-      input.style.setProperty('--fill', (Number(input.value) * 100) + '%');
+      setFill(input, (Number(input.value) * 100) + '%');
     };
     input.oninput = () => {
       dragging = true;
@@ -68,7 +74,7 @@
       setName(name) { setAttr(input, 'aria-label', spoken(t('Volume'), name)); },
       set(v) {
         if (dragging || v == null) return;
-        input.value = String(v);
+        if (input.value !== String(v)) input.value = String(v);
         paint();
       },
     };
@@ -100,13 +106,13 @@
     };
     const show = (on) => {
       const had = !on && !row.hidden && typeof document !== 'undefined' && document.activeElement === input;
-      row.hidden = !on;
+      setHidden(row, !on);
       gear.classList.toggle('on', on);
       setAttr(gear, 'aria-expanded', on ? 'true' : 'false');
       if (had && !(blocked && blocked())) handBack();
     };
     show(false);
-    const paint = () => { setText(out, t('{ms} ms', { ms: input.value })); setAttr(input, 'aria-valuetext', out.textContent); input.style.setProperty('--fill', (Number(input.value) / 5) + '%'); };
+    const paint = () => { setText(out, t('{ms} ms', { ms: input.value })); setAttr(input, 'aria-valuetext', out.textContent); setFill(input, (Number(input.value) / 5) + '%'); };
     const onKey = (e) => {
       if (e.key !== 'Escape' || row.hidden) return;
       e.preventDefault();
@@ -130,7 +136,12 @@
       input,
       hide: () => show(false),
       setName(n) { who = n || ''; setAttr(gear, 'aria-label', spoken(t('Sync'), who)); setAttr(input, 'aria-label', spoken(t('Delay'), who)); },
-      set(v) { if (dragging) return; input.value = String(Math.max(0, Math.min(500, Number(v) || 0))); paint(); },
+      set(v) {
+        if (dragging) return;
+        const value = String(Math.max(0, Math.min(500, Number(v) || 0)));
+        if (input.value !== value) input.value = value;
+        paint();
+      },
     };
   }
 
@@ -263,7 +274,12 @@
       } catch (_) { return false; }
     };
     function focusBack(id) {
-      if (!id || modalInFront()) return;
+      if (!id) return;
+      // A state push usually leaves the very same control focused. Only search the
+      // tree for a replacement if focus moved or the control became unavailable.
+      const active = document.activeElement;
+      if (active?.__smxFocus === id && !active.disabled && list.contains?.(active) && visible(active)) return;
+      if (modalInFront()) return;
       const find = (n, want) => {
         if (!n) return null;
         if (n.__smxFocus === want) return n;
@@ -332,7 +348,7 @@
       const def = mine.find((o) => o.def);
       setText(selfName, def ? def.name : UI.fill('{me}'));
       selfVol.setName(def ? def.name : ''); // this computer's own volume names the speaker it plays on
-      modeRow.hidden = !own || !api.soundOwn;
+      setHidden(modeRow, !own || !api.soundOwn);
       modeSeg.set(custom ? 'custom' : 'system');
       if (own && api.soundOwn && def && def.id !== saidDef) { saidDef = def.id; api.soundOwn({ def: def.id }); } // never a copy on the default one
       // The key is the speakers' ids, never their names: a rename refreshes the kept row in place,
@@ -372,16 +388,16 @@
         x.vol.setName(o.name);
         x.sync.setName(o.name);
         const on = route.find((y) => y.id === o.id);
-        x.c.checked = !!on;
-        x.c.disabled = !own || !api.soundOwn;
-        x.volEl.hidden = !on;
+        setChecked(x.c, on);
+        setDisabled(x.c, !own || !api.soundOwn);
+        setHidden(x.volEl, !on);
         if (!on) x.sync.hide();
         x.r.classList.toggle('off', !on);
         if (on) { x.vol.set(on.vol); x.sync.set(on.delay); }
       }
-      ownBox.hidden = !extra.length;
+      setHidden(ownBox, !extra.length);
       setText(ownNote, !custom ? '' : !extra.length ? t('No other speaker on this computer') : own.unsupported ? t(own.unsupported) : '');
-      ownNote.hidden = !ownNote.textContent;
+      setHidden(ownNote, !ownNote.textContent);
     }
     listeners.add(() => { if (s) render(); });
     let volAt = 0;
@@ -497,13 +513,16 @@
             sync.setName(name);
             markSpeaker('dev|' + owner, o, c, vol, sync);
             const hit = devOn ? rt.find((x) => x.id === o.id) : null;
-            c.checked = !!hit;
-            volEl.hidden = !hit;
+            setChecked(c, hit);
+            setHidden(volEl, !hit);
             if (!hit) sync.hide();
             r.classList.toggle('off', !hit);
             if (hit) { vol.set(hit.vol); sync.set(hit.delay); }
           },
-          lock(on) { c.disabled = on; c.title = on ? t('At least one speaker plays it. Untick the device to stop its sound there') : ''; },
+          lock(on) {
+            setDisabled(c, on);
+            setAttr(c, 'title', on ? t('At least one speaker plays it. Untick the device to stop its sound there') : '');
+          },
         };
       }
       return {
@@ -512,7 +531,7 @@
         update(next) {
           d = next;
           const on = onOf(d);
-          check.checked = on;
+          setChecked(check, on);
           setText(name, d.name);
           setAttr(check, 'aria-label', name.textContent); // follows a rename
           setAttr(modeSeg.el, 'aria-label', name.textContent); // the group's name is the device it belongs to
@@ -520,15 +539,15 @@
           row.classList.toggle('off', !on);
           const stt = status(d);
           setText(st, stt.text);
-          st.className = 'smx-status ' + stt.cls;
+          if (st.className !== 'smx-status ' + stt.cls) st.className = 'smx-status ' + stt.cls;
           const side = sideOf(d);
           const outs = side ? side.outs || [] : []; // every speaker it has, ticked or not
           route = (side && Array.isArray(side.route)) ? side.route.slice() : [];
           const choose = !!(side && side.choose); // a phone (or an older TwinDesk): its System default only
           const custom = choose && !!side.custom;
-          modeRow.hidden = !outs.length || !choose;
+          setHidden(modeRow, !outs.length || !choose);
           modeSeg.set(custom ? 'custom' : 'system');
-          outsEl.hidden = !outs.length || !custom;
+          setHidden(outsEl, !outs.length || !custom);
           const def = outs.find((o) => o.def);
           if (!choose && def && !st.textContent) setText(st, t('Plays on {speaker}', { speaker: def.name }));
           if (!outs.length && d.connected !== false && !st.textContent) setText(st, t('Its speakers show once it says them (an older TwinDesk there: once the sound plays)'));
@@ -586,15 +605,15 @@
       // another device, or a speaker picked here. Else it's ticked and stays so (unticking would do nothing).
       const elsewhere = devs.some((d) => d.sendOn) || !!(a.own && a.own.mode === 'custom' && (a.own.outs || []).length);
       setAttr(selfCheck, 'aria-label', UI.fill(t('Play on {me} too'))); // follows a rename
-      selfCheck.checked = !a.muteLocal || !elsewhere;
-      selfCheck.disabled = !elsewhere;
-      selfCheck.title = elsewhere ? '' : t('Plays here while nothing else plays this sound');
+      setChecked(selfCheck, !a.muteLocal || !elsewhere);
+      setDisabled(selfCheck, !elsewhere);
+      setAttr(selfCheck, 'title', elsewhere ? '' : t('Plays here while nothing else plays this sound'));
       if (tab === 'out') paintOwn();
       if (tab === 'out' && Date.now() - volAt > 1500 && el.offsetParent) readVolume(); // the slider follows Windows' volume
       for (const d of devs) rows.get(ownerOf(d)).update(d);
-      empty.hidden = devs.length > 0;
+      setHidden(empty, devs.length > 0);
       setText(empty, tab === 'out' ? t('No other computer is connected: its speakers show here once it is.') : t('No computer is connected.'));
-      syncCard.hidden = tab !== 'out' || !devs.length;
+      setHidden(syncCard, tab !== 'out' || !devs.length);
       syncSw.set(!!a.sync);
       syncRow.setHint(a.sync && !a.muteLocal ? t('Every computer plays 0.2 s late, so speakers in one room play together. {me}’s own speakers play without the delay.') : t('Every computer plays 0.2 s late, so speakers in one room play together.'));
       focusBack(keepFocus);
