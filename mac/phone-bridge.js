@@ -1352,10 +1352,6 @@ class PhoneBridge extends EventEmitter {
       return [];
     }
   }
-
-  setupView() {
-    return { state: this.state, message: this.message, pairing: !!this.pairing };
-  }
 }
 
 module.exports = { PhoneBridge };

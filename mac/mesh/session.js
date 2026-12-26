@@ -264,8 +264,7 @@ class Session extends EventEmitter {
   fromHost(msg, ctx, ws) {
     if (ctx !== this.ctx) return;
     const explicitWs = arguments.length >= 3;
-    let sock = null;
-    let stamp = null;
+    let sock, stamp;
     if (!explicitWs) {
       sock = (ctx && ctx.ws) || null;
       stamp = physical(ctx) ? ctx : null;
