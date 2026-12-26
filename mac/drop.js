@@ -71,15 +71,24 @@ const NAME_MAX_BYTES = 255;
 const HIGH_WATER = 8 * 1024 * 1024;
 const writes = () => ({ q: Promise.resolve(), pending: 0, err: null, wake: null });
 
-// All of buf at the file's current end.
-function writeAll(fd, buf, position = null) {
+// Drain one queued group, including a short write in the middle of a buffer.
+function writeAll(fd, { buffers, bytes }, position) {
   return new Promise((resolve, reject) => {
-    const go = (off) => fs.write(fd, buf, off, buf.length - off, position === null ? null : position + off, (err, n) => {
+    const go = () => {
+      if (buffers.length === 1) fs.write(fd, buffers[0], 0, buffers[0].length, position, done);
+      else fs.writev(fd, buffers, position, done);
+    };
+    const done = (err, n) => {
       if (err) return reject(err);
-      if (off + n < buf.length) return go(off + n);
-      resolve();
-    });
-    go(0);
+      if (n === bytes) return resolve();
+      if (!n) return reject(new Error('File write made no progress'));
+      bytes -= n;
+      if (position !== null) position += n;
+      while (n >= buffers[0].length) n -= buffers.shift().length;
+      if (n) buffers[0] = buffers[0].subarray(n);
+      go();
+    };
+    go();
   });
 }
 
@@ -88,7 +97,7 @@ function writeAll(fd, buf, position = null) {
 function hashFile(file) {
   return new Promise((resolve, reject) => {
     const hash = crypto.createHash('sha256');
-    const rs = fs.createReadStream(file);
+    const rs = fs.createReadStream(file, { highWaterMark: 1024 * 1024 });
     rs.on('data', (b) => hash.update(b));
     rs.on('error', reject);
     rs.on('end', () => resolve(hash.digest('hex')));
@@ -995,6 +1004,7 @@ class Drop extends EventEmitter {
     if (Object.hasOwn(m, 'to')) return refuse('not_allowed'); // explicit destinations must go through the Mesh relay
     if (m.drop === 'photo-save-as' || m.drop === 'photo-move') return this._offerPhoto(m, ctx, ws);
     if (m.drop === 'folder-sync') return this._offerFolderSync(m, ctx, ws, refuse);
+    if ((m.name != null && typeof m.name !== 'string') || (m.rel != null && typeof m.rel !== 'string')) return refuse('bad_message');
     if (m.drop === 'send' || m.drop === 'paste' || m.drop === 'rezume') return this._offerBatch(m, refuse, ctx, ws); // rezume: a document taken here (shared/rezume.js)
     if (!this._accepts()) return refuse('not_allowed');
     const size = Number(m.size);
@@ -1492,18 +1502,29 @@ class Drop extends EventEmitter {
 
   // Queue writes in order. Folder sync aborts as soon as its staging check fails.
   _write(t, buf) {
+    if (!buf.length && !t.folderSync) return;
     const pos = t.proposed ? t.pos : null;
     if (t.proposed) t.pos += buf.length;
     t.pending += buf.length;
+    // Join only writes still waiting for their turn. Never delay the first write
+    // or combine folder sync's per-chunk staging checks.
+    if (t.tail && t.tail.buffers.length < 32 && t.tail.bytes + buf.length <= 2 * 1024 * 1024) {
+      t.tail.buffers.push(buf);
+      t.tail.bytes += buf.length;
+      return;
+    }
+    const group = { buffers: [buf], bytes: buf.length };
+    if (!t.folderSync) t.tail = group;
     t.q = t.q.then(() => {
+      if (t.tail === group) t.tail = null;
       if (t.err || t.fd === null) return;
       // Folder sync starts at byte 0 in its own stage. A resumed ordinary file writes at its checked offset.
-      if (!t.folderSync) return writeAll(t.fd, buf, pos).catch((e) => { t.err = e; });
+      if (!t.folderSync) return writeAll(t.fd, group, pos).catch((e) => { t.err = e; });
       if (t.discarded) return;
       try { writeStagedFile(t.fsStage, t.fd, buf); }
       catch (e) { this._abort(t.id, e.message, true); }
     }).then(() => {
-      t.pending -= buf.length;
+      t.pending -= group.bytes;
       if (t.pending <= HIGH_WATER / 2) this._wake(t);
     });
   }
@@ -1893,13 +1914,16 @@ class Drop extends EventEmitter {
     const fx2Hashes = t.fx2 && Array.isArray(t.rangeHashes) ? t.rangeHashes : null;
     // A continuation cut again before its first new byte still has the ranges it proposed. One that was
     // refused was emptied (_restart), so no complete range is found below. Not for fx2: its hashes have them.
-    if (!(t.got > 0) && !(t.proposed && !t.fx2) && !(fx2Hashes && fx2Hashes.some((h) => typeof h === 'string'))) return null;
+    if (fx2Hashes ? typeof fx2Hashes[0] !== 'string' : !(t.got > 0) && !(t.proposed && !t.fx2)) return null;
     const ranges = plan(t.size);
+    // A resume must have at least one complete range and one still to send.
+    if (ranges.length < 2) return null;
     // The staged fd is write-only: hash through a read-only one.
     let fd;
     try { fd = fs.openSync(t.tmp, 'r'); } catch (_) { return null; }
     try {
       const len = fs.fstatSync(fd).size;
+      if (!fx2Hashes && len < ranges[0].len) return null;
       const hashes = [];
       const whole = crypto.createHash('sha256');
       const buf = Buffer.allocUnsafe(1024 * 1024);
