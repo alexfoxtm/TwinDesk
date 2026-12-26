@@ -463,21 +463,19 @@ class FolderSync(core: Core) : Feature(core) {
 
     // ---- names ----
 
-    private val ignore = listOf(
-        Regex("^\\.twindesk$"), Regex("^\\.DS_Store$"), Regex("^\\._"), Regex("^Thumbs\\.db$", RegexOption.IGNORE_CASE),
-        Regex("^desktop\\.ini$", RegexOption.IGNORE_CASE), Regex("^Icon\\r$"), Regex("^~\\$"),
-        Regex("^\\.~lock\\..*#$"), Regex("\\.(crdownload|part|partial|download)$", RegexOption.IGNORE_CASE),
-        Regex("^\\.Trash"), Regex("^\\\$RECYCLE\\.BIN$", RegexOption.IGNORE_CASE), Regex("^System Volume Information$", RegexOption.IGNORE_CASE),
-        Regex("^\\.fseventsd$"), Regex("^\\.Spotlight-V100$"),
-    )
-
-    private fun ignored(name: String) = ignore.any { it.containsMatchIn(name) } // as r.test there: a prefix or a suffix is enough
-
     private fun safe(name: String): Boolean =
         name.isNotEmpty() && name != "." && name != ".." && !name.contains('\\') && !name.contains('/') &&
             name.none { it.code < 32 || it.code == 127 } && name.toByteArray(Charsets.UTF_8).size <= 255
 
     companion object {
+        // Group the anchored rules by case sensitivity. A prefix or download suffix alone can match.
+        private val ignore = Regex("^(?:\\.twindesk$|\\.DS_Store$|\\._|Icon\\r$|~\\$|\\.~lock\\..*#$|\\.Trash|\\.fseventsd$|\\.Spotlight-V100$)")
+        private val ignoreSystem = Regex("^(?:Thumbs\\.db|desktop\\.ini|\\\$RECYCLE\\.BIN|System Volume Information)$", RegexOption.IGNORE_CASE)
+        private val ignoreDownload = Regex("\\.(crdownload|part|partial|download)$", RegexOption.IGNORE_CASE)
+
+        internal fun ignored(name: String) =
+            ignore.containsMatchIn(name) || ignoreSystem.containsMatchIn(name) || ignoreDownload.containsMatchIn(name)
+
         private const val TREE = "folderSyncTree"
         private const val SEL = "folderSyncSel"
         private const val ON = "folderSyncOn"
