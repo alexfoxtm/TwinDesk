@@ -796,7 +796,7 @@
       case 'clip': S.clip = { text: m.text || '', at: m.at, from: m.from, history: m.history || S.clip.history }; refresh('clipboard', 'overview'); if (copyWant) copyLatest(); break;
       case 'chat.all': S.chat = m.items || []; lastDownload = null; refresh('files', 'drop', 'overview'); break;
       case 'chat.add':
-        S.chat = [...S.chat, m.item];
+        S.chat = S.chat.concat([m.item]);
         if (m.item.from === 'pc' && !document.hidden && cur !== 'drop' && cur !== 'files') toast(m.item.file ? tr('{name} sent {file}', { name: pcName(), file: m.item.file.name }) : `${pcName()}: ${String(m.item.text).slice(0, 60)}`);
         refresh('files', 'drop', 'overview');
         break;
@@ -2255,6 +2255,13 @@
   }
 
   // ---- Clipboard ----
+  function clipPreview(text) {
+    // A history entry can be 20,000 characters. Only scan past the prefix if
+    // folding whitespace left too few characters to fill the preview.
+    let preview = text.slice(0, 240).replace(/\s+/g, ' ');
+    if (preview.length < 120 && text.length > 240) preview = text.replace(/\s+/g, ' ');
+    return preview.slice(0, 120);
+  }
   BUILD.clipboard = (page) => {
     const hd = head(tr('Clipboard'));
     const text = el('div', { class: 'clip-text' });
@@ -2278,7 +2285,7 @@
       when.textContent = S.clip.at ? ago(S.clip.at) : '';
       const h = (S.clip.history || []).slice(1, 12);
       histWrap.hidden = !h.length;
-      hist.replaceChildren(...h.map((x) => row(x.text.replace(/\s+/g, ' ').slice(0, 120), `${x.from || ''} · ${ago(x.at)}`, [btn(tr('Copy'), () => copy(x.text), 'small')])));
+      hist.replaceChildren(...h.map((x) => row(clipPreview(x.text), `${x.from || ''} · ${ago(x.at)}`, [btn(tr('Copy'), () => copy(x.text), 'small')])));
     };
   };
 
