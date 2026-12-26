@@ -652,8 +652,9 @@ UI.tab({
         // a folder leaves the selection (and its anchor), and an armed Delete must be asked
         // again rather than apply to it.
         const wasDir = new Map(items.map((it) => [it.name, !!it.dir]));
+        const compareNames = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' }).compare;
         items = (m.items || []).filter((x) => x && typeof x.name === 'string' && x.name)
-          .sort((a, b) => (b.dir - a.dir) || a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
+          .sort((a, b) => (b.dir - a.dir) || compareNames(a.name, b.name));
         const byName = new Map(items.map((it) => [it.name, it])); // one pass, not a find per chosen name
         for (const name of chosen) {
           const it = byName.get(name);

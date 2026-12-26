@@ -135,9 +135,8 @@
         b.onclick = (e) => { e.stopPropagation(); fn(); };
         return b;
       };
-      const time = (at) => new Date(at).toLocaleTimeString(I18n.locale || undefined, { hour: 'numeric', minute: '2-digit' });
 
-      function bubble(x) {
+      function bubble(x, at, time) {
         const kids = [];
         if (!x.mine || x.to !== '*') {
           const who = x.mine ? tr('To {name}', { name: x.toName || tr('one device') }) : x.to === '*' ? x.name : tr('{name}, only to you', { name: x.name });
@@ -151,7 +150,8 @@
         if (typeof x.delivered === 'boolean') {
           kids.push(el('div', { class: 'hub-status', text: tr(x.delivered ? 'Delivered' : 'Awaiting receipt') }));
         }
-        const acts = el('div', { class: 'drop-acts' }, [el('span', { class: 'drop-time', text: time(x.at), title: new Date(x.at).toLocaleString() })]);
+        const label = Number.isNaN(at.getTime()) ? at.toString() : time.format(at);
+        const acts = el('div', { class: 'drop-acts' }, [el('span', { class: 'drop-time', text: label, title: at.toLocaleString() })]);
         if (x.file) {
           acts.append(small('open', tr('Open'), () => call({ do: 'open', id: x.id })), small('save', tr('Save to Downloads'), () => call({ do: 'save', id: x.id })), small('folder', tr('Show in folder'), () => call({ do: 'reveal', id: x.id })));
         }
@@ -178,11 +178,13 @@
         empty.hidden = v.items.length > 0;
         const atEnd = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 80;
         const nodes = [];
+        const time = v.items.length && new Intl.DateTimeFormat(I18n.locale || undefined, { hour: 'numeric', minute: '2-digit' });
         let day = '';
         for (const x of v.items) {
-          const d = new Date(x.at).toDateString();
+          const at = new Date(x.at);
+          const d = at.toDateString();
           if (d !== day) { day = d; nodes.push(el('div', { class: 'hub-day', text: clock(x.at) })); }
-          nodes.push(bubble(x));
+          nodes.push(bubble(x, at, time));
         }
         bubbles.replaceChildren(...nodes);
         if (atEnd || paint.first) scroll.scrollTop = scroll.scrollHeight;
