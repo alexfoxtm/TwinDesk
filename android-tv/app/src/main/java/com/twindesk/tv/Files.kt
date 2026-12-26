@@ -12,7 +12,9 @@ import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import android.system.ErrnoException
 import android.system.Os
+import android.system.OsConstants
 import android.util.Log
 import android.webkit.MimeTypeMap
 import com.twindesk.android.Proto
@@ -24,7 +26,12 @@ import okhttp3.Request
 import okhttp3.RequestBody
 import okio.BufferedSink
 import org.json.JSONObject
+import java.io.File
 import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
+import java.nio.file.LinkOption
+import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -36,8 +43,9 @@ private const val FILE_RESUME = "file.resume" // W->M {id, off}: the sender chec
 class Files(private val tv: Tv) {
     private enum class Disposition { NONE, PARK, ABORT }
 
-    // uri: the MediaStore row (Android 10 and later); file: Downloads/TwinDesk/… itself on Android 8 and 9.
-    private class Incoming(val id: String, val batch: String, val name: String, val rel: String, val from: String, val size: Long, val r: FileResume.Receive, val uri: Uri?, val file: java.io.File?) {
+    // uri: the MediaStore row (Android 10 and later); file: Downloads/TwinDesk/… on older TVs.
+    private class Incoming(val id: String, val batch: String, val name: String, val rel: String, val from: String, val size: Long, val r: FileResume.Receive, val uri: Uri?, val file: File?) {
+        val fileKey = file?.let { fileKeyOf(it) }
         val lock = Any()
         @Volatile var pulling = false
         @Volatile var heldEnd: JSONObject? = null
@@ -51,7 +59,7 @@ class Files(private val tv: Tv) {
         @Volatile var off = 0L // where sending starts after they checked out
     }
     // An interrupted file kept for a later offer of the same rel: its ranges are whole from the start.
-    private class Partial(val from: String, val rel: String, val name: String, val size: Long, val off: Long, val hashes: List<String>, val uri: Uri?, val file: java.io.File?)
+    private class Partial(val from: String, val rel: String, val name: String, val size: Long, val off: Long, val hashes: List<String>, val uri: Uri?, val file: File?, val fileKey: Any?)
     private class Batch(val id: String, val count: Int) { var done = 0; var ok = true; var first = "" }
 
     private val io = Executors.newSingleThreadExecutor { r -> Thread(r, "tv-files").apply { isDaemon = true } }
@@ -149,11 +157,21 @@ class Files(private val tv: Tv) {
         val kept = if (from.isEmpty()) null else partials[key]
         try {
             val uri: Uri?
-            val file: java.io.File?
+            val file: File?
+            val sink: FileResume.Sink
             if (kept != null) {
                 partials.remove(key)
                 uri = kept.uri
                 file = kept.file
+                sink = if (uri != null) openMedia(uri) else {
+                    if (file == null || kept.fileKey == null || fileKeyOf(file) != kept.fileKey) throw IOException("file replaced")
+                    val resumed = openFile(file, false, Build.VERSION.SDK_INT) ?: throw IOException("no file")
+                    if (fileKeyOf(file) != kept.fileKey) {
+                        resumed.close()
+                        throw IOException("file replaced")
+                    }
+                    resumed
+                }
             } else if (Build.VERSION.SDK_INT >= 29) {
                 val values = ContentValues().apply {
                     put(MediaStore.Downloads.DISPLAY_NAME, name)
@@ -163,19 +181,18 @@ class Files(private val tv: Tv) {
                 }
                 uri = tv.ctx.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: throw IOException("no space")
                 file = null
+                sink = openMedia(uri)
             } else {
-                // Android 8 and 9: the folder itself, with the storage permission (asked for in MainActivity).
                 @Suppress("DEPRECATION")
-                val dir = java.io.File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS), (listOf("TwinDesk") + rel.dropLast(1)).joinToString("/"))
-                dir.mkdirs()
-                var f = java.io.File(dir, name)
-                var i = 2
-                val dot = name.lastIndexOf('.')
-                while (f.exists()) f = java.io.File(dir, if (dot > 0) "${name.substring(0, dot)} ${i++}${name.substring(dot)}" else "$name ${i++}")
+                val downloads = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS)
+                val root = File(downloads.canonicalFile, "TwinDesk")
+                if (root.canonicalFile != root) throw IOException("outside the folder")
+                val reserved = createNew(root, rel, Build.VERSION.SDK_INT)
                 uri = null
-                file = f
+                file = reserved.first
+                sink = reserved.second
             }
-            val r = FileResume.Receive(size, openSink(uri, file), kept?.hashes ?: emptyList())
+            val r = FileResume.Receive(size, sink, kept?.hashes ?: emptyList())
             incoming[id] = Incoming(id, batchId, if (uri == null) file!!.name else name, raw, from, size, r, uri, file)
             // The ranges we have whole: the Mac checks them before it skips a byte.
             if (kept != null) tv.send(msg(Proto.T.FILE_ACCEPT, "id" to id, "resume" to org.json.JSONArray(kept.hashes)))
@@ -183,18 +200,90 @@ class Files(private val tv: Tv) {
             note(if (batch.count == 1) "Receiving $name…" else "Receiving ${batch.count} files…")
         } catch (e: Exception) {
             Log.w("TwinDeskTV", "offer $name: ${e.message}")
-            if (kept != null) partials[key] = kept
+            if (kept != null && (kept.uri != null || (kept.fileKey != null && kept.file?.let { fileKeyOf(it) } == kept.fileKey))) partials[key] = kept
             refuse(id, "not_allowed")
             finished(batch, false)
         }
     }
 
-    private fun openSink(uri: Uri?, file: java.io.File?): FileResume.Sink =
-        if (uri != null) MediaSink(tv.ctx.contentResolver.openFileDescriptor(uri, "rw") ?: throw IOException("no file"))
-        else FileSink(file ?: throw IOException("no file"))
+    private fun openMedia(uri: Uri) =
+        MediaSink(tv.ctx.contentResolver.openFileDescriptor(uri, "rw") ?: throw IOException("no file"))
 
-    // The Downloads entry on Android 10 and later, or the file itself on 8 and 9, read and written
-    // at an offset so a resumed file goes on where the Mac checked.
+    companion object {
+        private const val NAMES_MAX = 10_000
+        // FileTime when available, milliseconds on Android 7.
+        private data class Hint(val next: Int, val modified: Any)
+        private val hints = object : LinkedHashMap<Triple<File, String, String>, Hint>(128, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Triple<File, String, String>, Hint>) = size > 128
+        }
+
+        private fun fileKeyOf(file: File): Any? = runCatching {
+            if (Build.VERSION.SDK_INT >= 26) java.nio.file.Files.readAttributes(file.toPath(),
+                java.nio.file.attribute.BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS).fileKey()
+            else Os.lstat(file.path).let { it.st_dev to it.st_ino }
+        }.getOrNull()
+
+        private fun deleteIfOurs(file: File?, key: Any?) {
+            if (file != null && key != null && fileKeyOf(file) == key) file.delete()
+        }
+
+        // Pre-MediaStore Downloads. Reserve directly on the handle that receives the bytes.
+        internal fun createNew(dir: File, rel: List<String>, sdk: Int): Pair<File, FileResume.Sink> {
+            if (rel.isEmpty() || rel.any { it.isEmpty() || it == "." || it == ".." || '/' in it || '\\' in it })
+                throw IOException("invalid path")
+            val base = dir.canonicalFile
+            if (!base.isDirectory && !base.mkdirs() && !base.isDirectory) throw IOException("not a folder")
+            val canonical = if (rel.size == 1) base else {
+                val parent = File(dir, rel.dropLast(1).joinToString("/"))
+                if (!parent.canonicalFile.startsWith(base)) throw IOException("outside the folder")
+                if (!parent.isDirectory) parent.mkdirs()
+                if (!parent.isDirectory) throw IOException("not a folder")
+                parent.canonicalFile.also { if (!it.startsWith(base)) throw IOException("outside the folder") }
+            }
+            val name = rel.last()
+            val dot = name.lastIndexOf('.')
+            val (stem, ext) = if (dot > 0) name.substring(0, dot) to name.substring(dot) else name to ""
+            val key = Triple(canonical, stem, ext)
+            fun modified() = runCatching {
+                if (sdk >= 26) java.nio.file.Files.getLastModifiedTime(canonical.toPath()) else canonical.lastModified()
+            }.getOrNull()
+            val hint = synchronized(hints) { hints[key] }
+            val start = if (hint != null && hint.modified == modified()) hint.next else 2
+            for (probe in 0 until NAMES_MAX) {
+                val i = if (probe == 0) 1 else 2 + (start - 2 + probe - 1) % (NAMES_MAX - 1)
+                val candidate = File(canonical, if (i == 1) name else "$stem $i$ext")
+                if (i == 1 && hint != null && sdk >= 26 && java.nio.file.Files.exists(candidate.toPath(), LinkOption.NOFOLLOW_LINKS)) continue
+                val sink = openFile(candidate, true, sdk) ?: continue
+                val stamp = modified()
+                if (stamp != null) synchronized(hints) { hints[key] = Hint(if (i == NAMES_MAX) 2 else i + 1, stamp) }
+                return candidate to sink
+            }
+            throw IOException("no free name")
+        }
+
+        private fun openFile(file: File, create: Boolean, sdk: Int): FileResume.Sink? {
+            if (sdk >= 26) return openChannel(file, create)
+            // Android 7 lacks java.nio.file. O_EXCL gives the same atomic reservation.
+            val flags = OsConstants.O_RDWR or OsConstants.O_NOFOLLOW or
+                (if (create) OsConstants.O_CREAT or OsConstants.O_EXCL else 0)
+            val fd = try { Os.open(file.path, flags, OsConstants.S_IRUSR or OsConstants.S_IWUSR) } catch (e: ErrnoException) {
+                if (create && e.errno == OsConstants.EEXIST) return null
+                throw e
+            }
+            return try { MediaSink(ParcelFileDescriptor.dup(fd)) } finally { Os.close(fd) }
+        }
+
+        @android.annotation.TargetApi(26)
+        private fun openChannel(file: File, create: Boolean): FileResume.Sink? = try {
+            FileSink(FileChannel.open(file.toPath(), StandardOpenOption.READ, StandardOpenOption.WRITE,
+                if (create) StandardOpenOption.CREATE_NEW else LinkOption.NOFOLLOW_LINKS))
+        } catch (e: java.nio.file.FileAlreadyExistsException) {
+            if (!create) throw e
+            null
+        }
+    }
+
+    // MediaStore and Android 7 both provide a descriptor for reads and writes at an offset.
     private class MediaSink(private val pfd: ParcelFileDescriptor) : FileResume.Sink {
         private val fd = pfd.fileDescriptor
         override fun read(off: Long, len: Int): ByteArray? {
@@ -221,25 +310,29 @@ class Files(private val tv: Tv) {
         override fun close() { pfd.close() }
     }
 
-    private class FileSink(f: java.io.File) : FileResume.Sink {
-        private val raf = java.io.RandomAccessFile(f, "rw")
+    private class FileSink(private val channel: FileChannel) : FileResume.Sink {
         override fun read(off: Long, len: Int): ByteArray? {
-            raf.seek(off)
-            val b = ByteArray(len)
-            var n = 0
-            while (n < len) { val r = raf.read(b, n, len - n); if (r < 0) break; n += r }
-            return if (n == 0) null else if (n == len) b else b.copyOf(n)
+            val buf = ByteBuffer.allocate(len)
+            while (buf.hasRemaining() && channel.read(buf, off + buf.position()) > 0) {}
+            return when (buf.position()) {
+                0 -> null
+                len -> buf.array()
+                else -> buf.array().copyOf(buf.position())
+            }
         }
-        override fun write(off: Long, b: ByteArray, len: Int) { raf.seek(off); raf.write(b, 0, len) }
-        override fun truncate(off: Long) { raf.setLength(off) }
-        override fun close() { raf.close() }
+        override fun write(off: Long, b: ByteArray, len: Int) {
+            val buf = ByteBuffer.wrap(b, 0, len)
+            while (buf.hasRemaining()) if (channel.write(buf, off + buf.position()) <= 0) throw IOException("write failed")
+        }
+        override fun truncate(off: Long) { channel.truncate(off) }
+        override fun close() { channel.close() }
     }
 
     // A file that didn't arrive whole: gone again.
     private fun drop(f: Incoming) {
         runCatching { f.r.close() }
         f.uri?.let { runCatching { tv.ctx.contentResolver.delete(it, null, null) } }
-        f.file?.delete()
+        deleteIfOurs(f.file, f.fileKey)
     }
 
     private fun partialKey(from: String, rel: String, size: Long) = "$from\n$rel\n$size"
@@ -268,7 +361,7 @@ class Files(private val tv: Tv) {
         runCatching { f.r.close() }
         val key = partialKey(f.from, f.rel, f.size)
         partials.remove(key)?.let { discard(it) }
-        partials[key] = Partial(f.from, f.rel, f.name, f.size, kept.off, kept.hashes, f.uri, f.file)
+        partials[key] = Partial(f.from, f.rel, f.name, f.size, kept.off, kept.hashes, f.uri, f.file, f.fileKey)
         while (partials.size > 8) {
             val oldest = partials.entries.first()
             partials.remove(oldest.key)
@@ -278,7 +371,7 @@ class Files(private val tv: Tv) {
 
     private fun discard(p: Partial) {
         p.uri?.let { runCatching { tv.ctx.contentResolver.delete(it, null, null) } }
-        p.file?.delete()
+        deleteIfOurs(p.file, p.fileKey)
     }
 
     private fun refuse(id: String, why: String) { tv.send(msg(Proto.T.FILE_REFUSE, "id" to id, "why" to why)) }
