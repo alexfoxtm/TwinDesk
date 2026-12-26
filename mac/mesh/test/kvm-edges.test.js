@@ -217,4 +217,4 @@ test('the phone drops while this Mac drives it: Kvm goes home', async () => {
   }
 });
 
-runTests(tests);
+runTests(tests, { virtualTime: true });

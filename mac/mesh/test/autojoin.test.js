@@ -298,4 +298,4 @@ test('addGrant: stored like a pairing, once, and the list is capped', async () =
   }
 });
 
-runTests(tests);
+runTests(tests, { virtualTime: true });

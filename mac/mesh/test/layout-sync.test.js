@@ -402,4 +402,4 @@ test('the same arrangement on five Macs, a full mesh: each edit arrives once eve
   }
 });
 
-runTests(tests);
+runTests(tests, { virtualTime: true });

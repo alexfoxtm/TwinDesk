@@ -72,4 +72,4 @@ test('a full mesh of five: every pair linked, a notification reaches every other
   }
 });
 
-runTests(tests);
+runTests(tests, { virtualTime: true });

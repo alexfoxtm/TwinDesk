@@ -246,4 +246,4 @@ test('Mac hub: IP-to-IP resume, fallback socket, and same-device-ID replacement 
   }
 });
 
-runTests(tests);
+runTests(tests, { virtualTime: true });

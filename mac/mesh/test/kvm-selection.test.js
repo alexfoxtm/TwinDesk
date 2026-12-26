@@ -596,4 +596,4 @@ test('kvm.take at offset 0 lands at the start of the side; a missing offset is t
   }
 });
 
-runTests(tests);
+runTests(tests, { virtualTime: true });

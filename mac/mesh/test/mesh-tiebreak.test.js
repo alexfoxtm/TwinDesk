@@ -432,4 +432,4 @@ test('Connect to a Mac in Direct mode, which dials on the invite, makes one sess
   }
 });
 
-runTests(tests);
+runTests(tests, { virtualTime: true });

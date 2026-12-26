@@ -384,4 +384,4 @@ function snaps(N) {
   }
 }
 
-runTests(tests);
+runTests(tests, { virtualTime: true });
