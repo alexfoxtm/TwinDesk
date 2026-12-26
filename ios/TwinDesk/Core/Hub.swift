@@ -30,7 +30,7 @@ final class Hub: Feature, PHPhotoLibraryChangeObserver {
     private var ids: [String: String] = [:] // wire id -> PHAsset.localIdentifier
     private var wireByLocal: [String: String] = [:] // main queue, shared by albums, pages and backup
     private var nextId = 1
-    private var want: [String] = [] // thumbnails still to send, the computer's order
+    private var want: [String] = [] // next thumbnail at the end, so each dequeue is constant time
     private var pumping = false
     // Save As accepts only the ids this computer's own listing issued on its current route: the
     // phone-to-phone session fills the same id table (page), but its listing is not theirs to save.
@@ -336,7 +336,7 @@ final class Hub: Feature, PHPhotoLibraryChangeObserver {
 
     // These next: the ones still waiting from before are dropped (scrolled past).
     private func thumbs(_ list: [String]) {
-        want = Array(list.prefix(300))
+        want = list.prefix(300).reversed()
         guard !pumping, !want.isEmpty else { return }
         pumping = true
         pump()
@@ -349,7 +349,7 @@ final class Hub: Feature, PHPhotoLibraryChangeObserver {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.01) { self.pump() }
             return
         }
-        let id = want.removeFirst()
+        let id = want.removeLast()
         image(id, 256, quality: 0.72, fast: true) { data in
             self.core.send(msg("media.thumb", ["id": id, "data": data ?? NSNull()]))
             DispatchQueue.main.async { self.pump() }
@@ -644,7 +644,10 @@ final class Hub: Feature, PHPhotoLibraryChangeObserver {
                 try? FileManager.default.removeItem(at: dir)
                 return done([])
             }
-            done(urls.sorted { $0.path < $1.path })
+            guard urls.count > 1 else { return done(urls) }
+            // Resolve each path once on main, keeping the original URL for the transfer.
+            let keyed = urls.map { (path: $0.path, url: $0) }
+            done(keyed.sorted { $0.path < $1.path }.map { $0.url })
         }
     }
 

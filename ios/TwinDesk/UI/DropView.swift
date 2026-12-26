@@ -230,6 +230,7 @@ private struct DropBubble: View {
     private func linked(_ s: String) -> String {
         let esc = s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "*", with: "\\*").replacingOccurrences(of: "_", with: "\\_")
             .replacingOccurrences(of: "`", with: "\\`").replacingOccurrences(of: "[", with: "\\[").replacingOccurrences(of: "]", with: "\\]")
+        guard esc.utf8.contains(UInt8(ascii: ":")) else { return esc }
         return esc.replacingOccurrences(of: "(https?://[^\\s<>]+)", with: "<$1>", options: .regularExpression)
     }
 }

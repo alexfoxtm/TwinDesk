@@ -240,8 +240,8 @@ final class Clip: Feature {
         DispatchQueue.global(qos: .userInitiated).async {
             for i in 0..<parts {
                 while self.core.link.queued() > 512 * 1024 { usleep(10_000) }
-                let from = i * per
-                let chunk = png.subdata(in: from..<min(png.count, from + per))
+                let from = png.startIndex + i * per
+                let chunk = png[from..<min(png.endIndex, from + per)]
                 self.core.send(msg(Proto.T.clipImagePart, ["id": id, "i": i, "data": chunk.base64EncodedString()]))
             }
         }
