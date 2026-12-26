@@ -56,6 +56,27 @@ const BIN_IN = Math.ceil(PIECE / 3) * 4; // a put's piece, as base64
 const PHONE_REQ = 'dbg.phone.req';
 const PHONE_RES = 'dbg.phone.res';
 
+// A scan can cover 16 MiB. Keep only contiguous runs of matches, without
+// splitting the entire log into an array. Replies always end each match in LF.
+function matchingLines(bytes, needle) {
+  const text = bytes.toString('utf8');
+  const runs = [];
+  let lines = 0, run = 0, start = 0;
+  for (;;) {
+    const lf = text.indexOf('\n', start);
+    const end = lf < 0 ? text.length : lf;
+    if (text.slice(start, end).includes(needle)) lines++;
+    else {
+      if (run < start) runs.push(text.slice(run, start));
+      run = end + 1;
+    }
+    if (lf < 0) break;
+    start = lf + 1;
+  }
+  if (run <= text.length) runs.push(text.slice(run), '\n');
+  return { lines, bin: Buffer.from(runs.join('')) };
+}
+
 class MeshDebug {
   // bus: the hub's (on, send(id, msg), connectedIds()). self: this device's id.
   // route(id) -> the id of the connected device to send to for `id` (itself when direct), or null.
@@ -362,10 +383,9 @@ class MeshDebug {
       if (bytes.length !== len) throw err('log unavailable');
       return { data, bin: bytes };
     }
-    const lines = bytes.toString('utf8').split('\n').filter(line => line.includes(args.grep));
-    const bin = Buffer.from(lines.length ? lines.join('\n') + '\n' : '');
+    const { lines, bin } = matchingLines(bytes, args.grep);
     if (bin.length > len) throw err('log unavailable');
-    return { data: { ...data, grep: args.grep, lines: lines.length }, bin };
+    return { data: { ...data, grep: args.grep, lines }, bin };
   }
 
   // phone: a phone connected here's tools (answered as that phone, `from` its id), else ours.
@@ -489,10 +509,10 @@ class MeshDebug {
     let buf = await this._read(f, from, len, local);
     if (args.grep) {
       const needle = String(args.grep).slice(0, 200);
-      const lines = buf.toString('utf8').split('\n').filter((l) => l.includes(needle));
-      buf = Buffer.from(lines.join('\n') + (lines.length ? '\n' : ''));
+      const { lines, bin } = matchingLines(buf, needle);
+      buf = bin;
       if (buf.length > cap) buf = buf.subarray(buf.length - cap);
-      return { data: { file: f.name, size, from, len, grep: needle, lines: lines.length }, bin: buf };
+      return { data: { file: f.name, size, from, len, grep: needle, lines }, bin: buf };
     }
     return { data: { file: f.name, size, from, len: buf.length }, bin: buf };
   }

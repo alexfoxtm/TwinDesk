@@ -81,9 +81,13 @@
       const at = world[dev];
       if (!at) continue;
       const list = screensOf(displays, dev, phone(dev));
-      const b = bounds(list);
-      const o = sentOf(displays, dev).length ? originOf(at) : {};
-      const ox = o.ox === undefined ? b.x : o.ox, oy = o.oy === undefined ? b.y : o.oy;
+      // screensOf returns the shared defaults only when no valid monitor was sent.
+      // Placement needs just the top left, and only when there's no stored origin.
+      let { ox, oy } = list === PC || list === PHONE ? {} : originOf(at);
+      if (ox === undefined) {
+        ox = oy = Infinity;
+        for (const d of list) { ox = Math.min(ox, d.x); oy = Math.min(oy, d.y); }
+      }
       for (const d of list) out.push({ dev, id: d.id, x: at.x + d.x - ox, y: at.y + d.y - oy, w: d.w, h: d.h });
     }
     return out;
@@ -183,12 +187,19 @@
         // Our own monitors beyond this edge: the edge isn't outer there.
         const own = mine.filter((o) => o !== m && Math.abs(ahead(o, side, e)) < 1).map((o) => along(o, side));
         for (const [a, b] of subtract(...along(m, side), own)) {
-          const cands = others.filter((c) => ahead(c, side, e) > -1).map((c) => ({ c, span: along(c, side) }))
-            .filter((x) => Math.min(b, x.span[1]) - Math.max(a, x.span[0]) >= 1);
+          const cands = [];
+          const marks = new Set([a, b]);
+          for (const c of others) {
+            if (!(ahead(c, side, e) > -1)) continue;
+            const span = along(c, side);
+            if (!(Math.min(b, span[1]) - Math.max(a, span[0]) >= 1)) continue;
+            cands.push({ c, span });
+            for (const v of span) if (v > a && v < b) marks.add(v);
+          }
           if (!cands.length) continue;
-          const marks = [...new Set([a, b, ...cands.flatMap((x) => x.span).filter((v) => v > a && v < b)])].sort((p, q) => p - q);
-          for (let i = 0; i < marks.length - 1; i++) {
-            const p = marks[i], q = marks[i + 1];
+          const sorted = [...marks].sort((p, q) => p - q);
+          for (let i = 0; i < sorted.length - 1; i++) {
+            const p = sorted[i], q = sorted[i + 1];
             const here = cands.filter((x) => x.span[0] <= p && x.span[1] >= q).map((x) => x.c);
             // Walk out from the edge: what touches the front; offline ones are crossed, the front moving
             // to their far edge.
