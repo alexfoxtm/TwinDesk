@@ -112,7 +112,6 @@ UI.tab({
     }
 
     // ---- Recent as a table (HIG 5.3) ----
-    // The feed still paints its hidden bubble list; this table is what the person sees and drives.
     // Rows are newest first. ↑/↓ (Home/End) select, Return opens (or copies), ⌘C copies,
     // ⌫ removes, and a context menu (or the Actions buttons) holds the rest.
     const table = el('div', { class: 'clip-table', attrs: { role: 'grid', 'aria-label': t('Recent'), 'aria-multiselectable': 'false' } });
@@ -121,13 +120,11 @@ UI.tab({
     const heads = {};
     let sort = { key: 'at', dir: -1 };
     let selectedId = null;
-    let lastItems = [];
     let orderIds = [];
     let rowsById = new Map();
     let menuEl = null;
-    let paintKey = '';
+    let paintedSort = null;
 
-    const itemById = (id) => lastItems.find((h) => h.historyId === id) || null;
     const copyable = (h) => !!(h && (h.image ? h.image.copy : !h.truncated));
     const openKind = (h) => {
       if (!h || h.image || h.truncated || h.clipped || !api.openClip) return '';
@@ -146,7 +143,6 @@ UI.tab({
       const button = el('button', { class: 'clip-sort', text: label });
       button.onclick = () => {
         sort = { key, dir: sort.key === key ? -sort.dir : key === 'at' ? -1 : 1 };
-        paintKey = '';
         if (UI.state) paintTable(UI.state);
       };
       const th = el('div', { class: `clip-th clip-${key}`, attrs: { role: 'columnheader', 'aria-sort': 'none' } }, [button]);
@@ -161,7 +157,7 @@ UI.tab({
     );
     table.append(head, rowsEl);
 
-    // Replace the feed's bubble list in place, keeping it hidden and painted by the feed.
+    // Hide the bubble list before the feed's first paint so it needn't build a second copy.
     const bubbles = typeof body.querySelector === 'function' ? body.querySelector('.hub-bubbles') : null;
     if (bubbles && bubbles.parentNode) {
       bubbles.hidden = true;
@@ -183,8 +179,9 @@ UI.tab({
       return list;
     }
 
-    function actButton(label, fn) {
+    function actButton(action, label, fn) {
       const b = UI.button(label, () => {}, 'small');
+      b.dataset.clipAction = action;
       b.onclick = (e) => {
         if (e && e.stopPropagation) e.stopPropagation();
         fn();
@@ -192,7 +189,7 @@ UI.tab({
       return b;
     }
 
-    function rowFor(h, s) {
+    function rowFor(h, s, pinLimit) {
       const id = h.historyId;
       const row = el('div', {
         class: `clip-tr clip-row${h.pinned ? ' pinned' : ''}`,
@@ -214,11 +211,11 @@ UI.tab({
       );
       const acts = el('div', { class: 'clip-td clip-acts', attrs: { role: 'gridcell' } });
       const kind = openKind(h);
-      if (kind) acts.append(actButton(openLabel(kind), () => api.openClip({ id })));
-      if (copyable(h)) acts.append(actButton(t('Copy'), () => api.copyHistory({ id })));
+      if (kind) acts.append(actButton('open', openLabel(kind), () => api.openClip({ id })));
+      if (copyable(h)) acts.append(actButton('copy', t('Copy'), () => api.copyHistory({ id })));
       if (api.pinHistory) {
-        const pin = actButton(t(h.pinned ? 'Unpin' : 'Pin'), () => api.pinHistory({ id, pinned: !h.pinned }));
-        pin.disabled = !h.pinned && !!(s.clipboard && s.clipboard.pinLimitReached);
+        const pin = actButton('pin', t(h.pinned ? 'Unpin' : 'Pin'), () => api.pinHistory({ id, pinned: !h.pinned }));
+        pin.disabled = !h.pinned && pinLimit;
         acts.append(pin);
       }
       row.append(acts);
@@ -230,19 +227,19 @@ UI.tab({
       row.oncontextmenu = (e) => {
         if (e && e.preventDefault) e.preventDefault();
         select(id, false);
-        openMenu(h, s, e);
+        openMenu(h, pinLimit, e);
       };
       return row;
     }
 
     function select(id, focus = true) {
       selectedId = id;
-      for (const [rowId, row] of rowsById) {
+      for (const [rowId, { row }] of rowsById) {
         const on = rowId === id;
         row.setAttribute('aria-selected', String(on));
         row.setAttribute('tabindex', on ? '0' : '-1');
       }
-      const row = rowsById.get(id);
+      const row = rowsById.get(id)?.row;
       if (focus && row && row.focus) row.focus();
     }
 
@@ -255,28 +252,60 @@ UI.tab({
     function paintTable(s) {
       const items = (s.clipboard && s.clipboard.history) || [];
       const peerName = UI.clipRecipientLabel && UI.peer ? UI.peer(s).name : '';
-      const key = JSON.stringify([peerName, items.map((h) => [h.historyId, h.at, h.dir, h.from, h.to, h.text, h.size, h.pinned,
-        h.image && [h.image.w, h.image.h, h.image.shot, h.image.copy], h.truncated, h.clipped]), sort]);
-      if (key === paintKey) { // only time has passed: the rows stay, so a focused one keeps the keyboard
-        for (const h of lastItems) {
-          const when = rowsById.get(h.historyId)?.querySelector('.clip-when');
+      const pinLimit = !!s.clipboard?.pinLimitReached;
+      const resort = paintedSort !== sort;
+      let changed = resort || items.length !== rowsById.size;
+      const next = new Map();
+      for (const [index, h] of items.entries()) {
+        const key = JSON.stringify([peerName, pinLimit, h.at, h.dir, h.from, h.to, h.text, h.size, h.pinned,
+          h.image && [h.image.w, h.image.h, h.image.shot, h.image.copy], h.truncated, h.clipped]);
+        const old = rowsById.get(h.historyId);
+        if (old?.key === key) {
+          if (old.index !== index) changed = true; // a stable sort keeps input order on ties
+          old.index = index;
           const text = (UI.ago && UI.ago(h.at)) || '';
-          if (when && when.textContent !== text) when.textContent = text;
+          if (old.when && old.when.textContent !== text) old.when.textContent = text;
+          next.set(h.historyId, old);
+        } else {
+          changed = true;
+          next.set(h.historyId, { key, index, item: h });
         }
-        return;
       }
-      paintKey = key;
-      lastItems = items;
+      if (!changed) return;
+      paintedSort = sort;
       const list = sorted(items, s);
       orderIds = list.map((h) => h.historyId);
-      if (selectedId != null && !orderIds.includes(selectedId)) selectedId = orderIds[0] ?? null;
-      if (selectedId == null && orderIds.length) selectedId = orderIds[0];
-      rowsById = new Map();
-      const nodes = list.map((h) => { const row = rowFor(h, s); rowsById.set(h.historyId, row); return row; });
+      const previous = selectedId;
+      if (selectedId == null || !next.has(selectedId)) selectedId = orderIds.length ? orderIds[0] : null;
       const active = typeof document !== 'undefined' ? document.activeElement : null;
-      const keep = active && active.dataset ? active.dataset.clipRow : null;
-      rowsEl.replaceChildren(...nodes);
-      if (keep != null && rowsById.has(Number(keep)) && rowsById.get(Number(keep)).focus) rowsById.get(Number(keep)).focus();
+      const focused = active?.closest?.('.clip-row') || active;
+      const keep = focused?.dataset?.clipRow;
+      const nodes = list.map((h) => {
+        const entry = next.get(h.historyId);
+        if (!entry.row) {
+          entry.row = rowFor(h, s, pinLimit);
+          entry.when = entry.row.querySelector('.clip-when');
+        }
+        return entry.row;
+      });
+      // Remove stale rows first. Inserting at the head then leaves every surviving row attached,
+      // including the focused button. A re-sort or edit can move or replace that button.
+      if (resort || !rowsEl.insertBefore) rowsEl.replaceChildren(...nodes);
+      else {
+        for (const [id, entry] of rowsById) if (next.get(id) !== entry) entry.row.remove();
+        for (const [i, row] of nodes.entries()) {
+          const here = rowsEl.children[i];
+          if (here !== row) rowsEl.insertBefore(row, here || null);
+        }
+      }
+      rowsById = next;
+      if (previous !== selectedId && previous != null) select(selectedId, false);
+      if (keep != null && document.activeElement !== active) {
+        const row = rowsById.get(Number(keep))?.row;
+        const action = active.dataset.clipAction;
+        const button = action && row?.querySelector(`[data-clip-action="${action}"]`);
+        (button && !button.disabled ? button : row)?.focus({ preventScroll: true });
+      }
       table.hidden = !items.length;
       updateHeads();
     }
@@ -296,7 +325,7 @@ UI.tab({
       b.onclick = () => { closeMenu(); fn(); };
       return b;
     }
-    function openMenu(h, s, ev) {
+    function openMenu(h, pinLimit, ev) {
       closeMenu();
       if (typeof document === 'undefined' || !document.body) return;
       const id = h.historyId;
@@ -304,7 +333,7 @@ UI.tab({
       const kind = openKind(h);
       if (kind) items.push(menuItem(openLabel(kind), () => api.openClip({ id })));
       if (copyable(h)) items.push(menuItem(t('Copy'), () => api.copyHistory({ id })));
-      if (api.pinHistory) items.push(menuItem(t(h.pinned ? 'Unpin' : 'Pin'), () => api.pinHistory({ id, pinned: !h.pinned }), !h.pinned && !!(s.clipboard && s.clipboard.pinLimitReached)));
+      if (api.pinHistory) items.push(menuItem(t(h.pinned ? 'Unpin' : 'Pin'), () => api.pinHistory({ id, pinned: !h.pinned }), !h.pinned && pinLimit));
       if (api.removeHistory) items.push(menuItem(t('Remove'), () => api.removeHistory({ id })));
       if (!items.length) return;
       menuEl = el('div', { class: 'clip-menu', attrs: { role: 'menu' } }, items);
@@ -319,7 +348,7 @@ UI.tab({
 
     table.onkeydown = (e) => {
       if (!e || !e.key) return;
-      const h = itemById(selectedId);
+      const h = rowsById.get(selectedId)?.item;
       const meta = e.metaKey || e.ctrlKey;
       if (meta && (e.key === 'c' || e.key === 'C')) {
         if (h && copyable(h)) { api.copyHistory({ id: selectedId }); if (e.preventDefault) e.preventDefault(); }
@@ -347,7 +376,7 @@ UI.tab({
         return;
       }
       if ((e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) && h) {
-        openMenu(h, UI.state, null);
+        openMenu(h, !!UI.state.clipboard?.pinLimitReached, null);
         if (e.preventDefault) e.preventDefault();
       }
     };

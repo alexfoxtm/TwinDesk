@@ -349,6 +349,12 @@
     let feedKey = '';
     function paint(s) {
       const items = o.kind === 'clip' ? ((s.clipboard && s.clipboard.history) || []) : ((s.notifs && s.notifs.history) || []);
+      // The Mac Clipboard table owns the rows. Keep the feed's empty state and Clear button.
+      if (o.kind === 'clip' && bubbles.hidden) {
+        if (empty.hidden !== !!items.length) empty.hidden = !!items.length;
+        if (clear.disabled !== !items.length) clear.disabled = !items.length;
+        return;
+      }
       const key = JSON.stringify([items.map((x) => [x.at, x.id, x.dir, x.from, x.on, x.historyId, x.pinned, x.to, x.truncated, x.clipped, x.image?.copy]), mesh(s)]);
       if (key === feedKey) return;
       feedKey = key;

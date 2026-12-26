@@ -122,12 +122,20 @@ function startWeb(o) {
   }
   if (o.deck) o.deck(hub.deckBus); // the Deck (shared/deck.js), only while its module is on
 
-  let pushed = 0;
+  let pushed = -Infinity;
+  let pendingPush = null;
+  const push = () => {
+    pendingPush = null;
+    pushed = Date.now();
+    o.pushState();
+  };
   hub.on('change', () => {
     if (media) media.active(hub.running && hub.socks.size > 0);
     // A device's chat or clipboard changes often: the window hears at most 5 times a second.
-    const now = Date.now();
-    if (now - pushed > 200) { pushed = now; o.pushState(); } else setTimeout(o.pushState, 220);
+    if (pendingPush) return;
+    const elapsed = Date.now() - pushed;
+    if (elapsed >= 200 || elapsed < 0) push();
+    else pendingPush = setTimeout(push, 200 - elapsed);
   });
 
   const apply = () => (cfg().on ? hub.start() : hub.stop());
@@ -232,6 +240,7 @@ function startWeb(o) {
     },
     shutdown() {
       try { hub.stop(); } catch (_) {}
+      clearTimeout(pendingPush);
     },
   };
 }
