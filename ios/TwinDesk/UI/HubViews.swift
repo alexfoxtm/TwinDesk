@@ -2,7 +2,6 @@
 // Photos (this iPhone's library and TwinDesk's folder on the computer's Photos and Phone Files
 // pages) and Camera (this iPhone's camera on the computer).
 import SwiftUI
-import Photos
 import UIKit
 import AVFoundation
 

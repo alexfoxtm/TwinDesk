@@ -2,9 +2,10 @@
 
 ## What leaves your devices
 
-- **Nothing goes through a server.** Devices talk to each other directly: the local network,
-  Bluetooth LE, Wi-Fi Direct or a phone's hotspot, a USB cable, or your own Tailscale tailnet. There
-  are no TwinDesk accounts, servers or relays, and no telemetry.
+- **Device connections** can use the local network, Bluetooth LE, Wi-Fi Direct or a phone's
+  hotspot, a USB cable, or your own Tailscale tailnet. If you configure [your own relay](../relay.md),
+  it can forward traffic between an Android phone and your Mac when the phone can’t find the Mac
+  locally. There are no TwinDesk accounts and no telemetry.
 - **The update check** asks GitHub's public releases for a newer version. Turn it off in General ›
   Updates.
 - **TwinDesk Web's notifications** are Web Push sent by your computer itself.

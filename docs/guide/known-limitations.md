@@ -5,8 +5,8 @@ issue when there is one.
 
 ## Every platform
 
-- **Away from home needs Tailscale.** Off the local network, devices reach each other over a
-  Tailscale tailnet, Bluetooth, Wi-Fi Direct or a cable. There's no TwinDesk relay server.
+- **Away from home.** A paired Android phone can reach your Mac over Tailscale or through
+  [a relay you run](../relay.md).
 - **Pairing tokens are files** protected by your account's file permissions, not the keychain
   ([SECURITY.md](../../SECURITY.md#known-limitations)).
 
@@ -29,10 +29,12 @@ issue when there is one.
 
 - **No App Store version.** The IPA is installed with AltStore, SideStore or the computer's TwinDesk
   iPhone page, and a free Apple ID's signature lasts 7 days, so it's refreshed by itself.
-- **No calls, texts or the phone's storage.** iOS gives no app access to them.
+- **Calls and texts** are unavailable. When enabled, **Phone Files** can browse only
+  TwinDesk’s own folder in Files.
 - **The computer's mouse doesn't cross onto an iPhone.** iOS doesn't allow input from other apps.
-- **In the background**, the session moves to Bluetooth, and screens and big files wait until
-  TwinDesk is open again.
+- **In the background**, TwinDesk prefers Bluetooth by default. Active screen sharing and file
+  transfers prevent the switch. Under **General › Background**, choose **Wi-Fi** to stay on
+  the network while iOS keeps TwinDesk running.
 
 ## Multi-device (Mesh)
 
