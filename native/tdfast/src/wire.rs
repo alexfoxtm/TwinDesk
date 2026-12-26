@@ -4,8 +4,8 @@
 //   AAD = bytes 0..12, nonce = 00000000 ‖ seq (8 bytes LE).
 //   keys = HKDF-SHA256(key, empty salt, "twindesk-il-v1 host" | "twindesk-il-v1 guest", 32).
 
-use aes_gcm::aead::{Aead, KeyInit, Payload};
-use aes_gcm::{Aes256Gcm, Nonce};
+use aes_gcm::aead::{AeadInPlace, KeyInit};
+use aes_gcm::{Aes256Gcm, Nonce, Tag};
 use hkdf::Hkdf;
 use sha2::Sha256;
 
@@ -54,30 +54,49 @@ fn nonce(seq: u64) -> [u8; 12] {
     n
 }
 
-pub fn seal(key: &Aes256Gcm, typ: u8, seq: u64, body: &[u8]) -> Vec<u8> {
-    let mut hdr = [0u8; HDR];
+/// Write the complete datagram into caller-owned storage.
+pub fn seal_into<'a>(key: &Aes256Gcm, typ: u8, seq: u64, body: &[u8], out: &'a mut [u8]) -> Option<&'a [u8]> {
+    let pkt = out.get_mut(..HDR + body.len() + TAG)?;
+    let (hdr, rest) = pkt.split_at_mut(HDR);
+    let (ct, tag) = rest.split_at_mut(body.len());
     hdr[0] = b'T';
     hdr[1] = b'L';
     hdr[2] = VER;
     hdr[3] = typ;
     hdr[4..12].copy_from_slice(&seq.to_le_bytes());
     let n = nonce(seq);
-    let ct = key.encrypt(Nonce::from_slice(&n), Payload { msg: body, aad: &hdr }).expect("seal");
-    let mut out = Vec::with_capacity(HDR + ct.len());
-    out.extend_from_slice(&hdr);
-    out.extend_from_slice(&ct);
-    out
+    ct.copy_from_slice(body);
+    let mac = key.encrypt_in_place_detached(Nonce::from_slice(&n), hdr, ct).ok()?;
+    tag.copy_from_slice(&mac);
+    Some(pkt)
+}
+
+pub fn seal(key: &Aes256Gcm, typ: u8, seq: u64, body: &[u8]) -> Vec<u8> {
+    let mut pkt = vec![0; HDR + body.len() + TAG];
+    seal_into(key, typ, seq, body, &mut pkt).expect("seal");
+    pkt
+}
+
+/// Authenticate and decrypt in the receive buffer. The lane checks replay after authentication.
+pub fn open_into<'a>(key: &Aes256Gcm, pkt: &'a mut [u8]) -> Option<(u8, u64, &'a [u8])> {
+    if pkt.len() < HDR + TAG || pkt.len() > MAX_PACKET || pkt[0] != b'T' || pkt[1] != b'L' || pkt[2] != VER {
+        return None;
+    }
+    let (hdr, rest) = pkt.split_at_mut(HDR);
+    let (body, tag) = rest.split_at_mut(rest.len() - TAG);
+    let seq = u64::from_le_bytes(hdr[4..12].try_into().ok()?);
+    let n = nonce(seq);
+    key.decrypt_in_place_detached(Nonce::from_slice(&n), hdr, body, Tag::from_slice(tag)).ok()?;
+    Some((hdr[3], seq, body))
 }
 
 /// (type, seq, body), or None (not ours, or not authentic).
 pub fn open(key: &Aes256Gcm, pkt: &[u8]) -> Option<(u8, u64, Vec<u8>)> {
-    if pkt.len() < HDR + TAG || pkt.len() > MAX_PACKET || pkt[0] != b'T' || pkt[1] != b'L' || pkt[2] != VER {
-        return None;
-    }
-    let seq = u64::from_le_bytes(pkt[4..12].try_into().ok()?);
-    let n = nonce(seq);
-    let body = key.decrypt(Nonce::from_slice(&n), Payload { msg: &pkt[HDR..], aad: &pkt[..HDR] }).ok()?;
-    Some((pkt[3], seq, body))
+    let mut buf = [0; MAX_PACKET];
+    let data = buf.get_mut(..pkt.len())?;
+    data.copy_from_slice(pkt);
+    let (typ, seq, body) = open_into(key, data)?;
+    Some((typ, seq, body.to_vec()))
 }
 
 /// 64-wide sliding replay window: each slot holds the last seq seen there.
