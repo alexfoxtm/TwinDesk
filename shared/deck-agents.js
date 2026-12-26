@@ -139,6 +139,8 @@ function codexSession(first, lines, mtime, { sessions = true, quota = true } = {
   for (const l of first) { const e = json(l); if (e && e.type === 'session_meta' && e.payload) { cwd = e.payload.cwd || ''; break; } }
   for (const l of lines) {
     if (!sessions && !l.includes('"token_count"')) continue;
+    // Skip bulky response items. A JSON escape can spell either event type.
+    if (sessions && typeof l === 'string' && !l.includes('"event_msg"') && !l.includes('"turn_context"') && !l.includes('\\u')) continue;
     const e = json(l);
     if (!e || !e.payload) continue;
     const p = e.payload;

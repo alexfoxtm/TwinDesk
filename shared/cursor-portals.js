@@ -80,12 +80,22 @@ function desktopOffset(displays, endpointValue, offset) {
   return (display[start] + Math.max(0, Math.min(1, offset)) * display[length] - lo) / (hi - lo);
 }
 
+function finiteRect(d) {
+  return Number.isFinite(d.x) && Number.isFinite(d.y) && Number.isFinite(d.w) && Number.isFinite(d.h);
+}
+
+function portalDisplay(displays, id) {
+  if (!Array.isArray(displays)) return null;
+  const d = displays.find((item) => item.id === id);
+  return d && finiteRect(d) && d.w >= 4 && d.h >= 4 ? d : null;
+}
+
 // Exact destination inside the selected display. Unlike a desktop-wide edge offset, this does not
 // accidentally pick another monitor when their positions overlap along an axis.
 function entryPoint(displays, target, offset) {
-  if (!Array.isArray(displays) || !target || !SIDES.has(target.side) || !Number.isFinite(offset)) return null;
-  const d = displays.find((item) => item.id === target.display);
-  if (!d || ![d.x, d.y, d.w, d.h].every(Number.isFinite) || d.w < 4 || d.h < 4) return null;
+  if (!target || !SIDES.has(target.side) || !Number.isFinite(offset)) return null;
+  const d = portalDisplay(displays, target.display);
+  if (!d) return null;
   const t = Math.max(0, Math.min(1, offset));
   const x = Math.max(d.x + 2, Math.min(d.x + d.w - 2, d.x + t * d.w));
   const y = Math.max(d.y + 2, Math.min(d.y + d.h - 2, d.y + t * d.h));
@@ -98,14 +108,16 @@ function entryPoint(displays, target, offset) {
 // Whether an interval has no adjacent local display. Occupied source intervals require a held
 // shortcut; destination intervals can also be occupied while their return route is armed.
 function exposed(displays, e) {
-  if (!Array.isArray(displays) || !endpoint(e)) return false;
-  const d = displays.find((item) => item.id === e.display);
-  if (!d || ![d.x, d.y, d.w, d.h].every(Number.isFinite) || d.w < 4 || d.h < 4) return false;
+  const d = endpoint(e) && portalDisplay(displays, e.display);
+  return !!d && exposedOn(displays, e, d);
+}
+
+function exposedOn(displays, e, d) {
   const vertical = e.side === 'left' || e.side === 'right';
   const start = vertical ? d.y : d.x, len = vertical ? d.h : d.w;
   const lo = start + e.from * len, hi = start + e.to * len;
   return !displays.some((other) => {
-    if (other === d || ![other.x, other.y, other.w, other.h].every(Number.isFinite)) return false;
+    if (other === d || !finiteRect(other)) return false;
     const sameEdge = e.side === 'left' ? Math.abs(other.x + other.w - d.x) < 1
       : e.side === 'right' ? Math.abs(other.x - (d.x + d.w)) < 1
         : e.side === 'top' ? Math.abs(other.y + other.h - d.y) < 1
@@ -118,12 +130,13 @@ function exposed(displays, e) {
 // An occupied source edge is safe to intercept only with an explicit held shortcut; otherwise
 // normal local movement between the two displays must remain possible.
 function usableSource(displays, rule) {
-  if (!rule || !endpoint(rule.source) || !entryPoint(displays, rule.source, rule.source.from)) return false;
-  return exposed(displays, rule.source) || (Array.isArray(rule.modifiers) && rule.modifiers.length > 0) || !!rule.key;
+  const d = rule && endpoint(rule.source) && portalDisplay(displays, rule.source.display);
+  if (!d) return false;
+  return exposedOn(displays, rule.source, d) || (Array.isArray(rule.modifiers) && rule.modifiers.length > 0) || !!rule.key;
 }
 
 function usableTarget(displays, target) {
-  return !!endpoint(target) && !!entryPoint(displays, target, target.from);
+  return !!endpoint(target) && !!portalDisplay(displays, target.display);
 }
 
 // A local portal links two different displays on this computer.
@@ -137,7 +150,7 @@ function usableLocal(displays, rule) {
 function center(displays, id) {
   if (!Array.isArray(displays) || !displays.length) return null;
   const d = displays.find((x) => x.id === id);
-  if (!d || ![d.x, d.y, d.w, d.h].every(Number.isFinite)) return null;
+  if (!d || !finiteRect(d)) return null;
   const x0 = Math.min(...displays.map((x) => x.x)), y0 = Math.min(...displays.map((x) => x.y));
   const x1 = Math.max(...displays.map((x) => x.x + x.w)), y1 = Math.max(...displays.map((x) => x.y + x.h));
   if (!(x1 > x0) || !(y1 > y0)) return null;
