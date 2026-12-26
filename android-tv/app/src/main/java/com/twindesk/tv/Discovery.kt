@@ -17,7 +17,11 @@ import java.net.NetworkInterface
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.concurrent.thread
 
-data class Found(val id: String, val name: String, val os: String, val address: String, val port: Int, val fp: String, val lastSeen: Long, val invited: Boolean)
+data class Found(val id: String, val name: String, val os: String, val address: String, val port: Int, val fp: String, val lastSeen: Long, val invited: Boolean) {
+    // Most beacons just refresh lastSeen. Fold the name only if a sort compares it.
+    @Volatile private var lowerName: String? = null
+    internal val sortName: String get() = lowerName ?: name.lowercase().also { lowerName = it }
+}
 
 class Discovery(
     private val ctx: Context,
@@ -56,7 +60,8 @@ class Discovery(
         found.clear()
     }
 
-    fun list(): List<Found> = found.values.sortedWith(compareByDescending<Found> { it.invited }.thenBy { it.name.lowercase() })
+    private val order = compareByDescending<Found> { it.invited }.thenBy { it.sortName }
+    fun list(): List<Found> = found.values.sortedWith(order)
 
     fun clearInvite(id: String) { found[id]?.let { if (it.invited) found[id] = it.copy(invited = false) } }
 
