@@ -8,6 +8,7 @@ import android.database.ContentObserver
 import android.os.Build
 import android.provider.Settings
 import com.twindesk.android.Proto
+import java.util.concurrent.ConcurrentHashMap
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -72,36 +73,40 @@ class Store(private val ctx: Context) {
 
     // Most callers need only the first match. Copy each host once per returned list,
     // so edits survive a second traversal of that list but never reach the cache.
-    private class HostSnapshot(private val source: List<Host>) : AbstractList<Host>() {
-        private val copies = arrayOfNulls<Host>(source.size)
-        override val size get() = copies.size
-        override fun get(index: Int): Host = synchronized(copies) {
-            copies[index] ?: source[index].copy().also { copies[index] = it }
+    private class HostSnapshot(private val source: List<Host>) {
+        fun forRead(): List<Host> = object : AbstractList<Host>() {
+            private val copies = arrayOfNulls<Host>(source.size)
+            override val size get() = copies.size
+            override fun get(index: Int): Host = synchronized(copies) {
+                copies[index] ?: source[index].copy().also { copies[index] = it }
+            }
         }
     }
 
-    private var cachedHosts: Pair<String, List<Host>>? = null
+    // A concurrent read can publish after invalidation. Always check the exact stored JSON.
+    private class CachedHosts(val raw: String, val snapshot: HostSnapshot)
+    private val cachedHosts = ConcurrentHashMap<String, CachedHosts>()
 
-    @Synchronized fun hosts(): List<Host> = runCatching {
+    fun hosts(): List<Host> = runCatching {
         val raw = prefs.getString("hosts", "[]") ?: "[]"
-        val hosts = cachedHosts?.takeIf { it.first == raw }?.second ?: run {
+        val cached = cachedHosts["hosts"]?.takeIf { it.raw == raw } ?: run {
             val a = JSONArray(raw)
-            (0 until a.length()).mapNotNull { runCatching { Host.from(a.getJSONObject(it)) }.getOrNull() }
-                .also { cachedHosts = raw to it }
+            val list = (0 until a.length()).mapNotNull { runCatching { Host.from(a.getJSONObject(it)) }.getOrNull() }
+            CachedHosts(raw, HostSnapshot(list)).also { cachedHosts["hosts"] = it }
         }
-        HostSnapshot(hosts)
+        cached.snapshot.forRead()
     }.getOrDefault(emptyList())
 
     // The newest first: the one Connect goes to when the app opens.
     @Synchronized fun putHost(h: Host) {
         val list = listOf(h) + hosts().filter { it.id != h.id }
-        cachedHosts = null
+        cachedHosts.remove("hosts")
         prefs.edit().putString("hosts", JSONArray(list.take(10).map { it.json() }).toString()).apply()
     }
 
     @Synchronized fun forgetHost(id: String) {
         val kept = hosts().filter { it.id != id }
-        cachedHosts = null
+        cachedHosts.remove("hosts")
         prefs.edit().putString("hosts", JSONArray(kept.map { it.json() }).toString()).apply()
     }
 

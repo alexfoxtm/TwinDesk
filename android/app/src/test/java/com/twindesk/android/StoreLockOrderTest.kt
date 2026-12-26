@@ -7,8 +7,10 @@ package com.twindesk.android
 
 import android.content.Context
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import org.json.JSONArray
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -19,6 +21,17 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], manifest = Config.NONE)
 class StoreLockOrderTest {
+    @Test fun normalHostReadsDoNotWaitForTheStoreMonitor() {
+        val store = Store(RuntimeEnvironment.getApplication())
+        store.putHost(Host("mac", "Mac", "mac", "192.0.2.1", 47800, "fp", "token", 0))
+        // stopEmbedded holds Store while the network thread reads routes, cold or cached.
+        val reads = FutureTask { List(2) { store.hosts().single().id } }
+        synchronized(store) {
+            Thread(reads, "route-read").start()
+            assertEquals(listOf("mac", "mac"), reads.get(5, TimeUnit.SECONDS))
+        }
+    }
+
     @Test fun aWidgetReadAndASavedPairWriteDoNotDeadlock() {
         val app = RuntimeEnvironment.getApplication()
         val prefs = app.getSharedPreferences("twindesk", Context.MODE_PRIVATE)
