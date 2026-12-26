@@ -151,9 +151,9 @@ func portalLocalOffset(_ p: CGPoint, stop: PortalReturnStop) -> Double {
 }
 
 func portalSharedEdgeHit(from start: CGPoint, to end: CGPoint, display: CGRect, side: String,
-                         range: ClosedRange<Double>, displays: [CGRect]) -> PortalEdgeHit? {
+                         range: ClosedRange<Double>, displays: @autoclosure () -> [CGRect]) -> PortalEdgeHit? {
   guard display.width >= 4, display.height >= 4, display.contains(start),
-        [start.x, start.y, end.x, end.y].allSatisfy({ $0.isFinite }) else { return nil }
+        start.x.isFinite, start.y.isFinite, end.x.isFinite, end.y.isFinite else { return nil }
   let dx = end.x - start.x, dy = end.y - start.y
   let t: CGFloat
   switch side {
@@ -177,7 +177,8 @@ func portalSharedEdgeHit(from start: CGPoint, to end: CGPoint, display: CGRect, 
   case "top": probe = CGPoint(x: hit.x, y: display.minY - 0.5)
   default: probe = CGPoint(x: hit.x, y: display.maxY + 0.5)
   }
-  guard displays.contains(where: { $0 != display && $0.contains(probe) }) else { return nil }
+  // Only take the display snapshot lock for a crossing inside the portal's range.
+  guard displays().contains(where: { $0 != display && $0.contains(probe) }) else { return nil }
   let x = min(max(hit.x, display.minX + 2), display.maxX - 2)
   let y = min(max(hit.y, display.minY + 2), display.maxY - 2)
   return PortalEdgeHit(offset: offset, pin: CGPoint(x: x, y: y))

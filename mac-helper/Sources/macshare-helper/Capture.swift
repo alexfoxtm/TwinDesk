@@ -593,7 +593,7 @@ final class Capture {
   /// Return-edge check while driven; called for local moves and for injected relative moves.
   /// Any armed side counts: the way back to the driver, or an edge that leads on to another device.
   func checkReturn(_ p: CGPoint, dx: Double, dy: Double, flags: CGEventFlags) {
-    if dx != 0 || dy != 0 {
+    if arrival != nil, dx != 0 || dy != 0 {
       arrival = portalAdvanceArrival(arrival, now: now(), dx: dx, dy: dy, guardWindow: guardWindow)
     }
     guard !returnSides.isEmpty || !portalReturns.isEmpty else { return }
@@ -699,7 +699,7 @@ final class Capture {
 
   /// Return-edge check while driven; called for local moves and for injected relative moves.
   func checkReturn(_ p: CGPoint, dx: Double, dy: Double, flags: CGEventFlags) {
-    if dx != 0 || dy != 0 {
+    if arrival != nil, dx != 0 || dy != 0 {
       arrival = portalAdvanceArrival(arrival, now: now(), dx: dx, dy: dy, guardWindow: guardWindow)
     }
     guard !returnRequiresModifier || allowsCrossing(required: crossingModifier, flags: flags) else { ret.push = 0; return }
@@ -785,6 +785,8 @@ final class Capture {
                     _ side: String, _ resistance: Double, _ zones: [Zone]?, edgeOverride: Bool? = nil,
                     fastReturn: Bool = false) -> Double? {
     let out = side == "right" ? dx : side == "left" ? -dx : side == "bottom" ? dy : -dy
+    // An inward move or a known portal miss breaks the push regardless of timing.
+    guard out > 0, edgeOverride != false else { st.push = 0; return nil }
     let t = now()
     if t - st.at > 0.3 { st.push = 0 }
     let suppressed = fastReturn
@@ -796,7 +798,7 @@ final class Capture {
       st.push = 0
       return nil
     }
-    guard out > 0, (edgeOverride ?? Screens.isOuterEdge(p, side: side)),
+    guard edgeOverride == true || Screens.isOuterEdge(p, side: side),
           zones.map({ z in z.contains { ($0.side == nil || $0.side == side) && $0.range.contains(Screens.offset(p, side: side)) } }) ?? true else {
       st.push = 0
       return nil
