@@ -51,6 +51,18 @@ private fun ago(at: Long): String {
 }
 
 @Composable
+internal fun rememberHistoryRows(history: History, clip: Boolean, query: String): List<History.Entry> {
+    val revision = if (clip) history.clipRevision else history.notifRevision
+    val all = remember(history, clip, revision) { if (clip) history.clip() else history.notifs() }
+    return remember(all, query) {
+        val q = query.trim()
+        if (q.isEmpty()) all else all.filter {
+            it.text.contains(q, ignoreCase = true) || it.title.contains(q, ignoreCase = true) || it.app.contains(q, ignoreCase = true)
+        }
+    }
+}
+
+@Composable
 fun HistoryScreen(core: Core, v: Int, what: String) {
     @Suppress("UNUSED_EXPRESSION") v
     val clip = what == "clip"
@@ -58,13 +70,13 @@ fun HistoryScreen(core: Core, v: Int, what: String) {
     var q by rememberSaveable { mutableStateOf("") }
     val close = { History.view.value = null }
     val back = rememberBackPreview(close)
-    val all = if (clip) core.history.clip() else core.history.notifs()
-    val list = if (q.isBlank()) all else all.filter { e -> listOf(e.text, e.title, e.app).any { it.contains(q.trim(), ignoreCase = true) } }
+    val count = if (clip) core.history.clipCount() else core.history.notifCount()
+    val list = rememberHistoryRows(core.history, clip, q)
     Column(Modifier.fillMaxSize().then(back).background(pal.content).safeDrawingPadding()) {
         Row(Modifier.fillMaxWidth().padding(start = Space.s4, end = Space.s4, top = Space.s8), verticalAlignment = Alignment.CenterVertically) {
             Text("‹ " + tr("Back"), color = pal.accent, fontSize = TypeSize.s16, modifier = Modifier.clip(MaterialTheme.shapes.small).clickable { close() }.padding(Space.s12))
             Box(Modifier.weight(1f))
-            if (all.isNotEmpty()) Text(tr("Clear"), color = pal.bad, fontSize = TypeSize.s16, modifier = Modifier.clip(MaterialTheme.shapes.small).clickable { core.history.clear(what) }.padding(Space.s12))
+            if (count > 0) Text(tr("Clear"), color = pal.bad, fontSize = TypeSize.s16, modifier = Modifier.clip(MaterialTheme.shapes.small).clickable { core.history.clear(what) }.padding(Space.s12))
         }
         Text(if (clip) tr("Clipboard history") else tr("Notification history"), color = pal.text, style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(horizontal = Space.s16))
         Text(
@@ -81,7 +93,7 @@ fun HistoryScreen(core: Core, v: Int, what: String) {
                 BasicTextField(q, { q = it }, singleLine = true, textStyle = TextStyle(color = pal.text, fontSize = TypeSize.s15), cursorBrush = SolidColor(pal.accent), modifier = Modifier.fillMaxWidth())
             }
         }
-        if (list.isEmpty()) Text(if (all.isEmpty()) tr("Nothing yet") else tr("Nothing found"), color = pal.muted, fontSize = TypeSize.s14, modifier = Modifier.padding(Space.s24))
+        if (list.isEmpty()) Text(if (count == 0) tr("Nothing yet") else tr("Nothing found"), color = pal.muted, fontSize = TypeSize.s14, modifier = Modifier.padding(Space.s24))
         LazyColumn(Modifier.fillMaxWidth().weight(1f).padding(horizontal = Space.s16, vertical = Space.s8)) {
             itemsIndexed(list, key = { i, e -> "$i:${e.at}" }) { i, e ->
                 val copyable = clip && e.clipCopyable
@@ -114,7 +126,7 @@ fun HistoryCard(core: Core, what: String) {
     SettingsGroup(tr("History")) {
         SettingsRow(
             if (what == "clip") tr("Clipboard history") else tr("Notification history"),
-            tr("{count} items", "count" to (if (what == "clip") h.clip() else h.notifs()).size),
+            tr("{count} items", "count" to (if (what == "clip") h.clipCount() else h.notifCount())),
             first = true,
         ) {
             TextButton(onClick = { History.view.value = what }) { Text(tr("Open")) }

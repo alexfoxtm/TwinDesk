@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -36,21 +37,27 @@ internal fun ActivityPage(core: Core, v: Int) {
         return
     }
     val all = if (peerMode) core.peer.activity() else {
-        val clips = core.history.clip().map {
-            val title = when {
-                it.dir != "in" -> tr("Copied here")
-                it.sourceName.isNotEmpty() -> tr("Copied on {name}", "name" to it.sourceName)
-                else -> tr("Clipboard")
+        val history = core.history
+        val recent = core.files.recentActivity()
+        remember(history, history.clipRevision, history.notifRevision, recent, I18n.lang) {
+            val clips = history.clip().map {
+                val title = when {
+                    it.dir != "in" -> tr("Copied here")
+                    it.sourceName.isNotEmpty() -> tr("Copied on {name}", "name" to it.sourceName)
+                    else -> tr("Clipboard")
+                }
+                ActivityEntry(it.at, "clip", title, it.text, it.dir, truncated = !it.clipCopyable)
             }
-            ActivityEntry(it.at, "clip", title, it.text, it.dir, truncated = !it.clipCopyable)
+            val notifs = history.notifs().map { ActivityEntry(it.at, "notif", listOf(it.app, it.title).filter { s -> s.isNotEmpty() }.joinToString(": "), it.text) }
+            val files = recent.map { ActivityEntry(it.at, "file", it.text, "") }
+            (clips + notifs + files).sortedByDescending { it.at }
         }
-        val notifs = core.history.notifs().map { ActivityEntry(it.at, "notif", listOf(it.app, it.title).filter { s -> s.isNotEmpty() }.joinToString(": "), it.text) }
-        val files = core.files.recentActivity().map { ActivityEntry(it.at, "file", it.text, "") }
-        (clips + notifs + files).sortedByDescending { it.at }
     }
     val opts = listOf("all" to tr("All"), "clip" to tr("Clipboard"), "notif" to tr("Notifications"), "file" to tr("Files"))
     Segments(opts, kind, Modifier.fillMaxWidth().padding(bottom = Space.s12)) { kind = it }
-    val list = (if (kind == "all") all else all.filter { it.kind == kind }).take(200)
+    val list = remember(all, kind) {
+        all.asSequence().filter { kind == "all" || it.kind == kind }.take(200).toList()
+    }
     SettingsGroup {
         if (list.isEmpty()) SettingsRow(tr("Nothing yet"), if (peerMode) "" else tr("Turn on Keep history on the Clipboard or Notifications page to keep it after TwinDesk closes"), first = true)
         val fmt = DateFormat.getTimeInstance(DateFormat.SHORT)
