@@ -21,6 +21,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: .github/workflows/test.yml
 
       # Keep ws in the checkout even when npm finds a parent package.json.
       - name: Install test dependencies
@@ -36,15 +38,45 @@ jobs:
       # the Kotlin compiler and org.json in Gradle's cache, so it stays local
       # and is not coverage here without Gradle's Kotlin cache.
       - name: Shared tests
-        run: |
-          fail=0
-          for f in shared/test/*.js; do
-            case "$f" in
-              shared/test/movebench.js|shared/test/tdfast-interop.js|shared/test/inputlane-mesh-native.js|shared/test/i18n-mac-window.js|shared/test/i18n-player-window.js|shared/test/i18n-hud-window.js|shared/test/i18n-callpop-window.js|shared/test/kinds-mac-window.js|shared/test/deck-browser-focus.js|shared/test/mac-window-a11y.js|shared/test/localsend-android.js) continue;;
-            esac
-            node "$f" > /tmp/out.txt 2>&1 || { fail=1; echo "::error file=$f::$f failed"; cat /tmp/out.txt; }
-          done
-          exit $fail
+        env:
+          SUITE_DIR: shared/test
+          SUITE_EXCLUDE: >-
+            movebench.js tdfast-interop.js inputlane-mesh-native.js i18n-mac-window.js
+            i18n-player-window.js i18n-hud-window.js i18n-callpop-window.js kinds-mac-window.js
+            deck-browser-focus.js mac-window-a11y.js localsend-android.js
+          # LocalSend binds its discovery port. The relay picks a port before spawning.
+          SUITE_SERIAL: localsend.js relay.js
+        run: &node-suites |
+          python3 - <<'PYTHON'
+          import glob, os, subprocess, tempfile
+          from concurrent.futures import ThreadPoolExecutor
+          from itertools import chain
+
+          def run(path):
+              with tempfile.TemporaryDirectory() as tmp:
+                  return subprocess.run(['node', path], env=dict(os.environ, TMPDIR=tmp),
+                                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+
+          exclude = os.environ['SUITE_EXCLUDE'].split()
+          serial = os.environ.get('SUITE_SERIAL', '').split()
+          files = sorted(f for f in glob.glob(os.environ['SUITE_DIR'] + '/*.js')
+                         if os.path.basename(f) not in exclude)
+          if not files:
+              raise SystemExit('No test files found')
+          alone = [f for f in files if os.path.basename(f) in serial]
+          failed = 0
+          with ThreadPoolExecutor(max_workers=4) as pool:
+              # Drain the pool before running port-sensitive tests. Only this thread prints failures.
+              parallel = pool.map(run, (f for f in files if f not in alone))
+              for result in chain(parallel, map(run, alone)):
+                  if result.returncode:
+                      failed += 1
+                      path = result.args[1]
+                      print(f'::error file={path}::{path} failed', flush=True)
+                      print(result.stdout.decode(errors='replace'), flush=True)
+          print(f'{len(files)} files, {failed} failed')
+          raise SystemExit(int(failed != 0))
+          PYTHON
 
       # These tests run under Node without launching Electron or using macOS APIs.
       - name: Mac fork tests
@@ -85,9 +117,7 @@ jobs:
         run: |
           git ls-files '*.js' ':!:**/node_modules/**' ':!:web/**' | xargs -n 1 -P 4 node --check
 
-  # The Android Gradle unit test for diagnostic-log requests. buildEmbeddedNetwork
-  # (Go, through the NDK) feeds every variant's jniLibs and assets, so even this JVM
-  # test needs the Go toolchain and the pinned NDK, as build-android.yml does.
+  # The Android Gradle unit test for diagnostic-log requests.
   android:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -105,12 +135,18 @@ jobs:
           distribution: temurin
           java-version: 21
 
+      - uses: gradle/actions/setup-gradle@v4
+
       - name: Install Android NDK
         run: sdkmanager "ndk;29.0.14206865"
 
       - name: Android diagnostic-log test
         working-directory: android
-        run: ./gradlew --no-daemon :app:testFullDebugUnitTest --tests '*DiagnosticFilesTest'
+        # Force test execution while caching compilation. A task flag like --rerun
+        # breaks the hostTestsOnly match and pulls in the native network build.
+        run: |
+          echo 'allprojects { tasks.withType(Test).configureEach { outputs.upToDateWhen { false } } }' > "$RUNNER_TEMP/run-tests.gradle"
+          ./gradlew --no-daemon --init-script "$RUNNER_TEMP/run-tests.gradle" :app:testFullDebugUnitTest --tests '*DiagnosticFilesTest'
 
   # network/engine/integration_test.go is Darwin-only (its build tag), so the Ubuntu
   # job above can never run it. This job runs the Go tests with the same
@@ -140,10 +176,25 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: mac/package-lock.json
 
       # Keep ws in the checkout even when npm finds a parent package.json.
       - name: Install test dependencies
         run: npm --prefix "$PWD" install --no-save --no-package-lock --ignore-scripts ws@8.23.0
+
+      - name: Cache Electron downloads
+        uses: actions/cache@v4
+        with:
+          path: ~/Library/Caches/electron
+          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mac/package-lock.json') }}
+
+      # notif-replaced-socket loads Electron when constructing Notifs. The OTP
+      # fixture creates a unique directory under ~/orca/tmp, absent on fresh runners.
+      - name: Prepare Mac test dependencies
+        run: |
+          npm ci --prefix mac --ignore-scripts
+          mkdir -p "$HOME/orca/tmp"
 
       # Every mac/test suite except the ones the Ubuntu job already runs and
       # the ones that stay local: mirror-toolbar-electron.js, which needs a real
@@ -151,12 +202,12 @@ jobs:
       # suite runs as plain node, including the ones whose header says
       # node --test.
       - name: Mac test suites
-        run: |
-          fail=0
-          for f in mac/test/*.js; do
-            case "$f" in
-              mac/test/fork-identity.js|mac/test/fork-links.js|mac/test/fork-isolation.js|mac/test/fork-ssh-isolation.test.js|mac/test/input-pen.js|mac/test/phoneview-minimized.js|mac/test/phoneview-fold.js|mac/test/menu-bar-title.test.js|mac/test/direct-pairing.test.js|mac/test/mirror-toolbar-electron.js|mac/test/wake-watch.js) continue;;
-            esac
-            node "$f" > /tmp/out.txt 2>&1 || { fail=1; echo "::error file=$f::$f failed"; cat /tmp/out.txt; }
-          done
-          exit $fail
+        env:
+          SUITE_DIR: mac/test
+          SUITE_EXCLUDE: >-
+            fork-identity.js fork-links.js fork-isolation.js fork-ssh-isolation.test.js
+            input-pen.js phoneview-minimized.js phoneview-fold.js menu-bar-title.test.js
+            direct-pairing.test.js mirror-toolbar-electron.js wake-watch.js
+          # Keep the probed port free between a failed dial and the host binding it again.
+          SUITE_SERIAL: link-takeover.test.js
+        run: *node-suites

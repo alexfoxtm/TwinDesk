@@ -38,11 +38,9 @@ runs:
         distribution: temurin
         java-version: 21
 
+    # The calling Mac workflow already set up Go for its embedded network.
     - if: steps.key.outputs.have == 'true'
-      uses: actions/setup-go@v5
-      with:
-        go-version-file: network/go.mod
-        cache-dependency-path: network/go.sum
+      uses: gradle/actions/setup-gradle@v4
 
     - if: steps.key.outputs.have == 'true'
       name: Install Android NDK

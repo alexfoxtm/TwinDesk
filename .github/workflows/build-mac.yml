@@ -45,6 +45,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: mac/package-lock.json
 
       - name: Check release provenance
         if: inputs.tag != ''
@@ -112,6 +114,21 @@ jobs:
       # built for each architecture the app is.
       - name: Rust targets for both Mac architectures
         run: rustup target add aarch64-apple-darwin
+
+      - name: Cache Cargo downloads
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('ios-control/Cargo.lock', 'ios-signer/Cargo.lock', 'native/tdfast/Cargo.lock') }}
+
+      - name: Cache Electron downloads
+        uses: actions/cache@v4
+        with:
+          path: ~/Library/Caches/electron
+          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mac/package-lock.json') }}
 
       - name: Install dependencies
         working-directory: mac
