@@ -950,11 +950,10 @@ final class Files: Feature {
         defer { try? r.close() }
         var h = SHA256()
         var n: Int64 = 0
+        var buffer = Fx2.ReadBuffer()
         while true {
-            let chunk: Data?
-            do { chunk = try r.read(upToCount: 1 << 20) }
-            catch { return nil }
-            guard let d = chunk, !d.isEmpty else { break }
+            guard let d = buffer.read(r) else { return nil }
+            if d.isEmpty { break }
             do { try write(d) }
             catch { return nil }
             h.update(data: d)

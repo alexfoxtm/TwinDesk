@@ -467,12 +467,12 @@ final class Ble: Feature, CBCentralManagerDelegate, CBPeripheralDelegate {
             guard c.sock === s, c.gen == gen else { return }
             if let d = d, !d.isEmpty {
                 let max = Swift.max(20, Swift.min(512, c.p.maximumWriteValueLength(for: .withResponse)))
-                var i = 0
-                while i < d.count {
-                    let n = Swift.min(max, d.count - i)
-                    c.p.writeValue(d.subdata(in: (d.startIndex + i)..<(d.startIndex + i + n)), for: up, type: .withResponse)
+                var i = d.startIndex
+                while i < d.endIndex {
+                    let end = Swift.min(i + max, d.endIndex)
+                    c.p.writeValue(d[i..<end], for: up, type: .withResponse)
                     c.inflight += 1
-                    i += n
+                    i = end
                 }
             }
             if end || err != nil { return self.closePipe(c, tell: true) }

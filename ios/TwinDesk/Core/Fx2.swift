@@ -10,6 +10,7 @@
 import Foundation
 import Network
 import CryptoKit
+import Darwin
 
 enum Fx2 {
     static let path = "/twindesk/fx2/"
@@ -159,6 +160,23 @@ enum Fx2 {
         return m
     }
 
+    // One buffer per synchronous file pass. Consume each slice before the next read so
+    // Data can reuse its storage. Asynchronous socket sends still own their own bytes.
+    struct ReadBuffer {
+        private var bytes = Data(count: ioBytes)
+
+        mutating func read(_ file: FileHandle, remaining: Int64 = Int64.max) -> Data? {
+            let limit = Int(min(remaining, Int64(ioBytes)))
+            let n = bytes.withUnsafeMutableBytes { raw -> Int in
+                while true {
+                    let n = Darwin.read(file.fileDescriptor, raw.baseAddress, limit)
+                    if n >= 0 || errno != EINTR { return n }
+                }
+            }
+            return n < 0 ? nil : bytes.prefix(n)
+        }
+    }
+
     // The hashes of a file's first k ranges, read once from its start, and the whole-file hash
     // fed the same bytes (a sender's hash goes on from where a resume starts).
     static func hashRanges(_ url: URL, _ ranges: [Range], _ k: Int) -> (hashes: [String], whole: SHA256)? {
@@ -166,13 +184,12 @@ enum Fx2 {
         defer { try? fh.close() }
         var out: [String] = []
         var whole = SHA256()
+        var buffer = ReadBuffer()
         for r in ranges.prefix(k) {
             var h = SHA256()
             var left = r.len
             while left > 0 {
-                let d: Data
-                do { d = try fh.read(upToCount: Int(min(left, Int64(ioBytes)))) ?? Data() } catch { return nil }
-                if d.isEmpty { return nil }
+                guard let d = buffer.read(fh, remaining: left), !d.isEmpty else { return nil }
                 h.update(data: d)
                 whole.update(data: d)
                 left -= Int64(d.count)
