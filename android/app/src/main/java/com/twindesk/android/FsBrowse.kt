@@ -107,6 +107,12 @@ class FsBrowse(private val core: Core) {
     // To the computer's Downloads, folders with what's in them (their paths kept).
     fun save(paths: JSONArray?) {
         if (!allowed()) return
+        val items = saveItems(paths)
+        if (items.isNotEmpty()) core.files.send(items, "send")
+    }
+
+    // Computer and phone requests share the same storage boundary and batch limit.
+    internal fun saveItems(paths: JSONArray?): List<Files.Item> {
         val items = ArrayList<Files.Item>()
         val top = root.canonicalFile.toPath()
         fun collect(f: File, base: File) {
@@ -126,7 +132,7 @@ class FsBrowse(private val core: Core) {
             collect(f, f.parentFile ?: root)
             if (items.size >= 10000) break
         }
-        if (items.isNotEmpty()) core.files.send(items, "send")
+        return items
     }
 
     // The computer's next batch (its Upload) goes into this folder; the folder is listed again after.

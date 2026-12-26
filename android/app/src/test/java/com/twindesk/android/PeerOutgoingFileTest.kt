@@ -13,7 +13,13 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
+import java.nio.file.Files.createSymbolicLink
 import java.util.concurrent.ExecutorService
+import kotlin.io.path.ExperimentalPathApi
+import kotlin.io.path.createTempDirectory
+import kotlin.io.path.deleteRecursively
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -25,6 +31,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowContentResolver
+import org.robolectric.shadows.ShadowEnvironment
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], manifest = Config.NONE)
@@ -32,6 +39,39 @@ class PeerOutgoingFileTest {
     private fun item(name: String) = Files.Item(Uri.parse("content://fixture/$name"), name, 12)
 
     private fun offers(ws: PeerServer.Ws) = ws.sentMessages().filter { it.optString("t") == "f.offer" }.map { it.getString("id") }
+
+    @OptIn(ExperimentalPathApi::class)
+    @Config(shadows = [ShadowEnvironmentManager::class])
+    @Test fun saveKeepsRelativePathsAndSkipsLinksBelowStorage() = withPeer { core, ws ->
+        val temp = createTempDirectory()
+        try {
+            val root = temp.resolve("volume/storage").toFile()
+            val docs = root.resolve("Docs")
+            docs.resolve("sub").mkdirs()
+            docs.resolve("sub/note.txt").writeText("note")
+            val single = root.resolve("single.txt").apply { writeText("single") }
+            val via = createSymbolicLink(temp.resolve("via"), root.parentFile!!.toPath())
+            ShadowEnvironment.setExternalStorageDirectory(via.resolve("storage"))
+
+            // Even links whose targets are inside storage cannot be selected.
+            createSymbolicLink(root.resolve("alias.txt").toPath(), single.toPath())
+            createSymbolicLink(root.resolve("alias").toPath(), docs.toPath())
+            val outside = temp.resolve("outside").toFile().apply { mkdir() }
+            val other = outside.resolve("other.txt").apply { writeText("other") }
+            createSymbolicLink(docs.resolve("file").toPath(), other.toPath())
+            createSymbolicLink(docs.resolve("folder").toPath(), outside.toPath())
+
+            val paths = JSONArray().put("alias.txt").put("alias/sub/note.txt").put("single.txt").put("Docs")
+            Peer::class.java.getDeclaredMethod("answer", JSONObject::class.java, Any::class.java)
+                .apply { isAccessible = true }.invoke(core.peer, msg("q", "op" to "fs.save", "paths" to paths), ws)
+            val frames = ws.sentMessages()
+            assertEquals(listOf("single.txt", "Docs/sub/note.txt"),
+                frames.filter { it.optString("t") == "f.offer" }.map { it.getString("rel") })
+            assertEquals(2, frames.single { it.optString("t") == "r" }.getInt("n"))
+        } finally {
+            temp.deleteRecursively()
+        }
+    }
 
     @Test fun aCancelFromTheReceiverEndsTheSend() = withPeer { core, ws ->
         assertTrue(core.peer.sendFiles(listOf(item("a.txt"))))
