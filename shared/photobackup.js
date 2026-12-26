@@ -24,6 +24,7 @@ const CREDIT_IDLE_MS = 120_000;
 const BODY_MS = 5 * 60_000;
 const RETRY_MS = 60_000;
 const PART = /^\.pb-[0-9a-f]{16}\.part$/;
+const COMPACT_AFTER = 200;
 
 // What link() says on a volume without hard links (exFAT, many network shares).
 const NO_LINKS = new Set(['ENOTSUP', 'EOPNOTSUPP', 'EPERM', 'EXDEV']);
@@ -149,18 +150,31 @@ function fsyncDir(dir) {
 }
 
 // Check each existing component before creating the next. An archive path may not cross a symlink.
-function archiveDir(root, ym, create = false) {
-  if (typeof root !== 'string' || !path.isAbsolute(root) || fs.realpathSync(root) !== root || !fs.lstatSync(root).isDirectory()) throw new Error('archive root');
+function archiveDir(root, ym, synced) {
+  if (typeof root !== 'string' || !path.isAbsolute(root) || fs.realpathSync(root) !== root) throw new Error('archive root');
+  let parentStat = fs.lstatSync(root);
+  if (!parentStat.isDirectory()) throw new Error('archive root');
   if (!/^\d{4}$/.test(ym.y) || !/^(0[1-9]|1[0-2])$/.test(ym.m)) throw new Error('archive date');
   let parent = root;
-  for (const name of [ym.y, ym.m]) {
+  for (const [level, name] of [ym.y, ym.m].entries()) {
     const dir = path.join(parent, name);
-    if (create) {
-      try { fs.mkdirSync(dir, { mode: 0o700 }); } catch (e) { if (e.code !== 'EEXIST') throw e; }
+    let created = false;
+    if (synced) {
+      try { fs.mkdirSync(dir, { mode: 0o700 }); created = true; } catch (e) { if (e.code !== 'EEXIST') throw e; }
     }
-    if (!fs.lstatSync(dir).isDirectory()) throw new Error('archive path');
-    if (create) fsyncDir(parent);
+    const st = fs.lstatSync(dir);
+    if (!st.isDirectory()) throw new Error('archive path');
+    if (synced) {
+      // Only the year/month directory entries need these two parent flushes.
+      // Recheck the actual directory on every photo, including after a remount.
+      const stamp = [dir, parentStat.dev, parentStat.ino, parentStat.ctimeMs, st.dev, st.ino].join('\0');
+      if (created || synced[level] !== stamp) {
+        fsyncDir(parent);
+        synced[level] = stamp;
+      }
+    }
     parent = dir;
+    parentStat = st;
   }
   return parent;
 }
@@ -185,9 +199,14 @@ class Ledger {
   constructor(file, { readOnly = false } = {}) {
     this.readOnly = readOnly;
     this.file = file;
+    this.journal = file.replace(/\.json$/, '') + '.journal';
+    this.entries = 0;
+    this.tail = null;
     this.data = { v: 1, peers: {} };
     this.broken = false;
     this._load();
+    // The Mac worker's ReceiptLedger owns its own dirty set and persistence.
+    if (this.save === Ledger.prototype.save) this.changes = [];
     if (!readOnly && !this.broken) {
       try { this.recover(); } catch { this.broken = true; }
     }
@@ -200,6 +219,32 @@ class Ledger {
       this.data = { v: 1, peers: raw.peers };
     } catch (e) {
       if (e.code !== 'ENOENT') this.broken = true;
+    }
+    if (this.broken) return;
+    let bytes;
+    try { bytes = fs.readFileSync(this.journal); }
+    catch (e) { if (e.code !== 'ENOENT') this.broken = true; return; }
+    // A newline commits a record. Remember the byte boundary (even for torn UTF-8)
+    // so the next append repairs the tail without a read-only preview touching disk.
+    let start = 0;
+    while (start < bytes.length) {
+      const end = bytes.indexOf(10, start);
+      if (end < 0) { this.tail = start; break; }
+      let change;
+      try { change = JSON.parse(bytes.toString('utf8', start, end)); }
+      catch {
+        if (end === bytes.length - 1) this.tail = start;
+        else this.broken = true;
+        return;
+      }
+      try {
+        const { origin, item, gen, row } = change;
+        if (typeof origin !== 'string' || !validItem(item) || normGen(gen) == null ||
+            (row !== null && !['receiving', 'pending', 'done'].includes(row?.state))) throw new Error('journal');
+        this._apply(change);
+      } catch { this.broken = true; return; }
+      this.entries++;
+      start = end + 1;
     }
   }
 
@@ -217,31 +262,72 @@ class Ledger {
   }
 
   set(origin, item, gen, row) {
-    const items = this._peer(origin).items;
-    if (!items[item]) items[item] = {};
-    items[item][String(gen)] = row;
+    this._apply({ origin, item, gen: String(gen), row });
   }
 
   drop(origin, item, gen) {
+    this._apply({ origin, item, gen: String(gen), row: null });
+  }
+
+  _apply(change) {
+    const { origin, item, gen, row } = change;
     const items = this._peer(origin).items;
-    const g = items[item];
-    if (!g) return;
-    delete g[String(gen)];
-    if (!Object.keys(g).length) delete items[item];
+    if (row === null) {
+      const g = items[item];
+      if (!g) return;
+      delete g[gen];
+      if (!Object.keys(g).length) delete items[item];
+    } else {
+      if (!items[item]) items[item] = {};
+      items[item][gen] = row;
+    }
+    this.changes?.push(change);
   }
 
   save() {
-    if (this.broken) throw new Error('backup history is unreadable');
+    if (this.broken || this.readOnly) throw new Error('backup history is unreadable');
+    if (!this.changes.length) return;
     const dir = path.dirname(this.file);
-    fs.mkdirSync(dir, { recursive: true });
+    try {
+      if (!this.entries) fs.mkdirSync(dir, { recursive: true });
+      const fd = fs.openSync(this.journal, fs.constants.O_APPEND | fs.constants.O_CREAT |
+        fs.constants.O_WRONLY | fs.constants.O_NOFOLLOW, 0o600);
+      try {
+        if (this.tail !== null) fs.ftruncateSync(fd, this.tail);
+        fs.writeFileSync(fd, this.changes.map((change) => JSON.stringify(change) + '\n').join(''));
+        fs.fsyncSync(fd);
+      } finally { fs.closeSync(fd); }
+      if (!this.entries) fsyncDir(dir);
+    } catch (e) {
+      // Never append behind a short write or acknowledge an uncertain transition.
+      this.broken = true;
+      throw e;
+    }
+    this.tail = null;
+    this.entries += this.changes.length;
+    this.changes.length = 0;
+    if (this.entries >= COMPACT_AFTER) this.compact();
+  }
+
+  compact() {
+    if (!this.changes || this.changes.length || !this.entries || this.readOnly || this.broken) return;
+    const dir = path.dirname(this.file);
     const tmp = `${this.file}.${hid()}.tmp`;
     try {
       const fd = fs.openSync(tmp, 'wx', 0o600);
       try { fs.writeFileSync(fd, JSON.stringify(this.data)); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
       fs.renameSync(tmp, this.file);
       fsyncDir(dir);
-    } finally {
-      this._unlink(tmp);
+      // Until the rename is durable keep the entire journal. Replaying it over
+      // the new snapshot after a crash is harmless (absolute rows and drops).
+      this._unlink(this.journal);
+      this.entries = 0;
+      this.tail = null;
+      fsyncDir(dir);
+    } catch {
+      // Compaction is maintenance. The save already committed to the journal,
+      // or, after unlink, to the durable snapshot. Retry on the next save/stop.
+      try { this._unlink(tmp); } catch { /* disk unavailable */ }
     }
   }
 
@@ -296,7 +382,7 @@ class Ledger {
   beginPart({ origin, item, gen, root, ym, size }) {
     const old = this.get(origin, item, gen);
     if (old && !this.clearPart(old)) throw new Error('previous backup folder is unavailable');
-    const dir = archiveDir(root, ym, true);
+    const dir = archiveDir(root, ym, this.syncedDirs ??= []);
     const part = path.join(dir, `.pb-${hid()}.part`);
     this.set(origin, item, gen, { state: 'receiving', size, root, part });
     this.save();
@@ -430,9 +516,11 @@ class Mac {
     this.cursor = 0;
     this.syncReq = '';
     this.rescan = false;
-    if (!flight) return;
-    this._kill(flight);
-    this._emit({ t: 'backup.stop', req: flight.req });
+    if (flight) {
+      this._kill(flight);
+      this._emit({ t: 'backup.stop', req: flight.req });
+    }
+    if (flight || this.remote.heard) this.ledger.compact();
   }
 
   setLocal(next) {
@@ -558,6 +646,7 @@ class Mac {
         fs.fsyncSync(f.fd);
         f.flushed = f.got;
       }
+      if (!f.credit && f.got === f.size && f.size > CHUNK) this._flushPart(f);
       this._watchFlight(f);
       this._credit(f);
     } catch { this.failItem('disk'); }
@@ -565,6 +654,23 @@ class Mac {
 
   _credit(f) {
     if (f.credit) this._emit({ t: 'backup.credit', req: f.req, written: f.got, upTo: Math.min(f.size, f.got + CREDIT_WINDOW) });
+  }
+
+  // The legacy adapter handles end synchronously. Start the last flush while the
+  // sender finishes its checksum. A separate handle lets Stop close/unlink the
+  // part immediately, without a queued operation ever using a recycled fd.
+  async _flushPart(f) {
+    let handle;
+    try {
+      handle = await fs.promises.open(f.part, fs.constants.O_RDWR | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+      const st = await handle.stat();
+      if (this.flight !== f || !st.isFile() || st.size !== f.size) return;
+      const part = fs.fstatSync(f.fd);
+      if (st.dev !== part.dev || st.ino !== part.ino) return;
+      try { await handle.sync(); } catch (e) { f.flushError = e; return; }
+      f.flushed = f.got;
+    } catch { /* end still flushes the original descriptor */ }
+    finally { await handle?.close().catch(() => {}); }
   }
 
   onEnd(msg, conn) {
@@ -582,7 +688,8 @@ class Mac {
       this._emit({ t: 'backup.progress', req: f.req });
     } : undefined;
     try {
-      fs.fsyncSync(f.fd);
+      if (f.flushError) throw f.flushError;
+      if (f.flushed !== f.size) fs.fsyncSync(f.fd);
       progress?.();
       fs.closeSync(f.fd);
       f.fd = null;
