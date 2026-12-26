@@ -50,7 +50,16 @@ fi
 exit "${FAIL_BUILD:-0}"
 STUB
 cp stub/java stub/go
-chmod +x stub/java stub/go android/gradlew
+mkdir android-tv
+cat > android-tv/gradlew <<'STUB'
+#!/bin/bash
+set -eu
+test "$*" = assembleDebug
+test -d "$TWINDESK_COMPILE_SLOT"
+test -z "${TWINDESK_NETWORK_CACHE:-}"
+touch "$TV_RAN"
+STUB
+chmod +x stub/java stub/go android/gradlew android-tv/gradlew
 git init -q
 git add .
 git -c user.name=fixture -c user.email=fixture@example.invalid commit -qm fixture
@@ -69,6 +78,9 @@ rmdir "$TWINDESK_COMPILE_SLOT"
 if FAIL_BUILD=11 tools/build/local-build.sh android "$head"; then exit 1; fi
 test ! -e "$TWINDESK_COMPILE_SLOT"
 tools/build/local-build.sh android "$head"
+test ! -e "$TWINDESK_COMPILE_SLOT"
+TV_RAN="$WORK/tv-ran" tools/build/local-build.sh tv "$head"
+test -f "$WORK/tv-ran"
 test ! -e "$TWINDESK_COMPILE_SLOT"
 
 # A held shared lock refuses the build before the slot is taken, and the lock file stays.

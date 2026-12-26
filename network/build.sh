@@ -94,11 +94,10 @@ esac
 fingerprint() {
     {
         printf '%s\n' "$mode" "$go_version" "$toolchain_id"
+        # Hash in batches, then sort the complete digest/path records independent of traversal order.
         find . -type f ! -name '*_test.go' \
-            \( -name '*.go' -o -name '*.c' -o -name '*.h' -o -name module.modulemap \) -print \
-            | LC_ALL=C sort | while IFS= read -r file; do
-            "${hash_cmd[@]}" "$file"
-        done
+            \( -name '*.go' -o -name '*.c' -o -name '*.h' -o -name module.modulemap \) \
+            -exec "${hash_cmd[@]}" {} + | LC_ALL=C sort || return 1
         "${hash_cmd[@]}" build.sh go.mod go.sum
     } | "${hash_cmd[@]}" | cut -d ' ' -f 1
 }
@@ -245,7 +244,8 @@ if [[ ! -f "$cached/NetworkNotices.txt" ]]; then
     fi
     "$go_binary" mod verify >&2
     write_notices > "$stage/output/NetworkNotices.txt"
-    if [[ "$(fingerprint)" != "$key" ]]; then
+    current_key="$(fingerprint)"
+    if [[ "$current_key" != "$key" ]]; then
         echo "Embedded network sources changed during the build. Run the build again." >&2
         exit 1
     fi

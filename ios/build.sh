@@ -40,7 +40,8 @@ check "$APP" io.github.alexfoxtm.twindesk.ios
 check "$APP/PlugIns/Share.appex" io.github.alexfoxtm.twindesk.ios.share
 check "$APP/PlugIns/Broadcast.appex" io.github.alexfoxtm.twindesk.ios.broadcast
 mkdir "$WORK/Payload"
-cp -R "$APP" "$WORK/Payload/"
+# Both paths are in this run's disposable derived data and staging tree.
+mv "$APP" "$WORK/Payload/"
 (cd "$WORK" && zip -qry TwinDesk.ipa Payload && unzip -tq TwinDesk.ipa)
 mv -f "$WORK/TwinDesk.ipa" dist/TwinDesk.ipa
 ls -lh dist/TwinDesk.ipa
