@@ -32,6 +32,7 @@ const UDP_IDLE_MS = 60_000;
 const TCP_IDLE_MS = 30 * 60_000; // a connection nothing went through for this long
 const CONNECT_MS = 20_000;
 const MAX_FLOWS = 2048; // per phone: the oldest UDP flow goes first, then new TCP connections are refused
+const MSS_OPT = Buffer.from([2, 4, (MAX_SEG >> 8) & 255, MAX_SEG & 255]); // copied into each SYN, never written
 
 // ---- IPv4, TCP and UDP ----
 
@@ -48,8 +49,33 @@ function fold(s) {
   while (s > 0xffff) s = (s & 0xffff) + (s >>> 16);
   return (~s) & 0xffff;
 }
-const ipBytes = (a) => a.split('.').map(Number);
+const EMPTY = Buffer.alloc(0);
 const ipStr = (b, o) => `${b[o]}.${b[o + 1]}.${b[o + 2]}.${b[o + 3]}`;
+
+// Four decimal octets, written in place. Anything Number() would accept that this scan rejects
+// (a space, an exponent, a leading sign, an empty field) falls back to the same split.
+function writeIpFast(p, o, a) {
+  let i = 0, v = 0, any = false;
+  for (let k = 0, n = a.length; k <= n; k++) {
+    const c = k === n ? 46 : a.charCodeAt(k);
+    if (c === 46) {
+      if (!any || v > 255 || i > 3) return false;
+      p[o + i++] = v;
+      v = 0;
+      any = false;
+    } else if (c < 48 || c > 57) return false;
+    else {
+      v = v * 10 + (c - 48);
+      any = true;
+    }
+  }
+  return i === 4;
+}
+function writeIp(p, o, a) {
+  if (typeof a === 'string' && writeIpFast(p, o, a)) return;
+  const parts = a.split('.');
+  for (let i = 0; i < 4; i++) p[o + i] = i < parts.length ? Number(parts[i]) : 0;
+}
 
 // An IPv4 packet (no options) around a TCP or UDP payload `l4` whose checksum field is zero; fills
 // in both checksums.
@@ -60,8 +86,8 @@ function ipPacket(proto, src, dst, l4, csumAt) {
   p.writeUInt16BE(0x4000, 6); // don't fragment
   p[8] = 64;
   p[9] = proto;
-  const s = ipBytes(src), d = ipBytes(dst);
-  for (let i = 0; i < 4; i++) { p[12 + i] = s[i]; p[16 + i] = d[i]; }
+  writeIp(p, 12, src);
+  writeIp(p, 16, dst);
   p.writeUInt16BE(fold(sum16(p, 0, 20)), 10);
   l4.copy(p, 20);
   // The pseudo-header: addresses, protocol, length.
@@ -74,28 +100,55 @@ function ipPacket(proto, src, dst, l4, csumAt) {
 }
 
 function tcpPacket(f, flags, seq, ack, window, payload, opts) {
-  const o = opts || Buffer.alloc(0);
-  const pl = payload || Buffer.alloc(0);
-  const h = Buffer.alloc(20 + o.length + pl.length);
-  h.writeUInt16BE(f.dport, 0); // from the far end ...
-  h.writeUInt16BE(f.sport, 2); // ... to the phone's app
-  h.writeUInt32BE(seq >>> 0, 4);
-  h.writeUInt32BE(ack >>> 0, 8);
-  h[12] = ((20 + o.length) / 4) << 4;
-  h[13] = flags;
-  h.writeUInt16BE(Math.max(0, Math.min(WINDOW, window)), 14);
-  o.copy(h, 20);
-  pl.copy(h, 20 + o.length);
-  return ipPacket(6, f.dst, f.src, h, 16);
+  const o = opts || EMPTY;
+  const pl = payload || EMPTY;
+  const tlen = 20 + o.length + pl.length;
+  const p = Buffer.alloc(20 + tlen);
+  p[0] = 0x45;
+  p.writeUInt16BE(p.length, 2);
+  p.writeUInt16BE(0x4000, 6); // don't fragment
+  p[8] = 64;
+  p[9] = 6;
+  writeIp(p, 12, f.dst); // from the far end ...
+  writeIp(p, 16, f.src); // ... to the phone
+  p.writeUInt16BE(fold(sum16(p, 0, 20)), 10);
+  const t = 20;
+  p.writeUInt16BE(f.dport, t);
+  p.writeUInt16BE(f.sport, t + 2);
+  p.writeUInt32BE(seq >>> 0, t + 4);
+  p.writeUInt32BE(ack >>> 0, t + 8);
+  p[t + 12] = ((20 + o.length) / 4) << 4;
+  p[t + 13] = flags;
+  p.writeUInt16BE(Math.max(0, Math.min(WINDOW, window)), t + 14);
+  if (o.length) o.copy(p, t + 20);
+  if (pl.length) pl.copy(p, t + 20 + o.length);
+  let acc = sum16(p, 12, 20) + 6 + tlen;
+  acc = sum16(p, t, p.length, acc);
+  p.writeUInt16BE(fold(acc), t + 16);
+  return p;
 }
 
 function udpPacket(src, sport, dst, dport, payload) {
-  const h = Buffer.alloc(8 + payload.length);
-  h.writeUInt16BE(sport, 0);
-  h.writeUInt16BE(dport, 2);
-  h.writeUInt16BE(h.length, 4);
-  payload.copy(h, 8);
-  return ipPacket(17, src, dst, h, 6);
+  const ulen = 8 + payload.length;
+  const p = Buffer.alloc(20 + ulen);
+  p[0] = 0x45;
+  p.writeUInt16BE(p.length, 2);
+  p.writeUInt16BE(0x4000, 6); // don't fragment
+  p[8] = 64;
+  p[9] = 17;
+  writeIp(p, 12, src);
+  writeIp(p, 16, dst);
+  p.writeUInt16BE(fold(sum16(p, 0, 20)), 10);
+  p.writeUInt16BE(sport, 20);
+  p.writeUInt16BE(dport, 22);
+  p.writeUInt16BE(ulen, 24);
+  payload.copy(p, 28);
+  let acc = sum16(p, 12, 20) + 17 + ulen;
+  acc = sum16(p, 20, p.length, acc);
+  let c = fold(acc);
+  if (c === 0) c = 0xffff;
+  p.writeUInt16BE(c, 26);
+  return p;
 }
 
 // The MSS option of a SYN (536 when it has none).
@@ -198,8 +251,22 @@ class Relay {
 
   _dns() {
     if (this.dnsServer) return this.dnsServer;
-    const v4 = dns.getServers().map((s) => s.replace(/^\[|\](:\d+)?$/g, '').replace(/:\d+$/, '')).find((s) => net.isIPv4(s) && !s.startsWith('127.'));
-    return v4 || '1.1.1.1';
+    const servers = dns.getServers();
+    const prev = this._dnsServers;
+    if (prev && prev.length === servers.length) {
+      let same = true;
+      for (let i = 0; i < servers.length; i++) if (prev[i] !== servers[i]) { same = false; break; }
+      if (same) return this._dnsV4;
+    }
+    const copy = servers.slice();
+    let v4 = null;
+    for (let i = 0; i < copy.length; i++) {
+      const s = copy[i].replace(/^\[|\](:\d+)?$/g, '').replace(/:\d+$/, '');
+      if (net.isIPv4(s) && !s.startsWith('127.')) { v4 = s; break; }
+    }
+    this._dnsServers = copy;
+    this._dnsV4 = v4 || '1.1.1.1';
+    return this._dnsV4;
   }
 
   _udpEnd(f) {
@@ -273,10 +340,7 @@ class Relay {
   }
 
   _mssOpt() {
-    const o = Buffer.alloc(4);
-    o[0] = 2; o[1] = 4;
-    o.writeUInt16BE(MAX_SEG, 2);
-    return o;
+    return MSS_OPT;
   }
 
   _open(key, f, seq, win, mss) {
@@ -413,7 +477,6 @@ class Relay {
 }
 
 // IPv4 packets out of a byte stream (each by its total length).
-const EMPTY = Buffer.alloc(0);
 class Packets {
   constructor(onPacket) {
     this.on = onPacket;

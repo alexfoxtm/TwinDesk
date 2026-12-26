@@ -64,12 +64,24 @@ class UhidKeyboard {
       this.ctl.uhidCreate(ID, 0, 0, NAME, DESCRIPTOR);
       this.made = true;
     }
-    const before = this._report().toString('hex');
-    if (mod) this.mods = down ? this.mods | mod : this.mods & ~mod;
-    else if (down && !this.keys.includes(usage)) this.keys.push(usage);
-    else if (!down) this.keys = this.keys.filter((u) => u !== usage);
-    const r = this._report();
-    if (r.toString('hex') !== before) this.ctl.uhidInput(ID, r); // a repeat of a held key: Android repeats it itself
+    // The report is modifiers plus the six newest keys. A repeat, a modifier that is already in
+    // that state, or releasing a key older than those six leaves the bytes the phone has, so
+    // nothing is built or sent (Android repeats a held key itself).
+    if (mod) {
+      const next = down ? this.mods | mod : this.mods & ~mod;
+      if (next === this.mods) return true;
+      this.mods = next;
+    } else if (down) {
+      if (this.keys.indexOf(usage) !== -1) return true;
+      this.keys.push(usage);
+    } else {
+      const i = this.keys.indexOf(usage);
+      if (i < 0) return true;
+      const hidden = this.keys.length > 6 && i < this.keys.length - 6;
+      this.keys.splice(i, 1);
+      if (hidden) return true;
+    }
+    this.ctl.uhidInput(ID, this._report());
     return true;
   }
 
@@ -84,7 +96,9 @@ class UhidKeyboard {
   _report() {
     const r = Buffer.alloc(8);
     r[0] = this.mods;
-    this.keys.slice(-6).forEach((u, i) => { r[2 + i] = u; });
+    const keys = this.keys;
+    const start = keys.length > 6 ? keys.length - 6 : 0;
+    for (let i = start; i < keys.length; i++) r[2 + i - start] = keys[i];
     return r;
   }
 }
