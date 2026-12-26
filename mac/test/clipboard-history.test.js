@@ -79,6 +79,29 @@ function boards() {
   return [direct, mesh];
 }
 
+test('Direct reuses Recent previews until edits, including pin changes and picture eviction', () => {
+  const board = new Clipboard(new EventEmitter(), new EventEmitter(), () => ({ clipboard: { historySize: 20 } }));
+  board._remember('in', 'fixture', 1);
+  const first = board.view.history;
+  board.peerAccepts = false;
+  assert.equal(board.view.peerAccepts, false);
+  assert.equal(board.view.history, first);
+  const id = first[0].historyId;
+  board.pinHistory({ id, pinned: true });
+  assert.equal(board.view.history[0].pinned, true);
+  assert.equal(first[0].pinned, false);
+  for (let i = 0; i < 5; i++) board._remember('in', { image: true, png: Buffer.from([i]) }, i + 2);
+  const pictures = board.view.history;
+  assert.equal(pictures[4].image.copy, true);
+  board._remember('in', { image: true, png: Buffer.from([5]) }, 7);
+  assert.equal(board.view.history[5].image.copy, false);
+  assert.equal(pictures[4].image.copy, true);
+  board.clearHistory();
+  assert.deepEqual(board.view.history.map((h) => h.historyId), [id]);
+  board.removeHistory({ id });
+  assert.deepEqual(board.view.history, []);
+});
+
 test('Direct and Mesh copy whole live and restored clips, never a saved prefix', (t) => {
   const exact = 'é'.repeat(20000);
   const longer = exact + 'Z';

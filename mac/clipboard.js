@@ -590,15 +590,28 @@ class Clipboard extends EventEmitter {
     }
   }
 
+  // Recent edits replace the list. Drop its previews immediately on replacement,
+  // even if the control window is closed and won't request another snapshot.
+  set history(items) {
+    this._history = items;
+    this.historyView = null;
+  }
+
+  get history() { return this._history; }
+
   get view() {
+    if (!this.historyView) {
+      this.historyView = this.history.map(historyItemView);
+      this.atPinLimit = pinLimitReached(this.history);
+    }
     return {
       peerAccepts: this.peerAccepts,
       peerImages: this.images.peerImages,
       imageSupport: true, // the one-to-one clipboard (Multi-device's has no pictures yet)
       lastSkip: this.lastSkip,
       queued: this.queue.size,
-      history: this.history.map(historyItemView),
-      pinLimitReached: pinLimitReached(this.history),
+      history: this.historyView,
+      pinLimitReached: this.atPinLimit,
     };
   }
 }

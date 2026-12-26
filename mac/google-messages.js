@@ -42,6 +42,7 @@ class GoogleMessages {
 
   clear() {
     this.rows.clear();
+    this.viewRows = null;
     this.seenMessageIds.clear();
     this.history = null;
     this.emoji = '';
@@ -123,12 +124,14 @@ class GoogleMessages {
     } else if (evt?.type === 'conversations' && this.active && Array.isArray(evt.items)) {
       this.state = 'connected';
       this.emoji = '';
+      this.viewRows = null;
       this.rows = new Map(evt.items.filter((c) => typeof c?.id === 'string').map((c) => [c.id, c]));
       if (this.history && !this.rows.has(this.history.chat)) this.history = null;
     } else if (evt?.type === 'result') {
       this.pending.get(evt.ref)?.finish(evt.ok === true);
       return;
     } else if (this.state === 'connected' && evt?.type === 'message' && this.rows.has(evt.chat) && evt.item?.id) {
+      this.viewRows = null;
       const m = evt.item;
       const row = this.rows.get(evt.chat);
       const fresh = !this.seenMessageIds.has(m.id);
@@ -160,6 +163,7 @@ class GoogleMessages {
         return;
       }
       if (evt.type === 'history' && Array.isArray(evt.items)) {
+        this.viewRows = null;
         this.history = { ...h, items: this.merge(h.items, evt.items), more: !!evt.more, loaded: true };
       } else if (evt.type === 'typing') {
         clearTimeout(this.typingTimer);
@@ -187,7 +191,9 @@ class GoogleMessages {
     if (!this.owner) return null;
     return {
       owner: this.owner, state: this.state, enabled: this.active, emoji: this.emoji,
-      rows: [...this.rows.values()].sort((a, b) => atOf(b) - atOf(a)).map((row) => {
+      // Only inbox and history edits affect ordering and fingerprints. Typing
+      // and unrelated control-window updates still get fresh status below.
+      rows: this.viewRows ??= [...this.rows.values()].sort((a, b) => atOf(b) - atOf(a)).map((row) => {
         const recent = this.history?.chat === row.id ? this.history.items.slice(-50) : [];
         return {
           ...row,
@@ -251,6 +257,7 @@ class GoogleMessages {
     if (this.pending.size >= 16) return false;
     if (op === 'history') {
       clearTimeout(this.typingTimer);
+      this.viewRows = null;
       this.history = { chat, child, items: [], more: false, typing: false };
     } else if (this.history?.chat !== chat) return false;
     const message = typeof arg.message === 'string' ? arg.message.slice(0, 200) : '';
