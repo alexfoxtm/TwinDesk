@@ -16,7 +16,9 @@ import org.robolectric.annotation.GraphicsMode
 import java.io.File
 import java.nio.file.Files.createSymbolicLink
 import java.nio.file.Files.isSymbolicLink
+import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.ExecutorService
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.ScheduledThreadPoolExecutor
 
 @RunWith(RobolectricTestRunner::class)
@@ -360,7 +362,12 @@ class DropTest {
         core.drop.onMessage(Drop.MSG, JSONObject().put("item", JSONObject(valid.toString()).put("id", "incoming-6").put("from", "blocked-mac")), current)
         core.drop.onMessage(Drop.MSG, JSONObject().put("item", JSONObject(valid.toString()).put("id", "incoming-7").put("to", "*")), current)
         waitUntil { core.drop.view().any { it.id == "incoming-7" } }
-        Thread.sleep(100)
+        // Occupy both bg workers together so neither can still be processing an
+        // earlier message when we check for forbidden receipts.
+        val workers = (core.bg as ScheduledThreadPoolExecutor).corePoolSize
+        val drained = CyclicBarrier(workers + 1)
+        repeat(workers) { core.bg.execute { drained.await(2, TimeUnit.SECONDS) } }
+        drained.await(2, TimeUnit.SECONDS)
         assertFalse(addressed.delivered)
         assertFalse("A replacement session has no advertised recipient", core.drop.retry(addressed.id))
         assertEquals(listOf(addressed.id, "incoming-5", "incoming-7").toSet(), core.drop.view().map { it.id }.toSet())
@@ -388,7 +395,7 @@ class DropTest {
         val end = System.nanoTime() + 2_000_000_000
         while (!check()) {
             assertTrue("Timed out waiting for Drop", System.nanoTime() < end)
-            Thread.sleep(10)
+            Thread.sleep(1)
         }
     }
 
@@ -400,7 +407,7 @@ class DropTest {
         try { block(core) } finally {
             core.drop.onClosed()
             core.bg.shutdownNow()
-            core.bg.awaitTermination(2, java.util.concurrent.TimeUnit.SECONDS)
+            core.bg.awaitTermination(2, TimeUnit.SECONDS)
             core.timers.shutdownNow()
             (Link::class.java.getDeclaredField("exec").apply { isAccessible = true }.get(core.link) as ExecutorService).shutdownNow()
             room.deleteRecursively()

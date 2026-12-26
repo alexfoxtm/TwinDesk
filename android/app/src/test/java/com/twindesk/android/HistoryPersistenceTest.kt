@@ -199,7 +199,9 @@ class HistoryPersistenceTest {
             release.countDown()
         }
         writer.get(10, TimeUnit.SECONDS)
-        core.bg.schedule({}, 450, TimeUnit.MILLISECONDS).get(10, TimeUnit.SECONDS)
+        // An orderly shutdown runs outstanding delayed writes and drops cancelled ones.
+        core.bg.shutdown()
+        assertTrue("history writers did not finish", core.bg.awaitTermination(10, TimeUnit.SECONDS))
         assertEquals(3, h.notifCount()) // turning saving off keeps session history
         assertTrue(core.ctx.filesDir.listFiles()!!.none { it.name.startsWith("history-") })
     }

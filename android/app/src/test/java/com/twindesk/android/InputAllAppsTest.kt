@@ -7,13 +7,14 @@ import android.view.KeyEvent
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.experimental.LazyApplication
 import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowAccessibilityService
 
 @RunWith(RobolectricTestRunner::class)
+@LazyApplication(LazyApplication.LazyLoad.ON)
 class InputAllAppsTest {
     @Test
     @Config(sdk = [Build.VERSION_CODES.S])
@@ -33,7 +34,8 @@ class InputAllAppsTest {
     }
 
     private fun launcherActions(): List<Int> {
-        val service = Robolectric.buildService(InputService::class.java).get()
+        // This global action only needs the service and its SDK-specific shadow.
+        val service = InputService()
         val shadow = Shadow.extract<ShadowAccessibilityService>(service)
         service.key(true, KeyEvent.KEYCODE_ALL_APPS, 0)
         service.key(false, KeyEvent.KEYCODE_ALL_APPS, 0)

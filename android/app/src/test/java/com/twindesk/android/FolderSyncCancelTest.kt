@@ -47,11 +47,8 @@ class FolderSyncCancelTest {
 
         // The Mac's acceptance crossed the cancel: it must not start an upload or send an end.
         core.files.onMessage(Proto.T.FILE_ACCEPT, msg(Proto.T.FILE_ACCEPT, "id" to id))
-        val end = System.nanoTime() + 500_000_000
-        while (System.nanoTime() < end) {
-            assertFalse(frames().any { it.optString("t") == Proto.T.FILE_END && it.optString("id") == id })
-            Thread.sleep(10)
-        }
+        awaitWorkers(core)
+        assertFalse(frames().any { it.optString("t") == Proto.T.FILE_END && it.optString("id") == id })
     }
 
     @Test fun cancellingAnOrdinarySendKeepsItsBatch() = withCore { core ->
@@ -108,11 +105,15 @@ class FolderSyncCancelTest {
             held.countDown()
         }
 
-        val quiet = System.nanoTime() + 1_000_000_000
-        while (System.nanoTime() < quiet) {
-            assertFalse("a cancelled sync sent its end", frames().any { it.optString("t") == Proto.T.FILE_END && it.optString("id") == id })
-            Thread.sleep(10)
-        }
+        awaitWorkers(core)
+        assertFalse("a cancelled sync sent its end", frames().any { it.optString("t") == Proto.T.FILE_END && it.optString("id") == id })
+    }
+
+    // Both workers are single-threaded. Finish cancellation and any accepted upload
+    // before checking the socket's append-only record, even on a slow machine.
+    private fun awaitWorkers(core: Core) {
+        for (worker in listOf("io", "pump"))
+            (core.files.read(worker) as ExecutorService).submit {}.get(5, TimeUnit.SECONDS)
     }
 
     private fun connect(core: Core, socket: RecordingSocket) {

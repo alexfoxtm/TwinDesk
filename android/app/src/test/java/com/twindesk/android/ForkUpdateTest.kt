@@ -153,7 +153,26 @@ class ForkUpdateTest {
         try {
             connect(core, socket)
             drain(updater)
-            block(core, updater, socket)
+            if (BuildConfig.FLAVOR == "fdroid") {
+                // F-Droid owns installation. Even a trusted Mac cannot start a download.
+                assertFalse(BuildConfig.UPDATER)
+                val route = requireNotNull(core.link.currentTrustedRoute())
+                updater.checkNow()
+                drain(updater)
+                assertEquals("", updater.stage)
+                assertTrue(socket.frames.isEmpty())
+                updater.onMessage("fork.update.offer", offer(), route)
+                updater.download()
+                updater.onMessage("fork.update.chunk", chunk(0), route)
+                drain(updater)
+                assertFalse(updater.checked)
+                assertNull(updater.offer)
+                assertEquals("", updater.stage)
+                assertNull(updater.read("part"))
+                assertTrue(socket.frames.isEmpty())
+            } else {
+                block(core, updater, socket)
+            }
         } finally {
             updater.onClosed()
             drain(updater)
