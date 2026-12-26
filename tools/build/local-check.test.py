@@ -12,6 +12,7 @@ fixture leaves behind end on their own.
 Run from the repository root: python3 tools/build/local-check.test.py
 """
 
+from concurrent.futures import ThreadPoolExecutor
 import contextlib
 import fcntl
 import glob
@@ -325,6 +326,23 @@ class Gate(unittest.TestCase):
         self.assertEqual(code, 0, out)
 
     # --- verdicts ------------------------------------------------------------------------------
+
+    def test_parallel_syntax_reports_node_errors_in_path_order(self):
+        paths = ['a bad.mjs', 'z.cjs']
+        for path in paths:
+            self.write(path, 'const broken = ;\n')
+        self.write('valid.js', 'throw new Error("must not execute");\n')
+        self.sha = self.commit('syntax errors')
+        code, out = self.gate()
+        self.assertEqual(code, 1, out)
+        step = self.step('syntax')
+        self.assertEqual((step['outcome'], step['exit'], step['locks']), ('failure', 1, []))
+        with open(self.receipt()['log'], 'rb') as log:
+            errors = b''.join(subprocess.run([NODE, '--check', path], cwd=self.repo,
+                                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                             env=LC.clean_env()).stdout for path in paths)
+            self.assertIn(errors, log.read())
+        self.assert_no_scratch()
 
     def test_a_failing_test_posts_failure_with_sanitized_output(self):
         code, out = self.gate('--pr', '7', '--post-status', act='fail')
@@ -690,6 +708,22 @@ class Gate(unittest.TestCase):
             code, out = self.gate('--pr', '7', '--post-status')
         self.assertEqual(code, 2, out)
         self.assertEqual(self.posts(), [])
+
+    def test_default_gate_lock_is_shared_only_by_the_same_worktree(self):
+        lane, alias = os.path.join(self.work, 'lane'), os.path.join(self.work, 'alias')
+        self.git('worktree', 'add', '-q', '--detach', lane, self.sha)
+        os.symlink(self.repo, alias)
+        self.env.update(HOME=self.work, TWINDESK_CHECK_LOCK='', TWINDESK_SHARED_LOCK_WAIT_SECONDS='0')
+        code, out = self.gate()
+        self.assertEqual(code, 0, out)
+        [path] = glob.glob(os.path.join(self.work, 'orca/tmp/twindesk-local-check*.lock'))
+        with open(path, 'a') as holder:
+            fcntl.flock(holder, fcntl.LOCK_EX)
+            code, out = self.gate(worktree=alias)
+            self.assertEqual(code, 2, out)
+            self.assertIn('another TwinDesk check holds ' + path, out)
+            code, out = self.gate(worktree=lane)
+            self.assertEqual(code, 0, out)
 
     def test_plan_check_gradle_must_not_reuse_an_earlier_build(self):
         for command in ('cd android && ./gradlew test',
@@ -1151,5 +1185,29 @@ class Tree(unittest.TestCase):
                 self.assertIn(source, self.tracked)
 
 
+def parallel_suite():
+    # Several fixtures patch os.environ, stdout and module globals. Keep each shard in its
+    # own interpreter and let unittest handle explicit test names and flags as usual.
+    tests = unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__])
+    names = [case.id().split('.', 1)[1] for group in tests for case in group]
+    workers = min(6, os.cpu_count() or 1, len(names))
+
+    def run_shard(index):
+        return subprocess.run([sys.executable, __file__, *names[index::workers]],
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+
+    started = time.monotonic()
+    failed = False
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        for result in pool.map(run_shard, range(workers)):
+            sys.stderr.buffer.write(result.stdout)
+            failed |= result.returncode != 0
+    print('Ran %d tests in %.3fs across %d processes' %
+          (len(names), time.monotonic() - started, workers), file=sys.stderr)
+    return int(failed)
+
+
 if __name__ == '__main__':
+    if len(sys.argv) == 1:
+        sys.exit(parallel_suite())
     unittest.main(verbosity=2)
