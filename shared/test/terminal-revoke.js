@@ -137,7 +137,9 @@ async function lateKey() {
   fs.appendFileSync(keys, line('forgotten', '\r\n'));
   terminal.forget('forgotten');
   assert.ok(!fs.readFileSync(keys, 'utf8').includes(':forgotten'), 'a forgotten device is gone');
-  await lateKey();
+  const { startClock } = require('../../mac/mesh/test/lib/run.js');
+  const stopClock = startClock();
+  try { await lateKey(); } finally { stopClock(); }
   console.log('terminal-revoke: ok');
 })().catch((e) => {
   console.error(e);

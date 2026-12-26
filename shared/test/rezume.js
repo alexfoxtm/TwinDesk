@@ -299,6 +299,8 @@ const start = (p, a, b) => {
     const sent = [];
     const accepts = [];
     const bridge = (log) => ({ canSend: () => true, send: (app) => { log.push(app); return true; }, accept: (on) => { accepts.push(on); return true; }, stop() {} });
+    const { mock } = require('node:test');
+    mock.timers.enable({ apis: ['setTimeout'] });
     let saves = 0;
     const a = side(p.link.a, { window: bridge(sent), save: () => { saves++; } });
     const b = side(p.link.b, { window: bridge([]) });
@@ -364,7 +366,8 @@ const start = (p, a, b) => {
     assert.ok(stopped >= 1);
     assert.strictEqual(b.peerPolicy.windows, false);
     a.shutdown(); b.shutdown();
-    await new Promise((r) => setTimeout(r, 350)); // the records' save
+    mock.timers.tick(350); // Past the records' save debounce.
+    mock.timers.reset();
     assert.ok(saves > 0, 'the records were saved');
   }
 

@@ -76,7 +76,15 @@ const { Judge, start } = require('../watchdog.js');
     w.postMessage({ t: 'procs', procs: app.getAppMetrics().map((p) => ({ pid: p.pid, type: p.type, name: '', cpu: p.cpu.percentCPUUsage })) });
     await new Promise((r) => setTimeout(r, 400));
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1600); // stuck
-    await new Promise((r) => setTimeout(r, 400)); // the near-miss message arrives
+    // Finish as soon as the real worker reports recovery, with the same upper bound.
+    await new Promise((resolve) => {
+      const timer = setTimeout(resolve, 400);
+      w.on('message', (m) => {
+        if (m.t !== 'held' || m.ms < 1000) return;
+        clearTimeout(timer);
+        resolve();
+      });
+    });
     const log = fs.readFileSync(path.join(dir, 'TwinDesk.log'), 'utf8');
     const crash = fs.readFileSync(path.join(dir, 'crash.log'), 'utf8');
     assert.ok(/\[crash\] watchdog: the main thread stopped answering at \S+ and has been stuck 1\.\d s/.test(crash), 'crash.log: ' + crash);

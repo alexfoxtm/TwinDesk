@@ -8,6 +8,7 @@ const { PassThrough } = require('node:stream');
 const { AppPanel } = require('../../mac/app-panel.js');
 const { Session, TYPE } = require('../../mac/scrcpy.js');
 const { ANDROID } = require('../../mac/android-keys.js');
+const { startClock } = require('../../mac/mesh/test/lib/run.js');
 
 function fixture() {
   let awake = false;
@@ -42,7 +43,8 @@ function fixture() {
     unlock: () => { locked = false; }, lock: () => { locked = true; awake = false; } };
 }
 
-test('wake once, blank after an app frame, and keep the panel off until the last window closes', async () => {
+test('wake once, blank after an app frame, and keep the panel off until the last window closes', async (t) => {
+  t.after(startClock());
   const f = fixture();
   const first = {}, second = {};
   const lease = f.panel.begin(first);
@@ -67,7 +69,8 @@ test('wake once, blank after an app frame, and keep the panel off until the last
   assert.deepEqual(f.writes, [ANDROID.WAKEUP, false, true, ANDROID.WAKEUP, false, true]);
 });
 
-test('a transient lock probe failure keeps the same window waiting through wake and unlock', async () => {
+test('a transient lock probe failure keeps the same window waiting through wake and unlock', async (t) => {
+  t.after(startClock());
   const f = fixture();
   const lease = f.panel.begin({});
   const read = lease.control.adb.shell;

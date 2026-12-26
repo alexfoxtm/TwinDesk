@@ -63,11 +63,13 @@ const on = (c) => c.ev.every((e) => e.x >= 0 && e.x < d.w && e.y >= 0 && e.y < d
   assert.strictEqual(p.active, false);
 }
 { // no end: they lift by themselves
+  const { mock } = require('node:test');
+  mock.timers.enable({ apis: ['setTimeout'] });
   const c = ctl(), p = new Pinch();
   p.feed(c, { g: 'zoom', v: 0.1, phase: 'change' }, { x: 300, y: 300 }, d);
-  setTimeout(() => {
-    assert.deepStrictEqual(c.ev.slice(-2).map((e) => e.a), [1, 1]);
-    assert.strictEqual(p.active, false);
-    console.log('pinch: passed');
-  }, 700);
+  mock.timers.tick(700);
+  mock.timers.reset();
+  assert.deepStrictEqual(c.ev.slice(-2).map((e) => e.a), [1, 1]);
+  assert.strictEqual(p.active, false);
+  console.log('pinch: passed');
 }

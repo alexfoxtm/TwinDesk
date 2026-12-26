@@ -83,4 +83,4 @@ test('a file from the device that isn’t selected reaches its own Drop, and the
   }
 });
 
-runTests(tests);
+runTests(tests, { virtualTime: true });

@@ -156,7 +156,14 @@ async function preservesPlaybackDecisions() {
 }
 
 (async () => {
-  await pausesAndResumes();
-  await preservesPlaybackDecisions();
+  const { mock } = require('node:test');
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    await pausesAndResumes();
+    await preservesPlaybackDecisions();
+    mock.timers.runAll(); // Drain PhoneHub's pending off-hook checks after the calls end.
+  } finally {
+    mock.timers.reset();
+  }
   console.log('callmedia: ringing, offhook, guarded resume, opt-in, playback changes and socket isolation passed');
 })().catch((err) => { console.error(err); process.exitCode = 1; });

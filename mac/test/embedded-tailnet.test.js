@@ -432,8 +432,11 @@ test('interactive iOS viewer binds Direct input and display requests to one live
   assert.ok(receive({ t: 'screen.desktops', epoch: 1, ...scope }));
   assert.ok(receive({ ...click, ...scope }));
   assert.deepEqual(injected, ['input']);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   assert.ok(receive({ ...click, ...scope, t: 'in.mu', focus: 9, focusMiss: true }));
-  await new Promise(resolve => setTimeout(resolve, 250));
+  t.mock.timers.tick(250);
+  await new Promise(setImmediate); // Let the async text-focus reply settle.
+  t.mock.timers.reset();
   assert.deepEqual(sent.at(-1), { t: 'screen.textFocus', ...scope, focus: 9, secure: true });
   assert.ok(receive({ t: 'in.kd', code: 'KeyA', ...scope }));
   allowed = false;

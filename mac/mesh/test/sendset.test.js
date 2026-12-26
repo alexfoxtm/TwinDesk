@@ -123,4 +123,4 @@ test('each device’s drag.policy is its own, and the selection’s is the Files
   }
 });
 
-runTests(tests);
+runTests(tests, { virtualTime: true });

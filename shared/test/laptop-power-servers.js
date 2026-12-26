@@ -238,8 +238,12 @@ const fresh = (level) => ({ level, source: 'battery', charging: false, dischargi
   assert.strictEqual(cm.laptopPowerV, undefined, 'Mesh: a computer gets nothing');
 
   // Releasing the client drops it.
+  const { mock } = require('node:test');
+  mock.timers.enable({ apis: ['setTimeout'] });
   s.release(ctx);
   assert.deepStrictEqual(local.watches.pop(), [false, undefined], 'Mesh: a release drops it');
+  mock.timers.tick(1000); // Let the fallback socket termination run after the immediate drop.
+  mock.timers.reset();
 }
 
 // --- Mesh: a socket that times out retires its watch at once -------------------------------------
