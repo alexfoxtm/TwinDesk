@@ -1,8 +1,5 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
-// shared/foldermenu.js: Share folder from a file manager's menu. The argument (--td share) and the
-// Mac's link (hex path) give back only real absolute folders; it opens the Share <folder> with… sheet
-// (shared/folders-host.js), whose Share adds the folder with its devices; mac/finder.js writes its
-// Quick Action once.
+// Finder's Quick Action passes the folder by URL to the sharing sheet.
 'use strict';
 
 const assert = require('assert');
@@ -19,14 +16,6 @@ const file = path.join(root, 'a.txt');
 fs.writeFileSync(file, 'x');
 
 (async () => {
-  assert.strictEqual(F.fromArgv(['TwinDesk.exe', '--td', 'share', dir]), dir);
-  assert.strictEqual(F.fromArgv(['TwinDesk.exe', '--td', 'share', `${dir}"`]), dir, 'Explorer’s stray quote');
-  assert.strictEqual(F.fromArgv(['x', '--td', 'share', file]), '', 'a file isn’t a folder');
-  assert.strictEqual(F.fromArgv(['x', '--td', 'share', 'relative']), '');
-  assert.strictEqual(F.fromArgv(['x', '--td', 'import', dir]), null, 'Import from phone is explorer.js’s');
-  assert.strictEqual(F.fromArgv(['/usr/bin/electron', '--td', '--allow-file-access-from-files', '--ozone-platform=x11', '/app', 'share', dir]), dir, 'second-instance argv: Chromium puts the switches first');
-  assert.strictEqual(F.fromArgv(['x', '--send-files', dir]), null);
-
   const hex = Buffer.from(dir, 'utf8').toString('hex');
   assert.strictEqual(F.fromUrl(`alexfoxtm-twindesk://share-folder?h=${hex}`), dir);
   assert.strictEqual(F.fromUrl('alexfoxtm-twindesk://share-folder?h=zz'), '');

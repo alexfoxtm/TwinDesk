@@ -65,11 +65,6 @@ class IosLinks extends EventEmitter {
     return l && l.phone ? l.phone : '';
   }
 
-  udidOf(phone) {
-    for (const [u, l] of Object.entries(this.links)) if (l.phone === phone) return u;
-    return '';
-  }
-
   // Where the app's iPhone `phone` is on a cable now: {at (a device id, ours first), udid, control}, or null.
   where(phone) {
     const mine = (this.cables.get(this.selfId) || []).find((c) => c.phone === phone);

@@ -88,5 +88,5 @@ test('the newer link of a UDID wins, older news changes nothing; one app has one
   assert.strictEqual(mac.links.phoneOf(UDID), 'bbbbbbbbbbbbbbbb');
   mac.links.link('00008101-0000AAAA0000BBBB', 'bbbbbbbbbbbbbbbb', 'New'); // the same app on another iPhone
   assert.strictEqual(mac.links.phoneOf(UDID), '');
-  assert.strictEqual(mac.links.udidOf('bbbbbbbbbbbbbbbb'), '000081010000AAAA0000BBBB');
+  assert.strictEqual(mac.links.phoneOf('000081010000AAAA0000BBBB'), 'bbbbbbbbbbbbbbbb');
 });

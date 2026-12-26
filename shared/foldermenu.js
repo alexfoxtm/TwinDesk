@@ -1,34 +1,13 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
-// Share folder, from the file manager's right-click menu: Explorer (windows/explorer.js, and on Windows 11
-// its first-level menu, windows-helper/shellmenu), Finder's Quick Actions (mac/finder.js), and Nautilus,
-// Caja, Nemo, Dolphin and Thunar (linux/sendto.js). TwinDesk comes up on "Share <folder> with…"
-// (shared/folders-host.js): which devices get it, computers through TwinDesk Shared folders, phones
-// through their Files app (shared/foldershare.js).
-//   Windows, Linux: TwinDesk is started with `--td share <folder>` (a running one gets it as
-//                   second-instance argv).
-//   Mac:            alexfoxtm-twindesk://share-folder?h=<the path's UTF-8 bytes in hex> (open-url), hex so a
-//                   Quick Action's script needs no escaping.
+// Finder's Quick Actions (mac/finder.js) pass absolute paths as hex in a TwinDesk URL.
 'use strict';
 
 const fs = require('fs');
 const path = require('path');
 
-const ARG = '--td';
 const MAX_PATH = 1000; // as the settings keep it
 
 const isDir = (p) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } };
-
-// argv with --td share <folder>: the folder ('' when the argument isn't a folder), or null when it isn't ours.
-// A running TwinDesk gets a second copy's argv from Chromium with the switches first, so --td can be
-// apart from share <folder> (`… --td --allow-file-access-from-files <app> share <folder>`).
-function fromArgv(argv) {
-  const list = Array.isArray(argv) ? argv : [];
-  const i = list.indexOf(ARG);
-  const j = i < 0 ? -1 : list.indexOf('share', i + 1);
-  if (j < 0) return null;
-  const dir = String(list[j + 1] || '').replace(/"$/, '');
-  return path.isAbsolute(dir) && dir.length <= MAX_PATH && isDir(dir) ? path.resolve(dir) : '';
-}
 
 // alexfoxtm-twindesk://share-folder?h=…: the folder ('' when it isn't one), or null when it isn't ours.
 function fromUrl(url) {
@@ -56,4 +35,4 @@ function sendFromUrl(url) {
   return path.isAbsolute(p) && p.length <= MAX_PATH && ok ? path.resolve(p) : '';
 }
 
-module.exports = { ARG, fromArgv, fromUrl, sendFromUrl };
+module.exports = { fromUrl, sendFromUrl };

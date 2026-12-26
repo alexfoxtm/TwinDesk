@@ -19,11 +19,6 @@ function receivedDir(settings, downloads) {
   return downloads;
 }
 
-// settings.js: a saved value as kept ('' = Downloads).
-function normalizeFolder(v) {
-  return typeof v === 'string' && v.length <= 1000 && path.isAbsolute(v) ? v : '';
-}
-
 // A name is taken when anything is there, a link included: existsSync follows links, so a link
 // whose target is gone looked free, and a file could replace the link or be written where it pointed.
 function taken(p) {
@@ -126,4 +121,4 @@ function sweepLater(incoming, received, more = null) {
   if (t.unref) t.unref();
 }
 
-module.exports = { placeFile, placedIdentity, removePlaced, statIdentity, sameFile, receivedDir, normalizeFolder, taken, sweepParts, sweepLater };
+module.exports = { placeFile, placedIdentity, removePlaced, statIdentity, sameFile, receivedDir, taken, sweepParts, sweepLater };
