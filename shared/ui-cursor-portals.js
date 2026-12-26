@@ -375,33 +375,30 @@ const CursorPortalsUI = {
       h.redo.length = 0;
     };
 
-    const ensurePortalEntry = (id, color) => {
+    const ensurePortalEntry = (id) => {
       const keyId = canonicalId(id);
       let entry = portalEls.get(keyId);
-      if (!entry) { entry = { lines: [], row: null, color }; portalEls.set(keyId, entry); }
-      if (color) entry.color = color;
+      if (!entry) { entry = { lines: [], row: null }; portalEls.set(keyId, entry); }
       return entry;
     };
+    // A hover changes only the lines and row of the affected portals. Each redraw
+    // creates fresh entries, so new nodes always get the current highlight state.
+    function highlight(entry, cls, on) {
+      if (entry[cls] === on) return;
+      for (const line of entry.lines) line.classList.toggle(cls, on);
+      if (entry.row) {
+        entry.row.classList.toggle(cls, on);
+        entry[cls] = on;
+      }
+    }
     function paintHighlight() {
       const hoverKey = hoveredId ? canonicalId(hoveredId) : '';
       const editKey = editingId ? canonicalId(editingId) : '';
       const conflictKeys = new Set([...conflictIds].map((id) => canonicalId(id)));
       for (const [id, entry] of portalEls.entries()) {
-        const isHover = !!hoverKey && id === hoverKey;
-        const isEdit = !!editKey && id === editKey;
-        const isConflict = conflictKeys.has(id);
-        for (const line of entry.lines) {
-          if (!line) continue;
-          line.classList.toggle('cp-hover', isHover);
-          line.classList.toggle('cp-conflict', isConflict);
-          line.classList.toggle('cp-editing', isEdit);
-        }
-        if (entry.row) {
-          entry.row.classList.toggle('cp-hover', isHover);
-          entry.row.classList.toggle('cp-conflict', isConflict);
-          entry.row.classList.toggle('cp-editing', isEdit);
-          setStyleVar(entry.row, '--cp-color', entry.color || COLORS[0]);
-        }
+        highlight(entry, 'cp-hover', !!hoverKey && id === hoverKey);
+        highlight(entry, 'cp-conflict', conflictKeys.has(id));
+        highlight(entry, 'cp-editing', !!editKey && id === editKey);
       }
     }
     const setHover = (id) => { const k = canonicalId(id); if (hoveredId !== k) { hoveredId = k; paintHighlight(); } };
@@ -490,6 +487,20 @@ const CursorPortalsUI = {
       redraw();
     }
 
+    // Pointer moves often land on the same 5% step. Even identical SVG writes can force
+    // layout at the next getBoundingClientRect(). Compare against the actual inset geometry.
+    function setCoord(node, attr, value) {
+      const text = String(value);
+      if (node.getAttribute(attr) !== text) node.setAttribute(attr, text);
+    }
+    function paintRange(bar, handles, L, sel) {
+      const a = at(L, sel.from), b = at(L, sel.to);
+      setCoord(bar, 'x1', a.x); setCoord(bar, 'y1', a.y);
+      setCoord(bar, 'x2', b.x); setCoord(bar, 'y2', b.y);
+      if (handles && handles.from) { setCoord(handles.from, 'cx', a.x); setCoord(handles.from, 'cy', a.y); }
+      if (handles && handles.to) { setCoord(handles.to, 'cx', b.x); setCoord(handles.to, 'cy', b.y); }
+    }
+
     function startLineDrag(ev, P, end, sel, ruleForDrag, bar, handles) {
       if (!ev || (ev.button !== undefined && ev.button !== 0)) return;
       if (ev.preventDefault) ev.preventDefault();
@@ -550,16 +561,7 @@ const CursorPortalsUI = {
           activeSel.from = f0;
           activeSel.to = snap(Math.min(1, f0 + span));
           if (activeSel.to <= activeSel.from) activeSel.to = snap(Math.min(1, activeSel.from + 0.05));
-          const nL = near.L;
-          if (bar) {
-            const a2 = at(nL, activeSel.from), b2 = at(nL, activeSel.to);
-            bar.setAttribute('x1', a2.x); bar.setAttribute('y1', a2.y); bar.setAttribute('x2', b2.x); bar.setAttribute('y2', b2.y);
-          }
-          if (handles) {
-            const p0 = at(nL, activeSel.from), p1 = at(nL, activeSel.to);
-            if (handles.from) { handles.from.setAttribute('cx', p0.x); handles.from.setAttribute('cy', p0.y); }
-            if (handles.to) { handles.to.setAttribute('cx', p1.x); handles.to.setAttribute('cy', p1.y); }
-          }
+          paintRange(bar, handles, near.L, activeSel);
           return;
         }
         const L = curL || initL;
@@ -575,12 +577,7 @@ const CursorPortalsUI = {
         activeSel.from = f0;
         activeSel.to = snap(Math.min(1, f0 + span));
         if (activeSel.to <= activeSel.from) activeSel.to = snap(Math.min(1, activeSel.from + 0.05));
-        const a2 = at(L, activeSel.from), b2 = at(L, activeSel.to);
-        if (bar) { bar.setAttribute('x1', a2.x); bar.setAttribute('y1', a2.y); bar.setAttribute('x2', b2.x); bar.setAttribute('y2', b2.y); }
-        if (handles) {
-          if (handles.from) { handles.from.setAttribute('cx', a2.x); handles.from.setAttribute('cy', a2.y); }
-          if (handles.to) { handles.to.setAttribute('cx', b2.x); handles.to.setAttribute('cy', b2.y); }
-        }
+        paintRange(bar, handles, L, activeSel);
       };
       const up = () => {
         if (target) { target.onpointermove = null; target.onpointerup = null; target.onpointercancel = null; }
@@ -739,7 +736,7 @@ const CursorPortalsUI = {
       // saved portals, each in its colour: click to edit, right-click for menu, hover to highlight, drag to move
       otherRules.forEach((rule) => {
         const color = ruleColor(rule.id);
-        const entry = ensurePortalEntry(rule.id, color);
+        const entry = ensurePortalEntry(rule.id);
         if (hiddenEditIds.has(rule.id)) return; // drawn below as the active editable range with handles
         const e = mine ? rule.source : rule.target;
         const d = displays.find((x) => x.id === e.display);
@@ -800,7 +797,7 @@ const CursorPortalsUI = {
       const bar = svgEl('line', { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: 'cp-range', 'data-end': end });
       setStyleVar(bar, '--cp-color', activeColor);
       if (editingId) {
-        const entry = ensurePortalEntry(editingId, activeColor);
+        const entry = ensurePortalEntry(editingId);
         entry.lines.push(bar);
       }
       svg.append(bar);
@@ -864,6 +861,7 @@ const CursorPortalsUI = {
           if (ev.preventDefault) ev.preventDefault();
           if (ev.stopPropagation) ev.stopPropagation();
           if (h.setPointerCapture && ev.pointerId !== undefined) h.setPointerCapture(ev.pointerId);
+          const moving = { [which]: h };
           const move = (e) => {
             if (typeof svg.getBoundingClientRect !== 'function') return;
             const rect = svg.getBoundingClientRect();
@@ -872,10 +870,7 @@ const CursorPortalsUI = {
             const v = snap(f);
             if (which === 'from') sel.from = Math.max(0, Math.min(v, sel.to - 0.05));
             else sel.to = Math.min(1, Math.max(v, sel.from + 0.05));
-            const q = at(L, sel[which]);
-            h.setAttribute('cx', q.x); h.setAttribute('cy', q.y);
-            const a2 = at(L, sel.from), b2 = at(L, sel.to);
-            bar.setAttribute('x1', a2.x); bar.setAttribute('y1', a2.y); bar.setAttribute('x2', b2.x); bar.setAttribute('y2', b2.y);
+            paintRange(bar, moving, L, sel);
           };
           const up = () => {
             h.onpointermove = null; h.onpointerup = null; h.onpointercancel = null;
@@ -1691,7 +1686,7 @@ const CursorPortalsUI = {
         };
 
         rowControls.set(rule.id, { row, actions });
-        ensurePortalEntry(rule.id, color).row = row;
+        ensurePortalEntry(rule.id).row = row;
         return row;
       }));
       syncMenuExpanded();
