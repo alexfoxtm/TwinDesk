@@ -54,8 +54,8 @@ function newest(files) {
 function titleMatches(windowTitle, title) {
   const w = String(windowTitle || '').trim();
   const t = String(title || '').trim();
-  if (!w || !t) return false;
-  return w === t || [' - ', ' — ', ' – ', ' · '].some((s) => w.startsWith(t + s));
+  if (!t || !w.startsWith(t)) return false;
+  return w === t || [' - ', ' — ', ' – ', ' · '].some((s) => w.startsWith(s, t.length));
 }
 
 // ---- Firefox ----
