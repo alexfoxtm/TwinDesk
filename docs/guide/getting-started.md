@@ -73,8 +73,9 @@ In the computer’s **Apps** grid, choose **App info** under an app to open its 
 
 ## iPhone or iPad without an app
 
-Turn on **TwinDesk Web** on a computer, then type `twindesk.local` in Safari on the iPhone and pair
-with the QR code or the code. **Share › Add to Home Screen** makes it an app. For more (Share Screen,
+Turn on **TwinDesk Web** on your Mac. Scan its QR code, or open one of the listed **Addresses**
+in Safari and enter the pairing code. Use `twindesk.local` when listed.
+**Share › Add to Home Screen** makes it an app. For more (Share Screen,
 background Bluetooth, Photos), install the IPA with AltStore or SideStore, or let the computer sign
 it with your Apple ID (TwinDesk iPhone page).
 

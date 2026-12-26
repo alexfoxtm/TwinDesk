@@ -5,9 +5,9 @@ Yes, and open source under the GPL-3.0. No account, no subscription, no ads. If 
 see [SPONSOR.md](../../SPONSOR.md).
 
 **Does anything go through a server?**
-No. Devices talk to each other directly, on your network, Bluetooth, Wi-Fi Direct, a USB cable or
-your own Tailscale tailnet. The only internet request is the update check against GitHub's
-releases, which you can turn off. Details in [Privacy and security](privacy-and-security.md).
+Devices can connect directly on your network. If you configure [your own relay](../relay.md),
+an Android phone can also connect to your Mac through that server. See
+[Privacy and security](privacy-and-security.md) for other services TwinDesk contacts.
 
 **Can I use it over mobile data?**
 Yes, with Tailscale on both devices. TwinDesk dials the computer's Tailscale address when it can't
@@ -15,8 +15,9 @@ find it nearby. Without Tailscale, a phone and a computer near each other still 
 Bluetooth, and TwinDesk brings up Wi-Fi Direct for screens and big files.
 
 **Which devices work together?**
-Any two of Mac, Android, iPhone, iPad and a browser, and all of them at once with
-[Multi-device](../multi-device.md). A Mac and a PC pair exactly like two Macs.
+A Mac can pair with another Mac, an Android phone, an iPhone, an iPad or an Android TV.
+Android phones and iPhones can also pair with each other. Browsers pair with the Mac that
+serves TwinDesk Web. Use [Multi-device](../multi-device.md) for multiple sessions on a Mac.
 
 **Do both devices need the same version?**
 No, but update both. A newer TwinDesk talks to an older one, and a feature that needs both sides
@@ -32,8 +33,8 @@ normal APK leaves those out. The full one has them, and the computer installs it
 wireless debugging, keeping your settings.
 
 **Do I need an app on my iPhone?**
-No. TwinDesk Web works in Safari at `twindesk.local`. The app adds Share Screen, Photos and staying
-connected over Bluetooth.
+No. In Safari, open one of the addresses your Mac lists under **TwinDesk Web › Addresses**.
+The app adds Share Screen, Photos and staying connected over Bluetooth.
 
 **Can it control the login screen?**
 macOS reserves control of its login and lock screens.

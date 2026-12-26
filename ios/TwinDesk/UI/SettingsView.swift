@@ -5,7 +5,6 @@ import SwiftUI
 import CoreBluetooth
 import UIKit
 import CoreLocation
-import Photos
 import AVFoundation
 import UserNotifications
 

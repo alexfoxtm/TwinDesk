@@ -54,9 +54,10 @@ The English text is the key. Translate the value, never the key:
 
 ## Adding a string
 
-When you add text to a page, put it through `I18n.t('…')` (desktop and web pages), `tr("…")`
-(Android, iPhone), then add the English message to `shared/lang/en.js` and an entry to every other
-catalog, in the same place. If you can't translate it, leave the English text as the value and say
+Use `I18n.t('…')` on desktop, `tr("…")` on Android and iOS, and `tr('…')` in `web/app.js`.
+Add the message to that app’s catalogs. Desktop uses `shared/lang/en.js` for English.
+Android, iOS and TwinDesk Web use the English text in the code.
+If you can't translate it, leave the English text as the value and say
 so in the pull request; someone who speaks the language will follow up.
 
 ## Adding a language
@@ -78,5 +79,5 @@ node shared/test/ios-i18n.js
 node shared/test/web-i18n.js
 ```
 
-`docs/i18n.md` has the full list, including the Electron tests that open the real pages in every
-language, and how the runtime picks a language.
+[UI translations](docs/i18n.md) explains language selection and lists the Electron tests.
+The player tests cover English and Simplified Chinese. The HUD tests also cover German and Spanish.
