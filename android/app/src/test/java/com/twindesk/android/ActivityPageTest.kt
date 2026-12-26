@@ -8,6 +8,15 @@ import org.junit.Test
 
 class ActivityPageTest {
     @Test
+    fun previewKeepsSurrogatePairsIntactAtTheBoundary() {
+        val prefix = "a".repeat(139)
+        val entry = ActivityEntry(0, "clip", "", prefix + "\uD83D\uDE00")
+        assertEquals(prefix + "…", entry.preview)
+        val bmp = "a".repeat(140)
+        assertEquals(bmp, entry.copy(text = bmp).preview)
+    }
+
+    @Test
     fun previewElidesOnlyPastTheBoundaryAndLeavesCopyTextIntact() {
         val prefix = "a".repeat(139) + "\n"
         val entry = ActivityEntry(0, "clip", "", prefix)

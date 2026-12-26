@@ -20,8 +20,10 @@ import java.util.Date
 internal data class ActivityEntry(val at: Long, val kind: String, val title: String, val text: String, val dir: String = "", val truncated: Boolean = false) {
     val copyable: Boolean get() = kind == "clip" && !truncated
     val preview: String get() {
-        val line = text.take(140).replace('\n', ' ')
-        return if (line.length < text.length) "$line…" else line
+        var end = minOf(140, text.length)
+        if (end in 1 until text.length && text[end - 1].isHighSurrogate() && text[end].isLowSurrogate()) end--
+        val line = text.substring(0, end).replace('\n', ' ')
+        return if (end < text.length) "$line…" else line
     }
 }
 
