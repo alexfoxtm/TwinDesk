@@ -10,22 +10,32 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 
-// The real block of mac/mesh/main.js: readDefaultIf(); then the interval.
+// Exercise the production timer wiring with a fake clock.
 function load(list) {
   const src = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
-  const end = src.indexOf('}, 5000);');
-  const start = src.lastIndexOf('\n  readDefaultIf();', end);
-  assert.ok(start > 0 && end > start, 'the address interval is in mac/mesh/main.js');
-  const h = { list: list.slice(), routes: 0, pushes: 0, tick: null };
-  vm.runInNewContext(src.slice(start, end + '}, 5000);'.length), {
+  const start = src.indexOf('  let addrKey =');
+  const end = src.indexOf('\n});', start);
+  assert.ok(start > 0 && end > start);
+  const h = { list: list.slice(), routes: 0, pushes: 0, visible: true, timers: new Map() };
+  const context = {
+    wakePace: require('../../wake-pace'), win: {}, controlWatch: { watching: () => h.visible },
+    settingsWin: null, state: { permissions: { screen: 'granted', accessibility: true } },
+    refreshPermissions() {}, refreshBlePace() {},
     interfaces: () => h.list,
     readDefaultIf: () => h.routes++,
     pushState: () => h.pushes++,
-    setInterval: (fn, ms) => { assert.strictEqual(ms, 5000); h.tick = fn; return 1; },
-  });
-  assert.ok(h.tick, 'a 5 s interval is scheduled');
-  h.routes = 0; // the one read at start is not the interval's
-  h.set = (next) => { h.list = next; h.tick(); };
+    setInterval(fn, ms) {
+      assert.ok(!h.timers.has(ms));
+      h.timers.set(ms, fn);
+      return { ms, unref() {} };
+    },
+    clearInterval(timer) { if (timer) h.timers.delete(timer.ms); },
+  };
+  vm.runInNewContext(src.slice(start, end), context);
+  assert.ok(h.timers.has(5000));
+  h.routes = h.pushes = 0;
+  h.set = (next) => { h.list = next; h.timers.get(5000)(); };
+  h.context = context;
   return h;
 }
 
@@ -52,10 +62,22 @@ test('a changed network: one route read and one push, then quiet again', () => {
   assert.deepStrictEqual([h.routes, h.pushes], [2, 2]);
 });
 
-test('the list at start is the baseline, not a change', () => {
+test('timers stop while hidden and catch up on return', () => {
   const h = load(A);
   h.set(A);
   assert.deepStrictEqual([h.routes, h.pushes], [0, 0]);
+  assert.ok(!h.timers.has(3000));
+  h.context.state.permissions.accessibility = false;
+  h.context.armPermissions();
+  assert.ok(h.timers.has(3000));
+  h.visible = false;
+  h.context.onWatchEdge();
+  assert.strictEqual(h.timers.size, 0);
+  h.list = B;
+  h.visible = true;
+  h.context.onWatchEdge();
+  assert.deepStrictEqual([h.routes, h.pushes], [1, 1]);
+  assert.strictEqual(h.timers.size, 2);
 });
 
 (async () => {

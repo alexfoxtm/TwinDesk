@@ -11,6 +11,17 @@
   const pages = $('pages');
   const views = new Map(); // id -> { def, page, navBtn, stateEl, master, render }
   let current = null;
+  // Keep sidebar and page shells in order. Build their contents on first use or one idle turn each.
+  const pageQueue = window.PageIdle?.createQueue((id) => finishPage(views.get(id)));
+  UI.ensureAllBuilt = () => pageQueue?.ensureAll();
+  function later(step) {
+    const run = () => {
+      if (document.visibilityState === 'hidden') document.addEventListener('visibilitychange', () => later(step), { once: true });
+      else step();
+    };
+    if (window.requestIdleCallback) window.requestIdleCallback(run, { timeout: 800 });
+    else setTimeout(run, 1);
+  }
 
   // The sidebar's order and groups (as ../ui-start.js): the device and Connection, the phone's own
   // things, screens, input, sharing, media; General below a line.
@@ -24,7 +35,7 @@
     if (custom) def.group = 0;
     else if (UI.baseOf(def) in GROUP) def.group = GROUP[UI.baseOf(def)];
     if (def.navHidden) { // reached another way (the phone tile)
-      views.set(def.id, UI.lazyView(def, buildPage, { navBtn: el('button'), stateEl: el('span') }));
+      views.set(def.id, UI.lazyView(def, (d) => finishPage({ def: d, ...buildPage(d) }), { navBtn: el('button'), stateEl: el('span') }));
       continue;
     }
     if (def.bottom && !nav.querySelector('.sep')) nav.append(el('li', { class: 'sep', attrs: { role: 'presentation' } })); // one line above General and About
@@ -47,7 +58,10 @@
     if (def.bottom) navBtn.dataset.bottom = '1';
     navBtn.onclick = () => show(def.id, true);
     nav.append(el('li', {}, [navBtn]));
-    views.set(def.id, { def, ...buildPage(def), navBtn, stateEl, gap, label });
+    const view = { def, ...buildPage(def), navBtn, stateEl, gap, label };
+    views.set(def.id, view);
+    if (pageQueue) pageQueue.add(def.id);
+    else finishPage(view);
   }
   UI.arrangeHold(nav);
 
@@ -86,13 +100,18 @@
     page.append(body);
     if (art) page.append(art.el); // HIG 5.1: below the controls, never above them
     pages.append(page);
-    let render = () => {};
+    return { page, body, master, h1Text, descEl, wifiNote, devTag, art };
+  }
+
+  function finishPage(v) {
     try {
-      render = def.build(body, page) || render;
+      v.render = v.def.build(v.body, v.page);
     } catch (e) { // one tab that fails to build doesn't take the rest of the sidebar with it
-      console.error('build ' + def.id + ':', e);
+      console.error('build ' + v.def.id + ':', e);
     }
-    return { page, body, master, h1Text, descEl, render, wifiNote, devTag, art };
+    v.render ||= () => {};
+    if (UI.state) UI.names(UI.state, v.page);
+    return v;
   }
 
   // The session is through Bluetooth (pages that need Wi-Fi say so).
@@ -103,7 +122,7 @@
 
   // A web device's pages (shared/ui-web.js) while its tile is picked (UI.webDev); any other page
   // goes back to the sidebar's own.
-  function show(id, user) {
+  function show(id, user, state = UI.state) {
     if (user) supersedeSelection();
     // General and Multi-device are the Settings window's now (#238): open it instead of showing
     // them here. Search, the tour and a saved tab still name them, so they keep working.
@@ -111,9 +130,11 @@
     const want = views.get(id);
     if (want && want.def.web && !UI.webDev) id = 'web';
     else if (want && !want.def.web && !UI.WEB_KEEP.includes(want.def.id)) UI.webDev = null;
-    const v = views.get(UI.pick(id === 'phone' ? 'overview' : id)) || views.get('connection'); // 'phone': the old Phone page; UI.pick: the version for the device in session (shared/ui-kinds.js)
+    const v = views.get(UI.pick(id === 'phone' ? 'overview' : id, state)) || views.get('connection'); // 'phone': the old Phone page; UI.pick: the version for the device in session (shared/ui-kinds.js)
+    pageQueue?.ensure(v.def.id);
+    const paint = UI.state && document.visibilityState !== 'hidden';
     if (current === v) {
-      if (UI.state) { renderSidebar(UI.state); renderPage(v, UI.state); }
+      if (paint) { renderSidebar(UI.state); renderPage(v, UI.state); }
       return;
     }
     if (current) {
@@ -124,7 +145,7 @@
     }
     current = v;
     selectionOrigin = null;
-    if (UI.state) renderSidebar(UI.state); // in or out of a web device's pages
+    if (paint) renderSidebar(UI.state); // in or out of a web device's pages
     if (current !== v) return; // it sent us elsewhere (this page is hidden for the device now): that page is shown
     v.page.hidden = false;
     v.def.onShow?.();
@@ -133,7 +154,7 @@
     $('content').scrollTop = 0;
     markTiles();
     if (user) api.setTab(v.def.id);
-    if (UI.state) renderPage(v, UI.state);
+    if (paint) renderPage(v, UI.state);
   }
 
   function renderPage(v, s) {
@@ -715,6 +736,7 @@
 
   function render(s) {
     UI.state = s;
+    if (document.visibilityState === 'hidden') return;
     UI.look(s.look); // the accent colour (shared/ui-look.js)
     document.body.classList.toggle('no-peer', !linked(s)); // switches of what needs a device can't be changed (shared/feature-art.js)
     selectionChanged(s);
@@ -765,16 +787,21 @@
   // Relative times ("2 min ago") age without a state push. A hidden window keeps the latest
   // state and paints it when shown, as Direct does: a closed window is not redrawn every 15 s.
   setInterval(() => UI.state && current && document.visibilityState !== 'hidden' && renderPage(current, UI.state), 15000);
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden' || !UI.state || !current) return;
-    renderPage(current, UI.state);
-  });
+  function reportVisibility() {
+    const hidden = document.visibilityState === 'hidden';
+    UI.deviceParts?.setDirectVisibility?.(hidden);
+    api.pageVisible?.(!hidden);
+    if (hidden) return void UI.deviceParts?.invalidatePhoneAssets?.();
+    if (UI.state) render(UI.state);
+  }
+  document.addEventListener('visibilitychange', reportVisibility);
+  reportVisibility();
 
   api.onState(render);
   // The ping numbers alone (mac/rtt-send.js): no state build, no page render, just the texts.
   api.onRtt?.((m) => {
     const s = UI.state;
-    if (!s) return;
+    if (!s || document.visibilityState === 'hidden') return;
     if (s.client && s.client.id === m.id) s.client.rttMs = m.client;
     const dev = (s.peers || []).find((x) => x.id === m.id);
     if (dev) dev.rtt = m.client;
@@ -784,8 +811,9 @@
   });
   api.getState().then((s) => {
     const saved = s.ui && s.ui.tab;
-    show(saved === 'display' ? 'share' : saved || 'connection', false); // 'display' = before the split
+    show(saved === 'display' ? 'share' : saved || 'connection', false, s); // 'display' = before the split
     if (window.Tour) Tour.maybe(s); // new here: the tour, once; after an update: What's new (shared/ui-tour.js)
     render(s);
+    pageQueue?.schedule(later);
   });
 })();

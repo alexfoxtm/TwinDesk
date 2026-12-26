@@ -14,7 +14,8 @@ const vm = require('vm');
 function load() {
   const src = fs.readFileSync(path.join(__dirname, '..', 'ui-start.js'), 'utf8');
   const start = src.indexOf('// Relative times');
-  const end = src.indexOf('api.onState(render);', start);
+  const end = src.indexOf('api.getState()', start);
+  const render = src.slice(src.indexOf('  function render(s)'), src.indexOf("  $('pair-allow').onclick"));
   assert.ok(start > 0 && end > start, 'the repaint block is in ui-start.js');
   const listeners = {};
   let tick = null;
@@ -23,18 +24,27 @@ function load() {
     visibilityState: 'visible',
     addEventListener: (type, fn) => { listeners[type] = fn; },
   };
-  const UI = { state: { peers: [] } };
+  const UI = { state: null, look() {}, names() {}, setup: { render: () => false } };
+  document.body = { classList: { toggle() {} } };
+  const api = {
+    pageVisible: (v) => reports.push(v),
+    onState(fn) { this.publish = fn; },
+    onRtt(fn) { this.ping = fn; },
+  };
+  const reports = [];
   const current = { def: { id: 'overview' } };
-  vm.runInNewContext(src.slice(start, end), {
+  vm.runInNewContext(render + src.slice(start, end), {
     document,
     UI,
     current,
+    api, linked() {}, selectionChanged() {}, renderSidebar() {}, renderBanner() {}, renderNet() {},
     renderPage: (page, state) => painted.push([page, state]),
     setInterval: (fn, ms) => { assert.strictEqual(ms, 15000); tick = fn; return 1; },
   });
   assert.ok(tick, 'a 15 s repaint is scheduled');
   const show = (state) => { document.visibilityState = state; if (listeners.visibilitychange) listeners.visibilitychange(); };
-  return { tick, painted, show, document, UI };
+  UI.state = { peers: [] };
+  return { tick, painted, show, document, UI, reports, api };
 }
 
 const tests = [];
@@ -56,9 +66,16 @@ test('visible, it paints the page with the state it has', () => {
 
 test('shown again, it paints once at once; hidden again, it stops', () => {
   const h = load();
-  h.document.visibilityState = 'hidden';
+  h.show('hidden');
   h.tick();
+  const latest = { peers: [{ id: 'new', rtt: 10 }] };
+  h.api.publish(latest);
+  h.api.ping({ id: 'new', client: 50 });
+  assert.strictEqual(latest.peers[0].rtt, 10);
+  assert.strictEqual(h.painted.length, 0);
   h.show('visible');
+  assert.deepStrictEqual(h.reports, [true, false, true]);
+  assert.strictEqual(h.painted[0][1], latest);
   assert.strictEqual(h.painted.length, 1, 'one catch-up paint');
   h.show('hidden');
   assert.strictEqual(h.painted.length, 1, 'hiding paints nothing');
