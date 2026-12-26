@@ -20,7 +20,6 @@ const P = require('./protocol.js');
 const RECONNECT_MS = 2 * 60 * 1000; // after a session ends: Bluetooth looks this long, window or not
 const SETTLE_MS = 8000; // … from this long after it ended
 const FALLBACK_MS = 5000; // the session on Wi-Fi this long, answering: its Bluetooth fallback goes
-const ANSWERING_MS = 3000; // … answering = something came through it this recently
 
 // enabled() -> the Bluetooth switch (General); windowOpen() -> TwinDesk's window is showing;
 // current() -> the session {transport: 'ble'|'ip', …} or null; ended: when the last session ended (ms).
@@ -32,12 +31,6 @@ function blePolicy({ enabled, windowOpen, current, ended = 0 }) {
     keep: on && !!c && c.transport === 'ble',
     hold: on && !c && Date.now() - ended < RECONNECT_MS,
   };
-}
-
-// The fallback may go: the session has been on this path FALLBACK_MS and it answers.
-function provenPath(movedAt, lastRx) {
-  const now = Date.now();
-  return now - (movedAt || 0) >= FALLBACK_MS && now - (lastRx || 0) < ANSWERING_MS;
 }
 
 // General's "Turn off Bluetooth on Wi-Fi connections" (on unless switched off), every computer: once
@@ -67,4 +60,4 @@ function bleHostNotice(ble, advertising) {
   return { t: P.T.BLE_HOST, ads: !!advertising, ble: !!ble };
 }
 
-module.exports = { blePolicy, bleHostNotice, provenPath, wifiQuiet, RECONNECT_MS, SETTLE_MS, FALLBACK_MS };
+module.exports = { blePolicy, bleHostNotice, wifiQuiet, RECONNECT_MS, SETTLE_MS, FALLBACK_MS };

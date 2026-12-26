@@ -228,7 +228,7 @@ function unlockClient(o) {
   return { state, setOn, want, wantAll, refreshCan, _heard: heard };
 }
 
-// The platform's signer from its helper: the Mac's Touch ID (Unlock.swift) or Windows Hello (Hello.cs).
+// The Mac's Touch ID signer (Unlock.swift).
 function macSigner(helper) {
   return {
     kind: 'mac',
@@ -243,21 +243,4 @@ function macSigner(helper) {
   };
 }
 
-// Windows Hello signs; K for a Windows partner is kept with DPAPI and given back only after it signed.
-function helloSigner(helper) {
-  return {
-    kind: 'hello',
-    can: async () => !!(await helper.request('helloCan', {}, 8000)).can,
-    create: async (key) => (await helper.request('helloCreate', { key }, 70000)).pub,
-    wrap: async (_key, k) => (await helper.request('helloProtect', { data: k })).data,
-    sign: async (key, data, _reason, wrapped) => {
-      const r = await helper.request('helloSign', { key, data: data.toString('base64') }, 70000);
-      const out = { sig: r.sig };
-      if (wrapped) out.k = (await helper.request('helloUnprotect', { data: wrapped })).data;
-      return out;
-    },
-    remove: async (key) => { await helper.request('helloDelete', { key }); },
-  };
-}
-
-module.exports = { unlockClient, macSigner, helloSigner };
+module.exports = { unlockClient, macSigner };

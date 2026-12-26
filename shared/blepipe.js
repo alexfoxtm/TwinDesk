@@ -5,13 +5,6 @@
 //   BleHost  — we host (Mac, a PC that hosts): advertise, and give each guest that opens a pipe a
 //              TCP connection to our server on 127.0.0.1. Its local port marks the session as
 //              Bluetooth (server.blePorts), so it gets the longer timeout and no USB relay.
-//   BleGuest — we connect to a host (a PC to its Mac or PC): scan, and open() a pipe to a host,
-//              which gives a 127.0.0.1 port to connect the session's WSS to.
-// Helper commands: bleStart {info}, bleStop, bleSend {dev, data}, bleCtrl {dev, msg} (host);
-//   bleScan {on}, bleOpen {dev, hello}, bleSend {dev, data}, bleClose {dev} (guest).
-// Helper events: ble.state, ble.guest, ble.open, ble.data, ble.close, ble.gone, ble.sent (host);
-//   ble.state, ble.found {dev, info}, ble.invite {dev}, ble.opened {dev}, ble.data, ble.close,
-//   ble.gone, ble.sent (guest).
 'use strict';
 
 const net = require('net');
@@ -22,7 +15,6 @@ const { advertiseBleLan } = require('./blelan.js');
 const HIGH_WATER = 64 * 1024; // bytes handed to the helper and not sent yet: stop reading the socket
 const LOW_WATER = 16 * 1024;
 const FOUND_STALE_MS = 15000; // a host not seen in a scan for this long is gone
-const OPEN_TIMEOUT_MS = 15000;
 
 const str = (v, n = 100) => (typeof v === 'string' ? v.slice(0, n) : '');
 
@@ -38,20 +30,16 @@ function backlog() {
 
 // One pipe: a TCP socket on one side, the helper on the other, with flow control both ways.
 class Pipe {
-  constructor(helper, dev, sock, cmd = 'bleSend') {
+  constructor(helper, dev, sock) {
     this.helper = helper;
     this.dev = dev;
     this.sock = sock;
     this.inflight = 0;
-    this.out = 0; // bytes to the radio, and from it (the log says how far a pipe got)
-    this.in = 0;
-    this.at = Date.now();
     livePipes.add(this);
     sock.on('close', () => livePipes.delete(this));
     sock.setNoDelay(true);
     sock.on('data', (buf) => {
-      helper.send(cmd, { dev, data: buf.toString('base64') });
-      this.out += buf.length;
+      helper.send('bleSend', { dev, data: buf.toString('base64') });
       this.inflight += buf.length;
       if (this.inflight > HIGH_WATER) sock.pause();
     });
@@ -64,13 +52,7 @@ class Pipe {
 
   data(b64) {
     const b = Buffer.from(b64, 'base64');
-    this.in += b.length;
     if (!this.sock.destroyed) this.sock.write(b);
-  }
-
-  // For the log: "after 12 s, 3401 bytes out (2 waiting), 5120 in".
-  get summary() {
-    return `after ${Math.round((Date.now() - this.at) / 1000)} s, ${this.out} bytes out${this.inflight ? ` (${this.inflight} not sent yet)` : ''}, ${this.in} in`;
   }
 
   close() {
@@ -259,173 +241,6 @@ class BleHost extends EventEmitter {
   }
 }
 
-// Events: 'change' (hosts found), 'invite' (host id): a host asked us to connect.
-class BleGuest extends EventEmitter {
-  // hello() -> {id, name, os}: who we are, for the host's list.
-  constructor({ helper, hello }) {
-    super();
-    Object.assign(this, { helper, hello });
-    this.state = 'off';
-    this.scanning = false;
-    this.found = new Map(); // host id -> {dev, id, name, os, port, fp, lastSeen}
-    this.pipes = new Map(); // dev -> Pipe
-    this.waiting = new Map(); // dev -> {resolve, reject, timer}
-    helper.on('event', (name, m) => this._event(name, m));
-    helper.on('ready', () => this.scanning && this.helper.send('bleScan', { on: true }));
-    this.timer = setInterval(() => this._prune(), 5000);
-  }
-
-  scan(on) {
-    if (this.scanning === !!on) return;
-    this.scanning = !!on;
-    this.helper.send('bleScan', { on: this.scanning });
-  }
-
-  get(id) {
-    return this.found.get(id) || null;
-  }
-
-  list() {
-    return [...this.found.values()].map(({ id, name, os, dev, fp, port, invited }) => ({ id, name, os, address: `ble:${dev}`, port, fp, ble: true, invited: !!invited }));
-  }
-
-  // A pipe to the host with this id: resolves to the 127.0.0.1 port to connect the session to.
-  open(id) {
-    const h = this.found.get(id);
-    if (!h) return Promise.reject(new Error('not near'));
-    const dev = h.dev;
-    this._closePipe(dev);
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.waiting.delete(dev);
-        this.helper.send('bleClose', { dev });
-        reject(new Error('no answer over Bluetooth'));
-      }, OPEN_TIMEOUT_MS);
-      this.waiting.set(dev, { resolve, reject, timer });
-      this.helper.send('bleOpen', { dev, hello: JSON.stringify(this.hello()) });
-    });
-  }
-
-  _opened(dev) {
-    const w = this.waiting.get(dev);
-    if (!w) return this.helper.send('bleClose', { dev });
-    this.waiting.delete(dev);
-    clearTimeout(w.timer);
-    // One connection: the session's socket, then the listener closes.
-    const srv = net.createServer((sock) => {
-      srv.close();
-      const p = new Pipe(this.helper, dev, sock);
-      this.pipes.set(dev, p);
-      sock.on('close', () => {
-        if (this.pipes.get(dev) !== p) return;
-        this.pipes.delete(dev);
-        this.helper.send('bleClose', { dev });
-      });
-      sock.on('error', () => {});
-    });
-    srv.on('error', (e) => w.reject(e));
-    srv.listen(0, '127.0.0.1', () => w.resolve(srv.address().port));
-    setTimeout(() => srv.close(), OPEN_TIMEOUT_MS).unref();
-  }
-
-  _event(name, m) {
-    if (!name.startsWith('ble.')) return;
-    const dev = str(m.dev, 64);
-    switch (name) {
-      case 'ble.state':
-        this.state = str(m.state, 20);
-        return this.emit('change');
-      case 'ble.found': {
-        let info;
-        try { info = JSON.parse(m.info); } catch { return; }
-        if (!info || typeof info.id !== 'string' || !info.id) return;
-        const old = this.found.get(info.id);
-        if (old && old.dev !== dev && old.invited) old.invited = false;
-        const port = Number.isInteger(info.port) ? info.port : P.PORT;
-        this.found.set(info.id, {
-          dev, id: info.id.slice(0, 64), name: str(info.name, 64) || 'Computer',
-          os: Object.values(P.OS).includes(info.os) ? info.os : P.OS.MAC, port, fp: P.normFingerprint(info.fp), lastSeen: Date.now(),
-          invited: !!(old && old.invited),
-        });
-        if (!old || old.dev !== dev || old.name !== info.name) this.emit('change');
-        return;
-      }
-      case 'ble.invite': { // from a host we're connected to (its dev), or one that found us (its id)
-        const h = typeof m.id === 'string' && m.id ? this.found.get(m.id) : [...this.found.values()].find((x) => x.dev === dev);
-        if (!h) return;
-        h.invited = true;
-        this.emit('invite', h.id);
-        this.emit('change');
-        return;
-      }
-      case 'ble.opened': return this._opened(dev);
-      case 'ble.data': {
-        const p = this.pipes.get(dev);
-        if (p) {
-          p.data(m.data);
-          this.lastDown = Date.now(); // link.js: bytes of a big message count as alive
-        }
-        return;
-      }
-      case 'ble.sent': {
-        const p = this.pipes.get(dev);
-        if (p) p.sent(Number(m.bytes) || 0);
-        return;
-      }
-      case 'ble.close':
-      case 'ble.gone': {
-        const w = this.waiting.get(dev);
-        if (w) {
-          this.waiting.delete(dev);
-          clearTimeout(w.timer);
-          w.reject(new Error(str(m.error, 200) || 'Bluetooth link closed'));
-        }
-        this._closePipe(dev);
-        return;
-      }
-    }
-  }
-
-  _closePipe(dev) {
-    const p = this.pipes.get(dev);
-    if (!p) return;
-    this.pipes.delete(dev);
-    p.close();
-  }
-
-  // The person acted on an invite: an ordinary entry again.
-  clearInvite(id) {
-    const h = this.found.get(id);
-    if (h && h.invited) {
-      h.invited = false;
-      this.emit('change');
-    }
-  }
-
-  _prune() {
-    const now = Date.now();
-    let changed = false;
-    for (const [id, h] of this.found) {
-      if (now - h.lastSeen > FOUND_STALE_MS && !this.pipes.has(h.dev)) {
-        this.found.delete(id);
-        changed = true;
-      }
-    }
-    if (changed) this.emit('change');
-  }
-
-  // Bluetooth off for now (blepolicy.js wifiQuiet): no scanning, every pipe closed (each closes its link).
-  drop() {
-    this.scan(false);
-    for (const dev of [...this.pipes.keys()]) this._closePipe(dev);
-  }
-
-  stop() {
-    clearInterval(this.timer);
-    this.drop();
-  }
-}
-
 // The host side looking around (a Mac, whose guests can't be found otherwise until they connect):
 // computers that advertise, shown in its list, and asked to connect (they open a pipe to us).
 // Helper: bleLook {on}, bleInvite {dev, msg}; event ble.seen {dev, info}. Events: 'change'.
@@ -476,216 +291,4 @@ class BleLook extends EventEmitter {
   }
 }
 
-// Phones that advertise (P.BLE.PHONE_SERVICE), for a PC whose Bluetooth can't advertise reliably
-// (BleHost): we connect to each one found, say hello (the phone lists us), and keep the link. A
-// pipe opens when we want the session (invite: Pair or Connect here) or the phone asks for one
-// (its Pair or Connect); its TCP end connects to our own server, as BleHost's does, so the phone's
-// session comes in as any Bluetooth one.
-// Helper: blpScan {on}, blpLink {dev, hello}, blpOpen {dev}, blpEnd {dev}, blpSend, blpDrop {dev};
-// events blp.found {dev, info}, blp.linked, blp.want, blp.opened, blp.data, blp.sent, blp.close,
-// blp.gone. Events: 'change'.
-class BlePhones extends EventEmitter {
-  // hello() -> this PC's beacon {id, name, os, port, fp}; server: ours (server.blePorts, BleHost's).
-  constructor({ helper, server, hello }) {
-    super();
-    Object.assign(this, { helper, server, hello });
-    this.scanning = false; // asked for (scan)
-    this.bursting = null; // a short look meanwhile (burst): its timer
-    this.radio = false; // what the helper was told
-    this.autoLink = true; // link to each phone found (false: only list them, linked on Pair or Connect)
-    this.found = new Map(); // phone id -> {dev, id, name, lastSeen}
-    this.links = new Map(); // dev -> 'linking' | 'up'
-    this.tried = new Map(); // dev -> when we last tried to link
-    this.wantOpen = new Set(); // devs to open a pipe to once linked
-    this.pipes = new Map(); // dev -> Pipe
-    if (!server.blePorts) server.blePorts = new Map();
-    helper.on('event', (name, m) => this._event(name, m));
-    helper.on('ready', () => {
-      this.links.clear();
-      if (this.radio) this.helper.send('blpScan', { on: true });
-    });
-    setInterval(() => this._prune(), 5000).unref();
-  }
-
-  scan(on) {
-    this.scanning = !!on;
-    this._radio();
-  }
-
-  // A short look for phones (every few seconds while the window is open, Refresh), also while
-  // scan() is off: they're listed, and linked only when autoLink is on.
-  burst(ms) {
-    clearTimeout(this.bursting);
-    this.bursting = setTimeout(() => {
-      this.bursting = null;
-      this._radio();
-    }, ms);
-    this._radio();
-  }
-
-  _radio() {
-    const on = this.scanning || !!this.bursting;
-    if (on === this.radio) return;
-    this.radio = on;
-    this.helper.send('blpScan', { on });
-  }
-
-  list() {
-    return [...this.found.values()].map(({ id, name, dev, os }) => ({ id, name, os: os || P.OS.ANDROID, address: `ble:${dev}`, port: 0, fp: '', ble: true }));
-  }
-
-  // Pair or Connect here: a pipe to the phone (it pairs or connects through it, as for an invite).
-  invite(id) {
-    const f = this.found.get(id);
-    if (!f) return false;
-    if (this.links.get(f.dev) === 'up') this._open(f.dev);
-    else {
-      this.wantOpen.add(f.dev);
-      this._link(f.dev, true);
-    }
-    return true;
-  }
-
-  // That phone is linked now (its pipe may be closed).
-  linked(id) {
-    const f = this.found.get(id);
-    return !!f && this.links.get(f.dev) === 'up';
-  }
-
-  _link(dev, force) {
-    if (this.links.has(dev) || (!force && Date.now() - (this.tried.get(dev) || 0) < 15000)) return;
-    this.tried.set(dev, Date.now());
-    this.links.set(dev, 'linking');
-    this.helper.send('blpLink', { dev, hello: JSON.stringify(this.hello()) });
-  }
-
-  _open(dev) {
-    if (this.pipes.has(dev)) return;
-    this.helper.send('blpOpen', { dev });
-  }
-
-  _event(name, m) {
-    if (!name.startsWith('blp.')) return;
-    const dev = str(m.dev, 64);
-    switch (name) {
-      case 'blp.found': {
-        let info;
-        try { info = JSON.parse(m.info); } catch { return; }
-        if (!info || typeof info.id !== 'string' || !info.id) return;
-        const old = this.found.get(info.id);
-        if (old && old.dev !== dev) this._drop(old.dev); // a new address (Android changes it now and then)
-        // os: an iPhone or iPad that advertises (its BleServe.swift, for a computer that can't) says ios
-        this.found.set(info.id, { dev, id: info.id.slice(0, 64), name: str(info.name, 64) || 'Phone', os: info.os === P.OS.IOS ? P.OS.IOS : P.OS.ANDROID, lastSeen: Date.now() });
-        if (!old || old.dev !== dev || old.name !== info.name) this.emit('change');
-        if (this.autoLink) this._link(dev, false);
-        return;
-      }
-      case 'blp.linked':
-        console.log(`[ble] linked to the phone ${this._name(dev)}`);
-        this.links.set(dev, 'up');
-        if (this.wantOpen.delete(dev)) this._open(dev);
-        return;
-      case 'blp.want':
-        console.log(`[ble] the phone ${this._name(dev)} asks for a pipe`);
-        return this._open(dev);
-      case 'blp.opened': {
-        this._closePipe(dev);
-        const sock = net.connect({ host: '127.0.0.1', port: this.server.port });
-        const p = new Pipe(this.helper, dev, sock, 'blpSend');
-        this.pipes.set(dev, p);
-        sock.on('connect', () => {
-          p.localPort = sock.localPort;
-          this.server.blePorts.set(sock.localPort, Date.now());
-          const f = [...this.found.values()].find((x) => x.dev === dev);
-          console.log(`[ble] pipe open for the phone ${f ? f.name : dev}`);
-        });
-        sock.on('close', () => {
-          if (p.localPort) setTimeout(() => this.server.blePorts.delete(p.localPort), 1000);
-          if (this.pipes.get(dev) !== p) return;
-          console.log(`[ble] our end of the phone ${this._name(dev)}'s pipe closed, ${p.summary}`);
-          this.pipes.delete(dev);
-          this.helper.send('blpEnd', { dev });
-        });
-        sock.on('error', () => {});
-        return;
-      }
-      case 'blp.data': {
-        const p = this.pipes.get(dev);
-        if (!p) return;
-        p.data(m.data);
-        if (p.localPort) this.server.blePorts.set(p.localPort, Date.now()); // a big message takes a while: its bytes count as alive
-        for (const f of this.found.values()) if (f.dev === dev) f.lastSeen = Date.now();
-        return;
-      }
-      case 'blp.sent': {
-        const p = this.pipes.get(dev);
-        if (p) p.sent(Number(m.bytes) || 0);
-        return;
-      }
-      case 'blp.close': { // the pipe (the link stays), or a link that didn't come up
-        const p = this.pipes.get(dev);
-        console.log(`[ble] ${p ? 'pipe' : 'link'} to the phone ${this._name(dev)} closed${m.error ? ` (${str(m.error, 200)})` : ''}${p ? `, ${p.summary}` : ''}`);
-        this._closePipe(dev);
-        if (this.links.get(dev) === 'linking') {
-          this.links.delete(dev);
-          this.wantOpen.delete(dev);
-        }
-        return;
-      }
-      case 'blp.gone': {
-        const p = this.pipes.get(dev);
-        console.log(`[ble] the phone ${this._name(dev)} went${p ? `, its pipe ${p.summary}` : ''}`);
-        this._closePipe(dev);
-        this.links.delete(dev);
-        this.wantOpen.delete(dev);
-        return;
-      }
-    }
-  }
-
-  _name(dev) {
-    const f = [...this.found.values()].find((x) => x.dev === dev);
-    return f ? f.name : dev;
-  }
-
-  _closePipe(dev) {
-    const p = this.pipes.get(dev);
-    if (!p) return;
-    this.pipes.delete(dev);
-    p.close();
-  }
-
-  _drop(dev) {
-    this._closePipe(dev);
-    if (this.links.delete(dev)) this.helper.send('blpDrop', { dev });
-    this.wantOpen.delete(dev);
-  }
-
-  _prune() {
-    const now = Date.now();
-    let changed = false;
-    for (const [id, f] of this.found) {
-      if (now - f.lastSeen > FOUND_STALE_MS && !this.pipes.has(f.dev) && this.links.get(f.dev) !== 'up') {
-        this.found.delete(id);
-        this._drop(f.dev);
-        changed = true;
-      }
-    }
-    if (changed) this.emit('change');
-  }
-
-  stop() {
-    clearTimeout(this.bursting);
-    this.bursting = null;
-    this.scan(false);
-    for (const dev of [...this.links.keys()]) this._drop(dev);
-  }
-
-  // Nobody's looking for phones (blepolicy.js): links without a pipe go, the session's stays, and
-  // so does one on its way to a pipe (Pair or Connect pressed here).
-  trim() {
-    for (const dev of [...this.links.keys()]) if (!this.pipes.has(dev) && !this.wantOpen.has(dev)) this._drop(dev);
-  }
-}
-
-module.exports = { BleHost, BleGuest, BleLook, BlePhones, backlog };
+module.exports = { BleHost, BleLook, backlog };

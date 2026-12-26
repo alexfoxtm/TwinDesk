@@ -117,12 +117,6 @@ class IosLinks extends EventEmitter {
     this._linksChanged();
   }
 
-  unlink(phone) {
-    let any = false;
-    for (const [k, l] of Object.entries(this.links)) if (l.phone === phone) { this.links[k] = { phone: '', name: l.name, at: this._at(k) }; any = true; }
-    if (any) this._linksChanged();
-  }
-
   _mine() {
     return this.devs.filter((d) => this.phoneOf(d.udid)).map((d) => ({ phone: this.phoneOf(d.udid), udid: d.udid, control: d.control }));
   }

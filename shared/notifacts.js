@@ -323,10 +323,6 @@ function present(n, item, m, { from, code, icon, otpId, autoCopy = true } = {}) 
   }
   return 'native';
 }
-// Gone from the phone: its TwinDesk window too (only that origin's, when given).
-function popGone(n, id, from) {
-  if (n.pop) n.pop.gone(id, from);
-}
 function languageOf(n) {
   try {
     const s = n.settings || (n.getSettings && n.getSettings()) || {};
@@ -337,4 +333,4 @@ function languageOf(n) {
   }
 }
 
-module.exports = { actionsOf, noticeScope, messagePeerOf, messageIdentityOf, bindReply, sameProvenOffer, replyHistory, withPhoneActions, withMeshPhoneActions, hidden, present, popGone };
+module.exports = { actionsOf, noticeScope, messagePeerOf, messageIdentityOf, bindReply, sameProvenOffer, replyHistory, withPhoneActions, withMeshPhoneActions, hidden, present };

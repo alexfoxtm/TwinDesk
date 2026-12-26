@@ -373,10 +373,4 @@ function hubAdapter(hub, server) {
   };
 }
 
-// For an app that hasn't loaded Drive: what its page shows.
-function offView(settings) {
-  const d = settings.drive || {};
-  return { on: false, folder: d.folder || defaultFolder(), custom: !!d.folder, state: 'off', files: 0, bytes: 0, skipped: 0, conflicts: 0, lastSync: 0, connected: false, moving: 0, peer: '', error: '' };
-}
-
-module.exports = { create, createMesh, soloMesh, hubAdapter, offView, defaultFolder };
+module.exports = { create, createMesh, soloMesh, hubAdapter, defaultFolder };

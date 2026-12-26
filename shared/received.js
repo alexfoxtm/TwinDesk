@@ -8,22 +8,8 @@
 const fs = require('fs');
 const path = require('path');
 
-// For a while, another folder: Explorer's Import from phone and Capture from phone (explorer.js)
-// put what comes from the phone in the folder that was right-clicked. {dir, until, why} | null
-let redirect = null;
-function redirectTo(dir, ms, why = '') {
-  redirect = dir && path.isAbsolute(dir) ? { dir, until: Date.now() + ms, why } : null;
-}
-function redirected() {
-  if (redirect && (Date.now() > redirect.until || !isDir(redirect.dir))) redirect = null;
-  return redirect;
-}
-const isDir = (d) => { try { return fs.statSync(d).isDirectory(); } catch (_) { return false; } };
-
 // The folder to use now. downloads: app.getPath('downloads').
 function receivedDir(settings, downloads) {
-  const r = redirected();
-  if (r) return r.dir;
   const f = settings && settings.files && settings.files.receivedFolder;
   if (typeof f === 'string' && f && path.isAbsolute(f)) {
     try {
@@ -42,17 +28,6 @@ function normalizeFolder(v) {
 // whose target is gone looked free, and a file could replace the link or be written where it pointed.
 function taken(p) {
   try { fs.lstatSync(p); return true; } catch (e) { return e.code !== 'ENOENT'; }
-}
-
-const WIN = process.platform === 'win32';
-// The path as given is the real one (no symlink or junction on the way). Windows: case doesn't matter.
-const isReal = (file) => { const r = fs.realpathSync.native(file); return WIN ? r.toLowerCase() === file.toLowerCase() : r === file; };
-
-function fileIdentity(file) {
-  try {
-    if (typeof file !== 'string' || !path.isAbsolute(file) || !isReal(file)) return null;
-    return statIdentity(fs.lstatSync(file));
-  } catch { return null; }
 }
 
 function statIdentity(stat) {
@@ -151,4 +126,4 @@ function sweepLater(incoming, received, more = null) {
   if (t.unref) t.unref();
 }
 
-module.exports = { placeFile, placedIdentity, removePlaced, fileIdentity, statIdentity, sameFile, receivedDir, normalizeFolder, redirectTo, redirected, taken, sweepParts, sweepLater };
+module.exports = { placeFile, placedIdentity, removePlaced, statIdentity, sameFile, receivedDir, normalizeFolder, taken, sweepParts, sweepLater };
