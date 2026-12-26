@@ -30,7 +30,6 @@ final class SampleHandler: RPBroadcastSampleHandler {
     // replaced encoder (a size or settings change, a restart) -- even when the replacement could
     // not be created -- is dropped instead of being sent under the next session's hello and config.
     private var encoderGeneration = 0
-    private var size = (w: 0, h: 0)
     private var srcSize = (w: 0, h: 0)
     // The raw buffer size/orientation the current encoder was sized from. While nobody watches,
     // a frame is compared against these (no transfer, no rotation) to spot a size change.
@@ -270,7 +269,6 @@ final class SampleHandler: RPBroadcastSampleHandler {
         VTSessionSetProperty(s, key: kVTCompressionPropertyKey_ExpectedFrameRate, value: fps as CFNumber)
         VTCompressionSessionPrepareToEncodeFrames(s)
         session = s
-        size = (w, h)
         forceKey = true
         sentConfig = nil
         // The session packet: the picture's size (top bit set).
