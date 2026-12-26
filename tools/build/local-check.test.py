@@ -469,9 +469,26 @@ class Gate(unittest.TestCase):
                                   'ok 6 - restore waits when frames were skipped\n# skipped 0')
         self.assertEqual((code, step['outcome']), (0, 'pass'), step)
 
+    def test_clipboard_diagnostics_do_not_skip_the_suite(self):
+        # pooled prints plain logs. mac-mesh-clipboard and clip-skip-apps run under node --test.
+        plain = '[clip] not sent: skipped a password (concealed item)'
+        tap = ('# [clip] skip private copy\n# [clip] not sent: skipped 68 KB (over 64 KB)\n'
+               '# ' + plain + '\n# Subtest: a skip list\nok 1 - a skip list\n'
+               'ok 2 - a literal \\# SKIP in the name\n# pass 2\n# fail 0\n# skipped 0')
+        for output in (plain, tap, '# Skipped an unreadable provisioning profile\n# pass 47\n# skipped 0'):
+            code, step = self.printed(output)
+            self.assertEqual((code, step['outcome']), (0, 'pass'), step)
+            if SANDBOX:
+                self.assertTrue(step.get('isolated'), step)
+
     def test_a_tap_skip_directive_is_never_a_pass(self):
         code, step = self.printed('# Subtest: some test\nok 1 - some test # SKIP missing dep\n# skipped 0')
         self.assertEqual((code, step['outcome']), (0, 'skip'), step)
+        for marker in ('# skipped 2', '    ok 1 - nested # skip no Chrome', '1..0 # SKIP',
+                       'suite: skipped (needs Electron)', 'interop: skipped (build native peer first)',
+                       '--- SKIP: TestPeer', '[SKIP] no Chrome', '2 skipped', 'OK (skipped=1)'):
+            output = '# [clip] skip private copy\n' + marker + '\n# skipped 0'
+            self.assertEqual(LC.skip_lines(output), [marker], marker)
 
     def test_a_step_that_cannot_be_started_is_recorded(self):
         self.write('android/gradlew', '#!/bin/sh\n', mode=0o644)
@@ -772,6 +789,9 @@ class Gate(unittest.TestCase):
             self.assertEqual(len(self.step(name)['locks']), 3)
 
     def test_sandbox_attempts_overlap_but_logs_and_retries_stay_in_order(self):
+        # A predeclared skip between actor.js and pure.js must not drain the pool.
+        self.write('shared/test/mac-sidebar-hidden.js', '// thing.js\n')
+        self.sha = self.commit('gated')
         barrier = threading.Barrier(2, timeout=5)
 
         def attempt(iso, argv, cwd, seconds, log, survivors):
@@ -779,12 +799,13 @@ class Gate(unittest.TestCase):
             log.write(('trial ' + argv[-1] + '\n').encode())
             return (1 if argv[-1].endswith('actor.js') else 0), []
 
-        with mock.patch.dict(os.environ, self.env, clear=True), \
+        with mock.patch.dict(os.environ, dict(self.env, TWINDESK_CHECK_WORKERS='2'), clear=True), \
                 mock.patch.object(LC.Isolation, 'works', return_value=True), \
                 mock.patch.object(LC.Isolation, 'run', attempt), contextlib.redirect_stdout(io.StringIO()):
             code = LC.execute(LC.parse_args(self.command()[2:]), time.monotonic())
         self.assertEqual(code, 0)
-        actor, pure = self.receipt()['steps'][-2:]
+        actor, gated, pure = self.receipt()['steps'][-3:]
+        self.assertEqual((gated['name'], gated['outcome']), ('shared/test/mac-sidebar-hidden.js', 'skip'))
         self.assertEqual((actor['name'], actor['locks']),
                          ('shared/test/actor.js', [self.env['TWINDESK_XCODE_LOCK']]))
         self.assertTrue(pure['isolated'])

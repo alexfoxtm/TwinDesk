@@ -218,7 +218,11 @@ INTERPRETER = re.compile(r"""(?:node|python3)(?:[ \t]+(?:[\w./:=+@%-]+|'[^']*'|"
 SHIMS = ('swiftc', 'swift', 'xcrun', 'xcodebuild', 'xcodegen', 'gradle', 'go', 'cargo', 'rustc',
          'java', 'javac', 'kotlinc', 'clang', 'cc', 'gcc', 'make')
 SHARED_OUTPUT = ('Library/Developer', 'Library/Caches', '.gradle', '.cargo', '.m2', 'go')
-SKIPPED = re.compile(r'\bskip(ped|ping|ed|ing)?\b', re.I)
+# A harness can announce a skip directly, by suite name, as a directive, or in a summary.
+# Tagged application diagnostics such as "# [clip] not sent: skipped a password" are not results.
+SKIPPED = re.compile(r'^\s*(?:(?:#\s*)?[\w./-][\w./ -]*:\s*)?skip(?:ped|ping)?\b|'
+                     r'#\s*(?:skip\b|skipped\s+\d+\b)|---\s+skip\b|\[skip(?:ped)?\]|'
+                     r'\b\d+ skipped\b|\bskipped\b(?=\s*(?:$|[(:=\[]|because\b|due to\b|no\b))', re.I)
 # A Gradle task that runs tests: `test`, `test…Test` (testFullDebugUnitTest), the device checks, and
 # any `…AndroidTest` that is not a step building or installing one, so a managed device's task counts.
 GRADLE_TEST = (r'(?:test(?:[A-Z0-9]\w*Test)?|connectedCheck|deviceCheck|allDevicesCheck|'
@@ -230,7 +234,7 @@ NO_SKIP = re.compile(r'(?m)(?i:\bskipped[ :=]+0\b|\b0 skipped\b)|'
 GRADLE_TEST_SKIPPED = re.compile(r'^> Task ((?:\S*:)?%s) SKIPPED$' % GRADLE_TEST)
 # A TAP header or passing line with no directive is only a test's name, which may say "skipped".
 # A test TAP did skip says so in an unescaped `# SKIP` on its result line, which this does not match.
-TAP_NAME = re.compile(r'\s*(?:# Subtest:.*|ok \d+ - (?:[^#\\]|\\.)*)')
+TAP_NAME = re.compile(r'\s*(?:# Subtest:.*|(?:not )?ok (?:\d+\b|- )(?:[^#\\]|\\.|#(?!\s*skip\b))*)', re.I)
 MISSING_WS = re.compile(r'(?i)(\bno |cannot find module |\bskip )\W?ws\b|mac/node_modules')
 ISOLATED_LIMIT = 60
 ISOLATED_WORKERS = 4
@@ -586,11 +590,12 @@ def mentioning(root, tracked, changed_path):
 # Keep share-in-files serial. Its client races asynchronous listener startup under load.
 SWIFT_RUNNERS = {
     'ios/test/run-' + name + '.py' for name in """
-    activity-card ble-guard broadcast-session card-header-wrap clipboard-columns drop-file-picture
-    drop-policy drop-receipts duo-layout-guard file-share-targets files-received files-resume
-    files-transfer-typecheck files-view home-controls-typecheck io-buffers orientation-mask
-    peer-files peer-on-default qr-pair-confirm route-picker-tint share-session
-    signer-view transfer-hot-paths updates-fork usb-loopback
+    activity-card ble-guard broadcast-session card-header-wrap clipboard-columns
+    core2-hot-paths core3-hot-paths core4-hot-paths core5-hot-paths core6-hot-paths
+    drop-file-picture drop-policy drop-receipts duo-layout-guard file-share-targets files-received
+    files-resume files-transfer-typecheck files-view home-controls-typecheck io-buffers orientation-mask
+    peer-files peer-on-default proto-hot-paths qr-pair-confirm route-picker-tint share-session
+    signer-view transfer-hot-paths ui-hot-paths ui2-hot-paths updates-fork usb-loopback
     """.split()
 }
 
@@ -1402,7 +1407,8 @@ def scheduled_steps(steps, context):
         if context['survivors']:
             return
         batch = list(group)
-        if parallel and any(s.bucket in ('compile', 'gradle', 'swift') for s in batch):
+        # Syntax-only batches can also keep sandbox workers busy across predeclared skips.
+        if parallel and any(s.bucket for s in batch):
             if (yield from parallel_batch(batch, context, workers)):
                 return
         else:
