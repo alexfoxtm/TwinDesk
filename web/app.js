@@ -1623,7 +1623,7 @@
       if (notifications !== S.notifs) page.notify();
       if (chat !== S.chat) {
         chat = S.chat;
-        const fl = S.chat.filter((x) => x.file).slice(-3).reverse();
+        const fl = recentFiles(chat);
         paintFiles(fl);
         files.hidden = !fl.length;
       }
@@ -1740,6 +1740,29 @@
       el('ol', { class: 'steps' }, steps),
       row(tr('About this certificate'), tr('It is valid only for this computer’s .local name and private network addresses. It cannot be used for websites.')),
     ]);
+  }
+
+  // Overview includes Drop attachments too. Stop at the three newest files.
+  function recentFiles(chat) {
+    const recent = [];
+    for (let i = chat.length - 1; i >= 0 && recent.length < 3; i--) {
+      if (chat[i].file) recent.push(chat[i]);
+    }
+    return recent;
+  }
+
+  // Files needs newest first in each group. Only the painted rows are capped,
+  // since Save All, Clear and the Receive badge use the full lists.
+  function fileLists(chat) {
+    const sent = [], waiting = [], saved = [];
+    for (let i = chat.length - 1; i >= 0; i--) {
+      const x = chat[i];
+      if (!x.file || x.kind !== 'files') continue;
+      if (x.from !== 'pc') sent.push(x);
+      else if (x.file.saved) saved.push(x);
+      else waiting.push(x);
+    }
+    return { sent, waiting, saved };
   }
 
   function fileRow(x, extra) {
@@ -2007,7 +2030,7 @@
     const saveAll = el('button', { class: 'muted act', text: tr('Save All') });
     const waitWrap = el('div', { class: 'card-wrap' }, [el('div', { class: 'card-title' }, [el('span', { text: tr('Waiting') }), saveAll]), wait]);
     const done = el('div', { class: 'card' });
-    const doneWrap = el('div', { class: 'card-wrap' }, [el('div', { class: 'card-title' }, [el('span', { text: tr('Saved') }), el('button', { class: 'muted act', text: tr('Clear'), onclick: () => { for (const x of incoming().filter((i) => i.file.saved)) send({ t: 'chat.del', id: x.id }); } })]), done]);
+    const doneWrap = el('div', { class: 'card-wrap' }, [el('div', { class: 'card-title' }, [el('span', { text: tr('Saved') }), el('button', { class: 'muted act', text: tr('Clear'), onclick: () => { for (const x of fileLists(S.chat).saved) send({ t: 'chat.del', id: x.id }); } })]), done]);
     const emptyText = el('div');
     const empty = el('div', { class: 'empty' }, [emptyText]);
     const sendPart = el('div', {}, [zone, actions, progWrap, sentWrap]);
@@ -2018,11 +2041,9 @@
     page.ondragover = (e) => { e.preventDefault(); };
     page.ondrop = (e) => { e.preventDefault(); depth = 0; zone.classList.remove('over'); if (e.dataTransfer.files.length) { view = 'send'; upload([...e.dataTransfer.files]); } };
     page.append(hd, tabsWrap, sendPart, recvPart, empty);
-    const files = () => S.chat.filter((x) => x.file && x.kind === 'files');
-    const incoming = () => files().filter((x) => x.from === 'pc').reverse();
     // Save All: one download each on a computer; on a phone the share sheet takes them together.
     saveAll.onclick = async () => {
-      const list = incoming().filter((x) => !x.file.saved);
+      const list = fileLists(S.chat).waiting;
       if (!list.length) return;
       // The token at the tap: a timer that fires after the pairing is replaced or forgotten must
       // not download these files under the new pairing's token.
@@ -2068,11 +2089,11 @@
     };
     let seen = 0;
     const paint = () => {
-      const got = incoming();
-      const waiting = got.filter((x) => !x.file.saved);
+      const { sent: out, waiting, saved } = fileLists(S.chat);
+      const receivedCount = waiting.length + saved.length;
       // A new file from the computer: show Receive.
-      if (got.length > seen && got.some((x) => !x.file.saved && Date.now() - x.at < 15000)) view = 'receive';
-      seen = got.length;
+      if (receivedCount > seen && waiting.some((x) => Date.now() - x.at < 15000)) view = 'receive';
+      seen = receivedCount;
       hd.desc(view === 'send'
         ? tr('Files you send are saved in {name}’s received files folder (Downloads unless changed there). To put them somewhere else, press the Paste Files shortcut (⌃⌥V) on {name}.', { name: pcName() })
         : tr('Files {name} sends from its Files page wait here until you save them. Photos and messages sent in Drop stay in Drop.', { name: pcName() }));
@@ -2086,7 +2107,6 @@
       zone.hidden = touchOnly;
       actions.hidden = !touchOnly;
       if (view === 'send') {
-        const out = files().filter((x) => x.from !== 'pc').reverse();
         if (downloads) { paintWaiting([]); downloads = null; }
         progWrap.hidden = !sending;
         paintSent(out.slice(0, 40));
@@ -2094,7 +2114,6 @@
         emptyText.textContent = tr('Nothing sent yet. Choose files to send them to {name}.', { name: pcName() });
         empty.hidden = !!(out.length || sending) || !touchOnly;
       } else {
-        const saved = got.filter((x) => x.file.saved);
         downloads = paintWaiting(waiting.slice(0, 60));
         for (const { item } of downloads.values()) page.download(item);
         waitWrap.hidden = !waiting.length;
@@ -2104,7 +2123,7 @@
         }
         doneWrap.hidden = !saved.length;
         emptyText.textContent = tr('Nothing to receive. Files {name} sends from its Files page appear here.', { name: pcName() });
-        empty.hidden = !!got.length;
+        empty.hidden = !!receivedCount;
       }
     };
     return paint;
