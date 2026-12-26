@@ -7,6 +7,7 @@ const assert = require('assert');
 const net = require('net');
 const dgram = require('dgram');
 const crypto = require('crypto');
+const { EventEmitter } = require('events');
 const R = require('../tetherrelay.js');
 
 const PHONE = '10.215.173.1';
@@ -201,6 +202,16 @@ const wait = (cond, ms = 5000) => new Promise((res, rej) => {
   assert.ok(pkChunkThrow.push(three));
   assert.deepStrictEqual(afterChunkThrow, [two.length, three.length]);
   assert.strictEqual(pkChunkThrow.buf.length, 0);
+
+  // Split an entire MTU down to individual bytes, ending in the same read as a burst.
+  const large = R.udpPacket(PHONE, 1, '1.1.1.1', 2, big.subarray(0, R.MTU - 28));
+  let count = 0;
+  const burst = new R.Packets((pkt) => {
+    assert.ok(pkt.equals(count++ === 0 ? large : one));
+  });
+  for (let i = 0; i < large.length - 1; i++) assert.ok(burst.push(large.subarray(i, i + 1)));
+  assert.ok(burst.push(Buffer.concat([large.subarray(-1), ...Array(100000).fill(one)])));
+  assert.strictEqual(count, 100001);
   console.log('ok: packet splitter');
 
   // 7. Invalid UDP and TCP packets through Packets -> Relay do not throw, leak sockets, or wedge the stream.
@@ -253,6 +264,43 @@ const wait = (cond, ms = 5000) => new Promise((res, rej) => {
   assert.strictEqual(tcpOut2.length, 0);
   relay2.close();
   console.log('ok: invalid UDP/TCP ports and lengths do not throw or wedge');
+
+  // Saturate the relay without opening thousands of OS sockets. Both directions refresh a flow.
+  const createSocket = dgram.createSocket;
+  const sockets = [];
+  const crowded = new R.Relay(checkPacket);
+  const send = (port) => crowded.feed(R.udpPacket(PHONE, port, '127.0.0.1', ep, one));
+  try {
+    dgram.createSocket = () => {
+      const sock = new EventEmitter();
+      sock.send = () => {};
+      sock.close = () => { sock.closed = true; };
+      sockets.push(sock);
+      return sock;
+    };
+    for (let i = 1; i <= 2048; i++) send(i);
+    send(1);
+    sockets[1].emit('message', one);
+    send(2049);
+    assert.ok(sockets[2].closed && !sockets[0].closed && !sockets[1].closed);
+    send(3);
+    const down = crowded.stats.down;
+    sockets[2].emit('message', one);
+    sockets[2].emit('error', new Error('late error'));
+    assert.strictEqual(crowded.stats.down, down, 'evicted socket cannot deliver to its replacement');
+    assert.strictEqual(crowded.flows, 2048, 'late error cannot close the new flow');
+    for (let i = 2050; i <= 10000; i++) send(i);
+    assert.strictEqual(crowded.flows, 2048);
+    for (const sock of sockets) if (!sock.closed) sock.emit('error', new Error('disconnect'));
+    assert.strictEqual(crowded.flows, 0);
+    for (let key = 0; key < 2048; key++) crowded.tcp.set(key, { key });
+    send(1);
+    assert.strictEqual(crowded.udp.size, 0, 'no UDP slot when every flow is TCP');
+  } finally {
+    dgram.createSocket = createSocket;
+    crowded.close();
+  }
+  console.log('ok: bounded UDP eviction and disconnect');
 
   relay.close();
   echo.close();

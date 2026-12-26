@@ -122,7 +122,8 @@ class Relay {
     this.dnsServer = dnsServer || null; // tests: another server and port
     this.dnsPort = dnsPort || 53;
     this.tcp = new Map(); // 'src:sport>dst:dport' -> connection
-    this.udp = new Map(); // 'src:sport>dst:dport' -> {sock, last}
+    this.udp = new Map(); // 'src:sport>dst:dport' -> flow, linked in order of last activity
+    this.oldestUdp = this.newestUdp = null;
     this.closed = false;
     this.stats = { up: 0, down: 0 };
     this.sweep = setInterval(() => this._sweep(), 10_000);
@@ -155,24 +156,44 @@ class Relay {
     const sport = p.readUInt16BE(off), dport = p.readUInt16BE(off + 2);
     const udpLen = p.readUInt16BE(off + 4);
     if (!dport || !sport || udpLen < 8 || off + udpLen > end) return;
-    const payload = Buffer.from(p.subarray(off + 8, off + udpLen));
     const key = `${src}:${sport}>${dst}:${dport}`;
     let f = this.udp.get(key);
     if (!f) {
-      if (this.udp.size + this.tcp.size >= MAX_FLOWS) this._dropOldestUdp();
+      if (this.udp.size + this.tcp.size >= MAX_FLOWS) this._udpEnd(this.oldestUdp);
+      if (this.udp.size + this.tcp.size >= MAX_FLOWS) return;
       const sock = dgram.createSocket('udp4');
-      f = { sock, last: Date.now() };
+      f = { key, sock, last: 0, older: null, newer: null };
       this.udp.set(key, f);
       sock.on('message', (data) => {
-        f.last = Date.now();
+        if (this.udp.get(key) !== f) return;
+        this._touchUdp(f);
         this._out(udpPacket(dst, dport, src, sport, data));
       });
-      sock.on('error', () => this._udpEnd(key));
+      sock.on('error', () => this._udpEnd(f));
     }
-    f.last = Date.now();
+    this._touchUdp(f);
+    const payload = Buffer.from(p.subarray(off + 8, off + udpLen));
     let to = dst, port = dport;
     if (dst === DNS_IP && dport === 53) { to = this._dns(); port = this.dnsPort; }
-    try { f.sock.send(payload, port, to, () => {}); } catch (_) { this._udpEnd(key); }
+    try { f.sock.send(payload, port, to, () => {}); } catch (_) { this._udpEnd(f); }
+  }
+
+  _touchUdp(f) {
+    f.last = Date.now();
+    if (this.newestUdp === f) return;
+    if (f.newer) this._unlinkUdp(f);
+    f.older = this.newestUdp;
+    if (f.older) f.older.newer = f;
+    else this.oldestUdp = f;
+    this.newestUdp = f;
+  }
+
+  _unlinkUdp(f) {
+    if (f.older) f.older.newer = f.newer;
+    else this.oldestUdp = f.newer;
+    if (f.newer) f.newer.older = f.older;
+    else this.newestUdp = f.older;
+    f.older = f.newer = null;
   }
 
   _dns() {
@@ -181,17 +202,11 @@ class Relay {
     return v4 || '1.1.1.1';
   }
 
-  _udpEnd(key) {
-    const f = this.udp.get(key);
-    if (!f) return;
-    this.udp.delete(key);
+  _udpEnd(f) {
+    if (!f || this.udp.get(f.key) !== f) return;
+    this.udp.delete(f.key);
+    this._unlinkUdp(f);
     try { f.sock.close(); } catch (_) {}
-  }
-
-  _dropOldestUdp() {
-    let oldest = null;
-    for (const [k, f] of this.udp) if (!oldest || f.last < oldest[1].last) oldest = [k, f];
-    if (oldest) this._udpEnd(oldest[0]);
   }
 
   // ---- TCP ----
@@ -217,7 +232,7 @@ class Relay {
         else this._out(tcpPacket(f, RST | ACK, 0, (seq + data.length + ((flags & FIN) ? 1 : 0)) >>> 0, 0));
         return;
       }
-      if (this.udp.size + this.tcp.size >= MAX_FLOWS) this._dropOldestUdp();
+      if (this.udp.size + this.tcp.size >= MAX_FLOWS) this._udpEnd(this.oldestUdp);
       if (this.udp.size + this.tcp.size >= MAX_FLOWS) { this._out(tcpPacket(f, RST | ACK, 0, (seq + 1) >>> 0, 0)); return; }
       this._open(key, f, seq, win, synMss(p, off, off + doff));
       return;
@@ -268,7 +283,7 @@ class Relay {
     const iss = (Math.random() * 0x100000000) >>> 0;
     const c = {
       key, f, state: 'connecting', iss, sndUna: iss, sndNxt: (iss + 1) >>> 0, sndWnd: win, mss: Math.max(64, Math.min(mss, MAX_SEG)),
-      rcvNxt: (seq + 1) >>> 0, pending: [], pendingLen: 0, sock: null, sockEnded: false, remoteEnded: false,
+      rcvNxt: (seq + 1) >>> 0, pending: [], pendingHead: 0, pendingLen: 0, sock: null, sockEnded: false, remoteEnded: false,
       finSent: false, finAcked: false, finRcvd: false, last: Date.now(), lastWin: WINDOW,
     };
     this.tcp.set(key, c);
@@ -346,18 +361,26 @@ class Relay {
   }
 
   _take(c, n) {
-    const parts = [];
+    const first = c.pending[c.pendingHead];
+    const split = first.length < n;
+    const chunk = split ? Buffer.allocUnsafe(n) : first.subarray(0, n);
     let got = 0;
     while (got < n) {
-      const b = c.pending[0];
+      const b = c.pending[c.pendingHead];
       const k = Math.min(b.length, n - got);
-      parts.push(b.subarray(0, k));
+      if (split) b.copy(chunk, got, 0, k);
       got += k;
-      if (k === b.length) c.pending.shift();
-      else c.pending[0] = b.subarray(k);
+      if (k === b.length) c.pending[c.pendingHead++] = null;
+      else c.pending[c.pendingHead] = b.subarray(k);
     }
     c.pendingLen -= got;
-    return parts.length === 1 ? parts[0] : Buffer.concat(parts, got);
+    // A closed window can queue thousands of tiny reads. Compact only after consuming half.
+    if (c.pendingHead * 2 >= c.pending.length) {
+      if (c.pendingLen) c.pending = c.pending.slice(c.pendingHead);
+      else c.pending.length = 0;
+      c.pendingHead = 0;
+    }
+    return chunk;
   }
 
   _tcpEnd(c, reset) {
@@ -369,7 +392,7 @@ class Relay {
 
   _sweep() {
     const now = Date.now();
-    for (const [k, f] of this.udp) if (now - f.last > UDP_IDLE_MS) this._udpEnd(k);
+    for (const f of this.udp.values()) if (now - f.last > UDP_IDLE_MS) this._udpEnd(f);
     for (const c of [...this.tcp.values()]) {
       if (now - c.last > TCP_IDLE_MS) this._tcpEnd(c, true);
       else if (c.finSent && c.finRcvd && now - c.last > 60_000) this._tcpEnd(c, false);
@@ -384,28 +407,50 @@ class Relay {
     if (this.closed) return;
     clearInterval(this.sweep);
     for (const c of [...this.tcp.values()]) this._tcpEnd(c, false);
-    for (const k of [...this.udp.keys()]) this._udpEnd(k);
+    for (const f of this.udp.values()) this._udpEnd(f);
     this.closed = true;
   }
 }
 
 // IPv4 packets out of a byte stream (each by its total length).
+const EMPTY = Buffer.alloc(0);
 class Packets {
   constructor(onPacket) {
     this.on = onPacket;
-    this.buf = Buffer.alloc(0);
+    this.buf = EMPTY;
+    this.partial = null;
+    this.used = 0;
   }
 
   push(chunk) {
+    // Only a throwing or reentrant callback can leave a suffix here.
     this.buf = this.buf.length ? Buffer.concat([this.buf, chunk]) : chunk;
-    while (this.buf.length >= 20) {
-      if (this.buf[0] >> 4 !== 4) return false; // not IPv4: the stream is broken
-      const n = this.buf.readUInt16BE(2);
-      if (n < 20 || n > MTU) return false;
-      if (this.buf.length < n) break;
-      const pkt = this.buf.subarray(0, n);
-      this.buf = this.buf.subarray(n);
-      this.on(pkt);
+    while (this.buf.length) {
+      let p = this.buf;
+      if (this.partial) {
+        const take = Math.min(p.length, this.partial.length - this.used);
+        if (take === 1) this.partial[this.used] = p[0];
+        else p.copy(this.partial, this.used, 0, take);
+        this.used += take;
+        this.buf = take === p.length ? EMPTY : p.subarray(take);
+        if (this.used < this.partial.length) return true;
+        p = this.partial;
+        this.partial = null;
+      } else this.buf = EMPTY;
+
+      // Assemble at most the fixed header before trusting its length, then fill one packet.
+      const n = p.length < 20 ? 20 : p.readUInt16BE(2);
+      if ((p.length >= 20 && p[0] >> 4 !== 4) || n < 20 || n > MTU) {
+        this.buf = p; // Leave the broken header at the front.
+        return false;
+      }
+      if (p.length < n) {
+        this.partial = Buffer.allocUnsafe(n);
+        this.used = p.copy(this.partial);
+        continue;
+      }
+      if (p.length > n) this.buf = p.subarray(n);
+      this.on(p.length === n ? p : p.subarray(0, n));
     }
     return true;
   }
