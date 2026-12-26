@@ -32,6 +32,9 @@ internal object MessageChat {
 
     fun destination(value: String?): String? {
         val address = value?.trim() ?: return null
+        // Carrier rows and already normalized addresses usually need no formatting removed.
+        val start = if (address.startsWith('+')) 1 else 0
+        if (address.length - start in 1..15 && (start until address.length).all { address[it] in '0'..'9' }) return address
         if (!phoneNumber.matches(address)) return null
         val digits = address.filter { it in '0'..'9' }
         return if (digits.length in 1..15) (if (address.startsWith("+")) "+" else "") + digits else null
@@ -135,12 +138,19 @@ internal object MessageChat {
     fun matches(candidates: List<Candidate>, rows: List<Row>): List<String> {
         val sms = candidates.groupBy { it.at to it.match }
         val mms = candidates.groupBy { it.at / 1000 to it.match }
-        val edges = rows.map { row ->
+        // Remember first encounter order. Even a row with several matches disqualifies
+        // each of its IDs from matching another row.
+        val unique = LinkedHashMap<String, Boolean>()
+        for (row in rows) {
             val at = if (row.mms) row.at / 1000 else row.at
             val byTime = if (row.mms) mms else sms
-            listOfNotNull(row.match, row.normalizedMatch).distinct().flatMap { byTime[at to it].orEmpty() }
+            val raw = byTime[at to row.match].orEmpty()
+            val alias = row.normalizedMatch
+            val normalized = if (alias != null && alias != row.match) byTime[at to alias].orEmpty() else emptyList()
+            val single = raw.size + normalized.size == 1
+            for (c in raw) unique[c.id] = single && c.id !in unique
+            for (c in normalized) unique[c.id] = single && c.id !in unique
         }
-        val counts = edges.flatten().groupingBy { it.id }.eachCount()
-        return edges.mapNotNull { edge -> edge.singleOrNull()?.id?.takeIf { counts[it] == 1 } }
+        return unique.mapNotNull { (id, single) -> if (single) id else null }
     }
 }
