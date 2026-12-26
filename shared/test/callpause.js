@@ -33,18 +33,19 @@ const settle = async () => { for (let i = 0; i < 8; i++) await Promise.resolve()
   let playing = true;
   const media = { poll: async () => {}, state: () => ({ playing }), do: (c) => { log.push(c); playing = c === 'play'; } };
   let on = true;
-  const cp = new CallPause({ media: () => media, on: () => on });
+  const callClock = fakeClock();
+  const cp = new CallPause({ media: () => media, on: () => on, setTimer: callClock.setTimer, clearTimer: callClock.clearTimer });
   await cp.onCall({ state: 'ringing' });
   await cp.onCall({ state: 'offhook' });
   assert.deepStrictEqual(log, ['pause']);
   await cp.onCall(null);
-  await new Promise((r) => setTimeout(r, 1100));
+  callClock.advance(1100);
   assert.deepStrictEqual(log, ['pause', 'play']);
   // Paused already by you: nothing to pause, nothing played after.
   playing = false; log.length = 0;
   await cp.onCall({ state: 'ringing' });
   await cp.onCall(null);
-  await new Promise((r) => setTimeout(r, 1100));
+  callClock.advance(1100);
   assert.deepStrictEqual(log, []);
   // Off: never touched.
   on = false; playing = true;

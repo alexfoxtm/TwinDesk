@@ -61,8 +61,7 @@ const logOf = (x) => path.join(x.dirs.A, 'TwinDesk.log');
 {
   const x = pair();
   const line = 'ñandú — ' + 'x'.repeat(91) + '\n'; // 100+ bytes, 3 of them outside ASCII
-  let text = '';
-  while (Buffer.byteLength(text) < INITIAL + 3 * CHUNK) text += line;
+  const text = line.repeat(Math.ceil((INITIAL + 3 * CHUNK) / Buffer.byteLength(line)));
   fs.writeFileSync(logOf(x), text);
   x.b.tick();
   const got = x.copy().replace(/^\n---- .*----\n/, '');

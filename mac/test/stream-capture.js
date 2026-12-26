@@ -179,17 +179,28 @@ test('passes selected display, bounded dimensions and audio to the capture windo
   }
 });
 
-test('refuses a capture source for a different selected display', async () => {
+// Keep all six capture probes. Each resolved getSources queues the next retry.
+async function missingSource(t, stream, check) {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const rejected = assert.rejects(stream._source(), check);
+  for (let i = 0; i < 5; i++) {
+    await new Promise((resolve) => setImmediate(resolve));
+    t.mock.timers.tick(200);
+  }
+  await rejected;
+}
+
+test('refuses a capture source for a different selected display', async (t) => {
   const server = new EventEmitter();
   const displays = new EventEmitter();
   displays.target = () => ({ id: 3 });
   const stream = new Stream(server, displays, () => ({}), { release() {}, loopback() {} });
   // A selected display that is not in the capture list is refused. Headless recovery
   // reports NO_DISPLAY and waits, instead of the older "no screens" permission error.
-  await assert.rejects(stream._source(), (err) => err && err.code === 'NO_DISPLAY' && /no display to share/.test(err.message));
+  await missingSource(t, stream, (err) => err && err.code === 'NO_DISPLAY' && /no display to share/.test(err.message));
 });
 
-test('does not use an unnamed source for a different remaining display', async () => {
+test('does not use an unnamed source for a different remaining display', async (t) => {
   const server = new EventEmitter();
   const displays = new EventEmitter();
   displays.target = () => ({ id: 3 });
@@ -197,7 +208,7 @@ test('does not use an unnamed source for a different remaining display', async (
   const stream = new Stream(server, displays, () => ({}), { release() {}, loopback() {} });
   captureSources = [{ id: 'screen:2:0', display_id: '' }];
   try {
-    await assert.rejects(stream._source(), (err) => err && err.code === 'NO_DISPLAY');
+    await missingSource(t, stream, (err) => err && err.code === 'NO_DISPLAY');
   } finally {
     captureSources = [{ id: 'screen:2:0', display_id: '2' }];
   }

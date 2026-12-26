@@ -4,6 +4,7 @@
 'use strict';
 
 const assert = require('assert');
+const { mock } = require('node:test');
 const net = require('net');
 const dgram = require('dgram');
 const crypto = require('crypto');
@@ -54,6 +55,8 @@ const wait = (cond, ms = 5000) => new Promise((res, rej) => {
   console.log('ok: an older phone gets nothing');
 
   // 2. A phone that can: offered on the next free port of its side.
+  // Advance the cable watcher explicitly. Socket deadlines and polling use real timeouts.
+  mock.timers.enable({ apis: ['setInterval'] });
   say({ t: 'tether.state', can: true, state: 'off' });
   await wait(() => toPhone.some((m) => m.t === 'tether' && m.on));
   const offer = toPhone.find((m) => m.t === 'tether' && m.on);
@@ -113,6 +116,7 @@ const wait = (cond, ms = 5000) => new Promise((res, rej) => {
   assert.strictEqual(reverses.size, 0, 'reverse removed');
   assert.strictEqual(t.view.state, 'cable');
   plugged = true;
+  mock.timers.tick(3000);
   await wait(() => toPhone.some((m) => m.t === 'tether' && m.on), 6000);
   assert.notStrictEqual(toPhone.filter((m) => m.on).pop().token, offer.token, 'a new token');
   console.log('ok: unplugged and plugged in again');
@@ -133,6 +137,7 @@ const wait = (cond, ms = 5000) => new Promise((res, rej) => {
   assert.strictEqual(reverses.size, 0);
   assert.strictEqual(t.view.state, 'off');
   t.close();
+  mock.timers.reset();
   echo.close();
   console.log('tether: all ok');
 })().catch((e) => { console.error(e); process.exit(1); });

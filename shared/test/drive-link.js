@@ -35,7 +35,7 @@ const write = (d, rel, text) => {
 const read = (d, rel) => { try { return fs.readFileSync(path.join(d.dir, rel), 'utf8'); } catch { return null; } };
 const wait = async (fn, ms = 8000) => {
   const end = Date.now() + ms;
-  while (Date.now() < end) { if (await fn()) return true; await new Promise((r) => setTimeout(r, 50)); }
+  while (Date.now() < end) { if (await fn()) return true; await new Promise((r) => setTimeout(r, 5)); }
   return false;
 };
 
@@ -55,7 +55,8 @@ const wait = async (fn, ms = 8000) => {
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   port = server.address().port;
   host = new DriveLink({ drive: H, send: (m) => setImmediate(() => guest.onMessage(JSON.parse(JSON.stringify(m)))), session: () => ({ host: true, token, address: '127.0.0.1', transport: 'ip' }), peerName: () => 'guest' });
-  guest = new DriveLink({ drive: G, send: (m) => setImmediate(() => host.onMessage(JSON.parse(JSON.stringify(m)))), session: () => ({ host: false, token, address: '127.0.0.1', port, fp: guestFp, transport: 'ip' }), peerName: () => 'host' });
+  const real = host;
+  guest = new DriveLink({ drive: G, send: (m) => setImmediate(() => real.onMessage(JSON.parse(JSON.stringify(m)))), session: () => ({ host: false, token, address: '127.0.0.1', port, fp: guestFp, transport: 'ip' }), peerName: () => 'host' });
 
   host.start();
   guest.start();
@@ -83,9 +84,11 @@ const wait = async (fn, ms = 8000) => {
 
   // A host whose certificate isn't the paired one gets nothing (the guest never sends its token).
   guestFp = 'ab'.repeat(32);
+  const previousRetry = guest.retryTimer;
   write(H, 'secret.txt', 'not for impostors');
   await H.scan();
-  await new Promise((r) => setTimeout(r, 800));
+  assert.ok(await wait(() => guest.broken && guest.retryTimer !== previousRetry && !guest.active),
+    'the guest finished the failed transfer and scheduled a retry');
   assert.strictEqual(read(G, 'secret.txt'), null);
   guestFp = fp;
   guest.kick();
@@ -107,7 +110,6 @@ const wait = async (fn, ms = 8000) => {
       tempPath: () => { const f = path.join(base, 'part' + temps.length); temps.push(f); return f; },
       adopt: async (p, tmp) => { adopted.push(fs.readFileSync(tmp, 'utf8')); fs.rmSync(tmp); return true; },
     });
-    const real = host;
     host = new DriveLink({ drive: fake, send: (m) => { if (m.t === P.T.DRIVE_WANT) wants.push(m.id); }, session: () => (up ? { host: true, token, address: '127.0.0.1', transport: 'ip' } : null) });
     const index = async (n) => { wants.length = 0; asked = n; host.onMessage({ t: P.T.DRIVE_INDEX, entries: [], last: true }); assert.ok(await wait(() => wants.length === n)); };
     const go = (method, url) => {
@@ -143,7 +145,7 @@ const wait = async (fn, ms = 8000) => {
     const get = go('GET', 'f?p=x&h=h');
     get.req.on('response', (res) => res.pause());
     get.req.end();
-    assert.ok(await wait(() => left().length === 1 && fs.statSync(left()[0]).size === 4 && host.live.size === 2), 'both on their way');
+    assert.ok(await wait(() => left().length === 1 && fs.statSync(left()[0]).size === 4 && host.live.size === 2 && get.req.res), 'both on their way');
     up = false; // the session ended
     host.stop();
     get.req.res.resume();
