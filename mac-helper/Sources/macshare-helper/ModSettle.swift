@@ -26,9 +26,13 @@ enum ModSettle {
   /// The held modifier codes mods says are not down at the viewer, in release order, leaving out
   /// any kind the person here physically holds (physical(bit)): a release must never take theirs.
   static func releases(held: Set<String>, mods: Int, physical: (Int) -> Bool) -> [String] {
-    all.flatMap { (m: Modifier) -> [String] in
-      guard (mods & m.bit) == 0, !physical(m.bit) else { return [] }
-      return m.codes.filter { held.contains($0) }
+    guard !held.isEmpty else { return [] }
+    return all.flatMap { (m: Modifier) -> [String] in
+      guard (mods & m.bit) == 0 else { return [] }
+      let candidates = m.codes.filter { held.contains($0) }
+      // Query the physical keyboard only if we might actually release this kind.
+      guard !candidates.isEmpty, !physical(m.bit) else { return [] }
+      return candidates
     }
   }
 }
