@@ -279,6 +279,19 @@ async function main() {
   assert.deepStrictEqual(bigAnswer.apps.map((a) => a.name), twelve.map((a) => a.name), 'never a name');
   assert.ok(bigAnswer.apps.some((a) => a.icon === ''), 'excess icons cleared');
 
+  // Count UTF-8 and JSON escapes exactly. A later small icon cannot bypass a dropped one.
+  const pair = [{ ...twelve[0], name: '編輯 "🖋"' }, { ...twelve[1], icon: PNG }];
+  const limited = async (totalBytes) => {
+    const deck = new D.DeckApps({ limits: { ...D.LIMITS, totalBytes } });
+    const d = ctx({ catalog: async () => ({ apps: pair, tiles: pair.map((a) => a.id) }) });
+    await deck.list(req(), d);
+    return d.sent[0];
+  };
+  const empty = await limited(0);
+  const exact = Buffer.byteLength(JSON.stringify(empty)) + big.length;
+  assert.deepStrictEqual((await limited(exact)).apps.map((a) => a.icon), [big, '']);
+  assert.deepStrictEqual((await limited(exact - 1)).apps.map((a) => a.icon), ['', '']);
+
   console.log('deck-apps: ok');
 }
 

@@ -61,6 +61,24 @@ async function testThrottledMoveRetention() {
   assert.strictEqual(sent.length, countBeforeStop + 2, 'stop cancels pending throttled move');
 }
 
+function testQueuedMoveOwner() {
+  const sent = [];
+  let owner = {};
+  const input = new PhoneInput((m, target) => sent.push({ m, target }), () => owner);
+  input.lastMove = Date.now() + 1000; // keep the whole burst inside the throttle window
+  input.mouse(ACTION.MOVE, 1, 2);
+  const queued = input.pendingMove;
+  const latest = owner = {};
+  input.mouse(ACTION.MOVE, 3, 4);
+  assert.strictEqual(input.pendingMove, queued);
+  owner = {};
+  input.mouse(ACTION.UP, 5, 6, 1080, 2400, 1, 0);
+  assert.deepStrictEqual(sent.map(({ m }) => [m.a, m.x, m.y]), [['m', 3, 4], ['u', 5, 6]]);
+  assert.strictEqual(sent[0].target, latest);
+  assert.strictEqual(sent[1].target, owner);
+  assert.strictEqual(input.moveTimer, null);
+}
+
 function testNativeScreenSimpleAndStop() {
   const sent = [];
   const server = new EventEmitter();
@@ -181,6 +199,7 @@ function testBridgeMouseAndLauncherModes() {
 
 (async () => {
   await testThrottledMoveRetention();
+  testQueuedMoveOwner();
   testNativeScreenSimpleAndStop();
   testBridgeMouseAndLauncherModes();
   console.log('phoneinput + bridge launcher/mouse tests ok');

@@ -39,11 +39,16 @@ const RESET_VIDEO = 17;
 const PANELS = [5, 6, 7, 11]; // scrcpy's expand notifications, expand settings, collapse panels, rotate
 const GONE = 'The phone isn’t on this computer any more';
 
-function packet(flags, data) {
-  const h = Buffer.alloc(12);
+function writePacket(out, flags, data) {
+  // scrcpy and iOS USB emit owned, immutable frames. Keep small packets in one write,
+  // but let HTTPS queue a large frame directly after its header without copying it.
+  const small = data.length < 4096;
+  const h = Buffer.allocUnsafe(small ? 12 + data.length : 12);
   h.writeBigUInt64BE(flags, 0);
   h.writeUInt32BE(data.length, 8);
-  return Buffer.concat([h, data]);
+  if (small) h.set(data, 12);
+  out.write(h);
+  if (!small) out.write(data);
 }
 
 function sizePacket(w, h) {
@@ -341,7 +346,7 @@ class ScreenHost {
     // The parameter sets, sent once at the stream's start: the session keeps the latest (a session
     // already running for an earlier window, or our own, sends them no more).
     const config = v.config || v.s.config;
-    if (config) out.write(packet(1n << 62n, config));
+    if (config) writePacket(out, 1n << 62n, config);
     v.s.simple(RESET_VIDEO);
     v.waitKey = true;
     this._state(v, { on: true });
@@ -353,7 +358,7 @@ class ScreenHost {
 
   _frame(v, p) {
     if (!v.sink || v.sink.destroyed) return;
-    if (p.config) return void v.sink.write(packet(1n << 62n, p.data));
+    if (p.config) return writePacket(v.sink, 1n << 62n, p.data);
     // Behind (a slow link): deltas wait for the next keyframe rather than queue up.
     if (v.sink.writableLength > BEHIND && !p.key) {
       if (!v.behind) { v.behind = true; v.s.simple(RESET_VIDEO); }
@@ -363,7 +368,7 @@ class ScreenHost {
     v.waitKey = false;
     v.behind = false;
     const flags = BigInt(Math.max(0, Math.floor(p.pts) || 0)) & ((1n << 61n) - 1n);
-    v.sink.write(packet(flags | (p.key ? 1n << 61n : 0n), p.data));
+    writePacket(v.sink, flags | (p.key ? 1n << 61n : 0n), p.data);
   }
 
   _end(v, error) {
