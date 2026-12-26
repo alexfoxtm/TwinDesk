@@ -108,6 +108,24 @@ internal fun Choice(items: List<Pair<String, String>>, selected: String, onPick:
     }
 }
 
+// AppList already orders by lowercase label. Keep that order (including ties) in both groups.
+internal fun prioritizedApps(apps: List<AppList.App>, first: Set<String>): List<AppList.App> {
+    if (first.isEmpty()) return apps
+    val (preferred, rest) = apps.partition { it.pkg in first }
+    return preferred + rest
+}
+
+internal fun matchingApps(apps: List<AppList.App>, query: String): List<AppList.App> {
+    val term = query.trim()
+    return if (term.isEmpty()) apps else apps.filter { it.label.contains(term, true) || it.pkg.contains(term, true) }
+}
+
+@Composable
+private fun rememberAppMatches(apps: List<AppList.App>, first: Set<String>, query: String): List<AppList.App> {
+    val ordered = remember(apps, first) { prioritizedApps(apps, first) }
+    return remember(ordered, query) { matchingApps(ordered, query) }
+}
+
 // ---- Notifications › Apps ----
 
 @Composable
@@ -118,9 +136,7 @@ fun NotifAppsCard(core: Core, name: String) {
     var all by rememberSaveable { mutableStateOf(false) }
     val seen = core.store.prefsSet("notifs.apps")
     val apps = core.appList.get()
-    val list = apps.filter { q.isBlank() || it.label.contains(q.trim(), true) || it.pkg.contains(q.trim(), true) }
-        // The ones that had notifications first, then the rest, each by name.
-        .sortedWith(compareBy({ it.pkg !in seen }, { it.label.lowercase() }))
+    val list = rememberAppMatches(apps, seen, q)
     val on = list.count { n.sends(it.pkg) }
     // Captures of the card lambda. Allow mode can change while the app list and the send count do
     // not, and Show all is local state the lambda would not treat as a new capture.
@@ -185,13 +201,13 @@ fun BankCard(core: Core, v: Int) {
             ) { Text(if (open) tr("Done") else tr("Choose"), color = pal.accent, fontSize = TypeSize.s14) }
             if (open) {
                 Search(q) { q = it }
-                val apps = core.appList.get().filter { q.isBlank() || it.label.contains(q.trim(), true) || it.pkg.contains(q.trim(), true) }
-                    .sortedWith(compareBy({ !b.isBank(it.pkg) }, { it.label.lowercase() }))
-                val list = if (q.isBlank()) apps.take(FIRST + banks.size) else apps
+                val selected = remember(banks) { banks.mapTo(HashSet()) { it.pkg } }
+                val matches = rememberAppMatches(apps, selected, q)
+                val list = if (q.isBlank()) matches.take(FIRST + banks.size) else matches
                 list.forEachIndexed { i, a ->
-                    AppRow(core, a.pkg, a.label, if (b.auto(a.pkg)) tr("Detected as a banking app") else "", b.isBank(a.pkg), i == 0) { b.setBank(a.pkg, it) }
+                    AppRow(core, a.pkg, a.label, if (b.auto(a.pkg)) tr("Detected as a banking app") else "", a.pkg in selected, i == 0) { b.setBank(a.pkg, it) }
                 }
-                if (q.isBlank() && list.size < apps.size) Text(tr("Search to find more apps"), color = pal.muted, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(Space.s20))
+                if (q.isBlank() && list.size < matches.size) Text(tr("Search to find more apps"), color = pal.muted, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(Space.s20))
             }
         }
     }
