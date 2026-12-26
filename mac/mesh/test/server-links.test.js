@@ -180,4 +180,4 @@ test('scoped media offer follows only the configured paired WSS session', async 
   }
 });
 
-runTests(tests);
+runTests(tests, { virtualTime: true });

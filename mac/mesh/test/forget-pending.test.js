@@ -14,7 +14,8 @@ const https = require('node:https');
 const Module = require('node:module');
 const os = require('node:os');
 const path = require('node:path');
-const { test } = require('node:test');
+const { test, after } = require('node:test');
+const { startClock } = require('./lib/run.js');
 const { InputLane } = require('../../../shared/inputlane');
 const { attachServer } = require('../../../shared/meshfx');
 const { MeshFx2 } = require('../../../shared/meshfx2');
@@ -92,6 +93,8 @@ function deferred(server) {
   server.fx2Wait = () => wait;
   return async () => { release(); await wait; await new Promise(setImmediate); };
 }
+
+after(startClock());
 
 test('Forget during the wait ends the pending hello', async () => {
   const h = host();
@@ -242,6 +245,7 @@ for (const [why, end, os, code] of [
     ctx.ws.on('message', () => late++);
     client.ws.pause(); // it never reads the close frame, so it never answers it
     end(n, ID);
+    const wall = performance.now();
     const at = Date.now();
     key(2);
     client.send({ t: 'test.note', n: 'after' });
@@ -254,6 +258,7 @@ for (const [why, end, os, code] of [
 
     await waitFor(() => !n.server.clients.has(ID) && !n.server.sockets.has(ctx), 'the socket to end', 2000);
     assert.ok(Date.now() - at < 2000);
+    assert.ok(performance.now() - wall < 2000);
     assert.equal(n.events.filter(([e]) => e === 'client-closed').length, 1, 'closed only once');
     client.ws.resume();
     assert.equal((await client.until((m) => m.t === P.T.ERROR)).code, code, 'it was told why');

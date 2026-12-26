@@ -2098,4 +2098,4 @@ test('build120 native lane teardown vs flush: accept/release home native lane wi
   }
 });
 
-runTests(tests);
+runTests(tests, { virtualTime: true });

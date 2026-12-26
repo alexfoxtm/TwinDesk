@@ -11,7 +11,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { startDebug } = require('../../../shared/debug-start.js');
-const { runTests } = require('./lib/run.js');
+const { runTests, startClock } = require('./lib/run.js');
 const lib = require('./lib/mesh.js');
 const { close, waitFor, pair } = lib;
 
@@ -101,17 +101,18 @@ test('a 5 MB log through B comes whole, and every link stays up while it goes', 
 test('a device without Debug (an older app) is "no answer", not a hang', async () => {
   const N = await world({ A: {}, B: { debug: false } }, [['A', 'B']]);
   const { A, B } = N;
+  const stop = startClock();
   try {
+    const wall = performance.now();
     const t0 = Date.now();
     assert.strictEqual(await code(A.dbg.debug.ask(B.id, 'hello')), 'no answer');
     assert.ok(Date.now() - t0 < 15000);
+    assert.ok(performance.now() - wall < 15000);
     assert.strictEqual(A.dbg.debug.answers(B.id), false, 'not asked again for a while');
   } finally {
+    stop();
     close(...Object.values(N));
   }
 });
 
-(async () => {
-  setInterval(() => {}, 1000); // meshdebug's timers are unref'd, as in the app
-  await runTests(tests);
-})();
+runTests(tests);

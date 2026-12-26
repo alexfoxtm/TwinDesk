@@ -3,12 +3,15 @@
 
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
-const { test } = require('node:test');
+const { test, after } = require('node:test');
+const { startClock } = require('./lib/run.js');
 const { node, close, waitFor, pairPhone, rawConnect } = require('./lib/mesh.js');
 const { PhoneDir, PhoneSet } = require('../phones.js');
 const { Phone } = require('../../phone.js');
 const P = require('../../../shared/protocol.js');
 const T = P.T;
+
+after(startClock());
 
 test('an authenticated phone refreshes apps after presentation, reuses its cache, and keeps legacy inventory', async () => {
   const mac = await node('Fixture Mac');

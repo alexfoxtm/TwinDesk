@@ -2563,4 +2563,4 @@ test('an added display made again under a new id moves the extra streams that mi
   } finally { close(A); }
 });
 
-require('./lib/run.js').runTests(tests);
+require('./lib/run.js').runTests(tests, { virtualTime: true });
