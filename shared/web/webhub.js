@@ -1320,7 +1320,7 @@ class WebHub extends EventEmitter {
   _notifsFor(dev) {
     const al = this.allow(dev);
     if (!al.notifs) return [];
-    const muted = al.muted || [];
+    const muted = Array.isArray(al.muted) ? al.muted : [];
     return this.notifs.filter((x) => !muted.includes(x.app));
   }
 
@@ -1338,7 +1338,12 @@ class WebHub extends EventEmitter {
       icon: typeof n.icon === 'string' && n.icon.startsWith('data:image/') && n.icon.length < 60000 ? n.icon : undefined,
     };
     this.notifs = [item, ...this.notifs.filter((x) => x.id !== item.id)].slice(0, NOTIF_KEEP);
-    const wants = (d) => !!d && d.notifs && this.allow(d).notifs && !(this.allow(d).muted || []).includes(item.app);
+    const wants = (d) => {
+      if (!d || !d.notifs) return false;
+      const al = this.allow(d);
+      const muted = Array.isArray(al.muted) ? al.muted : [];
+      return !!al.notifs && !muted.includes(item.app);
+    };
     this._all({ t: 'notif', item }, (id) => wants(this.devices.find((d) => d.id === id)));
     for (const d of this.devices) {
       if (!wants(d)) continue;
@@ -1387,10 +1392,10 @@ class WebHub extends EventEmitter {
       this._deckGone(id);
     }
     if (this.camRecv && this.camRecv.scrOpts && this.camRecv.state.scr.dev === id) this.camRecv.scrOpts(a);
-    this._send(id, { t: 'policy', allow: a });
     if (dev.notifs && (Object.hasOwn(partial, 'notifs') || Object.hasOwn(partial, 'muted'))) {
       this._send(id, { t: 'notifs.all', items: this._notifsFor(dev) });
     }
+    this._send(id, { t: 'policy', allow: a });
     this._wantNotifs();
     this.emit('change');
   }

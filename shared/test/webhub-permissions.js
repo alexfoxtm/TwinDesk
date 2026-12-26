@@ -180,21 +180,33 @@ async function allowedAndMutedDevice() {
   assert.deepStrictEqual(mediaCalls, ['toggle', 'next'], 'media.do invokes media.do when allow.control is true');
 
   // Dynamic policy changes via setAllow update notifications and block subsequent control.
+  // notifs.all must be emitted BEFORE policy so web/app.js clears/updates S.notifs before policy triggers renderPage().
+  const assertNotifsBeforePolicy = (batch, label) => {
+    const ni = batch.findIndex((m) => m.t === 'notifs.all');
+    const pi = batch.findIndex((m) => m.t === 'policy');
+    assert.ok(ni >= 0 && pi >= 0 && ni < pi, `${label}: expected notifs.all before policy, got ${JSON.stringify(batch.map((m) => m.t))}`);
+  };
+  let mark = ws.sent.length;
   hub.setAllow(id, { muted: ['com.apple.MobileSMS', 'com.apple.mail'] });
+  assertNotifsBeforePolicy(ws.sent.slice(mark), 'muting via setAllow');
   assert.deepStrictEqual(
     ws.sent.filter((m) => m.t === 'notifs.all').pop().items,
     [],
     'muting an app via setAllow refreshes connected client without muted items'
   );
 
+  mark = ws.sent.length;
   hub.setAllow(id, { muted: [] });
+  assertNotifsBeforePolicy(ws.sent.slice(mark), 'unmuting via setAllow');
   assert.deepStrictEqual(
     ws.sent.filter((m) => m.t === 'notifs.all').pop().items.map((x) => x.id),
     ['mail-1', 'sms-1'],
     'unmuting via setAllow restores buffered items'
   );
 
+  mark = ws.sent.length;
   hub.setAllow(id, { notifs: false, control: false });
+  assertNotifsBeforePolicy(ws.sent.slice(mark), 'revoking notifs via setAllow');
   assert.deepStrictEqual(
     ws.sent.filter((m) => m.t === 'notifs.all').pop().items,
     [],
@@ -219,10 +231,31 @@ async function allowedAndMutedDevice() {
   ws.close();
 }
 
+async function corruptMutedGuard() {
+  for (const badMuted of ['com.apple.mail', 'com.apple', 42, true, { app: 'com.apple.mail' }]) {
+    const { hub } = makeHub({ control: true, notifs: true, muted: badMuted });
+    const ws = connect(hub);
+    const welcomeNotifs = ws.sent.filter((m) => m.t === 'notifs.all');
+    assert.strictEqual(welcomeNotifs.length, 1, `welcome succeeds with non-array muted=${JSON.stringify(badMuted)}`);
+    assert.deepStrictEqual(
+      welcomeNotifs[0].items.map((x) => x.id),
+      ['mail-1', 'sms-1'],
+      `non-array muted=${JSON.stringify(badMuted)} does not throw or substring-match in _notifsFor`
+    );
+
+    hub._notif({ id: 'live-1', app: 'com.apple.mail', appName: 'Mail', title: 'Live', body: 'Ping', at: 3000 });
+    const live = ws.sent.filter((m) => m.t === 'notif');
+    assert.strictEqual(live.length, 1, `live _notif succeeds without throwing or substring-matching for muted=${JSON.stringify(badMuted)}`);
+    assert.strictEqual(live[0].item.id, 'live-1');
+    ws.close();
+  }
+}
+
 (async () => {
   try {
     await blockedDevice();
     await allowedAndMutedDevice();
+    await corruptMutedGuard();
     console.log('webhub-permissions: notifs welcome/toggle/policy filtering and dev.do/media.do control gating verified');
   } finally {
     for (const ws of sockets) ws.close();

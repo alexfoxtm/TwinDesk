@@ -28,6 +28,7 @@ const crypto = require('crypto');
 const MAX_SHARES = 8;
 const MAX_MOUNTS = 3;
 const MAX_SIDECAR_BYTES = 1024 * 1024; // 1 MiB cap for in-memory OS sidecar files
+const MAX_SIDECARS = 64; // cap distinct in-memory OS sidecar entries per share
 const SIDECAR = /^(\.DS_Store|\._.*|desktop\.ini|Thumbs\.db|ehthumbs(_vista)?\.db|\.directory)$/i;
 const HIDE = /^(\.metadata_never_index.*|\.Spotlight-V100|\.Trashes|\.fseventsd|\.hidden|\.localized|\.ql_disable.*|\.VolumeIcon\.icns|\.com\.apple\..*|\.TemporaryItems|\$RECYCLE\.BIN|System Volume Information|autorun\.inf|\.Trash(-\d+)?)$/i;
 const TYPES = { pdf: 'application/pdf', txt: 'text/plain', mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', mkv: 'video/x-matroska', webm: 'video/webm', mp3: 'audio/mpeg', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg' };
@@ -165,9 +166,14 @@ class LiveShare {
     return { token: segs[0], s, name };
   }
 
+  // Whether a name is a disk file belonging to the volume: the shared file, or one the app made on disk.
+  _oursDisk(s, name) {
+    return name === s.file || s.made.has(name);
+  }
+
   // Whether a name is part of the volume: the file, or one the app made through it.
   _ours(s, name) {
-    return name === s.file || s.made.has(name) || s.sidecars.has(name);
+    return this._oursDisk(s, name) || s.sidecars.has(name);
   }
 
   _stat(s, name) {
@@ -279,13 +285,17 @@ class LiveShare {
           const tooLarge = (already = 0) => new Promise((resolve) => {
             let discarded = already;
             let sent = false;
-            const send413 = (kill) => {
-              if (sent) return;
-              sent = true;
+            const cleanup = () => {
               req.removeListener('data', onData);
               req.removeListener('end', onEnd);
               req.removeListener('error', onDone);
               req.removeListener('aborted', onDone);
+              req.removeListener('close', onClose);
+            };
+            const send413 = (kill) => {
+              if (sent) return;
+              sent = true;
+              cleanup();
               if (!res.headersSent && !res.destroyed) {
                 res.writeHead(413, { 'Content-Length': 0, Connection: 'close' });
                 res.end();
@@ -298,14 +308,26 @@ class LiveShare {
               if (discarded > MAX_SIDECAR_BYTES * 4) send413(true);
             };
             const onEnd = () => send413(false);
-            const onDone = () => { if (!sent) { sent = true; resolve(); } };
+            const onDone = () => {
+              if (sent) return;
+              sent = true;
+              cleanup();
+              resolve();
+            };
+            const onClose = () => {
+              if (req.complete || req.readableEnded) send413(false);
+              else onDone();
+            };
+            if (req.aborted || (req.destroyed && !req.complete && !req.readableEnded)) return onDone();
             if (req.complete || req.readableEnded) return send413(false);
             req.on('data', onData);
             req.on('end', onEnd);
             req.on('error', onDone);
             req.on('aborted', onDone);
+            req.on('close', onClose);
             req.resume();
           });
+          if (!s.sidecars.has(name) && s.sidecars.size >= MAX_SIDECARS) return tooLarge(0);
           const cl = Number(req.headers['content-length']);
           if (Number.isFinite(cl) && cl > MAX_SIDECAR_BYTES) return tooLarge(0);
           const result = await new Promise((resolve, reject) => {
@@ -342,12 +364,13 @@ class LiveShare {
             req.on('close', onClose);
           });
           if (result.tooBig) return tooLarge(result.total);
+          if (!s.sidecars.has(name) && s.sidecars.size >= MAX_SIDECARS) return done(413);
           s.sidecars.set(name, { data: result.body, mtime: Date.now() });
           return done(201);
         }
         // A new name next to the file is the app's own (a lock or a temporary copy), never one that
         // is already in the folder and wasn't shared — and never through a symlink (including dangling).
-        const isNew = !this._ours(s, name);
+        const isNew = !this._oursDisk(s, name);
         const existing = lstatOrNull(file);
         if (existing === false) return done(403);
         if (isNew && existing !== null) return done(403);
@@ -439,21 +462,27 @@ class LiveShare {
         let dest = null;
         try { dest = this._where(new URL(String(req.headers.destination || ''), 'http://127.0.0.1').pathname); } catch (_) { dest = null; }
         if (!name || !dest || dest.above || dest.s !== s || !dest.name) return done(400);
+        if (HIDE.test(dest.name)) return done(403);
         if (!this._ours(s, name)) return done(404);
+        const sc = s.sidecars.get(name);
+        if (sc) {
+          if (!SIDECAR.test(dest.name)) return done(403);
+          const exists = s.sidecars.has(dest.name);
+          if (exists && String(req.headers.overwrite || 'T').toUpperCase() === 'F') return done(412);
+          if (!exists && req.method === 'COPY' && s.sidecars.size >= MAX_SIDECARS) return done(413);
+          s.sidecars.set(dest.name, { ...sc });
+          if (req.method === 'MOVE' && dest.name !== name) s.sidecars.delete(name);
+          return done(exists ? 204 : 201);
+        }
+        if (SIDECAR.test(dest.name)) return done(403);
         const to = path.join(s.dir, dest.name);
-        const oursTo = this._ours(s, dest.name);
+        const oursTo = this._oursDisk(s, dest.name);
         const toSt = lstatOrNull(to);
         if (toSt === false) return done(403);
         if (toSt && (toSt.isSymbolicLink() || !toSt.isFile())) return done(403);
         if (!oursTo && toSt !== null) return done(403); // never over a file that wasn't shared
-        const exists = oursTo && (toSt !== null || s.sidecars.has(dest.name));
+        const exists = oursTo && toSt !== null;
         if (exists && String(req.headers.overwrite || 'T').toUpperCase() === 'F') return done(412);
-        const sc = s.sidecars.get(name);
-        if (sc) {
-          s.sidecars.set(dest.name, { ...sc });
-          if (req.method === 'MOVE') s.sidecars.delete(name);
-          return done(exists ? 204 : 201);
-        }
         const srcSt = lstatOrNull(file);
         if (srcSt === false) return done(403);
         if (!srcSt) return done(404);
@@ -622,4 +651,4 @@ class LiveShare {
   }
 }
 
-module.exports = { LiveShare, volumeOf, addresses, okHost, MAX_SIDECAR_BYTES };
+module.exports = { LiveShare, volumeOf, addresses, okHost, MAX_SIDECAR_BYTES, MAX_SIDECARS };
