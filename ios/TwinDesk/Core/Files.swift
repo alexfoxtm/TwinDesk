@@ -507,11 +507,13 @@ final class Files: Feature {
             }
             pendingFileAcks.removeValue(forKey: id)
             abort(id, "cancelled", tell: false)
-            if let file = outgoing.first(where: { $0.id == m.str("id") && $0.deadline != nil }) {
+            let outgoingID = m.str("id")
+            if let file = outgoing.first(where: { $0.id == outgoingID && $0.deadline != nil }) {
                 cancel(file.batch)
-            } else { outgoing.removeAll { $0.id == m.str("id") } }
+            } else { outgoing.removeAll { $0.id == outgoingID } }
         case Proto.T.fileAccept:
-            if let file = outgoing.first(where: { $0.id == m.str("id") && $0.state == "offered" }) {
+            let id = m.str("id")
+            if let file = outgoing.first(where: { $0.id == id && $0.state == "offered" }) {
                 if current(file) {
                     file.state = "accepted"
                     // The computer kept some ranges: check them against our file before skipping
@@ -535,14 +537,15 @@ final class Files: Feature {
         case "file.resume":
             resume(m)
         case Proto.T.fileRefuse:
-            pendingFileAcks.removeValue(forKey: m.str("id"))
-            if let file = outgoing.first(where: { $0.id == m.str("id") }), file.route != nil {
+            let id = m.str("id")
+            pendingFileAcks.removeValue(forKey: id)
+            if let file = outgoing.first(where: { $0.id == id }), file.route != nil {
                 let recipient = batchRoutes[file.batch]?.name ?? tr("the computer")
                 cancel(file.batch)
                 if let index = batches.firstIndex(where: { $0.id == file.batch }) { batches[index].cancelled = false }
                 shareError = tr("Couldn’t send to {name}", ["name": recipient])
                 core.changed()
-            } else { outgoing.removeAll { $0.id == m.str("id") } }
+            } else { outgoing.removeAll { $0.id == id } }
         case Proto.T.fileDone: pendingFileAcks.removeValue(forKey: m.str("id"))
         case Proto.T.filesDone: return outDone(m)
         case "drag.policy": break
@@ -1085,15 +1088,21 @@ final class Files: Feature {
         guard !batches.contains(where: { $0.id == batch }) else { return false }
         var items: [(URL, String, Int64)] = []
         var seen = Set<String>()
+        var nextSuffix = [String: Int]()
         for (ui, u) in urls.enumerated() {
             let size = (try? u.resourceValues(forKeys: [.fileSizeKey]).fileSize).flatMap { $0 }.map(Int64.init) ?? 0
             if let r = rels, ui < r.count { items.append((u, r[ui], size)); continue } // a folder's files, their paths kept
             var name = u.lastPathComponent
-            var i = 2
-            while !seen.insert(name).inserted {
-                let base = (u.lastPathComponent as NSString).deletingPathExtension, ext = (u.lastPathComponent as NSString).pathExtension
-                name = ext.isEmpty ? "\(base) \(i)" : "\(base) \(i).\(ext)"
-                i += 1
+            if !seen.insert(name).inserted {
+                // Earlier suffixes stay taken for the rest of this batch.
+                let original = name
+                let base = (original as NSString).deletingPathExtension, ext = (original as NSString).pathExtension
+                var i = nextSuffix[original] ?? 2
+                repeat {
+                    name = ext.isEmpty ? "\(base) \(i)" : "\(base) \(i).\(ext)"
+                    i += 1
+                } while !seen.insert(name).inserted
+                nextSuffix[original] = i
             }
             items.append((u, name, size))
         }

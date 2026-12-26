@@ -85,12 +85,15 @@ final class ShareIn: Feature {
         }
         // What's in buf: a file's bytes, or lines.
         func take() -> Bool {
+            // Slice while draining this receive. Only an incomplete line needs to
+            // survive the callback, without keeping the consumed file bytes alive.
+            defer { if s.buf.startIndex != 0 { s.buf = Data(s.buf) } }
             while true {
                 if let f = s.file {
                     if s.buf.isEmpty { return true }
                     let n = Int(min(Int64(s.buf.count), f.left))
                     do { try f.handle.write(contentsOf: s.buf.prefix(n)) } catch { return false }
-                    s.buf = Data(s.buf.dropFirst(n))
+                    s.buf = s.buf.dropFirst(n)
                     let left = f.left - Int64(n)
                     if left == 0 {
                         try? f.handle.close()
@@ -105,7 +108,7 @@ final class ShareIn: Feature {
                 }
                 s.scanned = 0
                 let line = s.buf[s.buf.startIndex..<i]
-                s.buf = Data(s.buf[(i + 1)...])
+                s.buf = s.buf[(i + 1)...]
                 guard let o = (try? JSONSerialization.jsonObject(with: line)) as? JSON else { return false }
                 switch o.str("t", max: 16) {
                 case "hello":
