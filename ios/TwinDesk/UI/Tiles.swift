@@ -104,9 +104,8 @@ struct TilesCard: View {
     private let gap: CGFloat = 10
     private static let anim = Animation.easeInOut(duration: 0.2)
 
-    private var byId: [String: TileDef] { Dictionary(defs.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }) }
-
     var body: some View {
+        let byId = Dictionary(defs.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         // An "auto." action (Save copied, while the computer has copied something) comes first, as it is.
         let auto = editing ? [] : defs.filter { $0.id.hasPrefix("auto.") }.map { TileItem(id: $0.id, size: "w") }
         let shown = auto + layout.items.filter { byId[$0.id].map { editing || $0.has } ?? false }
@@ -142,7 +141,7 @@ struct TilesCard: View {
             .background(GeometryReader { g in
                 Color.clear.onAppear { width = g.size.width }.onChange(of: g.size.width) { w in width = w }
             })
-            if editing { editor }
+            if editing { editor(byId) }
         }
         .glassCard()
         .onAppear { if !loaded { layout = TileLayout.load(core.store); loaded = true } }
@@ -233,7 +232,7 @@ struct TilesCard: View {
     }
 
     // Rows; the selected tile's place and size; the rest, to add; Reset.
-    private var editor: some View {
+    private func editor(_ byId: [String: TileDef]) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             Divider()
             HStack {
