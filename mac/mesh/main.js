@@ -240,6 +240,13 @@ function pushState() {
   });
 }
 
+// Only the synchronous map and matrix views share this push's roster. Layout
+// edits and pointer crossings outside that read must always see live peers.
+let viewPeers = null;
+function viewPeer(pid) {
+  return viewPeers ? viewPeers.get(pid) : hub.peers().find((p) => p.id === pid);
+}
+
 function publishState() {
     state.drop = dropRoom?.state() || null;
   if (sharedFolderSettings) Object.assign(state, sharedFolderSettings.snapshot());
@@ -260,7 +267,13 @@ function publishState() {
     // The phones whose screen comes through another computer of the mesh (the sidebar opens it): iPhones on a USB cable, Android phones connected there.
     if (svc && svc.android) svc.android.refresh(); // the Android phones we serve to the mesh, when that changed
     state.iosScreens = [...(svc && svc.ios ? svc.ios.screens().map((pid) => ({ id: pid, name: (mesh.known().find((x) => x.id === pid) || {}).name || 'iPhone', os: 'ios' })) : []), ...(svc && svc.android ? svc.android.screens() : [])];
-    state.layout = layoutSync ? layoutSync.state() : null; // the shared layout: { rev, by, cells (this Mac's view), grid, targets }
+    viewPeers = new Map(state.peers.map((p) => [p.id, p]));
+    try {
+      state.layout = layoutSync ? layoutSync.state() : null;
+      state.matrix = edges ? edges.view() : null;
+    } finally {
+      viewPeers = null;
+    }
     const c = peer && peer.current;
     state.client = c ? { id: c.deviceId, name: c.name, os: c.os, role: c.role, address: c.address, rttMs: c.rttMs, transport: c.transport || 'ip', embedded: !!c.embeddedPeer && peer.outbound?.(c) === c.ws } : null;
     state.doctorRoute = meshSession(hub)?.route;
@@ -296,7 +309,6 @@ function publishState() {
     state.ui = settings.ui;
     state.look = Look.view(settings.ui, systemPreferences); // General › Appearance
     state.mesh = settings.mesh;
-    state.matrix = edges ? edges.view() : null; // the Multi-device tab's matrix (shared/mesh-edges.js)
     state.pads = padShare ? padShare.view() : null; // Camera & Controller › Controller
     state.mgr = mgr ? mgr.view() : null; // Multi-device › Mesh managers and the Mesh manager page (shared/mesh-mgr.js)
     state.unlocker = unlocker ? unlocker.state() : null; // Unlock other computers (shared/unlock-client.js)
@@ -317,7 +329,7 @@ function publishState() {
     if (svc) state.terminal = { ...settings.terminal, ...svc.terminal.view, toPc: svc.sshClient.view };
     if (svc && hub) state.termMesh = require('../../shared/term-mesh.js').termMeshView({ // the Terminal page's computers (shared/ui-term-mesh.js)
       selfId: state.macId, selfName: state.macName, consent, pairSync, names: termNames,
-      devices: () => hub.peers({ indirect: true }).map((d) => ({ id: d.id, name: d.name, os: d.os, connected: !!d.connected })),
+      devices: () => state.peers,
       unit: (pid) => { const u = svc.sshClient.byId.get(pid); return u ? { ready: !!u.status.ready, why: u.status.why || '' } : null; },
     });
     if (svc) state.files = { ...settings.files, ...svc.drop.view, ...svc.fileSend.view, clip: svc.fileClip.view };
@@ -869,11 +881,11 @@ app.whenReady().then(() => {
     mesh,
     selfId: id.macId,
     storage: { get: () => settings.layout, set: (l) => { settings.layout = l; noteLayoutWrite(); store.saveSettings(settings); } },
-    knownIds: () => hub.peers().map((p) => p.id),
+    knownIds: () => viewPeers ? [...viewPeers.keys()] : hub.peers().map((p) => p.id),
     canDrive: (pid) => { const s = hub.sessions.get(pid); return !!s && s.connected; }, // the Multi-device tab's reach
     endsChain: (pid) => { const s = hub.sessions.get(pid); return !!s && P.isPhoneOs(s.peerOs); },
     // The monitor map (#225): ours from Electron, the others' kept for when they are offline.
-    online: (pid) => { const p = hub.peers().find((x) => x.id === pid); return !!p && (p.state === 'connected' || p.state === 'via'); },
+    online: (pid) => { const p = viewPeer(pid); return !!p && (p.state === 'connected' || p.state === 'via'); },
     myDisplays: () => require('../../shared/screen-mesh.js').fromElectron(require('electron').screen),
     // The phones connected here, at their real size and way round (#375; their phone.info display)
     phoneDisplays: () => {
@@ -1586,7 +1598,7 @@ app.whenReady().then(() => {
   // The whole mesh's two-way switches, every device telling the others (shared/mesh-edges.js): the
   // Multi-device tab's matrix. The features whose pair each device's features read (shared/consent.js).
   {
-    const known = (pid) => hub.peers().find((x) => x.id === pid) || mesh.known().find((x) => x.id === pid) || {};
+    const known = (pid) => viewPeer(pid) || mesh.known().find((x) => x.id === pid) || {};
     meshLayoutApi = require('../../shared/mesh-layout-api.js').createMeshLayoutApi({
       layoutSync: () => layoutSync,
       consent: () => consent,
