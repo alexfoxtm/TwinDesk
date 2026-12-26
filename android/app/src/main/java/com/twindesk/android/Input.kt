@@ -29,6 +29,21 @@ import org.json.JSONObject
 import kotlin.math.abs
 import kotlin.math.hypot
 
+// Only a nonempty set of application windows all owned by pkg is unambiguous.
+// Stop before fetching more accessibility roots once a window rules that out.
+internal inline fun <T> multipleApplications(
+    windows: List<T>, pkg: String, isApp: (T) -> Boolean, owner: (T) -> String?,
+): Boolean {
+    if (pkg.isEmpty()) return true
+    var found = false
+    for (window in windows) {
+        if (!isApp(window)) continue
+        if (owner(window) != pkg) return true
+        found = true
+    }
+    return !found
+}
+
 class InputService : AccessibilityService() {
     companion object {
         @Volatile var running: InputService? = null; private set
@@ -77,8 +92,9 @@ class InputService : AccessibilityService() {
     @Volatile private var multipleApps = true
 
     private fun multipleApplications(pkg: String): Boolean = runCatching {
-        val apps = windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }.map { it.root?.packageName?.toString() }
-        apps.isEmpty() || apps.any { it.isNullOrEmpty() } || apps.toSet().size != 1 || apps.first() != pkg
+        multipleApplications(windows, pkg, { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }) {
+            it.root?.packageName?.toString()
+        }
     }.getOrDefault(true)
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
