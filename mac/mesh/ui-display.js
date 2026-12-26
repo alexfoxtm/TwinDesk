@@ -123,20 +123,32 @@ UI.tab({
       r.querySelector('.controls').append(v);
       return [k, v];
     }));
+    const setStat = (key, text) => {
+      if (statVals[key].textContent !== text) statVals[key].textContent = text;
+    };
+    const updateRtt = (s) => {
+      setStat('rtt', s.client && s.client.rttMs != null ? `${s.client.rttMs} ms` : '');
+      stats.rtt.hidden = !statVals.rtt.textContent;
+    };
 
     // This Mac's displays as the OS arranges them, and what each connected device gets.
     const map = el('div', { class: 'screen-map' });
     map.style.cssText = 'position:relative;height:120px;margin:8px 0';
     const targetsBox = el('div', { class: 'screen-targets' });
-    let targetsKey = '';
+    let mapKey = '', targetsKey = '';
     const drawMap = (displays, targets) => {
+      const width = map.clientWidth || 480;
+      const mirrors = targets.filter((t) => t.mode === 'mirror');
+      const key = JSON.stringify([I18n.locale, width, displays, mirrors.map((t) => [t.displayId, t.name])]);
+      if (key === mapKey) return;
+      mapKey = key;
       map.textContent = '';
       if (!displays.length) return;
       const x0 = Math.min(...displays.map((d) => d.x)), y0 = Math.min(...displays.map((d) => d.y));
       const w = Math.max(...displays.map((d) => d.x + d.w)) - x0, h = Math.max(...displays.map((d) => d.y + d.h)) - y0;
-      const k = Math.min(100 / h, (map.clientWidth || 480) / w, 1);
+      const k = Math.min(100 / h, width / w, 1);
       for (const d of displays) {
-        const who = targets.filter((t) => t.mode === 'mirror' && t.displayId === d.id).map((t) => t.name);
+        const who = mirrors.filter((t) => t.displayId === d.id).map((t) => t.name);
         const box = el('div', { text: [UI.monitorLabel(d.name) + (d.primary ? I18n.t(' (main)') : ''), d.w + ' × ' + d.h].concat(who.length ? ['→ ' + who.join(', ')] : []).join(String.fromCharCode(10)) });
         box.style.cssText = `position:absolute;box-sizing:border-box;border:1px solid var(--accent,#0a84ff);border-radius:4px;font-size:11px;white-space:pre;overflow:hidden;padding:2px 4px;opacity:${who.length ? 1 : 0.6};`
           + `left:${(d.x - x0) * k}px;top:${(d.y - y0) * k}px;width:${d.w * k}px;height:${d.h * k}px`;
@@ -146,13 +158,13 @@ UI.tab({
     };
     const slotChoice = (v) => v ? { displaySlot: v.slot, displayInstance: v.instance } : {};
     const drawTargets = (st, extras) => {
-      const key = JSON.stringify([st.targets, st.displays, extras]);
+      const key = JSON.stringify([I18n.locale, st.targets, st.displays, extras]);
       if (key === targetsKey) return;
       targetsKey = key;
       targetsBox.textContent = '';
+      const choices = [{ value: 'default', label: I18n.t('As set above') }, { value: 'none', label: I18n.t('Off') }, { value: 'virtual', label: I18n.t('Virtual display') },
+        ...st.displays.map((d) => ({ value: 'mirror:' + d.id, label: I18n.t('Mirror {display}', { display: UI.monitorLabel(d.name) }) }))];
       for (const t of st.targets) {
-        const choices = [{ value: 'default', label: I18n.t('As set above') }, { value: 'none', label: I18n.t('Off') }, { value: 'virtual', label: I18n.t('Virtual display') },
-          ...st.displays.map((d) => ({ value: 'mirror:' + d.id, label: I18n.t('Mirror {display}', { display: UI.monitorLabel(d.name) }) }))];
         const sel = UI.select(choices, (v) => {
           const displayId = v.slice(7);
           const extra = extras.find((x) => String(x.displayId) === displayId);
@@ -294,26 +306,22 @@ UI.tab({
       remoteSw.set(sh.remote !== false);
       paceRow.render(s);
       inputSw.set(s.streamInput);
-      const c = s.client;
 
       const st = s.stream || { status: 'off' };
       const live = st.status === 'live';
       const sharingHere = st.targets?.some((target) => target.active && target.sharing);
-      statVals.status.textContent = !sharingHere ? I18n.t('Off') : UI.fill(STATUS[st.status] || st.status);
+      setStat('status', !sharingHere ? I18n.t('Off') : UI.fill(STATUS[st.status] || st.status));
       const shown = sh.displays.find((d) => d.id === sh.targetId);
-      statVals.display.textContent = shown ? `${shown.virtual ? I18n.t('TwinDesk virtual display') : UI.monitorLabel(shown.label)}, ${shown.pixelWidth} × ${shown.pixelHeight}` : '';
-      statVals.picture.textContent = live ? `${st.width} × ${st.height}, ${st.fps} fps` : '';
-      statVals.rate.textContent = live ? (st.targetMbps ? I18n.t('{mbps} Mbps of {targetMbps}', { mbps: st.mbps, targetMbps: st.targetMbps }) : `${st.mbps} Mbps`) : '';
-      statVals.rtt.textContent = c && c.rttMs != null ? `${c.rttMs} ms` : '';
+      setStat('display', shown ? `${shown.virtual ? I18n.t('TwinDesk virtual display') : UI.monitorLabel(shown.label)}, ${shown.pixelWidth} × ${shown.pixelHeight}` : '');
+      setStat('picture', live ? `${st.width} × ${st.height}, ${st.fps} fps` : '');
+      setStat('rate', live ? (st.targetMbps ? I18n.t('{mbps} Mbps of {targetMbps}', { mbps: st.mbps, targetMbps: st.targetMbps }) : `${st.mbps} Mbps`) : '');
       // The ping changes every second: the row alone is repainted, not the page.
-      UI.rttView?.('mesh-display-rtt', (st) => {
-        statVals.rtt.textContent = st.client && st.client.rttMs != null ? `${st.client.rttMs} ms` : '';
-        stats.rtt.hidden = !statVals.rtt.textContent;
-      });
-      statVals.codec.textContent = live && st.codec ? st.codec : '';
-      statVals.encoder.textContent = live && st.encoder ? st.encoder : '';
-      statVals.encode.textContent = live && st.encodeMs != null ? `${st.encodeMs} ms` + (st.limit && st.limit !== 'none' ? I18n.t(' · limited by {limit}', { limit: I18n.t(st.limit) }) : '') : '';
-      for (const k of ['codec', 'encoder', 'encode', 'rtt', 'display']) stats[k].hidden = !statVals[k].textContent;
+      updateRtt(s);
+      UI.rttView?.('mesh-display-rtt', updateRtt);
+      setStat('codec', live && st.codec ? st.codec : '');
+      setStat('encoder', live && st.encoder ? st.encoder : '');
+      setStat('encode', live && st.encodeMs != null ? `${st.encodeMs} ms` + (st.limit && st.limit !== 'none' ? I18n.t(' · limited by {limit}', { limit: I18n.t(st.limit) }) : '') : '');
+      for (const k of ['codec', 'encoder', 'encode', 'display']) stats[k].hidden = !statVals[k].textContent;
     };
   },
 });

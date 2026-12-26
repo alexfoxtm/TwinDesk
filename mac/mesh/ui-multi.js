@@ -51,6 +51,7 @@ UI.tab({
       wholeSw.set(new Set(lay.map.whole || []).has(selected));
     }
 
+    let mapKey = '';
     function drawLayout(s) {
       const lay = s && s.layout;
       if (!lay || !lay.map) return;
@@ -58,7 +59,14 @@ UI.tab({
       for (const d of s.peers || []) {
         if (d && d.id) people.set(d.id, { name: d.name || d.id.slice(0, 8), os: d.os, connected: !!d.connected, self: false, via: d.state === 'via' });
       }
-      map.draw(lay.map, people, s.macId);
+      // Keep the focused monitor and its listeners across unrelated pushes. MonitorMap
+      // handles resizes itself; world is also needed for the next drag or arrow key.
+      const { monitors, world, online, edges, blocked } = lay.map;
+      const key = JSON.stringify([I18n.locale, s.macId, selected, [...people], monitors, world, online, edges, blocked]);
+      if (key !== mapKey) {
+        map.draw(lay.map, people, s.macId);
+        mapKey = key;
+      }
       drawWhole(lay, people, s.macId);
       resetBtn.hidden = !lay.map.arranged; // only once someone moved a device on the map
       const skip = lay.map.skip !== false;
