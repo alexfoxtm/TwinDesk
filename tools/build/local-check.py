@@ -55,7 +55,10 @@ calls setsid() leaves its group and is neither seen nor signalled.
 """
 
 import argparse
+from collections import namedtuple
+from concurrent.futures import ThreadPoolExecutor
 import fcntl
+import itertools
 import json
 import os
 import re
@@ -200,7 +203,9 @@ SWIFT = {
 # --- which lock, and the sandbox that can make one unnecessary --------------------------------
 
 GRADLE_WORDS = re.compile(r'gradle|kotlinc|javac|\bjava\b', re.I)
-APPLE_WORDS = re.compile(r'swiftc|xcrun|xcodebuild|xcodegen|\bcargo\b|\bclang\b|\bgo\b|build\.sh|build-app')
+APPLE_WORDS = re.compile(r'\bswift\b|swiftc|xcrun|xcodebuild|xcodegen|\bcargo\b|\bclang\b|\bgo\b|build\.sh|build-app')
+# Only literal argv. Leave shell expansion, redirection and compound commands to locked bash.
+INTERPRETER = re.compile(r"""(?:node|python3)(?:[ \t]+(?:[\w./:=+@%-]+|'[^']*'|"[^"$`\\]*"))+""")
 SHIMS = ('swiftc', 'swift', 'xcrun', 'xcodebuild', 'xcodegen', 'gradle', 'go', 'cargo', 'rustc',
          'java', 'javac', 'kotlinc', 'clang', 'cc', 'gcc', 'make')
 SHARED_OUTPUT = ('Library/Developer', 'Library/Caches', '.gradle', '.cargo', '.m2', 'go')
@@ -219,6 +224,7 @@ GRADLE_TEST_SKIPPED = re.compile(r'^> Task ((?:\S*:)?%s) SKIPPED$' % GRADLE_TEST
 TAP_NAME = re.compile(r'\s*(?:# Subtest:.*|ok \d+ - (?:[^#\\]|\\.)*)')
 MISSING_WS = re.compile(r'(?i)(\bno |cannot find module |\bskip )\W?ws\b|mac/node_modules')
 ISOLATED_LIMIT = 60
+ISOLATED_WORKERS = 4
 
 # Loaded into every sandboxed Node. The kernel already refuses the program; this records the
 # attempt, so a test that swallows the refusal is not counted as proven.
@@ -257,10 +263,26 @@ for (const name of ['spawnSync', 'execFileSync', 'execSync']) {
 require('module').syncBuiltinESMExports();
 '''
 
+# A Python plan check can also catch a denied launch. Require proof the hook loaded, even
+# when the interpreter was passed flags such as -S that suppress sitecustomize.
+PYTHON_PROBE = '''
+import os, sys
+def record(event, args):
+    if event in ('subprocess.Popen', 'os.system', 'os.exec', 'os.posix_spawn', 'os.spawn'):
+        with open(os.environ['TLC_ATTEMPTS'], 'a') as marker:
+            print(event, file=marker)
+sys.addaudithook(record)
+with open(os.environ['TLC_ATTEMPTS'], 'a') as marker:
+    print('ready', file=marker)
+'''
 
-def locks_for(text):
-    """Which shared locks a step holds. An unrecognised child gets the Apple lock."""
+
+def locks_for(text, *, sandbox=False):
+    """Only a direct interpreter command can try a plan check without locks in the sandbox."""
     gradle = bool(GRADLE_WORDS.search(text))
+    if sandbox and not gradle and not APPLE_WORDS.search(text) and 'ios/test/run-' not in text \
+            and INTERPRETER.fullmatch(text):
+        return []
     locks = ['gradle'] if gradle else []
     if not gradle or APPLE_WORDS.search(text):
         locks.insert(0, 'xcode')
@@ -285,6 +307,8 @@ class Isolation:
         os.makedirs(self.shims)
         with open(self.probe, 'w') as handle:
             handle.write(PROBE)
+        with open(os.path.join(self.base, 'sitecustomize.py'), 'w') as handle:
+            handle.write(PYTHON_PROBE)
         for name in SHIMS:
             path = os.path.join(self.shims, name)
             with open(path, 'w') as handle:
@@ -308,7 +332,7 @@ class Isolation:
             ' '.join(programs), quoted(temp), quoted(marker),
             ' '.join('(subpath %s)' % quoted(os.path.join(os.path.realpath(HOME), d))
                      for d in SHARED_OUTPUT))
-        real = self.node if argv[0] == 'node' else argv[0]
+        real = self.node if argv[0] == 'node' else shutil.which(argv[0]) or argv[0]
         return [self.SANDBOX, '-p', profile, real] + argv[1:]
 
     def run(self, argv, cwd, seconds, log, survivors):
@@ -322,8 +346,12 @@ class Isolation:
                'LANG': os.environ.get('LANG', 'en_US.UTF-8')}
         if self.node_path:
             env['NODE_PATH'] = self.node_path
+        if argv[0] == 'python3':
+            env['PYTHONPATH'] = self.base
         code, _ = spawn(self.command(argv, temp, marker), cwd, env, log, seconds, survivors)
-        attempts = read(os.path.dirname(marker), os.path.basename(marker)).split('\n')
+        attempts = read(os.path.dirname(marker), os.path.basename(marker)).splitlines()
+        if argv[0] == 'python3' and (not attempts or attempts.pop(0) != 'ready'):
+            attempts.append('python without the probe')
         return code, [a for a in attempts if a]
 
     def works(self, log, survivors):
@@ -443,10 +471,12 @@ def generate(root, scratch, kind, target):
 # output; --rerun-tasks stops it calling a task UP-TO-DATE from the build folder the worktree still
 # has (two tests read files Gradle is not told about, so an old result could be a wrong one).
 GRADLE_FRESH = ('--no-build-cache', '--rerun-tasks')
+# Keep a reusable daemon without leaving a watcher holding the worktree open.
+GRADLE_NO_WATCH = '-Dorg.gradle.vfs.watch=false'
 
 
 def gradle_step(root, project, task, filters):
-    command = ['./gradlew', '--no-daemon', '--offline', *GRADLE_FRESH, task]
+    command = ['./gradlew', GRADLE_NO_WATCH, '--offline', *GRADLE_FRESH, task]
     for name in filters:
         command += ['--tests', name]
     return Step('gradle-' + project, [command], ['gradle'], cwd=project, timeout=900, slot=True)
@@ -590,8 +620,14 @@ def plan_steps(root, tracked, changed, mode, plan_checks):
         steps += tool_steps(root, tracked)
 
     for index, command in enumerate(plan_checks, 1):
-        steps.append(Step('plan-check-%d' % index, [['bash', '-c', command]], ['xcode', 'gradle'],
-                          timeout=900, slot=True, show=command))
+        isolate = not locks_for(command, sandbox=True)
+        argv = shlex.split(command) if isolate else ['bash', '-c', command]
+        # Plan checks may hide arbitrary builds. Keep both locks and the slot on any retry.
+        env = {}
+        if GRADLE_WORDS.search(command):
+            env['GRADLE_OPTS'] = (os.environ.get('GRADLE_OPTS', '') + ' ' + GRADLE_NO_WATCH).strip()
+        steps.append(Step('plan-check-%d' % index, [argv], ['xcode', 'gradle'], env=env,
+                          timeout=900, slot=True, show=command, isolate=isolate))
 
     unique, seen = [], set()
     for step in steps:
@@ -932,7 +968,44 @@ def skip_lines(output):
             if SKIPPED.search(l) and not TAP_NAME.fullmatch(l)]
 
 
-def run_step(step, context):
+SandboxAttempt = namedtuple('SandboxAttempt', 'code attempts seconds output survivors ran')
+
+
+def sandbox_attempt(step, context):
+    """Each worker has private output. Only the main thread logs results or retries under locks."""
+    started = time.monotonic()
+    seconds = min(context['deadline'] - started, step.timeout, ISOLATED_LIMIT)
+    with tempfile.TemporaryFile(dir=context['scratch']) as output:
+        code, attempts, step_survivors = None, [], []
+        ran = seconds > 0
+        if ran:
+            code, attempts = context['isolation'].run(
+                step.commands[0], os.path.join(context['root'], step.cwd), seconds, output,
+                step_survivors)
+        output.seek(0)
+        return SandboxAttempt(code, attempts, round(time.monotonic() - started, 1),
+                              output.read(), step_survivors, ran)
+
+
+def sandbox_batches(steps, context):
+    """Join each batch before any locked fallback. Explicit plan commands stay in sequence."""
+    def parallel(step):
+        return bool(context['isolation'] and step.isolate and not step.slot)
+
+    if context['survivors']:  # The sandbox probe failed cleanup.
+        return
+    with ThreadPoolExecutor(max_workers=ISOLATED_WORKERS) as pool:
+        for eligible, group in itertools.groupby(steps, parallel):
+            if not eligible:
+                for step in group:
+                    yield step, None
+                continue
+            while batch := list(itertools.islice(group, ISOLATED_WORKERS)):
+                attempts = list(pool.map(lambda step: sandbox_attempt(step, context), batch))
+                yield from zip(batch, attempts)
+
+
+def run_step(step, context, attempt=None):
     root, scratch, log = context['root'], context['scratch'], context['log']
     deadline, paths = context['deadline'], context['paths']
     record = {'name': step.name, 'command': step.command, 'exit': None, 'seconds': 0.0,
@@ -966,20 +1039,21 @@ def run_step(step, context):
 
     survivors = context['survivors']
     if step.isolate and context['isolation']:
-        started = time.monotonic()
-        offset = log.tell()
-        seconds = min(deadline - started, step.timeout, ISOLATED_LIMIT)
-        code, attempts = None, []
-        if seconds > 0:
-            code, attempts = context['isolation'].run(
-                step.commands[0], os.path.join(root, step.cwd), seconds, log, survivors)
-        record['seconds'] = round(time.monotonic() - started, 1)
-        output = log_tail(context['log_path'], offset)
-        if survivors:
-            return finish('environment', 'cleanup: survived: ' + ', '.join(survivors))
-        if code == 0 and not attempts and not skip_lines(output):
+        attempt = attempt or sandbox_attempt(step, context)
+        code, attempts, record['seconds'] = attempt.code, attempt.attempts, attempt.seconds
+        log.write(attempt.output)
+        output = attempt.output.decode('utf-8', 'replace')
+        survivors.extend(attempt.survivors)
+        if not survivors and code == 0 and not attempts and not skip_lines(output):
             record['isolated'] = True
             return finish('pass', code=0)
+        if survivors or time.monotonic() >= deadline:
+            context['excerpts'].append([step.name] + [sanitize(l) for l in output.splitlines()[-39:]])
+            if survivors:
+                return finish('environment', 'cleanup: survived: ' + ', '.join(survivors))
+            if context['starved']:
+                return finish('environment', 'out of time after a shared lock wait')
+            return finish('timeout', 'timed out')
         why = ('tried to start ' + ', '.join(attempts[:3]) if attempts else
                'exit %s' % code if code != 0 else 'it reported a skip')
         log.write(('not proven inside the sandbox (%s); running under its lock\n' % why).encode())
@@ -1231,11 +1305,9 @@ def check(run, deadline, paths):
             if isolation.works(run.log, run.survivors):
                 context['isolation'] = isolation
         run.say('sandbox=%s' % ('on' if context['isolation'] else 'off, every run step is locked'))
-        for step in steps:
+        for step, attempt in sandbox_batches(steps, context):
             interrupt_point()
-            if run.survivors:
-                break
-            if time.monotonic() >= deadline:
+            if (attempt is None or not attempt.ran) and time.monotonic() >= deadline:
                 # A budget spent waiting for a shared lock says nothing about the commit.
                 outcome = 'environment' if context['starved'] else 'timeout'
                 receipt['steps'].append({'name': step.name, 'command': step.command, 'exit': None,
@@ -1243,11 +1315,13 @@ def check(run, deadline, paths):
                                          'outcome': outcome})
                 run.say('timed out before ' + step.name)
                 break
-            record = run_step(step, context)
+            record = run_step(step, context, attempt)
             receipt['steps'].append(record)
             waited = record['wait_seconds']
             run.say('%-11s %6.1fs %s%s' % (record['outcome'], record['seconds'], record['name'],
                                           ' (waited %.1fs for locks)' % waited if waited else ''))
+            if run.survivors:
+                break
 
         interrupt_point()
         # A step that moved HEAD, or a pull request that moved, makes the result stale.
