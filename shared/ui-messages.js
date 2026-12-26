@@ -1125,9 +1125,9 @@ UI.tab({
         : tr('Google Messages could not confirm the send. Check the conversation before retrying.');
       paintChats(UI.state, true);
     }
-    const threadRow = (name, at, snippet, active, onClick, photo, pkg) => {
+    const threadRow = (name, time, snippet, active, onClick, photo, pkg) => {
       const b = el('button', { class: `hub-thread${active ? ' active' : ''}`, attrs: { 'data-literal': '' } }, [avatar(name, photo, pkg), el('span', { class: 'hub-thread-text' }, [
-        el('span', { class: 'hub-thread-top' }, [el('span', { class: 'hub-thread-name', text: name }), el('span', { class: 'hub-thread-time', text: at ? UI.clock(at) : '' })]),
+        el('span', { class: 'hub-thread-top' }, [el('span', { class: 'hub-thread-name', text: name }), el('span', { class: 'hub-thread-time', text: time })]),
         el('span', { class: 'hub-thread-snippet', text: snippet }),
       ])]);
       b.onclick = onClick;
@@ -1207,7 +1207,8 @@ UI.tab({
       if (k === chatKey) return;
       chatKey = k;
       gmPhotoParts = [];
-      const rows = shown.map((row) => threadRow(row.name, row.at, snippetOf(row), row.key === chatOpen, () => {
+      const formats = {};
+      const rows = shown.map((row) => threadRow(row.name, row.at ? UI.clock(row.at, formats) : '', snippetOf(row), row.key === chatOpen, () => {
           if (!row.carrier) { openChat(row); return; }
           closeChat();
           chosePill = true;
@@ -1272,7 +1273,7 @@ UI.tab({
       let lastDay = '';
       for (const m of messages) {
         const day = new Date(m.at).toDateString();
-        if (day !== lastDay) { lastDay = day; msgs.push(el('div', { class: 'hub-day', text: UI.clock(m.at) })); }
+        if (day !== lastDay) { lastDay = day; msgs.push(el('div', { class: 'hub-day', text: UI.clock(m.at, formats) })); }
         msgs.push(el('div', { class: `hub-bubble ${m.me ? 'out' : 'in'}${transportClass(m.transport, !!(t.dest || t.app === 'rcs'))}${m.status === 'failed' ? ' failed' : ''}`, title: new Date(m.at).toLocaleString() }, [
           t.group && !m.me && m.from ? el('div', { class: 'hub-from', text: m.from }) : null,
           ...(m.source === 'carrier' ? textPictures(m) : []),
@@ -1298,8 +1299,8 @@ UI.tab({
       const plain = transportClass('', t.app === 'rcs');
       for (const h of t.msgs || t.dest ? [] : t.items.slice().reverse()) {
         msgs.push(el('div', { class: 'hub-bubble in' + plain }, [el('div', { text: h.body || h.subtitle || '' }),
-          el('div', { class: 'hub-status', text: UI.clock(h.at) })]));
-        for (const r of h.replies || []) msgs.push(el('div', { class: 'hub-bubble out' + plain }, [el('div', { text: r.text }), el('div', { class: 'hub-status', text: UI.clock(r.at) })]));
+          el('div', { class: 'hub-status', text: UI.clock(h.at, formats) })]));
+        for (const r of h.replies || []) msgs.push(el('div', { class: 'hub-bubble out' + plain }, [el('div', { text: r.text }), el('div', { class: 'hub-status', text: UI.clock(r.at, formats) })]));
       }
       if (google?.typing) msgs.push(el('div', { class: 'hint', text: tr('Typing…'), attrs: { role: 'status' } }));
       if (gmError) msgs.push(el('div', { class: 'hint', text: gmError, attrs: { role: 'status' } }));
@@ -1362,18 +1363,20 @@ UI.tab({
     const visibleThreads = () => threads.filter((t) => !isGone('sms:' + t.id, t.at) && (matches(t.name, (t.addrs || []).join(' '), t.snippet) || t.id === openId));
 
     function renderList() {
-      list.replaceChildren(...visibleThreads().map((t) => {
+      const formats = {};
+      const visible = visibleThreads();
+      list.replaceChildren(...visible.map((t) => {
         const b = el('button', { class: `hub-thread${t.id === openId ? ' active' : ''}${t.unread ? ' unread' : ''}`, attrs: { 'data-literal': '' } }, [
           avatar(t.name, t.photo),
           el('span', { class: 'hub-thread-text' }, [
-            el('span', { class: 'hub-thread-top' }, [el('span', { class: 'hub-thread-name', text: t.name || (t.addrs || []).join(', ') }), el('span', { class: 'hub-thread-time', text: UI.clock(t.at) })]),
+            el('span', { class: 'hub-thread-top' }, [el('span', { class: 'hub-thread-name', text: t.name || (t.addrs || []).join(', ') }), el('span', { class: 'hub-thread-time', text: UI.clock(t.at, formats) })]),
             el('span', { class: 'hub-thread-snippet', text: t.snippet || '' }),
           ]),
         ]);
         b.onclick = () => openThread(t.id);
         return b;
       }));
-      if (!visibleThreads().length) list.append(el('div', { class: 'hub-empty', text: query ? tr('Nothing found') : tr('No conversations') }));
+      if (!visible.length) list.append(el('div', { class: 'hub-empty', text: query ? tr('Nothing found') : tr('No conversations') }));
     }
 
     function textPictures(m) {
@@ -1415,9 +1418,10 @@ UI.tab({
       const shown = items.concat(pending.filter((p) => p.thread === openId).map((p) => ({ id: p.ref, body: p.body, at: p.at, out: true, status: p.status, error: p.error, image: p.image })));
       let lastDay = '';
       const nodes = [];
+      const formats = {};
       for (const m of shown) {
         const day = new Date(m.at).toDateString();
-        if (day !== lastDay) { lastDay = day; nodes.push(el('div', { class: 'hub-day', text: UI.clock(m.at) })); }
+        if (day !== lastDay) { lastDay = day; nodes.push(el('div', { class: 'hub-day', text: UI.clock(m.at, formats) })); }
         nodes.push(el('div', { class: `hub-bubble ${m.out ? 'out' : 'in'} text${m.status === 'failed' ? ' failed' : ''}`, title: new Date(m.at).toLocaleString() }, [
           group && !m.out && (m.fromName || m.from) ? el('div', { class: 'hub-from', text: m.fromName || m.from }) : null,
           ...textPictures(m),

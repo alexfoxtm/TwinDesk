@@ -16,7 +16,6 @@
   const mac = /Mac/.test(navigator.platform);
   const linux = /Linux/.test(navigator.platform);
   const kindWord = (o) => (o.kind === 'web' ? tr('Page') : o.kind === 'doc' ? tr('Document') : o.kind === 'window' ? tr('Window') : tr('App'));
-  const day = (ts) => { try { return new Date(ts).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }); } catch (_) { return ''; } };
   const hostOf = (u) => { try { return new URL(u).host; } catch (_) { return ''; } };
   const size = (n) => (n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB');
 
@@ -225,6 +224,15 @@
             const k = JSON.stringify(rows.map((r) => [r.app, r.name, r.on, r.sent, r.last, r.icon ? r.icon.length : 0, on]));
             if (k === key) return;
             key = k;
+            let date;
+            const day = (ts) => {
+              try {
+                const d = new Date(ts);
+                if (Number.isNaN(d.getTime())) return d.toString();
+                date ??= new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
+                return date.format(d);
+              } catch (_) { return ''; }
+            };
             items.replaceChildren(...rows.map((r) => {
               const s = UI.switch((v) => api.rezumeDo({ a: 'allow', list, app: r.app, on: v }), { label: r.name });
               s.set(r.on);
