@@ -262,8 +262,9 @@ Editing the layout from the phone, the phone as an extra monitor, binary file ch
 
 ## The phone in the mesh (Android)
 
-- **Listing.** The phone keeps the `members` of every `mesh.roster` it gets (`MeshMembers`, Mesh.kt, the port of `Mesh.known()`) and sends its own (`members` next to `peers`). The Overview page lists every connected computer (Use attaches the one-to-one features to it) and every device that only a computer reports (`via <name>`, not connectable by tap).
-- **Joining everyone.** The phone is always a guest (Intro.kt, the port of `validGrant`). A `mesh.intro.grant` from a connected mesh computer is stored like a finished pairing and dialled, unless the device is known, the registry is full (`MAX_DEVICES`) or the setting *Join every device automatically* (`meshAutoJoin`, default on) is off. A phone cannot listen, so it answers `mesh.intro.ask` with `ok: false`.
+While Overview is open, `MeshMgr.kt` sends `mesh.ask` to the connected computer and reads the
+computer list from `mesh.view`; the share sheet reads `files.targets` via `Files.kt`. Android
+ignores `mesh.intro.grant`.
 
 ## A phone's files for another computer
 

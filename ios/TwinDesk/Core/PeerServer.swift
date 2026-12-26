@@ -287,8 +287,7 @@ final class PeerServer {
         static let reasons = [200: "OK", 400: "Bad Request", 403: "Forbidden", 404: "Not Found", 409: "Conflict", 500: "Internal Server Error"]
 
         func respond(_ code: Int, _ body: Data = Data()) {
-            var h = "HTTP/1.1 \(code) \(Self.reasons[code] ?? "OK")\r\nContent-Type: text/plain\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
-            if body.isEmpty { h += "" }
+            let h = "HTTP/1.1 \(code) \(Self.reasons[code] ?? "OK")\r\nContent-Type: text/plain\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
             conn.write(Data(h.utf8) + body) { _ in self.conn.close() }
         }
 
@@ -308,7 +307,6 @@ final class PeerServer {
         let conn: Conn
         var lastRx = Date()
         private(set) var closed = false
-        private var queued = 0 // bytes handed to the socket, not sent yet
         init(_ conn: Conn) { self.conn = conn }
         var address: String { conn.address }
 
@@ -320,12 +318,8 @@ final class PeerServer {
             if p.count < 126 { h.append(UInt8(p.count)) }
             else if p.count < 65536 { h.append(contentsOf: [126, UInt8(p.count >> 8), UInt8(p.count & 255)]) }
             else { h.append(127); for i in (0..<8).reversed() { h.append(UInt8((p.count >> (i * 8)) & 255)) } }
-            queued += h.count + p.count
-            let n = h.count + p.count
-            conn.write(h + p) { _ in self.conn.q.async { self.queued -= n } }
+            conn.write(h + p)
         }
-
-        var backlog: Int { conn.q.sync { queued } }
 
         func close() {
             conn.q.async {

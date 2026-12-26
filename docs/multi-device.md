@@ -11,7 +11,7 @@ It is off by default, and while it is off TwinDesk runs exactly the code it runs
 
 1. **Off means today's app.** With Multi-device off nothing of the mesh is loaded: no module, no
    listener, no extra field on the wire. The one-to-one connection code (`server.js`, `link.js`,
-   `peer.js`, `hostpair.js`/`pairing.js`, `kvm.js`, `clip.js`/`clipboard.js`, `notifs.js`, `phone*.js`,
+   `peer.js`, `pairing.js`, `kvm.js`, `clipboard.js`, `notifs.js`, `phone*.js`,
    `wired.js`, …) is not changed for it. The one-to-one app only gains the switch: one line in
    `main.js`, `multi.js`, and the Multi-device tab.
 2. **One switch, read at start.** Multi-device tab › *Use several devices at once* › Turn on / Turn off.

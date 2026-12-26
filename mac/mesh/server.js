@@ -422,9 +422,6 @@ class Server extends EventEmitter {
     return false;
   }
 
-  // Kept for phone.js and the app's phone code; no grace period is started any more.
-  _phoneGrace() {}
-
   endPhoneGrace() {
     clearTimeout(this.graceTimer);
     if (!this.phoneGrace) return;
