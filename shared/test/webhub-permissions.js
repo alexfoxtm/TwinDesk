@@ -231,6 +231,31 @@ async function allowedAndMutedDevice() {
   ws.close();
 }
 
+function broadcastDuringDrop() {
+  const { hub } = makeHub({ notifs: true });
+  const slow = connect(hub);
+  const dropped = connect(hub);
+  const first = connect(hub);
+  const last = connect(hub);
+  slow.bufferedAmount = 32 * 1024 * 1024;
+  dropped.send = () => { throw new Error('connection lost'); };
+  const denied = [];
+  for (const policy of [{ notifs: false }, { allow: { notifs: false } }, { allow: { muted: ['mail'] } }]) {
+    const other = { id: 'other-' + hub.devices.length, notifs: true, ...policy };
+    hub.devices.push(other);
+    hub.socks.set(other.id, new Set([{ readyState: 1, send: (raw) => denied.push(raw) }]));
+  }
+  hub._notif({ id: 'live', app: 'mail', title: 'New' });
+  assert.strictEqual(slow.readyState, 3, 'a stalled page reconnects instead of queuing more history');
+  assert.strictEqual(dropped.readyState, 3);
+  assert.ok(!slow.sent.some((m) => m.t === 'notif'));
+  assert.deepStrictEqual(denied, [], 'disabled and muted devices get no broadcast');
+  for (const ws of [first, last]) assert.deepStrictEqual(ws.sent.filter((m) => m.t === 'notif').map((m) => m.item.id), ['live']);
+  const reconnected = connect(hub);
+  assert.strictEqual(reconnected.sent.find((m) => m.t === 'notifs.all').items[0].id, 'live');
+  for (const ws of [first, last, reconnected]) ws.close();
+}
+
 async function corruptMutedGuard() {
   for (const badMuted of ['com.apple.mail', 'com.apple', 42, true, { app: 'com.apple.mail' }]) {
     const { hub } = makeHub({ control: true, notifs: true, muted: badMuted });
@@ -256,6 +281,7 @@ async function corruptMutedGuard() {
     await blockedDevice();
     await allowedAndMutedDevice();
     await corruptMutedGuard();
+    broadcastDuringDrop();
     console.log('webhub-permissions: notifs welcome/toggle/policy filtering and dev.do/media.do control gating verified');
   } finally {
     for (const ws of sockets) ws.close();

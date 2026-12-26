@@ -23,15 +23,31 @@ function makeDom() {
       append(...items) { for (const i of items) if (i != null && i !== false) { i.parentNode = n; n.children.push(i); } },
       prepend(...items) { for (const i of items.reverse()) if (i != null && i !== false) { i.parentNode = n; n.children.unshift(i); } },
       replaceChildren(...items) { n.children = items.filter((i) => i != null); for (const i of n.children) i.parentNode = n; },
-      removeChild(i) { n.children = n.children.filter((c) => c !== i); i.parentNode = null; },
+      insertBefore(i, ref) {
+        i.remove();
+        i.parentNode = n;
+        n.children.splice(ref ? n.children.indexOf(ref) : n.children.length, 0, i);
+      },
+      removeChild(i) {
+        if (i.contains(document.activeElement)) document.activeElement = null;
+        n.children = n.children.filter((c) => c !== i);
+        i.parentNode = null;
+      },
       remove() { if (n.parentNode) n.parentNode.removeChild(n); },
       setAttribute(k, v) { n.attrs[k] = String(v); },
       getAttribute(k) { return n.attrs[k] ?? null; },
       removeAttribute(k) { delete n.attrs[k]; },
       focus() { document.activeElement = n; },
       contains(x) { return x === n || n.children.some((c) => c.contains && c.contains(x)); },
-      closest() { return null; },
-      querySelector(selector) { return find(n, selector); },
+      closest(selector) {
+        for (let p = n; p; p = p.parentNode) if (p.class.split(' ').includes(selector.slice(1))) return p;
+        return null;
+      },
+      querySelector(selector) {
+        const action = /^\[data-clip-action="(\w+)"\]$/.exec(selector);
+        if (action) return byClass(n, 'clip-acts').children.find((b) => b.dataset.clipAction === action[1]);
+        return find(n, selector);
+      },
     };
     n.children = [...children].filter(Boolean);
     for (const c of n.children) c.parentNode = n;
@@ -234,5 +250,30 @@ render(state);
 const sizeCell = dom.byClass(rowsEl.children[0], 'clip-size');
 assert.strictEqual(sizeCell.textContent, '—', 'an empty size shows a dash');
 assert.strictEqual(sizeCell.attrs['aria-label'], 'No size', 'an empty size cell has a name');
+
+// Push fresh snapshots while the keyboard is inside a surviving row. The current sort is Text.
+state.clipboard.history = Array.from({ length: 5000 }, (_, i) => ({
+  historyId: 100 + i, at: 5000 - i, dir: 'in', text: String(i).padStart(4, '0'),
+}));
+render(state);
+const retained = rowsEl.children[123];
+const copy = dom.byClass(retained, 'clip-acts').children[0];
+copy.focus();
+for (let i = 0; i < 5; i++) {
+  state.clipboard.history.pop();
+  state.clipboard.history.unshift({ historyId: 6000 + i, at: 6000 + i, dir: 'in', text: '!' + i });
+  render(structuredClone(state));
+  assert.strictEqual(rowsEl.children.length, 5000);
+  assert.strictEqual(rowsEl.children[124 + i], retained, 'the sorted row stays attached');
+  assert.strictEqual(document.activeElement, copy, 'the same Copy button keeps the keyboard');
+}
+copy.onclick();
+assert.strictEqual(calls.at(-1)[1].id, 223, 'Copy still names the displayed clip');
+const edited = state.clipboard.history.find((h) => h.historyId === 223);
+edited.pinned = true;
+render(state);
+assert.strictEqual(document.activeElement, dom.byClass(rowsEl.children[128], 'clip-acts').children[0], 'a pin edit restores Copy on that clip');
+assert.strictEqual(dom.byClass(rowsEl.children[128], 'clip-acts').children[1].textContent, 'Unpin');
+assert.strictEqual(rowsEl.children.filter((r) => r.attrs.tabindex === '0').length, 1);
 
 console.log('clipboard-page-table: no intro card, a labelled master row, a sortable Recent table with the keyboard, and a body-level row menu');

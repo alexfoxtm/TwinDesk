@@ -80,6 +80,7 @@ const DEFAULT_PORT = 47870;
 const ALIAS = 'twindesk.local';
 const CHAT_KEEP = 300;
 const NOTIF_KEEP = 100;
+const MAX_BROADCAST_BACKLOG = 16 * 1024 * 1024;
 const CLIP_POLL_MS = 700;
 const CODE_TRIES = 5;
 const LOCK_MS = 60000; // after CODE_TRIES wrong codes, typing waits this long; twice as long each time after
@@ -621,6 +622,7 @@ class WebHub extends EventEmitter {
     ws.alive = true;
     ws.nonce = crypto.randomBytes(16).toString('hex'); // hello answers it (_message)
     this.pending.add(ws);
+    ws.on('error', () => ws.terminate());
     this._sendWs(ws, { t: 'nonce', n: ws.nonce });
     const helloTimer = setTimeout(() => { if (!ws.dev) ws.close(4000, 'hello'); }, 15000);
     ws.on('pong', () => { ws.alive = true; });
@@ -966,7 +968,18 @@ class WebHub extends EventEmitter {
   }
 
   _all(m, only = () => true) {
-    for (const [id, set] of this.socks) if (only(id)) for (const ws of set) this._sendWs(ws, m);
+    let payload;
+    for (const [id, set] of this.socks) {
+      if (!only(id)) continue;
+      for (const ws of set) {
+        if (ws.readyState !== 1) continue;
+        // A stalled page gets fresh, permission-filtered state on reconnect. Don't queue
+        // more history behind an undrained backlog or let a failed send stop other pages.
+        if (ws.bufferedAmount > MAX_BROADCAST_BACKLOG) { ws.terminate(); continue; }
+        payload ??= JSON.stringify(m);
+        try { ws.send(payload); } catch (_) { ws.terminate(); }
+      }
+    }
   }
 
   // ---- screen and sound to one phone ----
