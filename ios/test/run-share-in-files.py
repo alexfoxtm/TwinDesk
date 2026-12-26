@@ -66,7 +66,7 @@ with tempfile.TemporaryDirectory(prefix='td-ios-sharein-', dir=scratch) as folde
     (work / 'ShareIn.swift').write_text(source)
     (work / 'Boundaries.swift').write_text(stubs)
     executable = work / 'sharein-files'
-    subprocess.run(['swiftc', '-swift-version', '5',
+    subprocess.run(['swiftc', '-whole-module-optimization', '-Onone', '-swift-version', '5',
                     str(repo / 'ios/TwinDesk/Core/Proto.swift'),
                     str(repo / 'ios/TwinDesk/Core/FileShareTarget.swift'),
                     str(work / 'Boundaries.swift'),

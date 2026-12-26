@@ -330,7 +330,7 @@ with tempfile.TemporaryDirectory(prefix='td-ios-peer-files-', dir=scratch) as fo
     (work / 'Peer.swift').write_text(peer_src)
     (work / 'Boundaries.swift').write_text(stubs)
     executable = work / 'peer-files'
-    subprocess.run(['swiftc', '-swift-version', '5',
+    subprocess.run(['swiftc', '-whole-module-optimization', '-Onone', '-swift-version', '5',
                     str(repo / 'ios/TwinDesk/Core/Proto.swift'),
                     str(repo / 'ios/TwinDesk/Core/IdleWork.swift'),
                     str(repo / 'ios/TwinDesk/Core/PairRun.swift'),

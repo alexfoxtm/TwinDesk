@@ -76,7 +76,7 @@ with tempfile.TemporaryDirectory(prefix='td-ios-usb-loopback-', dir=scratch) as 
     work = Path(folder)
     (work / 'Boundaries.swift').write_text(stubs)
     executable = work / 'usb-loopback'
-    subprocess.run(['swiftc', '-swift-version', '5',
+    subprocess.run(['swiftc', '-whole-module-optimization', '-Onone', '-swift-version', '5',
                     str(repo / 'ios/TwinDesk/Core/Proto.swift'),
                     str(work / 'Boundaries.swift'),
                     str(repo / 'ios/TwinDesk/Core/Usb.swift'),

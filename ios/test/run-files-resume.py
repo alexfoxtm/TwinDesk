@@ -16,7 +16,7 @@ scratch.mkdir(parents=True, exist_ok=True)
 with tempfile.TemporaryDirectory(prefix='td-ios-files-resume-', dir=scratch) as folder:
     work = Path(folder)
     executable = work / 'files-resume'
-    subprocess.run(['swiftc', '-swift-version', '5',
+    subprocess.run(['swiftc', '-whole-module-optimization', '-Onone', '-swift-version', '5',
                     str(repo / 'ios/TwinDesk/Core/Proto.swift'),
                     str(repo / 'ios/TwinDesk/Core/Fx2.swift'),
                     str(repo / 'ios/test/files-resume.swift'),
