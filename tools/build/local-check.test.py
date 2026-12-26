@@ -793,6 +793,53 @@ class Gate(unittest.TestCase):
         self.assertLess(text.index('trial shared/test/actor.js'), text.index('running under its lock'))
         self.assertLess(text.index('running under its lock'), text.index('trial shared/test/pure.js'))
 
+    def test_free_workers_refill_before_a_slow_suite_finishes(self):
+        names = ['a.js', 'b.js', 'c.js', 'd.js', 'mac/mesh/test/mesh-tiebreak.test.js',
+                 'shared/test/relay.js', 'last.js']
+        steps = [LC.node_step(self.repo, name) for name in names]
+        first_wave = threading.Barrier(4, timeout=5)
+        refilled = threading.Event()
+
+        def attempt(argv, cwd, seconds, log, survivors):
+            name = argv[-1]
+            if name == 'd.js':
+                refilled.set()
+            elif name != 'last.js':
+                first_wave.wait()
+                if name == names[4]:
+                    self.assertEqual(seconds, 180)
+                    self.assertTrue(refilled.wait(5))
+            return 0, []
+
+        isolation = mock.Mock(run=attempt)
+        context = dict(root=self.repo, scratch=self.work, deadline=time.monotonic() + 300,
+                       isolation=isolation, survivors=[])
+        results = list(LC.sandbox_batches(steps, context))
+        self.assertEqual([s.name for s, _ in results], names)
+        self.assertEqual([s.name for s, a in results if a is None], ['shared/test/relay.js'])
+
+    def test_later_sandbox_survivor_prevents_earlier_locked_retry(self):
+        steps = [LC.node_step(self.repo, name) for name in ('shared/test/actor.js', 'b.js')]
+        barrier = threading.Barrier(2, timeout=5)
+
+        def attempt(iso, argv, cwd, seconds, log, survivors):
+            barrier.wait()
+            if argv[-1] == 'b.js':
+                survivors.append('pid 42 (fixture)')
+                return 0, []
+            return 1, []
+
+        with mock.patch.dict(os.environ, self.env, clear=True), \
+                mock.patch.object(LC, 'plan_steps', return_value=(steps, [])), \
+                mock.patch.object(LC.Isolation, 'works', return_value=True), \
+                mock.patch.object(LC.Isolation, 'run', attempt), contextlib.redirect_stdout(io.StringIO()):
+            code = LC.execute(LC.parse_args(self.command()[2:]), time.monotonic())
+        self.assertEqual(code, 2)
+        self.assertFalse(os.path.exists(self.seen))
+        self.assertEqual(self.receipt()['survivors'], ['pid 42 (fixture)'])
+        self.assertEqual([(s['outcome'], s['locks']) for s in self.receipt()['steps']],
+                         [('environment', []), ('environment', [])])
+
     def run_sandbox_pair(self, second):
         steps = [LC.node_step(self.repo, name) for name in ('a_pass.js', second)]
         if second == 'b_survivor.js':
