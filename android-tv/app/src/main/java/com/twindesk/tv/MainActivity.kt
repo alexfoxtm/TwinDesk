@@ -196,7 +196,7 @@ class MainActivity : Activity() {
         val s = tv.store
         val ph = tv.phones
         val pp = ph.pairing
-        status.text = when {
+        val message = when {
             p != null -> "Pairing with ${p.name}"
             link.connected -> ""
             link.state == "connecting" -> "Connecting to ${h?.name}…"
@@ -204,17 +204,23 @@ class MainActivity : Activity() {
             tv.discovery.error.isNotEmpty() -> tv.discovery.error
             else -> "Not connected. Open TwinDesk on your computer, on the same network as this TV."
         }
-        status.visibility = if (status.text.isEmpty()) View.GONE else View.VISIBLE
+        // Pings and discovery refreshes often leave the header unchanged. Avoid resetting
+        // the text layouts and drawable, but still update them independently of the page key.
+        if (status.text != message) status.text = message
+        status.visibility = if (message.isEmpty()) View.GONE else View.VISIBLE
         for ((id, b) in rail) b.isActivated = id == tab
         val color = when { link.connected || ph.connected -> 0xFF34C759; link.state == "connecting" || p != null || pp != null -> 0xFFFFB020; else -> 0xFF6E6E76 }.toInt()
-        dot.background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(color) }
-        linkLine.text = when {
+        if ((dot.background as? GradientDrawable)?.color?.defaultColor != color) {
+            dot.background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(color) }
+        }
+        val line = when {
             link.connected -> (h?.name ?: "Connected") + (link.rttMs?.let { ", $it ms" } ?: "")
             ph.connected -> ph.name
             p != null || pp != null -> "Pairing"
             link.state == "connecting" -> "Connecting…"
             else -> "Not connected"
         }
+        if (linkLine.text != line) linkLine.text = line
         // Rebuilt only when something on it changed, so the focus stays where it was.
         val key = listOf(tab, link.state, p?.phase, p?.code, p?.error, h?.id, h?.name, tv.files.line, tv.files.recent.joinToString(), InputService.running != null, tv.inputAsked,
             s.sound, s.volume, s.mode, s.value("res", "1080"), s.value("pace", "fast"), s.autoConnect, s.autoShow, storageOk(), tv.screen.sharing, tv.screen.modes, tv.screen.mode,
@@ -249,17 +255,19 @@ class MainActivity : Activity() {
         else { if (scroller.isFocused) firstInBody()?.requestFocus(); scroller.isFocusable = false }
         if (link.connected && pendingShare.isNotEmpty()) { tv.files.send(pendingShare); pendingShare = emptyList() }
         // Back on the same button after a rebuild when the focus was on the page (a pairing code takes it).
-        if (focus != null || p?.phase == "code" || pp?.code?.isNotEmpty() == true) (all().firstOrNull { focus != null && it.tag == focus } ?: firstInBody())?.requestFocus()
+        if (focus != null || p?.phase == "code" || pp?.code?.isNotEmpty() == true) {
+            val previous = if (focus != null) body.firstLeaf { it.tag == focus } else null
+            (previous ?: firstInBody())?.requestFocus()
+        }
     }
 
-    private fun all(): List<View> {
-        val out = ArrayList<View>()
-        fun walk(v: View) { if (v is ViewGroup) for (i in 0 until v.childCount) walk(v.getChildAt(i)) else out.add(v) }
-        walk(body)
-        return out
+    private fun View.firstLeaf(matches: (View) -> Boolean): View? {
+        if (this !is ViewGroup) return takeIf(matches)
+        for (i in 0 until childCount) getChildAt(i).firstLeaf(matches)?.let { return it }
+        return null
     }
 
-    private fun firstInBody() = all().firstOrNull { it.isFocusable }
+    private fun firstInBody() = body.firstLeaf { it.isFocusable }
 
     private fun needsComputer(what: String): Boolean {
         if (tv.link.connected) return false
