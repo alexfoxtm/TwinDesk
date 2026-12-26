@@ -39,6 +39,7 @@ class Media(private val hub: Hub, private val core: Core, internal val route: Li
 
     fun stop() {
         stopped = true
+        core.link.drain.signal()
         photoMove?.stop()
         photoMove = null
         synchronized(want) { want.clear() }
@@ -160,15 +161,22 @@ class Media(private val hub: Hub, private val core: Core, internal val route: Li
 
     // One at a time, while the link has little queued: input and the rest never wait behind them.
     private fun pump() {
+        val socket = route?.marker ?: core.link.sessionMarker()
         try {
-            while (!stopped && core.link.connected && !core.link.ble) {
+            while (!stopped) {
                 val id = synchronized(want) { want.removeFirstOrNull() } ?: break
-                while (core.link.queued() > 256 * 1024 && !stopped) Thread.sleep(5)
+                val room = core.link.drain.await(256 * 1024L) { if (stopped) -1L else core.link.queuedFor(socket) }
+                if (!room) return
                 val data = runCatching { jpeg(cr.loadThumbnail(uri(id)!!, Size(256, 256), null), 72) }.getOrNull()
-                core.send(msg(Proto.T.MEDIA_THUMB, "id" to id, "data" to data))
+                if (!stopped) core.link.sendFor(socket, msg(Proto.T.MEDIA_THUMB, "id" to id, "data" to data))
             }
         } finally {
-            synchronized(want) { pumping = false; if (want.isNotEmpty() && !stopped) { pumping = true; hub.run { pump() } } }
+            val retry = !Thread.currentThread().isInterrupted && core.link.queuedFor(socket) >= 0
+            synchronized(want) {
+                pumping = false
+                if (stopped || !retry) want.clear()
+                else if (want.isNotEmpty()) { pumping = true; hub.run { pump() } }
+            }
         }
     }
 

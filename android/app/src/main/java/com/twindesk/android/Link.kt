@@ -103,6 +103,7 @@ class Link(
     // Admission and retirement of a Check are serialized on this, so a tap cannot start one on a
     // route tenure that a promotion, fallback or disconnect just retired.
     private val roundTripLock = Any()
+    internal val drain = QueueDrain()
     // On a USB cable: the computer's port reached through adb reverse on this device's 127.0.0.1.
     @Volatile var wired = false; private set
     // USB-only. Loopback is also BLE, embedded and the relay, so a 127.0.0.1 address is not proof.
@@ -138,6 +139,7 @@ class Link(
                 if (closingOwner !== value) closingOwner = null
                 roundTripCheck.clear()
             }
+            drain.signal()
         }
     private data class NetemDial(val route: NetemRoute, val socket: WebSocket, val started: Long) {
         val traceRemaining = java.util.concurrent.atomic.AtomicInteger(48)
@@ -229,7 +231,7 @@ class Link(
     // move to the Wi-Fi when discovery doesn't see it there.
     @Volatile var hostLan: List<String> = emptyList(); private set
     @Volatile var hostLanPort = 0; private set
-    private var alt: WebSocket? = null
+    @Volatile private var alt: WebSocket? = null
     @Volatile private var altBle = false
     val hasBluetoothFallback get() = alt != null && altBle
     private var movedAt = 0L // when the session moved onto the network (dropAlt)
@@ -767,6 +769,7 @@ class Link(
             closingOwner = webSocket
             roundTripCheck.clear()
         }
+        drain.signal()
     }
 
     fun accepts(route: TrustedRoute?): Boolean = matches(route) != null
@@ -936,10 +939,19 @@ class Link(
     // Bytes queued on the socket (file sending waits while it is high).
     fun queued(): Long = ws?.queueSize() ?: 0
 
+    // A regular file may continue on the session's fallback. Wait for the new primary
+    // or detachment instead of writing into a socket whose terminal callback arrived.
+    internal fun fileQueued(route: TrustedRoute?): Long {
+        val w = ws ?: return -1
+        if (!connected || parting || (route != null && matches(route) !== w)) return -1
+        if (closingOwner === w) return if (route == null && alt != null) Long.MAX_VALUE else -1
+        return w.queueSize()
+    }
+
     // Bytes still queued on this exact socket. -1 when it is no longer the primary IP session.
     internal fun queuedFor(marker: Any?): Long {
         val w = ws ?: return -1
-        if (marker == null || w !== marker || state != "connected" || parting || ble) return -1
+        if (marker == null || w !== marker || closingOwner === w || state != "connected" || parting || ble) return -1
         return w.queueSize()
     }
 
@@ -1044,6 +1056,7 @@ class Link(
     // must not re-arm that intent after Stop, Forget or another explicit connection choice.
     internal fun invalidateReturn() {
         parting = true
+        drain.signal()
         // Revoked here, synchronously with the route: a Check's queued echo or deadline must not
         // publish a result after Stop, Forget or another connection choice.
         retireRoundTripCheck()
@@ -1528,6 +1541,7 @@ class Link(
             // The Doctor's Check is timed where its echo arrives, before any link work queues
             // behind it. Only while one waits is the frame parsed here.
             if (roundTripCheck.waiting) onRoundTripEcho(text, webSocket, receivedAt)
+            if (webSocket === ws) drain.observe(webSocket)
             this@Link.run {
                 if (webSocket === pending) {
                     lastRxOf[webSocket] = receivedWall
@@ -2458,4 +2472,66 @@ private class NoDelaySocketFactory(private val base: javax.net.SocketFactory) : 
     override fun createSocket(host: String?, port: Int, localHost: java.net.InetAddress?, localPort: Int) = nd(base.createSocket(host, port, localHost, localPort))
     override fun createSocket(host: java.net.InetAddress?, port: Int) = nd(base.createSocket(host, port))
     override fun createSocket(address: java.net.InetAddress?, port: Int, localAddress: java.net.InetAddress?, localPort: Int) = nd(base.createSocket(address, port, localAddress, localPort))
+}
+
+// OkHttp exposes a byte count but no write-completion callback. Inbound traffic lets
+// us observe a drain early. On a write-only stream, back off while the count is flat.
+internal class QueueDrain {
+    private val lock = Object()
+    @Volatile private var generation = 0L
+    @Volatile private var blockedAt = 0L
+    private var waiters = 0
+
+    fun observe(socket: WebSocket) {
+        val high = blockedAt
+        if (high > 0 && socket.queueSize() < high) signal()
+    }
+
+    fun signal() = synchronized(lock) {
+        generation++
+        lock.notifyAll()
+    }
+
+    // A negative sample means cancelled. Never call a socket or feature under lock.
+    // Sample the generation first so even a stop during the predicate prevents parking.
+    fun await(limit: Long, maxPauseMs: Long = 64L, budget: (Long) -> Long = { it }, queued: () -> Long): Boolean {
+        val thread = Thread.currentThread()
+        if (thread.isInterrupted) return false
+        val initial = generation
+        var previous = queued()
+        if (previous < 0) return false
+        if (previous <= limit && initial == generation) return !thread.isInterrupted
+        synchronized(lock) {
+            waiters++
+            blockedAt = previous
+        }
+        try {
+            var delay = 2L
+            while (!thread.isInterrupted) {
+                val observed = generation
+                val size = queued()
+                if (size < 0) return false
+                if (size < previous) {
+                    delay = 2L
+                    // One pump may see the drop before another pump's longer timeout.
+                    synchronized(lock) { if (waiters > 1) signal() }
+                }
+                if (size <= limit && observed == generation) return !thread.isInterrupted
+                previous = size
+                blockedAt = size
+                if (observed != generation) continue
+                val pause = budget(delay)
+                if (pause <= 0) return false
+                synchronized(lock) {
+                    if (generation == observed) lock.wait(pause)
+                }
+                delay = minOf(if (delay < 4) delay + 1 else delay * 2, maxPauseMs)
+            }
+        } catch (_: InterruptedException) {
+            thread.interrupt()
+        } finally {
+            synchronized(lock) { if (--waiters == 0) blockedAt = 0L }
+        }
+        return false
+    }
 }
