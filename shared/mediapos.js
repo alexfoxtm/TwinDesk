@@ -1,9 +1,7 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // Where the video playing in a browser here is, for ReZume's video handoff (shared/rezume.js): the
-// other device opens the same video at the same second. From the system's media controls:
-// Windows' media session (TwinDesk's helper, deckMedia: no PowerShell), Linux's MPRIS
-// (shared/mpris.js over D-Bus). The Mac has no system-wide position an app may read: the browser in front is asked
-// through Apple Events instead (Safari, Chrome, Edge, Brave, Vivaldi, Opera, Arc), which works only
+// other device opens the same video at the same second. On macOS the browser in front is asked
+// through Apple Events (Safari, Chrome, Edge, Brave, Vivaldi, Opera, Arc), which works only
 // where the browser allows JavaScript from Apple Events (its Develop / View › Developer menu); null
 // otherwise.
 //   position(app?) → Promise<seconds | null> (app: the browser's bundle id, on a Mac)
@@ -13,8 +11,8 @@
 
 const { execFile } = require('child_process');
 
-const run = (cmd, args, timeout = 6000) => new Promise((resolve) => {
-  execFile(cmd, args, { timeout, windowsHide: true }, (err, out) => resolve(err ? '' : String(out || '').trim()));
+const run = (cmd, args, timeout) => new Promise((resolve) => {
+  execFile(cmd, args, { timeout }, (err, out) => resolve(err ? '' : String(out || '').trim()));
 });
 
 
@@ -32,12 +30,7 @@ function run(argv) {
 
 async function position(app) {
   let out = '';
-  if (process.platform === 'win32') out = await require('./web/pcmedia.js').PcMedia.ask('deckMedia').then((r) => String((r && r.playing && r.playing.position) || ''), () => '');
-  else if (process.platform === 'linux') {
-    const p = await require('./mpris.js').now(/chrom|firefox|brave|vivaldi|opera|edge|librewolf|zen/i); // a browser's first
-    out = p === undefined ? await run('playerctl', ['--player=chromium,chrome,firefox,brave,%any', 'position']) : p && p.position !== null ? String(p.position) : '';
-  }
-  else if (process.platform === 'darwin' && /^[A-Za-z0-9.-]{1,200}$/.test(String(app || '')) && !/firefox|librewolf|zen/i.test(app)) {
+  if (process.platform === 'darwin' && /^[A-Za-z0-9.-]{1,200}$/.test(String(app || '')) && !/firefox|librewolf|zen/i.test(app)) {
     out = await run('/usr/bin/osascript', ['-l', 'JavaScript', '-e', MAC, app], 5000);
   }
   const n = Math.floor(Number(String(out).split(/\r?\n/).pop()));

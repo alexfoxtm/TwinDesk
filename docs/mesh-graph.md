@@ -179,18 +179,14 @@ where that device routes its sound, not whether it would play ours.
 
 ### Step 2 as built
 
-`shared/sound-mesh.js` (`SoundSet`) makes a `Sound` per connected device on `hub.scoped(id)`, the link
-for its device: each hears only its device and sends only to it, with its
-own policy both ways. Whether an edge sends is the sound graph's (`resolve('sound')`, every allowed edge
-up to 6); the edge's `Sound` does the rest as in one-to-one. Nothing holds sound to a device any more
-(the audio route is the microphone's alone). A new selection re-applies every edge, because
-`settings.audio` is the selected device's pair (`pairFor`).
+`AudioSet` in `mac/mesh/audioset.js` creates one `Audio` per connected device. Each has a
+dedicated route and its own policy in both directions. The Mac shares capture across active
+routes. In `shared/sound-mesh.js`, `sendsTo` uses the sound graph to select up to six allowed
+destinations and `mixOf` supplies each device's mixer state. A selection change reapplies
+the settings because `settings.audio` belongs to the selected device.
 
-The Mac shares its capture source across the active edges.
-
-The other side needs nothing new: an older app hears our policy and offers on its own session as
-ever. Between two apps that both have `SoundSet`, sound goes both ways to every device at once;
-an older app still sends its own sound only to its route's device.
+Older peers still receive policy and offers on their own session and send sound to their
+selected route.
 
 A line is written only when a service's would or does changes:
 

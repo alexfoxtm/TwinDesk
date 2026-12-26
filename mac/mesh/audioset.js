@@ -1,6 +1,6 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
-// Multi-device sound on the Mac, step 2 of docs/mesh-graph.md, as shared/sound-mesh.js on Windows and
-// Linux: an Audio (../audio.js) per connected device, on a route that always follows that device
+// Multi-device sound on the Mac, step 2 of docs/mesh-graph.md. Each connected device has
+// its own Audio (../audio.js) on a route that always follows that device
 // (hub.route), instead of one Audio on the audio route. Each has its own policy both ways and its own
 // session; the capture (audiohub.js) is shared, each Audio its own consumer of it. This Mac's sound
 // goes to every device the sound graph keeps (shared/mesh-graph.js), and every device's plays here.

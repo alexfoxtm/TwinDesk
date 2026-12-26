@@ -6,10 +6,6 @@
 //   mac-helper's libtwindesk-nowplaying.dylib loaded into /usr/bin/perl (MediaRemote answers only
 //   Apple's own processes), which streams each change and takes the controls. Without it: Music
 //   and Spotify through AppleScript (only when they're running; nothing is launched).
-//   Linux: MPRIS over D-Bus (shared/mpris.js, gdbus; playerctl only where there's no gdbus).
-//   Windows: the system media session (the player Windows shows in its own volume flyout), read by
-//   TwinDesk's own helper (windows-helper/src/DeckMix.cs, deckMedia): no PowerShell or other
-//   program. Windows' main hands it over once (PcMedia.useHelper); without it nothing is read.
 // new PcMedia({key(code)}) — key presses one media key (MediaPlayPause, MediaTrackNext, …).
 // state() → {title, artist, album, playing, app} or {}; art() → a data: URL or ''; do(cmd); active(on).
 // Events: 'change'.
@@ -49,45 +45,13 @@ function readMac() {
   return new Promise((resolve) => execFile('/usr/bin/osascript', ['-l', 'JavaScript', '-e', MAC_SCRIPT], { timeout: 4000 }, (err, out) => resolve(err ? '{}' : out)));
 }
 
-function readLinux() {
-  return require('../mpris.js').now().then((p) => {
-    if (p === undefined) return readPlayerctl(); // no gdbus here
-    return p ? JSON.stringify({ app: p.app, title: p.title, artist: p.artist, album: p.album, playing: p.playing, position: p.position, duration: p.duration }) : '{}';
-  });
-}
-
-function readPlayerctl() {
-  const fmt = '{{status}}\t{{playerName}}\t{{xesam:title}}\t{{xesam:artist}}\t{{xesam:album}}';
-  return new Promise((resolve) => execFile('playerctl', ['metadata', '--format', fmt], { timeout: 3000 }, (err, out) => {
-    if (err) return resolve('{}');
-    const [status, app, title, artist, album] = String(out).trim().split('\t');
-    if (!title || status === 'Stopped') return resolve('{}');
-    resolve(JSON.stringify({ app, title, artist, album, playing: status === 'Playing' }));
-  }));
-}
-
-let winHelper = null; // (cmd, args) → Promise, from windows/main.js
-function readWin() {
-  if (!winHelper) return Promise.resolve('{}');
-  return winHelper('deckMedia', {}).then((r) => {
-    const p = r && r.playing;
-    if (!p || !p.title) return '{}';
-    return JSON.stringify({ app: p.app || '', title: p.title, artist: p.artist || '', album: p.album || '', playing: p.state === 'playing', position: p.position, duration: p.duration });
-  }, () => '{}');
-}
-
-const READ = { darwin: readMac, linux: readLinux, win32: readWin };
 const KEYS = { toggle: 'MediaPlayPause', play: 'MediaPlayPause', pause: 'MediaPlayPause', next: 'MediaTrackNext', previous: 'MediaTrackPrevious' };
 
 class PcMedia extends EventEmitter {
-  // Windows: the helper's request(cmd, args), once at startup.
-  static useHelper(fn) { winHelper = typeof fn === 'function' ? fn : null; }
-  static ask(cmd, args = {}) { return winHelper ? winHelper(cmd, args) : Promise.reject(new Error('no helper')); }
   constructor({ key, platform = process.platform } = {}) {
     super();
     this.key = key;
-    this.read = READ[platform] || null;
-    this.platform = platform;
+    this.read = platform === 'darwin' ? readMac : null;
     this.now = {};
     this.last = '{}';
     this.timer = null;
@@ -214,14 +178,7 @@ class PcMedia extends EventEmitter {
       try { this.proc.stdin.write(`${cmd}\n`); } catch (_) {}
       return;
     }
-    if (this.platform === 'linux') {
-      const pc = { toggle: 'play-pause', play: 'play', pause: 'pause', next: 'next', previous: 'previous' }[cmd];
-      require('../mpris.js').act(cmd).then((ok) => {
-        if (!ok) execFile('playerctl', [pc], { timeout: 3000 }, (err) => { if (err && KEYS[cmd]) this.key(KEYS[cmd]); });
-      });
-    } else if (KEYS[cmd]) {
-      this.key(KEYS[cmd]);
-    }
+    if (KEYS[cmd]) this.key(KEYS[cmd]);
     setTimeout(() => this.poll(), 600);
   }
 }

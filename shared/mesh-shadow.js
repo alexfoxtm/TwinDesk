@@ -119,8 +119,7 @@ class MeshShadow {
     return (on.length ? on.join(', ') : 'nobody') + (off.length ? ` (${off.join('; ')})` : '');
   }
 
-  // What a Sound or Mic does now: the device its route is on, and whether it sends. A SoundSet (a Sound
-  // per device, shared/sound-mesh.js): the devices it sends to.
+  // AudioSet reports every sending device. A single route reports its device and send state.
   _does(f, name) {
     if (f && typeof f.devices === 'function') {
       const on = f.devices().filter((d) => d.sound.view().sending).sort((a, b) => (a.id < b.id ? -1 : 1)).map((d) => name(d.id)); // by id, as would
