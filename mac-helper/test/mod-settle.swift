@@ -27,7 +27,13 @@ struct ModSettleTest {
     precondition(ModSettle.releases(held: ["ShiftLeft", "MetaLeft"], mods: 0, physical: shiftHere) == ["MetaLeft"])
 
     // Nothing held: nothing to do.
-    precondition(ModSettle.releases(held: [], mods: 0, physical: none) == [])
+    var queried: [Int] = []
+    let physical = { (bit: Int) -> Bool in queried.append(bit); return bit == 1 }
+    precondition(ModSettle.releases(held: [], mods: 0, physical: physical) == [])
+    precondition(queried.isEmpty)
+    precondition(ModSettle.releases(held: ["ShiftRight", "ControlLeft", "MetaRight"], mods: 2,
+                                    physical: physical) == ["MetaRight"])
+    precondition(queried == [1, 8], "only potential releases need physical state")
 
     print("mod settle: ok")
   }

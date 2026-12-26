@@ -81,6 +81,25 @@ func CGWindowListCopyWindowInfo(_ options: CGWindowListOption, _ id: CGWindowID)
            kCGWindowBounds as String: frame.dictionaryRepresentation] as [String: Any]] as CFArray
 }
 
+// Keep the synthetic moves independent of the host's displays and pressed buttons.
+func CGMainDisplayID() -> CGDirectDisplayID { 1 }
+func CGDisplayBounds(_ id: CGDirectDisplayID) -> CGRect { CGRect(x: 0, y: 0, width: 1440, height: 900) }
+func CGDisplayMirrorsDisplay(_ id: CGDirectDisplayID) -> CGDirectDisplayID { kCGNullDirectDisplay }
+func CGDisplayRegisterReconfigurationCallback(_ callback: CGDisplayReconfigurationCallBack?,
+                                              _ context: UnsafeMutableRawPointer?) -> CGError { .success }
+func CGGetActiveDisplayList(_ limit: UInt32, _ ids: UnsafeMutablePointer<CGDirectDisplayID>?,
+                            _ count: UnsafeMutablePointer<UInt32>?) -> CGError {
+  count?.pointee = 1
+  if limit > 0 { ids?[0] = CGMainDisplayID() }
+  return .success
+}
+
+struct FixtureEvents {
+  let pressedMouseButtons = 0
+  func callAsFunction(cgEvent: CGEvent) -> AppKit.NSEvent? { AppKit.NSEvent(cgEvent: cgEvent) }
+}
+let NSEvent = FixtureEvents()
+
 // ---- Harness ----
 
 var failures = 0
@@ -111,7 +130,7 @@ func inwardDelta(_ side: String) -> (Double, Double) {
   }
 }
 
-// An outer edge of a real active display, found rather than assumed: the ordinary edge path asks
+// An outer edge of the fixture display, found rather than assumed: the ordinary edge path asks
 // Screens.isOuterEdge just as it does in use.
 func outerEdgePoint() -> (CGPoint, String)? {
   for d in Screens.displays() {

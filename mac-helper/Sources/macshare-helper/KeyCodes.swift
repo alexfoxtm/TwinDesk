@@ -64,16 +64,17 @@ enum KeyCodes {
     return KBGetLayoutType(t) == UInt32(kKeyboardISO)
   }
 
-  private static func isoSwap(_ vk: UInt16, _ iso: Bool) -> UInt16 {
-    guard iso else { return vk }
-    return vk == 0x0A ? 0x32 : vk == 0x32 ? 0x0A : vk
+  private static func isoSwap(_ vk: UInt16, kbType: Int64 = 0) -> UInt16 {
+    // Only this pair depends on the layout. Keep the live lookup for those keys.
+    guard vk == 0x0A || vk == 0x32, isISO(kbType) else { return vk }
+    return vk == 0x0A ? 0x32 : 0x0A
   }
 
   /// The code for a key this Mac's keyboard sent.
-  static func code(_ vk: UInt16, kbType: Int64 = 0) -> String? { fromMac[isoSwap(vk, isISO(kbType))] }
+  static func code(_ vk: UInt16, kbType: Int64 = 0) -> String? { fromMac[isoSwap(vk, kbType: kbType)] }
 
   /// This Mac's key for a code.
-  static func vk(_ code: String) -> UInt16? { toMac[code].map { isoSwap($0, isISO()) } }
+  static func vk(_ code: String) -> UInt16? { toMac[code].map { isoSwap($0) } }
 
   /// Modifier key -> (generic flag, device-dependent flag bit from IOLLEvent.h).
   static let modifiers: [String: (flag: CGEventFlags, device: UInt64)] = [
@@ -87,15 +88,17 @@ enum KeyCodes {
   /// arrows, the navigation keys and F1 to F20, the numeric pad for the arrows and the keypad.
   /// Carbon hot keys (Rectangle's ⌃⌥↑, for one) match only with them.
   static func keyFlags(_ vk: UInt16) -> CGEventFlags {
-    let arrows: Set<UInt16> = [0x7B, 0x7C, 0x7D, 0x7E]
-    let navigation: Set<UInt16> = [0x72, 0x73, 0x74, 0x75, 0x77, 0x79]
-    let functionKeys: Set<UInt16> = [0x7A, 0x78, 0x63, 0x76, 0x60, 0x61, 0x62, 0x64, 0x65, 0x6D,
-                                     0x67, 0x6F, 0x69, 0x6B, 0x71, 0x6A, 0x40, 0x4F, 0x50, 0x5A]
-    let keypad: Set<UInt16> = [0x41, 0x43, 0x45, 0x47, 0x4B, 0x4C, 0x4E, 0x51, 0x52, 0x53, 0x54,
-                               0x55, 0x56, 0x57, 0x58, 0x59, 0x5B, 0x5C]
-    var flags = CGEventFlags()
-    if arrows.contains(vk) || navigation.contains(vk) || functionKeys.contains(vk) { flags.insert(.maskSecondaryFn) }
-    if arrows.contains(vk) || keypad.contains(vk) { flags.insert(.maskNumericPad) }
-    return flags
+    switch vk {
+    case 0x7B...0x7E: // arrows
+      return [.maskSecondaryFn, .maskNumericPad]
+    case 0x72...0x75, 0x77, 0x79, // navigation
+         0x7A, 0x78, 0x63, 0x76, 0x60, 0x61, 0x62, 0x64, 0x65, 0x6D, // F1–F10
+         0x67, 0x6F, 0x69, 0x6B, 0x71, 0x6A, 0x40, 0x4F, 0x50, 0x5A: // F11–F20
+      return .maskSecondaryFn
+    case 0x41, 0x43, 0x45, 0x47, 0x4B, 0x4C, 0x4E, 0x51...0x59, 0x5B, 0x5C:
+      return .maskNumericPad
+    default:
+      return []
+    }
   }
 }
