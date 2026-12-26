@@ -40,6 +40,10 @@ import java.util.concurrent.Executors
 
 private const val FILE_RESUME = "file.resume" // W->M {id, off}: the sender checked the proposed ranges
 
+// Keep room to detect an overrun even on an empty offer. Cap before adding so a
+// large size from a content provider cannot overflow.
+internal fun fastFileBuffer(size: Long) = ByteArray(minOf(size, 256 * 1024L - 1).toInt() + 1)
+
 class Files(private val tv: Tv) {
     private enum class Disposition { NONE, PARK, ABORT }
 
@@ -461,7 +465,7 @@ class Files(private val tv: Tv) {
                             call.execute().use { res ->
                                 if (res.code != 200) throw IOException("HTTP ${res.code}")
                                 res.body.byteStream().use { s ->
-                                    val buf = ByteArray(256 * 1024)
+                                    val buf = fastFileBuffer(f.size)
                                     while (true) {
                                         val n = s.read(buf)
                                         if (n < 0) break
@@ -592,7 +596,7 @@ class Files(private val tv: Tv) {
             override fun isOneShot() = true
             override fun writeTo(sink: BufferedSink) {
                 tv.ctx.contentResolver.openInputStream(f.uri)!!.use { s ->
-                    val buf = ByteArray(256 * 1024)
+                    val buf = fastFileBuffer(f.size)
                     val out = sink.outputStream()
                     while (true) {
                         if (!outgoing.contains(f)) throw IOException("cancelled")
