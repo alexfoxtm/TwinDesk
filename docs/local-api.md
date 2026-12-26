@@ -4,7 +4,7 @@ General › Local API lets your own scripts and tools on the same computer use T
 to the connected device and put text on the clipboard. It's off until you switch it on, on the
 Mac. It also exposes Mesh Debug when Multi-device is on.
 
-For TwinDesk Fork, use `/Applications/TwinDesk Fork.app` in the command below. Its default API profile is `~/Library/Application Support/io.github.alexfoxtm.twindesk`.
+TwinDesk Fork’s default API profile is `~/Library/Application Support/io.github.alexfoxtm.twindesk`.
 
 ## Where it is
 
@@ -15,7 +15,7 @@ switch), readable only by you:
 { "url": "http://127.0.0.1:52817/v1/", "port": 52817, "key": "…48 hex characters…" }
 ```
 
-The port and the key change every time it starts, so read the file each time. Switching it off
+Each start requests a free port and generates a new key. Read the file each time. Switching it off
 removes the file and closes the port.
 
 ## Calls
@@ -25,7 +25,7 @@ Every call needs `Authorization: Bearer <key>`. Bodies are JSON (`Content-Type: 
 | Call | Body | Answer |
 |---|---|---|
 | `GET /v1/status` | | `{"connected": true, "device": "Pixel"}` |
-| `POST /v1/send` | `{"paths": ["/full/path/a.pdf", …]}` | `{"ok": true, "status": "sent"}`, or `"queued"` when the device isn't connected and Keep files to send is on |
+| `POST /v1/send` | `{"paths": ["/full/path/a.pdf", …]}` | `{"ok": true, "status": "sent"}` or `{"ok": true, "status": "queued"}`. If neither is possible, `{"ok": false, "status": "not sent"}` |
 | `POST /v1/clipboard` | `{"text": "…"}` | `{"ok": true}`; it then goes to the other device by Clipboard's own rules |
 | `POST /v1/task-alert/start` | `{"title": "Build"}` | `{"ok": true, "id": "…32 hex characters…"}` when a connected phone has Task alerts on |
 | `POST /v1/task-alert/finish` | `{"id": "…", "ok": true}` | `{"ok": true}` when the completion was submitted to that same connection |
@@ -108,7 +108,7 @@ reason. Interrupting the wrapper cancels its alert. The phone decides whether to
 
 - Anything not from this computer: it listens on 127.0.0.1 only, and the `Host` must be
   `127.0.0.1:<port>` or `localhost:<port>`.
-- Anything a browser sends (an `Origin`, `Referer` or `Sec-Fetch-*` header), so a web page can't
-  reach it even if it guesses the port.
-- A missing or wrong key, a body that isn't JSON, more than 256 KB, paths that aren't absolute or
-  don't exist.
+- A nonempty `Origin`, `Referer`, `Sec-Fetch-Site` or `Sec-Fetch-Mode` header.
+- A missing or wrong key, a POST without a JSON content type, malformed JSON or a body over 256 KiB.
+- `/v1/send` ignores relative and nonexistent paths and takes the first 1,000 valid paths. It returns
+  400 if none remain. `/v1/clipboard` requires a string of at most 200,000 UTF-16 code units.

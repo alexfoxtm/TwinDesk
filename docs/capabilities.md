@@ -2,8 +2,7 @@
 
 Two TwinDesk devices can differ in what they can do: a different version, a different kind of device
 (a computer, an Android phone, an iPhone, a browser), a different OS, or a setting or permission that
-one side doesn't have. This page lists every capability the apps tell each other today, where each
-one is sent, and what it switches on.
+one side doesn't have. This page lists advertised capabilities, where each is sent, and what it switches on.
 
 **The rule:** a page, a switch or a button is offered only when both devices can do it. When one
 side can't, the app says which side and what would enable it (update it, grant a permission, turn on
@@ -39,10 +38,10 @@ old behaviour.
 | `es: 1` | Embedded iOS hello and Mac welcome | Receive Mac screen video in Direct or Mesh. The current paired iOS identity and witnessed socket are required. Android keeps its separate `em` capability | No embedded iOS viewer. Update the Mac to enable it |
 | `esi: 1` | Embedded iOS hello and Mac welcome with `es: 1` | The viewer can use the Mac's existing live screen input grant and offered displays | View-only video if either peer omits the field |
 | `fx: 1` / `fx: token` | hello / welcome | Fast files: file bytes over HTTPS on the session's port | `file.chunk` on the session |
-| `fx2: 1` | hello and welcome | fx2: the file engine in its own process, parallel ranges | fx, then `file.chunk` |
-| `fxPlain: 1` | hello and welcome | Unencrypted file bytes allowed on the local network (Files › Encrypt file transfers off on both) | encrypted fx2 |
+| `fx2: 1` / `fx2: {port}` | hello / welcome | fx2: the file engine in its own process, parallel ranges | fx, then `file.chunk` |
+| `fxPlain: 1` / `fxPlain: {port, fx2Port?, token}` | Direct hello / welcome | Plain HTTP file bytes when both sides allow it. Android defers to the Mac on the LAN. iOS omits the field | encrypted transfer |
 | `il: {…}` | hello and welcome | tdv2: the encrypted UDP input lane, with its port | tdv1 (input on the session) |
-| `rc: 1` | hello / welcome (and the beacon) | A paired phone may return to its session without taking it over | plain hello (takes the session) |
+| `rc: 1` | hello / welcome (and the beacon) | A paired Android phone may request a return without taking over another session | plain hello (takes the session) |
 | `resume: key` | welcome, then hello | The session may move to another path (Bluetooth to Wi-Fi, the cable) without ending | a new session |
 | `tail: [addresses]` | welcome | This computer's Tailscale addresses, for reaching it away from home (#161) | local discovery only |
 | `takeover: true` | hello | Take the session from the device that holds it | refused while busy |
@@ -192,7 +191,7 @@ Each is switched on by a field the computer sends; the messages themselves are d
 
 | Field | Sent in | Meaning | An app without it |
 |---|---|---|---|
-| `detail {baseline, fps, sizes}` | `rtc2.offer` (Mac) | The sizes this screen share can be sent at. The phone pinches to zoom and asks for one with `rtc.detail {session, height}`, which counts only from the socket the share was offered on (#286) | no `detail`: the phone keeps one size and has no pinch or three-finger pan; an older phone never sends `rtc.detail` |
+| `detail {baseline, fps, sizes}` | `rtc.offer` (Mac to phone) | The sizes this screen share can be sent at. The phone pinches to zoom and asks for one with `rtc.detail {session, height}`, which counts only from the socket the share was offered on (#286) | no `detail`: the phone keeps one size and has no pinch or three-finger pan; an older phone never sends `rtc.detail` |
 | `input: true\|false` | `screen.state` | Whether this computer applies the share's input now; the phone shows its touchpad ring only while true (#288) | no ring |
 | `extendFill: true` | `screen.state` (Mac only) | Extend's display takes the viewer's pane shape and a new shape is applied to the same display in place ([screen-mesh.md](screen-mesh.md#extend-on-a-phone-or-tablet-mac-slot-0)). The viewer may send its pane while sharing in Extend (rotation, fold, Split View) | the viewer holds its size during a fold while sharing |
 | `spaces`, `desktops`, `spaceHold` | `screen.state` (Mac only) | Previous/next desktop on the display being shown, the catalog of its displays and desktops, and why remote control is paused (Mission Control open, accessibility unreadable). In Multi-device each device's message is for the display it is shown (#264) | no Dock; the bar keeps Mirror, Extend and the display list. The Dock shows no pictures: `screen.preview.want` and `screen.preview` are gone, so an older phone's sheet says Not previewed yet |
@@ -215,7 +214,7 @@ Each is switched on by a field the computer sends; the messages themselves are d
 | `peer.info` (TV to phone) | `caps: ['tv', 'trackpad']` | a TV: no clipboard, notifications, screen or files yet | the phone shows only Overview, Connection and Remote (its trackpad) |
 | `tv.move {dx, dy}`, `tv.click {long}`, `tv.scroll {dx, dy}`, `tv.key {k}` (phone to TV) | | the trackpad, in dp on the phone; `k` is back, home, recents, up, down, left, right or ok | the TV moves its pointer and taps where it is (InputService) |
 | `tv.state {input}` (TV to phone) | | whether TwinDesk TV is on in the TV's Accessibility | the phone says how to switch it on |
-| `peer.info` (phone to phone) | `caps` | `clip`, `notifs`, `files`, `screen`, `photos`, `sound`, and `messages` and `fs` only while that permission is granted | the pages a phone shows for the other phone |
+| `peer.info` (phone to phone) | `caps` | `clip`, `notifs`, `files`, `screen`, `photos`, `sound`, plus `messages` and `fs` on Android when supported, even while permission is `ask`. Access still requires permission | the pages a phone shows for the other phone |
 
 Richer notifications and messages (3.2.1). Each is a field an older app ignores:
 

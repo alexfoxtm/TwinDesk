@@ -21,8 +21,8 @@ A separate feature (File Sharing › Shared folders) on the same engine. Up to 1
 - Phones: `shared/foldershare.js` serves the folders shared with the phone (`forDevice`) as a top
   level of folders by name, beside this computer's own folder while Phone Files shares it. The top
   level can be listed only, nothing made, renamed or removed there. No phone change.
-- The engine runs while Drive is on or any shared folder exists; Drive's own folder only while Drive
-  is on. A folder for phones only doesn't load the engine.
+- Adding a shared folder for a computer loads the engine. Adding one for phones alone can
+  leave the engine unloaded until the next start. Drive's own folder runs only while Drive is on.
 - Invitations from other computers can be declined (`settings.drive.declined`); the other side isn't told.
 - The editor is the browser's own dialog, named by its heading, with no second dialog inside.
   Escape, Cancel, Save and Stop redraw the list, so they return focus to that same folder's rebuilt
@@ -35,11 +35,10 @@ A separate feature (File Sharing › Shared folders) on the same engine. Up to 1
 
 ## Off means off
 
-The app loads `shared/drive-host.js` only once the switch is on. That file in turn loads the engine
-(`shared/drive.js`) and the session link (`shared/drive-link.js`). With Drive off there's no
-watcher, no timer, no index in memory and no messages. The only cost is a falsy check in the
-session server's request handler. An app that has Drive off, or an older app without Drive, never
-says `drive.hello`, so the other side never starts.
+At startup, Direct and Multi-device load `shared/drive-host.js` if Drive is on or any shared
+folder is configured, including a phone-only folder. Each configured folder gets its own index.
+Turning Drive off stops the main folder. Shared folders keep running, but only eligible computers
+get a sync link. With Drive off and no shared folders, the engine stops.
 
 ## How it decides
 

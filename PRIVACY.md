@@ -1,21 +1,21 @@
 # TwinDesk Privacy Policy
 
-_Last updated: 12 November 2026_
+_Last updated: 26 December 2026_
 
-TwinDesk connects your own computers, phones and tablets so they work as one desk. It is free, open source software (GPL-3.0), made by one developer, Inuka Asith. This policy covers TwinDesk on every platform (macOS, Android, Android TV, iPhone, iPad, and TwinDesk Web).
+TwinDesk connects your own computers, phones and tablets so they work as one desk. It is free, open source software (GPL-3.0), originally created by Inuka Asith and contributors. This policy covers alexfoxtm’s fork on every platform (macOS, Android, Android TV, iPhone, iPad, and TwinDesk Web).
 
 ## The short version
 
 - **No account.** TwinDesk has no sign-up and no TwinDesk server.
-- **No tracking.** No analytics, advertising, telemetry or crash reports are sent anywhere.
-- **Your data stays on your devices.** Your screen, input, clipboard, files, notifications, calls and messages go directly between your own paired devices, encrypted.
+- **No tracking.** TwinDesk does not send analytics or crash reports to the developer. Paired computers can share diagnostic and crash logs.
+- **Sharing.** Native sessions encrypt control traffic. You can choose unencrypted file transfers in Direct mode, use TwinDesk Web over HTTP or exchange files with unpaired LocalSend devices.
 - **We never see it.** The developer has no way to see, collect or sell your data.
 
 ## What TwinDesk handles, and where it goes
 
 ### Between your devices
 
-When you pair devices, TwinDesk sends the content of the features you use directly from one of your devices to another. This happens over your local network, Bluetooth or a USB cable. That content can include:
+When you pair devices, TwinDesk sends the content of the features you use directly from one of your devices to another. Connections can use your local network, Bluetooth, a USB cable, Tailscale or a relay you configure. That content can include:
 
 - screen images and audio
 - mouse, keyboard, touch and pen input
@@ -29,11 +29,13 @@ When you pair devices, TwinDesk sends the content of the features you use direct
 - the apps you open from the other device
 - shared folders, and the terminal when you turn it on
 
-Each pairing is confirmed on both devices. Connections between paired devices are encrypted (TLS, pinned to that pairing). Nothing goes through a server run by TwinDesk.
+Manual numeric pairing requires confirmation on both devices. In Multi-device mode, automatic joining lets a paired computer introduce other computers without another code exchange. Native Mac control sessions use TLS pinned to the paired certificate. If you turn off **Encrypt file transfers** in Direct mode and the other device allows it, file contents can travel over plain HTTP.
+
+With LocalSend enabled, the Mac or Android phone announces its name, certificate fingerprint and receiving port on the local network. You can send files to a device you choose without pairing. Incoming transfers require acceptance.
 
 ### TwinDesk Web
 
-If you turn on TwinDesk Web, your computer serves TwinDesk's pages to browsers on your local network. A browser can only use them after you pair it.
+If you turn on TwinDesk Web, your computer serves TwinDesk's pages to browsers on your local network. A browser can load the pairing page before pairing. The HTTPS page uses an encrypted WebSocket. The HTTP page uses an unencrypted WebSocket. The browser saves pairing credentials locally and includes the device ID and key in the page’s URL fragment.
 
 ### Stored on your devices
 
@@ -41,7 +43,8 @@ TwinDesk keeps these on the device they belong to:
 
 - settings and pairing keys
 - received files, in the folder you choose
-- logs of what the app did, to attach to a bug report if you want; they never leave your computer unless you send them yourself
+- app logs. In Multi-device mode, paired computers can automatically copy TwinDesk and crash logs from one another. Sharing and collection are both on by default and can be switched off separately. Debug permissions also allow remote log requests.
+- Android diagnostic logs of app and connection events. Sharing is on by default. A paired Mac can request them on an eligible local network, subject to the [Debug checks](docs/debug.md#android-app-diagnostic-logs).
 
 If you turn on **Back up new camera photos** on your paired Android phone and Mac, TwinDesk copies
 new camera photos to the folder you choose on the Mac. The copy includes original metadata, such as
@@ -59,17 +62,17 @@ The Android app asks for permissions only for the features that need them, such 
 - photos and files: for browsing them from your computer
 - microphone: for call and sound sharing
 - screen capture: for mirroring your phone
-- nearby devices and location: Android requires location access to find devices and Wi-Fi networks nearby. TwinDesk does not record or send your location.
-
-What these permissions give access to is used only for TwinDesk's features, and it goes only to your own paired devices.
+- nearby devices and location for discovery on older Android versions. Photo backup separately requests access to location metadata so it can copy original photos.
 
 ## Services TwinDesk contacts
 
 TwinDesk itself runs no server. It contacts these outside services only for the purposes described:
 
 - **GitHub** (github.com, api.github.com)
-  - **Why:** to check for new versions of TwinDesk and download them (not in the Microsoft Store version, which the Store updates), and to download optional parts when you turn on a feature that needs them (for example a display or gamepad driver, or TwinDesk for iPhone).
-  - **What is sent:** an ordinary web request. No personal data.
+  - The Mac, Android phone and iOS apps check the fork’s releases and can download updates. The Mac includes its installed version and, when available, fork build number in the update request’s User-Agent.
+- **Tailscale** provides sign-in and network coordination when you use TwinDesk Network.
+- **Your own relay** receives the connecting IP addresses, a certificate-derived computer ID and the optional relay key. The native session inside the relay remains encrypted.
+- **Web Push** delivers alerts if you subscribe in TwinDesk Web. The Mac stores the subscription endpoint and keys and sends the browser’s push service an encrypted alert. Depending on your settings, an alert can include clipboard text or a notification.
 - **Apple** (only if you use *Install on iPhone*)
   - **Why:** to sign TwinDesk for your iPhone or iPad with your own Apple ID and install it. TwinDesk signs in to Apple the way Apple's developer tools do.
   - **What is sent:** your Apple ID and password, sent only to Apple and used only for that sign-in. TwinDesk never stores your password. The certificate and sign-in session it needs to renew the app are kept on your iPhone, in its Keychain. Unless you turn *Keep a copy* off, an encrypted copy is also kept on your computer, protected by the system's secure storage.

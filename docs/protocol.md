@@ -14,9 +14,10 @@ or a network that blocks UDP keeps working exactly as before.
 
 ## The session (unchanged)
 
-Every link between two devices is one TLS session (WSS) on TCP **47800**, pinned to the paired
-device's certificate, whether it runs on the network, through a phone's USB cable (adb) or through
-Bluetooth LE. Discovery uses UDP **47801**. Control messages are JSON (`shared/protocol.js`). The
+The Mac’s native control session uses WSS on TCP **47800** by default, with the paired
+certificate pinned. It can also travel through a USB or Bluetooth LE pipe. A session can keep a
+fallback socket during a transport change. [Phone-to-phone hosting](android-peer.md) uses a separate port.
+Discovery uses UDP **47801**. Control messages are JSON (`shared/protocol.js`). The
 guest sends **hello**, and the host answers with **welcome**. New capabilities are added as fields in
 those two messages, so an app that doesn't know a field ignores it.
 
@@ -141,21 +142,25 @@ with no earlier event.
 
 ### Quiet links (#143)
 
-Each side pings every **PING_MS** (1 s) and closes the socket after **TIMEOUT_MS** (8 s) of silence.
+An active Mac link normally pings every **PING_MS** (1 s) and closes after **TIMEOUT_MS** (8 s)
+of silence. Bluetooth allows 20 s. Outside the negotiated idle modes, a non-busy Mesh server
+socket pings after 5 s without a send and allows 15 s of silence on IP.
 A session that nothing uses goes quiet, so a phone's radio and CPU (and a laptop's) can
 sleep (`shared/quiet.js`, `Link.kt`, `Link.swift`):
 
 - Each side sends **`idle {on}`** whenever its own side changes. A socket is quiet only while both
-  sides have said `on: true`. An older app never says it (and ignores it), so it keeps the 1 s pings.
+  sides have said `on: true`. A peer that never advertises idle keeps the normal heartbeat.
 - A side is busy while input is shared either way (the KVM silence watch runs on pings), file bytes
   move, a screen or the Remote is in use, the phone app is on screen, within 15 s of a session
-  starting or of waking (sleep, unlock, screen on), or with **General › Connections › Prioritize
-  performance over battery life** on. In multi-device mode only the input partner's link counts as
-  busy. Clipboard, notifications and status messages don't make a side busy.
+  starting or of waking (sleep, unlock, screen on). In multi-device mode only the input
+  partner's link counts as busy for input. Clipboard, notifications and status messages don't make a side busy.
+- With **Prioritize performance over battery life** on, an otherwise idle Mac can send
+  `idle {on: true, perf: 1, keep: 1}` once the peer advertises `perf: 1`. When both report idle
+  and either requests this mode, the Mac pings every 3 s and allows 10 s of silence.
 - Quiet: one ping every **5 min** (a computer that restarted can't leave a dead session up), closed
   after **11 min** of silence. A message sent while quiet is followed by one ping (a **probe**). With
   no answer within 8 s the socket closes, and the session comes back as after any drop.
-- Leaving quiet, the 8 s limit counts from then. Bluetooth sockets never go quiet.
+- Leaving quiet restarts the normal silence timer. Bluetooth sockets never go quiet.
 - The input lane (tdv2) between computers keeps its own 1 s idle ping.
 
 ### Low laptop battery
@@ -308,10 +313,10 @@ vectors are in `shared/test/inputlane-vectors.json`, and `native/tdfast` is test
 - **Roaming.** The peer's address is the source of the last authenticated packet, so the lane
   follows a switch between Wi-Fi and a cable.
 - **Liveness.** Pings go every 100 ms until the lane is up, then every 250 ms while driving or driven
-  and every 1 s otherwise. After 3 intervals without a PONG the lane is **down**. Moves then go on
+  and every 1 s otherwise. A ping check marks the lane **down** after more than 3 intervals plus 50 ms without a PONG. Moves then go on
   the session as `k.mm` with `mn`, `mc: [cx, cy]` and `route`, so the totals still apply. Pinging
   continues, and the lane comes back up by itself.
-- **Priority.** The socket is marked voice-class DSCP (`IP_TOS 0xB8`) so Wi-Fi's WMM voice queue can send input ahead of video and files.
+- **Priority.** The native lane requests voice-class DSCP (`IP_TOS 0xB8`) so Wi-Fi's WMM voice queue can send input ahead of video and files.
 
 #### Native: tdfast
 
@@ -333,9 +338,9 @@ side, tdfast hands the helper the delta to inject, already deduplicated and in o
 Node only starts the lane and handles the events.
 
 Node probes the helper with `lane {op: bind}`. If that fails (an older helper, a build without cargo,
-`TWINDESK_NO_TDFAST`), Node runs the same wire itself in `shared/inputlane.js`, which also allocates
-nothing per move. The two implementations work with each other, so a native lane on one side and a
-Node lane on the other is fine. Mesh uses the Node lane, one per device session.
+`TWINDESK_NO_TDFAST`), Node runs the same wire itself in `shared/inputlane.js`, which reuses the move buffer
+but allocates a packet and cipher for each send. Native and Node lanes interoperate. Mesh requests
+a numbered native lane per device, falling back to Node if the helper cannot supply one.
 
 #### Switches
 
@@ -412,11 +417,11 @@ Move uses the authenticated, non-Bluetooth socket and the chunked file path.
 
 ### Before 2.5: file.chunk and fx
 
-`file.offer`, `accept`, `end`, `done` and `cancel` are control messages on the session. `phone.drag.file`
+`file.offer`, `file.accept`, `file.end`, `file.done` and `file.cancel` are control messages on the session. `phone.drag.file`
 (below) is not an offer: it names the one file a mirror drag holds.
 
-- **file.chunk:** the bytes as base64 in 64 KB `file.chunk` messages on the session itself. This is
-  always available, and it's what Bluetooth and links made by `shared/netlink.js` use.
+- **file.chunk:** the bytes as base64 in `file.chunk` messages of up to 64 KiB before encoding.
+  Bluetooth uses this path. Wi-Fi Direct and hotspot links can also use fx and fx2.
 - **fx:** with hello `{fx: 1}` and welcome `{fx: token}`, on the network or a cable, the bytes go as
   one plain HTTPS stream on the session's port. The guest PUTs what it sends and GETs what the host
   sends (after `file.pull`), pinning the host's certificate. The host checks the token.
@@ -432,7 +437,7 @@ input for the same event loop. A file was one stream, and verifying it meant rea
   the session.
 - **Negotiation:** hello `fx2: 1`, welcome `fx2: {port}`, and `file.pull {fx2: 1, size}`.
 - **Requests:** `PUT|GET /twindesk/fx2/<id>?i=&off=&len=&total=`, with the fx token in `x-twindesk-fx`.
-- **Ranges.** A file up to 8 MB goes as one range, and a bigger one as 4 parallel ranges. The receiver
+- **Ranges.** A file up to 8 MiB goes as one range, and a bigger one as 4 parallel ranges. The receiver
   sizes the file up front and writes each range at its offset.
 - **Verified while streaming.** Both sides hash each range with SHA-256 as it streams. `file.end`
   carries the sender's hashes (`{fx2: [hex]}`), and the engine compares them, so the file is never
@@ -441,8 +446,8 @@ input for the same event loop. A file was one stream, and verifying it meant rea
 - **Small files.** Up to 16 at once, asynchronous writes with backpressure on every receiver.
 - **Hardening.** A file stops at its offered size, a full disk fails cleanly, and a sender can't name
   a temporary file.
-- **Fallback.** Anything wrong before the first byte went sends that file, and the rest of the
-  session's, the fx way, then as `file.chunk`. `TWINDESK_NO_FX2=1` turns fx2 off.
+- **Fallback.** On the Mac, an early fx2 send failure disables fx2 for 60 s. The sender tries fx
+  unless it has already agreed to resume at an offset. In that case it falls back to `file.chunk`. `TWINDESK_NO_FX2=1` turns fx2 off.
 
 Historical measurement: 10,000 files of 10 KB went from a Windows PC to a Mac in 47.6 s.
 
@@ -506,10 +511,10 @@ holds the welcome until it listens (a few tens of ms; up to 1.5 s, then without 
 
 ### fxPlain: unencrypted file transfers
 
-Files › Encrypt file transfers, on by default. Turned off, file bytes can go over plain HTTP:
+Direct mode encrypts file transfers by default. Turning off Files › Encrypt file transfers allows plain HTTP.
 
-- **Negotiation:** the guest's hello `fxPlain: 1` (a computer when its switch is off; the phone
-  always, so its computer decides), the host's welcome `fxPlain: {port, fx2Port?, token}` only when
+- **Negotiation:** the guest's hello `fxPlain: 1` (a Mac when its switch is off, or Android
+  outside the embedded network). iOS does not request it. The Mac sends welcome `fxPlain: {port, fx2Port?, token}` only when
   the guest asked and the host's switch is off too. Either side without it: TLS as before.
 - **Where:** `port` is the app's plain server for fx (`shared/fastfile.js`), `fx2Port` the files
   engine's (`shared/fx2-engine.js`). Same paths and requests as fx and fx2.

@@ -12,7 +12,9 @@ It is off until you turn it on, on each device:
 - **Mac:** Files › *Files with LocalSend-compatible apps*.
 - **Android:** Files › *Files with LocalSend-compatible apps* (it is there without a computer connected).
 
-While it is off nothing is listened for, announced or accepted. On Android it runs while TwinDesk runs.
+While it is off nothing is listened for, announced or accepted. Android also requires the Files module and suspends LocalSend in cable-only mode.
+With the screen off and no active transfer or pending offer, Android pauses multicast announcements
+but keeps the TCP listener open.
 
 ## What it does
 
@@ -46,7 +48,7 @@ While it is off nothing is listened for, announced or accepted. On Android it ru
   older app, or anything that only says who it is) is still asked about, as *didn't prove which
   device it is*, with no fingerprint shown, and is never a known device. *Known* is a certificate
   the person here accepted files from before, or sent files to (kept in `localsend-known.json`:
-  fingerprints and names, no keys, the last 256). A name that reads like a known or listed device's
+  fingerprints, names and timestamps, no keys, the last 256). A name that reads like a known or listed device's
   from another certificate is called out in the question. A device already checked isn't renamed or
   moved by an announce or a `/register` that doesn't come with its certificate.
 - **No downgrade.** Devices with encryption off (plain HTTP), protocol v1 and versions after 2 are

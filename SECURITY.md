@@ -21,36 +21,41 @@ unless you'd rather not be named.
 
 | Version | Fixes |
 |---|---|
-| Latest release (3.1.x) | Yes |
+| Latest release | Yes |
 | Older | No: update to the latest release |
 
-Each app checks for updates itself. The Homebrew cask and the Android app follow the releases.
+The Mac, Android phone and iOS updaters check the fork’s GitHub releases.
 
 ## How TwinDesk protects a session
 
-- **Pairing.** Two devices pair once, and the person at each one confirms it. Both show a 6-digit
+- **Pairing.** In manual numeric pairing, the person at each device confirms the same 6-digit
   code derived from the host's certificate fingerprint and a nonce from each side. The guest commits
-  to its nonce before seeing the host's, so neither side can pick a code. Five failed or cancelled
-  pairings from one address within 10 minutes lock that address out for the rest of the window.
-- **Every session is TLS** (WSS on TCP 47800), pinned to the paired device's certificate, on the
-  network, through a phone's USB cable or through Bluetooth LE. The token each device presents is
-  checked in constant time against a stored hash.
+  to its nonce before seeing the host's. The Mac refuses new attempts while five failures or
+  cancellations from that address remain in the last ten minutes. It excludes `127.0.0.1`.
+  With automatic joining enabled, a paired Mesh computer can introduce two computers without
+  another code exchange.
+- **Native Mac sessions** use certificate-pinned WSS (TCP 47800 by default), including over USB
+  and Bluetooth LE. The Mac host compares the presented token’s hash in constant time.
+  TwinDesk Web has separate pairing and supports both HTTPS and unencrypted HTTP.
 - **Input lane (tdv2).** Mouse and keyboard over UDP use AES-256-GCM with a random key made for each
   session and sent inside the TLS session (one key per direction, HKDF-SHA256), and a 64-packet
   replay window.
-- **Files.** File transfers are encrypted by default (Files › Encrypt file transfers). Turned off,
-  file bytes travel unencrypted on the local network for speed, still with a per-session token.
-- **Nothing in the cloud.** Devices talk to each other directly (the local network, Wi-Fi Direct,
-  Bluetooth, a USB cable, or Tailscale if you use it). There are no TwinDesk accounts or servers.
-- **Exposure before pairing.** An unpaired device can only start a pairing, which the person at the
-  other device has to allow. Sockets that haven't authenticated close after 70 seconds, at most 16
-  per address are kept.
+- **Files.** File transfers are encrypted by default. In Direct mode, turning off Files › Encrypt
+  file transfers lets compatible peers transfer file bytes over HTTP with a separate per-session token.
+- **Optional services.** TwinDesk has no account service. TwinDesk Network uses Tailscale, and
+  an Android phone can reach a Direct Mac through a [self-hosted relay](docs/relay.md).
+  TwinDesk Web can deliver encrypted notifications through a browser push service.
+- **Exposure before pairing.** On the Mac’s native control port, an unpaired device can request
+  pairing but cannot use paired features. The Mac closes unauthenticated control sockets after 70 seconds
+  and keeps at most 16 per non-loopback address.
 
 ## Known limitations
 
-- **Pairing tokens are stored as files** in the app's data folder, protected by the operating
-  system's file permissions, not by its keychain. Anyone who can read your user account's files can
-  copy them.
+- **Pairing storage.** A Mac stores tokens for hosts it dials in `hosts.json` or `hosts-mesh.json`
+  and hashes for incoming pairings in `paired.json` or `paired-mesh.json`. Anyone who can read
+  the host files can copy those tokens. Android phones keep host tokens in private preferences.
+  iPhone and iPad keep host tokens in the Keychain. TwinDesk Web saves pairing credentials
+  in browser storage and includes the device ID and key in the page’s URL fragment.
 - **Discovery** broadcasts each device's name, ID, kind, port and certificate fingerprint on the
   local network (UDP 47801), and Bluetooth LE advertising shows its name while TwinDesk is looking
   for devices. None of these lets a device in without pairing.

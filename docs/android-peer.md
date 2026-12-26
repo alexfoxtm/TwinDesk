@@ -1,7 +1,7 @@
 # Connect with Android: phone to phone
 
-Two Android devices with TwinDesk, connected to each other. This runs beside the computer's session,
-never in place of it: a phone can be connected to a computer and to another phone at the same time.
+An Android phone has one active session at a time. Starting a phone session disconnects
+a connected or connecting computer. When a computer session is welcomed, the phone session ends.
 
 ## What it does
 
@@ -26,13 +26,13 @@ offline or expired: its token works until Forget, and Connect stays available.
 ## Who hosts
 
 The phone that taps Connect is the guest, and the other phone is the host.
+Connect with Android must be on. Cable-only mode suspends hosting and phone discovery.
 
-- **Host for other phones** on: the phone runs its server (TLS, port 47806) all the time.
+- **Host for other phones** on: the phone runs a TLS server on TCP 47806, falling back to a free port if the bind fails.
 - Off: a phone near it sends `peer.ask` over discovery. A paired phone starts hosting at once. A new
-  phone gets an Allow / Not now prompt, then hosting runs for two minutes or for as long as a session
-  lasts.
+  phone gets an Allow / Not now prompt, then hosting runs for two minutes and stays up while pairing or hosting a session.
 
-Phones find each other through the existing discovery beacons. A phone's beacon now carries
+Phones find each other through the existing discovery beacons. With phone discovery on, a beacon carries
 `ap: 1`, plus `phost: <port>` while it hosts. Computers ignore both fields, and older phones ignore
 other phones' beacons, so nothing changes for them.
 
