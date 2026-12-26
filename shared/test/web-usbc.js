@@ -25,12 +25,20 @@ if (process.env.WEB_USBC_LOAD_ERROR) {
 }
 
 // A phone's hotspot over the cable, USB tethering, and what is not a cable to the device.
-assert.strictEqual(isUsbLink('usb0', '192.168.42.10', 'linux'), true);
-assert.strictEqual(isUsbLink('rndis0', '', 'linux'), true);
-assert.strictEqual(isUsbLink('Ethernet 4', '172.20.10.2', 'win32'), true); // iPhone hotspot subnet
-assert.strictEqual(isUsbLink('Wi-Fi', '172.20.10.2', 'win32'), false); // the same hotspot over Wi-Fi
-assert.strictEqual(isUsbLink('Ethernet', '192.168.1.4', 'win32'), false);
-assert.strictEqual(isUsbLink('', '172.20.10.2', 'win32'), false);
+const cp = require('child_process');
+const originalExecFile = cp.execFile;
+try {
+  cp.execFile = (cmd, args, opts, done) => done(null, [
+    'Hardware Port: Android USB', 'Device: en1', 'Hardware Port: iPhone USB', 'Device: en2',
+    'Hardware Port: Wi-Fi', 'Device: en0', 'Hardware Port: USB Ethernet', 'Device: en3',
+  ].join('\n'));
+  assert.strictEqual(isUsbLink('en1', '192.168.42.10'), true);
+  assert.strictEqual(isUsbLink('en2'), true);
+  assert.strictEqual(isUsbLink('en4', '172.20.10.2'), true); // iPhone hotspot subnet
+  assert.strictEqual(isUsbLink('en0', '172.20.10.2'), false); // the same hotspot over Wi-Fi
+  assert.strictEqual(isUsbLink('en3', '192.168.1.4'), false);
+  assert.strictEqual(isUsbLink('', '172.20.10.2'), false);
+} finally { cp.execFile = originalExecFile; }
 
 let WebHub;
 try {

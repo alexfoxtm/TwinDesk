@@ -13,11 +13,11 @@ const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dbg-update-'));
 process.on('exit', () => fs.rmSync(root, { recursive: true, force: true }));
 const app = { getPath: () => root, getVersion: () => '3.2.1' };
 const installed = [];
-let kind = 'appimage';
+let kind = 'mac';
 const su = {
   quitMs: 300,
   check: async () => kind,
-  fits: (d) => ({ appimage: /\.AppImage$/i, win: /\.exe$/i, mac: /\.dmg$/i }[kind] || /^$/).test(d.name),
+  fits: (d) => /\.dmg$/i.test(d.name),
   install: async (file) => { installed.push([path.basename(file), fs.readFileSync(file).length]); },
 };
 let edition = 'fullkvm';
@@ -27,7 +27,7 @@ const fail = (p) => p.then(() => '', (e) => e.message);
 (async () => {
   const body = crypto.randomBytes(300 * 1024 + 17);
   const sha256 = crypto.createHash('sha256').update(body).digest('hex');
-  const name = 'TwinDesk-FullKVM-3.2.1-x86_64.AppImage';
+  const name = 'TwinDesk-FullKVM-3.2.1-arm64.dmg';
   const P = 128 * 1024;
   // Out of order after the first; the last one in completes it.
   assert.strictEqual((await L.put({ name, size: body.length, sha256, at: 0 }, body.subarray(0, P))).done, false);
@@ -39,12 +39,12 @@ const fail = (p) => p.then(() => '', (e) => e.message);
 
   // Received whole: its install may go on without the switch for a while; another file's may not.
   assert.strictEqual(L.granted('update', { name }), true);
-  assert.strictEqual(L.granted('update', { name: 'other.AppImage' }), false);
+  assert.strictEqual(L.granted('update', { name: 'other.dmg' }), false);
   assert.strictEqual(L.granted('put', { name, sha256 }), false, 'nothing being received now');
 
   // Installed as the app's updater would, with time for the answer to leave.
   const u = await L.update({ name });
-  assert.deepStrictEqual(u, { installing: 'appimage', file: name, was: '3.2.1' });
+  assert.deepStrictEqual(u, { installing: 'mac', file: name, was: '3.2.1' });
   assert.deepStrictEqual(installed, [[name, body.length]]);
   assert.strictEqual(su.quitMs, 2500);
 
@@ -54,12 +54,13 @@ const fail = (p) => p.then(() => '', (e) => e.message);
   edition = 'fullkvm';
 
   // Not what this install takes; this copy can't update itself.
-  kind = 'win';
-  assert.match(await fail(L.update({ name })), /isn’t what a win install takes/);
+  const other = 'TwinDesk-FullKVM-3.2.1-x86_64.AppImage';
+  await L.put({ name: other, size: body.length, sha256, at: 0 }, body);
+  assert.match(await fail(L.update({ name: other })), /isn’t what a mac install takes/);
   kind = '';
-  assert.match(await fail(L.update({ name })), /can’t update itself/);
+  assert.match(await fail(L.update({ name: other })), /can’t update itself/);
   assert.deepStrictEqual(await L.updateInfo(), { kind: '', auto: true, install: false });
-  kind = 'appimage';
+  kind = 'mac';
 
   // A piece that spoils the file: the last one finds it, and nothing is left to install.
   const bad = Buffer.from(body);
