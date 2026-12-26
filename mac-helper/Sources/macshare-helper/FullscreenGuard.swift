@@ -82,7 +82,9 @@ enum FullscreenGuard {
   private static func compute() -> Bool {
     guard let app = NSWorkspace.shared.frontmostApplication, app.bundleIdentifier != "com.apple.finder" else { return false }
     let pid = app.processIdentifier
-    guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return false }
+    // Validate the whole list before a match, without bridging every window value to Swift.
+    guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [NSDictionary],
+          list.allSatisfy({ $0.keyEnumerator().allSatisfy { $0 is NSString } }) else { return false }
     let screens = Screens.activeDisplays().prefix(16)
     for w in list {
       guard (w[kCGWindowOwnerPID as String] as? Int32) == pid, (w[kCGWindowLayer as String] as? Int) == 0,
