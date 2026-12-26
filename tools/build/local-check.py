@@ -45,8 +45,8 @@ run counts. Every other step holds a shared lock for its length. Without a worki
 step that executes code is locked. The locks are kernel flock(2), compatible with `lockf -k`,
 never unlinked and never preempted: ~/orca/tmp/appshare-xcode.lock and
 ~/orca/tmp/appshare-gradle.lock. A lock taken on a file that was replaced meanwhile is dropped
-and taken again on the new one. A step takes all its locks at once, in the order Apple, Gradle,
-compile slot, or none of them, so it never holds one while it waits for another. A wait that runs out is an environment result.
+and taken again on the new one. A step tries Apple, Gradle, then the compile slot. On contention
+it releases everything and waits for the busy lock first. A wait that runs out is an environment result.
 
 Processes. This script signals only the process group of a step it started, and only while that
 step's leader is still its unreaped child, so the group id cannot belong to anyone else. It never
@@ -725,18 +725,45 @@ class FileLock:
     def __init__(self, path):
         self.path, self.fd = path, None
 
-    def try_acquire(self):
+    def try_acquire(self, deadline=None):
         os.makedirs(os.path.dirname(self.path), exist_ok=True)
         if self.fd is None:
             self.fd = os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
         try:
             fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            return False
+            if deadline is None or time.monotonic() >= deadline or not self._wait(deadline):
+                return False
         if self.current():
             return True
         self.release()  # the file was replaced: this lock excludes nobody
         return False
+
+    def _wait(self, deadline):
+        # flock belongs to the open file description shared with the child as stdin.
+        # Keep one blocking request queued across interrupt checks. Reap the child before
+        # closing our fd, even when cancellation races a successful handoff.
+        interrupt_point()
+        code = 'import fcntl; fcntl.flock(0, fcntl.LOCK_EX)'
+        with subprocess.Popen([sys.executable, '-IS', '-c', code], stdin=self.fd,
+                              start_new_session=True) as waiter:
+            try:
+                while True:
+                    interrupt_point()
+                    left = deadline - time.monotonic()
+                    if left <= 0:
+                        return False
+                    try:
+                        status = waiter.wait(timeout=min(left, 0.1))
+                    except subprocess.TimeoutExpired:
+                        continue
+                    interrupt_point()
+                    if status:
+                        raise OSError('flock waiter exited %d' % status)
+                    return time.monotonic() < deadline
+            finally:
+                if waiter.returncode is None:
+                    waiter.kill()
 
     def acquire(self, deadline):
         return acquire_all([('lock', self)], deadline) is None
@@ -783,30 +810,39 @@ class CompileSlot:
 
 
 def acquire_all(wanted, deadline, known_busy=()):
-    """Take every (name, lock) of `wanted`, in order, or none of them.
+    """Take every (name, lock) of `wanted`, or none of them.
 
     Returns None when all are held. Otherwise returns the name that was busy at the deadline, or
     at once when that lock already ran a wait out. Between attempts nothing is held.
     """
+    order = list(wanted)
     while True:
         taken, blocked, complete = [], None, False
         try:
-            for name, lock in wanted:
+            for index, (name, lock) in enumerate(order):
                 taken.append(lock)  # before trying, so a fault inside still releases it
-                if not lock.try_acquire():
+                if index == 0 and isinstance(lock, FileLock) and name not in known_busy:
+                    acquired = lock.try_acquire(deadline)
+                else:
+                    acquired = lock.try_acquire()
+                if not acquired:
                     blocked = name
                     break
             complete = blocked is None
         finally:
             if not complete:
-                for lock in reversed(taken):
-                    lock.release()
+                for held in reversed(taken):
+                    held.release()
         if complete:
             return None
         interrupt_point()
-        if blocked in known_busy or time.monotonic() >= deadline:
+        left = deadline - time.monotonic()
+        if blocked in known_busy or left <= 0:
             return blocked
-        time.sleep(0.2)
+        if isinstance(lock, FileLock):
+            order.insert(0, order.pop(index))
+        else:
+            time.sleep(min(left, 0.2))
 
 
 GRACE = 5
