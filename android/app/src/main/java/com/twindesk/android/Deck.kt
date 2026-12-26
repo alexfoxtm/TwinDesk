@@ -287,9 +287,9 @@ class Deck(core: Core) : Feature(core) {
     fun runs(a: JSONObject): Boolean {
         val k = a.optString("k")
         if (k == "nav" || k == "none") return true
-        if (k == "widget") return DeckCatalog.entry(a)?.let { DeckCatalog.available(it, caps, platform) == null } ?: true
+        if (k == "widget") return deckEntry(a)?.let { DeckCatalog.available(it, caps, platform) == null } ?: true
         if (k !in can) return false
-        val e = DeckCatalog.entry(a) ?: return true
+        val e = deckEntry(a) ?: return true
         return DeckCatalog.available(e, caps, platform) == null
     }
 }
@@ -302,10 +302,31 @@ internal fun deckColor(hex: String): Color = runCatching { Color(android.graphic
 private fun newId(p: String) = p + System.currentTimeMillis().toString(36) + (0..1295).random().toString(36)
 private const val ZONE_GRID = 12
 
+// The generated catalog parses action JSON in both getters. Index only its fixed entries,
+// in catalog order so duplicate actions and entries without a step still match first.
+private val deckEntriesByKind by lazy {
+    DeckCatalog.ENTRIES.groupBy({ it.k }, { it.what to it })
+}
+
+internal fun deckEntry(action: JSONObject?): DeckCatalog.Entry? {
+    action ?: return null
+    val entries = deckEntriesByKind[action.optString("k")] ?: return null
+    return entries.firstOrNull { (what, _) -> what == null || what == action.optString("what") }?.second
+}
+
 // What a tile is called: its label, or the action's name.
 internal fun deckLabel(t: JSONObject, platform: String): String =
-    t.str("label", 40).ifEmpty { DeckCatalog.entry(t.optJSONObject("action"))?.name(platform)?.let { tr(it) } ?: "" }
+    t.str("label", 40).ifEmpty { deckEntry(t.optJSONObject("action"))?.name(platform)?.let { tr(it) } ?: "" }
 internal fun deckIcon(t: JSONObject): String = t.str("icon", 16).ifEmpty { DeckCatalog.symbolOf(t.optJSONObject("action")) }
+
+internal inline fun JSONArray?.firstDeckObject(matches: (JSONObject) -> Boolean): JSONObject? {
+    this ?: return null
+    for (i in 0 until length()) {
+        val item = optJSONObject(i) ?: continue
+        if (matches(item)) return item
+    }
+    return null
+}
 
 // The line under a tile's name: a level, a device, on or off.
 private fun stateText(a: JSONObject, s: JSONObject?): String {
@@ -317,11 +338,11 @@ private fun stateText(a: JSONObject, s: JSONObject?): String {
         "volume" -> if (w == "toggle" || w == "mute" || w == "unmute") (if (s.optBoolean("muted")) tr("Muted") else pct(s.optDouble("volume", 0.0))) else ""
         "mic" -> if (s.optBoolean("micMuted")) tr("Muted") else tr("Live")
         "mix" -> app(a, s)?.let { if (it.optBoolean("muted")) tr("Muted") else pct(it.optDouble("level", 0.0)) } ?: ""
-        "output", "input" -> s.optJSONArray(if (a.optString("k") == "output") "outputs" else "inputs").objs()
-            .firstOrNull { d -> if (a.optString("id").isNotEmpty()) d.optString("id") == a.optString("id") else d.optBoolean("on") }?.str("name", 60) ?: ""
+        "output", "input" -> s.optJSONArray(if (a.optString("k") == "output") "outputs" else "inputs")
+            .firstDeckObject { d -> if (a.optString("id").isNotEmpty()) d.optString("id") == a.optString("id") else d.optBoolean("on") }?.str("name", 60) ?: ""
         "bt" -> {
             val bt = s.optJSONObject("bt") ?: return ""
-            if (a.optString("id").isNotEmpty()) bt.optJSONArray("devices").objs().firstOrNull { it.optString("id") == a.optString("id") }
+            if (a.optString("id").isNotEmpty()) bt.optJSONArray("devices").firstDeckObject { it.optString("id") == a.optString("id") }
                 ?.let { if (it.optBoolean("connected")) tr("Connected") else tr("Not connected") } ?: ""
             else if (bt.optBoolean("radio")) tr("On") else tr("Off")
         }
@@ -341,7 +362,7 @@ private fun stateText(a: JSONObject, s: JSONObject?): String {
     }
 }
 // One app's volume in the computer's mixer (deck.state mix), by its name.
-private fun app(a: JSONObject, s: JSONObject): JSONObject? = s.optJSONArray("mix").objs().firstOrNull { it.optString("name").equals(a.optString("name"), true) }
+private fun app(a: JSONObject, s: JSONObject): JSONObject? = s.optJSONArray("mix").firstDeckObject { it.optString("name").equals(a.optString("name"), true) }
 
 private fun level(a: JSONObject, s: JSONObject?): Float? {
     s ?: return null
@@ -349,7 +370,7 @@ private fun level(a: JSONObject, s: JSONObject?): Float? {
         "volume" -> s.optDouble("volume", Double.NaN)
         "mic" -> s.optDouble("micVolume", Double.NaN)
         "app" -> app(a, s)?.optDouble("level", Double.NaN) ?: Double.NaN
-        else -> s.optJSONArray("displays").objs().firstOrNull { d -> a.optString("display").isEmpty() || d.optString("id") == a.optString("display") }?.optDouble("level", Double.NaN) ?: Double.NaN
+        else -> s.optJSONArray("displays").firstDeckObject { d -> a.optString("display").isEmpty() || d.optString("id") == a.optString("display") }?.optDouble("level", Double.NaN) ?: Double.NaN
     }.takeIf { !it.isNaN() }?.toFloat()
 }
 
@@ -1208,7 +1229,7 @@ private fun ListWidget(d: Deck, a: JSONObject, fg: Color, w: Int, h: Int, id: St
             else -> {
                 val repo = a.optString("repo")
                 val branch = a.optString("branch")
-                val b = st?.optJSONArray("builds").objs().firstOrNull { it.optString("repo") == repo && (branch.isEmpty() || it.optString("branch") == branch) }
+                val b = st?.optJSONArray("builds").firstDeckObject { it.optString("repo") == repo && (branch.isEmpty() || it.optString("branch") == branch) }
                 val color = { c: String -> when { c == "success" -> dotOk; c == "failure" || c == "timed_out" -> dotBad; c in listOf("queued", "in_progress", "waiting", "pending", "requested") -> dotRun; else -> dotIdle } }
                 when {
                     repo.isEmpty() -> muted(tr("Choose a repository on {name}’s Deck page", "name" to (d.core.host?.name ?: "")))
@@ -1734,7 +1755,7 @@ private fun TileEditor(core: Core, d: Deck, t: JSONObject, page: JSONObject, clo
         text = {
             Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Space.s12)) {
                 // The action, and Change.
-                val e = DeckCatalog.entry(action)
+                val e = deckEntry(action)
                 Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).background(pal.content).clickable { picking = true }.padding(Space.s12), verticalAlignment = Alignment.CenterVertically) {
                     DeckGlyph(DeckCatalog.symbolOf(action), pal.text, 22.dp)
                     Column(Modifier.weight(1f).padding(start = Space.s12)) {

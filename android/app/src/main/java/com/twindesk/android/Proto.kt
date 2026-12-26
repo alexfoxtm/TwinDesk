@@ -253,7 +253,7 @@ object Proto {
     fun normFingerprint(fp: String?): String = (fp ?: "").replace(":", "").lowercase()
 }
 
-fun ByteArray.hex(): String = joinToString("") { "%02x".format(it) }
+fun ByteArray.hex(): String = toHexString()
 
 fun String.unhex(): ByteArray {
     val s = if (length % 2 == 0) this else "0$this"
