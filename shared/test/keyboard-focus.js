@@ -3,7 +3,9 @@
 const assert = require('assert');
 const { EventEmitter } = require('events');
 const { Input } = require('../../mac/input');
-const pause = () => new Promise(resolve => setTimeout(resolve, 180));
+const { mock } = require('node:test');
+mock.timers.enable({ apis: ['setTimeout'] });
+const pause = () => mock.timers.tick(180);
 const BOUNDS = { x: -1512, y: 0, width: 1512, height: 982 };
 function fixture(os = 'android') {
   const server = new EventEmitter(), sent = [], requests = [], asked = [], inputs = [];
@@ -114,20 +116,19 @@ async function displayMapping() {
   };
   new Input(server, helper, displays, { enabled: () => true });
   const up = (focus) => server.emit('t:in.mu', { t: 'in.mu', b: 0, x: 0.2, y: 0.3, focus, focusMiss: true }, ctx);
-  const quiet = async (ms = 180) => { await new Promise((resolve) => setTimeout(resolve, ms)); };
   up(1);
   inventory = [row(2, 800)];
-  await quiet();
+  await pause();
   assert.strictEqual(releaseReply, undefined, 'an origin move before the lookup asks nothing');
   assert.deepEqual(sent, []);
   inventory = [row(2, 0)];
   up(2);
   inventory = [row(1, 0)];
-  await quiet();
+  await pause();
   assert.strictEqual(releaseReply, undefined, 'a removed display asks nothing');
   inventory = [row(2, 0)];
   up(3);
-  await quiet();
+  await pause();
   assert.strictEqual(typeof releaseReply, 'function', 'the lookup starts while the mapping holds');
   inventory = [row(2, 800)];
   releaseReply();
@@ -136,9 +137,9 @@ async function displayMapping() {
   inventory = [row(2, 0)];
   releaseReply = undefined;
   up(4);
-  await quiet();
+  await pause();
   releaseReply();
   await Promise.resolve();
   assert.deepEqual(sent, [{ t: 'screen.textFocus', editable: false, secure: false, focus: 4 }], 'the same mapping still answers');
 }
-(async () => { await main(); await failure(); await iphone(); await iosRefused(); await iphoneMiss(); await displayMapping(); console.log('keyboard-focus: ok'); })().catch(error => { console.error(error); process.exitCode = 1; });
+(async () => { await main(); await failure(); await iphone(); await iosRefused(); await iphoneMiss(); await displayMapping(); console.log('keyboard-focus: ok'); })().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => mock.timers.reset());

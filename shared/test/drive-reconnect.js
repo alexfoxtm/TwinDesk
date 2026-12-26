@@ -4,6 +4,7 @@
 'use strict';
 
 const assert = require('assert');
+const { mock } = require('node:test');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -78,6 +79,14 @@ const indexed = (who) => sent[who].filter((m) => m.t === P.T.DRIVE_INDEX).reduce
     guest = new DriveLink({ drive: G, send: across('host'), session: () => (up ? { host: false, token, address: '127.0.0.1', port, fp: guestFp, transport: 'ip' } : null), peerName: () => 'host', memory: memG, partGapMs: 0, stableMs: 0 });
   };
   const connect = () => { sent.host = []; sent.guest = []; up = true; link(); host.start(); guest.start(); };
+  // Wait for both last parts to be delivered before inspecting an empty
+  // delta. An idle link alone can still be waiting for the peer's hello.
+  const indexedBothWays = async () => {
+    assert.ok(await wait(() => [sent.host, sent.guest].every((messages) =>
+      messages.some((m) => m.t === P.T.DRIVE_INDEX && m.last))), 'both indexes sent');
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.ok(await idle(host) && await idle(guest), 'both indexes merged');
+  };
   const drop = () => { up = false; host.destroy(); guest.destroy(); };
 
   // The first time: everything, both ways.
@@ -100,9 +109,7 @@ const indexed = (who) => sent[who].filter((m) => m.t === P.T.DRIVE_INDEX).reduce
   for (const d of [H, G]) { const save = d._save.bind(d); d._save = () => { saves++; save(); }; }
   drop();
   connect();
-  await sleep(400);
-  await idle(host);
-  await idle(guest);
+  await indexedBothWays();
   assert.strictEqual(indexed('host'), 0, 'nothing changed: the host sends no entries');
   assert.strictEqual(indexed('guest'), 0, 'nor the guest');
   assert.strictEqual(saves, 0, 'a merge that changed nothing doesn\'t write the index');
@@ -124,8 +131,7 @@ const indexed = (who) => sent[who].filter((m) => m.t === P.T.DRIVE_INDEX).reduce
   await idle(guest);
   drop();
   connect();
-  await sleep(400);
-  await idle(guest);
+  await indexedBothWays();
   assert.strictEqual(indexed('host'), 0, 'an update that followed on moved the guest along');
 
   // A download that fails (the wrong certificate): the guest doesn't move on, and it comes next time.
@@ -135,7 +141,7 @@ const indexed = (who) => sent[who].filter((m) => m.t === P.T.DRIVE_INDEX).reduce
   guestFp = 'ab'.repeat(32);
   const before = memG.have;
   connect();
-  await sleep(800);
+  assert.ok(await wait(() => guest.broken && guest.retryTimer), 'the failed download scheduled a retry');
   assert.strictEqual(read(G, 'h/9.txt'), 'host 9', 'not with the wrong certificate');
   assert.deepStrictEqual(memG.have, before, 'a failed download: the guest stays where it had all');
   drop();
@@ -148,7 +154,7 @@ const indexed = (who) => sent[who].filter((m) => m.t === P.T.DRIVE_INDEX).reduce
   drop();
   oldGuest = true;
   connect();
-  await sleep(400);
+  await indexedBothWays();
   assert.strictEqual(indexed('host'), 31, 'no have: the whole index');
   oldGuest = false;
 
@@ -157,7 +163,7 @@ const indexed = (who) => sent[who].filter((m) => m.t === P.T.DRIVE_INDEX).reduce
   await H.stop();
   await H.start();
   connect();
-  await sleep(400);
+  await indexedBothWays();
   assert.strictEqual(indexed('host'), 31, 'another epoch: the whole index');
   drop();
 
@@ -176,20 +182,23 @@ const indexed = (who) => sent[who].filter((m) => m.t === P.T.DRIVE_INDEX).reduce
   });
   let live = true;
   const times = [];
+  mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() });
   const paced = new DriveLink({ drive: fake, send: (m) => { if (m.t === P.T.DRIVE_INDEX) times.push({ at: Date.now(), n: m.entries.length, last: m.last }); }, session: () => (live ? { host: true, token, transport: 'ip' } : null), partGapMs: 120 });
   paced.onMessage({ t: P.T.DRIVE_HELLO, v: 1 });
-  assert.ok(await wait(() => times.length === 3, 2000), 'three parts');
+  for (let ms = 0; ms < 2000 && times.length < 3; ms++) mock.timers.tick(1);
+  assert.strictEqual(times.length, 3, 'three parts');
   assert.deepStrictEqual(times.map((t) => t.n), [1000, 1000, 500]);
   assert.ok(times[1].at - times[0].at >= 100 && times[2].at - times[1].at >= 100, 'a gap between parts');
   assert.ok(times[2].last && !times[0].last);
   // The session ends while the parts go: the rest doesn't.
   times.length = 0;
   paced.kick();
-  await sleep(30);
+  mock.timers.tick(30);
   live = false;
-  await sleep(400);
+  mock.timers.tick(400);
   assert.strictEqual(times.length, 1, 'only the part before the session ended');
   paced.destroy();
+  mock.timers.reset();
 
   // A have of this epoch: only what changed since.
   const sinceAsked = [];
@@ -325,6 +334,7 @@ const indexed = (who) => sent[who].filter((m) => m.t === P.T.DRIVE_INDEX).reduce
   }
 
   // ---- a link that keeps coming back waits before Drive says hello ----
+  mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() });
   const flapMem = {};
   const hellos = [];
   let flapper = null;
@@ -341,7 +351,8 @@ const indexed = (who) => sent[who].filter((m) => m.t === P.T.DRIVE_INDEX).reduce
   assert.ok(logged.some((s) => s.includes('[drive] Ryzen9: came back 3 times')), 'and it says so in the log');
   flapper.onMessage({ t: P.T.DRIVE_HELLO, v: 1 }); // theirs while waiting: kept, nothing sent
   assert.deepStrictEqual(hellos, [0, 1]);
-  assert.ok(await wait(() => hellos.length === 3, 2000), 'hello once the link stayed up');
+  mock.timers.tick(300);
+  assert.strictEqual(hellos.length, 3, 'hello once the link stayed up');
   // Gone before the wait is over: nothing.
   flapper.destroy();
   const quiet = new DriveLink({ drive: fake, send: (m) => { if (m.t === P.T.DRIVE_HELLO) hellos.push('late'); }, session: () => ({ host: true, token, transport: 'ip' }), memory: flapMem, partGapMs: 0, stableMs: 200 });
@@ -349,7 +360,8 @@ const indexed = (who) => sent[who].filter((m) => m.t === P.T.DRIVE_INDEX).reduce
   quiet.start();
   console.log = log;
   quiet.destroy();
-  await sleep(400);
+  mock.timers.tick(400);
+  mock.timers.reset();
   assert.ok(!hellos.includes('late'), 'a session that ended while waiting says nothing');
 
   fs.rmSync(base, { recursive: true, force: true });

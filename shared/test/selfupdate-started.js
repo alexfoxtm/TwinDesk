@@ -34,7 +34,8 @@ const script = vm.runInNewContext(src.slice(src.indexOf('    const script = ['),
 const bin = path.join(root, 'bin');
 fs.mkdirSync(bin);
 function stub(name, body) { fs.writeFileSync(path.join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 }); }
-stub('sleep', 'exit 0');
+// The two 90-second polls call sleep 900 times. Keep every iteration in the same shell.
+const fixtureScript = 'sleep() { :; }\n' + script;
 stub('pkill', 'exit 1');
 stub('open', 'cat "$1/build" >> "$TEST_OPENED"; [ "$TEST_MODE" != started ] || touch "$TEST_MARKER"');
 stub('ps', `
@@ -58,7 +59,7 @@ for (const mode of ['reopened', 'rollback', 'started', 'rollback-notify']) {
     fs.mkdirSync(bundle, { recursive: true });
     fs.writeFileSync(path.join(bundle, 'build'), value + '\n');
   }
-  const run = spawnSync('/bin/sh', ['-c', script, 'test-update', '2147483647', app, staged, marker, note, '3.3.4', main], {
+  const run = spawnSync('/bin/sh', ['-c', fixtureScript, 'test-update', '2147483647', app, staged, marker, note, '3.3.4', main], {
     env: { ...process.env, PATH: `${bin}:/usr/bin:/bin`, TEST_MODE: mode, TEST_MAIN: main, TEST_OPENED: opened, TEST_MARKER: marker },
     encoding: 'utf8',
   });
