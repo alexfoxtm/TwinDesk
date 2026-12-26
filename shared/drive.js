@@ -47,6 +47,7 @@ const ROOT_FILE = 'root'; // .twindesk/root: an id made for this folder, kept in
 const ROOT_ID = /^[0-9a-f]{32}$/;
 const MAX_FILES = 100000;
 const MAX_DEPTH = 32;
+const SCAN_BATCH = 16; // bound simultaneous stats and open hash streams
 const MAX_REL = 1024;
 const SETTLE_MS = 2000; // a file written this recently is still being written: looked at again later
 const SCAN_MS = 60000; // a full scan this often, as well as on every change fs.watch sees
@@ -88,8 +89,12 @@ const cap = (n, max) => (Number.isSafeInteger(n) && n > 0 ? Math.min(n, max) : m
 // rename on a Mac or PC volume is still the same folder.
 const normPrefix = (relDir) => `${relDir.normalize('NFC').toLowerCase()}/`;
 const underUnscanned = (rel, prefixes) => {
+  if (!prefixes.size) return false;
   const k = rel.normalize('NFC').toLowerCase();
-  return prefixes.some((p) => k.startsWith(p));
+  for (let i = k.indexOf('/'); i !== -1; i = k.indexOf('/', i + 1)) {
+    if (prefixes.has(k.slice(0, i + 1))) return true;
+  }
+  return false;
 };
 // merge()'s downloads, with .deferred beside them (not one of them: the list stays a plain list).
 const withDeferred = (pulls, deferred) => Object.defineProperty(pulls, 'deferred', { value: deferred });
@@ -177,7 +182,7 @@ class Drive extends EventEmitter {
     this.rootId = ''; // the .twindesk/root the index is about ('' when the index is older than that)
     this.rootEpoch = ''; // the epoch it last did, so a restart sets the folder up again
     this._scanError = ''; // what the last scan couldn't see; cleared by one that can
-    this._unscanned = []; // normPrefix of every folder the last scan didn't see into
+    this._unscanned = new Set(); // normPrefix of every folder the last scan didn't see into
     this.index = new Map(); // rel -> entry
     this.disk = new Map(); // rel -> its name on disk, when that isn't rel (another normalization)
     this.skipped = new Set(); // rels this system can't hold
@@ -451,27 +456,31 @@ class Drive extends EventEmitter {
         : rootErr.code === 'ENOENT' ? 'Drive folder is missing' : `Cannot read Drive folder: ${rootErr.message || rootErr.code}`);
     }
     const now = this.now();
-    for (const { abs, relDisk } of files) {
+    const inspect = async ({ abs, relDisk }) => {
       const rel = relDisk.normalize('NFC');
-      if (!cleanRel(rel)) continue;
+      if (!cleanRel(rel)) return;
       if (rel !== relDisk) this.disk.set(rel, relDisk);
       else this.disk.delete(rel);
       seen.add(rel);
       let st;
-      try { st = await fsp.stat(abs); } catch { continue; }
+      try { st = await fsp.stat(abs); } catch { return; }
       const m = Math.floor(st.mtimeMs);
       const L = this.index.get(rel);
-      if (L && !L.d && L.s === st.size && L.m === m) continue; // unchanged
-      if (now - m < SETTLE_MS) { unsettled = true; continue; } // still being written
+      if (L && !L.d && L.s === st.size && L.m === m) return; // unchanged
+      if (now - m < SETTLE_MS) { unsettled = true; return; } // still being written
       let h;
-      try { h = await hashFile(abs); } catch { continue; }
-      if (L && !L.d && L.h === h) { // touched, not changed
-        next.push({ ...L, s: st.size, m });
-        continue;
+      try { h = await hashFile(abs); } catch { return; }
+      if (L && !L.d && L.h === h) return { ...L, s: st.size, m }; // touched, not changed
+      return { p: rel, s: st.size, m, h, d: false, v: bump(L ? L.v : {}, this.me), by: this.me };
+    };
+    // Keep listing order for the index and change numbers even when later reads finish first.
+    for (let i = 0; i < files.length; i += SCAN_BATCH) {
+      const batch = files.slice(i, i + SCAN_BATCH);
+      for (const e of await Promise.all(batch.map(inspect))) {
+        if (!e) continue;
+        next.push(e);
+        if (this.index.get(e.p)?.h !== e.h) changed.push(e);
       }
-      const e = { p: rel, s: st.size, m, h, d: false, v: bump(L ? L.v : {}, this.me), by: this.me };
-      next.push(e);
-      changed.push(e);
     }
     // The listing, the root id and the hashes above are of one folder only if it's the same one now,
     // whether or not anything failed. After this, nothing waits until it's all in the index.
@@ -495,9 +504,9 @@ class Drive extends EventEmitter {
       this._unwatch(); // a remount has a new device: the old watch may be of nothing
       if (this.watchOn) this._watch();
     }
-    const before = new Set(wasRootOk ? this._unscanned : []);
+    const before = wasRootOk ? this._unscanned : new Set();
     const newlyUnscanned = unscanned.size !== before.size || [...unscanned].some((p) => !before.has(p));
-    this._unscanned = [...unscanned];
+    this._unscanned = unscanned;
     for (const e of next) this.index.set(e.p, e);
     // Past the file cap there's no telling what's gone, so nothing is.
     for (const [rel, L] of truncated ? [] : this.index) {
@@ -528,7 +537,7 @@ class Drive extends EventEmitter {
   // scan finds it again.
   _hold(why) {
     this.rootOk = false;
-    this._unscanned = [];
+    this._unscanned = new Set();
     this._unwatch();
     this._scanError = why;
     this.state = 'idle';
@@ -548,6 +557,7 @@ class Drive extends EventEmitter {
 
   // What changed after number n of this epoch (entries(), but only those).
   entriesSince(n) {
+    if (n === this.seq) return [];
     return this.entries().filter((e) => (this.seqOf.get(e.p) || 0) > n);
   }
 

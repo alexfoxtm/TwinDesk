@@ -34,7 +34,7 @@ function propose(record, { from, rel, size } = {}) {
 
 // The hashes of the first k ranges of a file, read once from its start. whole: a hash to feed the
 // same bytes into (the sender's whole-file hash goes on from where the resume starts).
-function hashRanges(path, ranges, k, whole = null) {
+function hashRanges(path, ranges, k, whole = null, expected = null) {
   return new Promise((resolve, reject) => {
     const out = new Array(k);
     const end = ranges[k - 1].off + ranges[k - 1].len - 1;
@@ -52,7 +52,9 @@ function hashRanges(path, ranges, k, whole = null) {
         from += take;
         at += take;
         if (at === ranges[i].len) {
-          out[i++] = hash.digest('hex');
+          out[i] = hash.digest('hex');
+          if (expected && out[i] !== expected[i]) return rs.destroy(new Error('range mismatch'));
+          i++;
           hash = crypto.createHash('sha256');
           at = 0;
         }
@@ -71,15 +73,18 @@ async function verify(path, size, resume) {
   const ranges = plan(size);
   const from0 = { off: 0, have: null, hash: null };
   if (!Array.isArray(resume) || !resume.length || resume.length >= ranges.length) return from0;
+  // Reject malformed proposals before reading, and stop at the first mismatched range.
+  const expected = [];
+  for (const h of resume) {
+    if (typeof h !== 'string' || !HEX.test(h)) return from0;
+    expected.push(h.toLowerCase());
+  }
   let st;
   try { st = await fs.promises.stat(path); } catch (_) { return from0; }
   if (st.size !== Number(size)) return from0;
   const whole = crypto.createHash('sha256');
   let hashes;
-  try { hashes = await hashRanges(path, ranges, resume.length, whole); } catch (_) { return from0; }
-  for (let i = 0; i < hashes.length; i++) {
-    if (typeof resume[i] !== 'string' || resume[i].toLowerCase() !== hashes[i]) return from0;
-  }
+  try { hashes = await hashRanges(path, ranges, expected.length, whole, expected); } catch (_) { return from0; }
   return { off: ranges[hashes.length].off, have: hashes, hash: whole };
 }
 
