@@ -546,14 +546,23 @@ async function main() {
   const profile = path.join(os.tmpdir(), 'twindesk-mac-a11y');
   const inst = await cdp.launch({ profile });
   try {
-    const direct = await window(inst.conn, 'direct');
-    const mesh = await window(inst.conn, 'mesh');
+    // Separate profiles keep all three walks in the foreground. Run keyboard
+    // and overlay checks only after the walks have finished.
+    const isolated = async (walk) => {
+      const other = await cdp.launch({ profile });
+      try { return await walk(other.conn); }
+      finally { await cdp.close(other); }
+    };
+    const walks = await Promise.allSettled([
+      window(inst.conn, 'direct'), isolated(conn => window(conn, 'mesh')), isolated(smallWindows),
+    ]);
+    for (const walk of walks) if (walk.status === 'rejected') throw walk.reason;
+    const [direct, mesh, windows] = walks.map(walk => walk.value);
     // Every room it shows is listed, and every listed room still exists (a new room fails).
     for (const [mode, r] of [['direct', direct], ['mesh', mesh]]) {
       assert.deepStrictEqual(r.reached.filter((id) => !ROOMS[mode].includes(id)), [], `${mode}: every room it shows is in ROOMS`);
       assert.deepStrictEqual(ROOMS[mode].filter((id) => !r.tabs.includes(id)), [], `${mode}: every room in ROOMS still exists`);
     }
-    const windows = await smallWindows(inst.conn);
     const all = [...direct.unnamed, ...mesh.unnamed, ...windows];
     if (all.length) {
       console.log(`mac-window-a11y: ${all.length} problem(s)`);

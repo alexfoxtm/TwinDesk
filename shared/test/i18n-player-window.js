@@ -198,7 +198,10 @@ async function fallbackTitles() {
 }
 
 app.whenReady().then(async () => {
-  for (const c of cases) for (const locale of ['zh-CN', 'en']) await run(c, locale);
+  // One independent window per player. Keep each player's two locales in order.
+  await Promise.all(cases.map(async (c) => {
+    for (const locale of ['zh-CN', 'en']) await run(c, locale);
+  }));
   await fallbackTitles();
   clearTimeout(watchdog);
   console.log('i18n-player-window: six sandboxed players, both languages, live updates, literal data and retained media sessions passed');

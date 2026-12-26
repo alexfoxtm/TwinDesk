@@ -9,12 +9,12 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { spawnSync } = require('node:child_process');
+const { execFile, spawnSync } = require('node:child_process');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const test = require('node:test');
+const { describe, test } = require('node:test');
 
 const VERIFIER = path.join(__dirname, 'candidate-evidence.js');
 const BUILD_CONFIG = 'ios/ForkBuild.xcconfig';
@@ -108,7 +108,12 @@ function writeEvidence(fx, dmg, name) {
 }
 
 function runVerifier(evidence, repo) {
-  return spawnSync(process.execPath, [VERIFIER, evidence, '--repo', repo], { encoding: 'utf8' });
+  return new Promise((resolve, reject) => {
+    execFile(process.execPath, [VERIFIER, evidence, '--repo', repo], (error, stdout, stderr) => {
+      if (error && typeof error.code !== 'number') return reject(error);
+      resolve({ status: error ? error.code : 0, stdout, stderr });
+    });
+  });
 }
 
 // The record is refused, never accepted on trust, and the reason names the embedded metadata.
@@ -118,46 +123,48 @@ function refused(result, pattern) {
   assert.match(result.stderr, pattern);
 }
 
-test('a .dmg whose embedded build is stale is refused', (t) => {
-  if (!which('hdiutil')) return t.skip('hdiutil is not available');
-  const fx = fixture();
-  try {
-    // The image holds an app stamped BUILD - 1 while the record claims BUILD.
-    const dmg = makeDmg(fx.dir, 'TwinDesk-168-mac-stale.dmg', {
-      'TwinDesk.app/Contents/Info.plist': plist(TARGET_ID, BUILD - 1),
-    });
-    refused(runVerifier(writeEvidence(fx, dmg, 'stale-dmg.json'), fx.repo), new RegExp(`metadata build ${BUILD - 1}`));
-  } finally {
-    fs.rmSync(fx.dir, { recursive: true, force: true });
-  }
-});
+describe('independent disk images', { concurrency: 3 }, () => {
+  test('a .dmg whose embedded build is stale is refused', async (t) => {
+    if (!which('hdiutil')) return t.skip('hdiutil is not available');
+    const fx = fixture();
+    try {
+      // The image holds an app stamped BUILD - 1 while the record claims BUILD.
+      const dmg = makeDmg(fx.dir, 'TwinDesk-168-mac-stale.dmg', {
+        'TwinDesk.app/Contents/Info.plist': plist(TARGET_ID, BUILD - 1),
+      });
+      refused(await runVerifier(writeEvidence(fx, dmg, 'stale-dmg.json'), fx.repo), new RegExp(`metadata build ${BUILD - 1}`));
+    } finally {
+      fs.rmSync(fx.dir, { recursive: true, force: true });
+    }
+  });
 
-test('a .dmg with no embedded build at all is refused', (t) => {
-  if (!which('hdiutil')) return t.skip('hdiutil is not available');
-  const fx = fixture();
-  try {
-    // The image holds no app metadata at all, so nothing could ever prove BUILD.
-    const dmg = makeDmg(fx.dir, 'TwinDesk-168-mac-bare.dmg', { 'TwinDesk.txt': 'candidate\n' });
-    refused(runVerifier(writeEvidence(fx, dmg, 'bare-dmg.json'), fx.repo), /has no \.app bundle/);
-  } finally {
-    fs.rmSync(fx.dir, { recursive: true, force: true });
-  }
-});
+  test('a .dmg with no embedded build at all is refused', async (t) => {
+    if (!which('hdiutil')) return t.skip('hdiutil is not available');
+    const fx = fixture();
+    try {
+      // The image holds no app metadata at all, so nothing could ever prove BUILD.
+      const dmg = makeDmg(fx.dir, 'TwinDesk-168-mac-bare.dmg', { 'TwinDesk.txt': 'candidate\n' });
+      refused(await runVerifier(writeEvidence(fx, dmg, 'bare-dmg.json'), fx.repo), /has no \.app bundle/);
+    } finally {
+      fs.rmSync(fx.dir, { recursive: true, force: true });
+    }
+  });
 
-test('a .dmg whose embedded build matches the record still passes', (t) => {
-  if (!which('hdiutil')) return t.skip('hdiutil is not available');
-  const fx = fixture();
-  try {
-    const dmg = makeDmg(fx.dir, 'TwinDesk-168-mac.dmg', {
-      'TwinDesk.app/Contents/Info.plist': plist(TARGET_ID, BUILD),
-    });
-    const result = runVerifier(writeEvidence(fx, dmg, 'good-dmg.json'), fx.repo);
-    assert.equal(result.status, 0, result.stderr);
-    assert.match(result.stdout, /accepted/);
-    // The build is verified now; only the variant is left as a note.
-    assert.doesNotMatch(result.stdout, /build and variant not verified/);
-    assert.match(result.stdout, /not verified: targets\.mac: variant not verified/);
-  } finally {
-    fs.rmSync(fx.dir, { recursive: true, force: true });
-  }
+  test('a .dmg whose embedded build matches the record still passes', async (t) => {
+    if (!which('hdiutil')) return t.skip('hdiutil is not available');
+    const fx = fixture();
+    try {
+      const dmg = makeDmg(fx.dir, 'TwinDesk-168-mac.dmg', {
+        'TwinDesk.app/Contents/Info.plist': plist(TARGET_ID, BUILD),
+      });
+      const result = await runVerifier(writeEvidence(fx, dmg, 'good-dmg.json'), fx.repo);
+      assert.equal(result.status, 0, result.stderr);
+      assert.match(result.stdout, /accepted/);
+      // The build is verified now; only the variant is left as a note.
+      assert.doesNotMatch(result.stdout, /build and variant not verified/);
+      assert.match(result.stdout, /not verified: targets\.mac: variant not verified/);
+    } finally {
+      fs.rmSync(fx.dir, { recursive: true, force: true });
+    }
+  });
 });

@@ -212,38 +212,48 @@ async function remoteNote(inst) {
 
 async function main() {
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
-  const inst = await cdp.launch({ profile: path.join(os.tmpdir(), 'twindesk-web-narrow') });
   const found = new Map(); // what is wrong -> where
   let drawn = 0;
-  try {
-    await remoteNote(inst);
-    for (const lang of LANGS) {
-      const { targetId, sessionId: sid } = await cdp.newPage(inst.conn, 'about:blank');
-      await inst.conn.send('Page.addScriptToEvaluateOnNewDocument', { source: stub(lang) }, sid);
-      await inst.conn.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] }, sid);
-      for (const width of WIDTHS) {
-        await inst.conn.send('Emulation.setTouchEmulationEnabled', { enabled: width < 600 }, sid);
-        await inst.conn.send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: width < 600 }, sid);
-        const loaded = cdp.waitEvent(inst.conn, 'Page.loadEventFired', sid, 15000);
-        await inst.conn.send('Page.navigate', { url: `http://127.0.0.1:${server.address().port}/` }, sid);
-        await loaded;
-        const ready = await cdp.evaluate(inst.conn, sid, `(async () => { for (let i = 0; i < 100; i++) { if (document.querySelector('.identity .dot.good')) return true; await new Promise((r) => setTimeout(r, 50)); } return false; })()`);
-        assert.ok(ready, `${lang} at ${width}: the paired page drew`);
-        assert.equal(await cdp.evaluate(inst.conn, sid, "matchMedia('(pointer: coarse)').matches"), width < 600, 'a phone has a touch screen');
-        assert.equal(await cdp.evaluate(inst.conn, sid, 'document.documentElement.lang'), lang, 'the page is in the language asked for');
-        if (width < 600) assert.equal(await cdp.evaluate(inst.conn, sid, SHEET), 0, `${lang} at ${width}: Mirror takes touches of the first display`);
-        let n = 0;
-        for (; await cdp.evaluate(inst.conn, sid, OPEN(n)); n++) {
-          const list = await cdp.evaluate(inst.conn, sid, `new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))).then(() => (${wrong})().map((w) => (document.querySelector('.page h1, .page h2') || {}).textContent + ': ' + w))`);
-          for (const w of list) found.set(w, [...(found.get(w) || []), `${lang} ${width}`]);
-          drawn += 1;
+  // The page reads its language from localStorage, so each worker needs its own profile.
+  const pending = [...LANGS];
+  async function worker(_, index) {
+    const inst = await cdp.launch({ profile: path.join(os.tmpdir(), 'twindesk-web-narrow') });
+    try {
+      if (index === 0) await remoteNote(inst);
+      while (pending.length) {
+        const lang = pending.shift();
+        const { targetId, sessionId: sid } = await cdp.newPage(inst.conn, 'about:blank');
+        await inst.conn.send('Page.addScriptToEvaluateOnNewDocument', { source: stub(lang) }, sid);
+        await inst.conn.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] }, sid);
+        for (const width of WIDTHS) {
+          await inst.conn.send('Emulation.setTouchEmulationEnabled', { enabled: width < 600 }, sid);
+          await inst.conn.send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: width < 600 }, sid);
+          const loaded = cdp.waitEvent(inst.conn, 'Page.loadEventFired', sid, 15000);
+          await inst.conn.send('Page.navigate', { url: `http://127.0.0.1:${server.address().port}/` }, sid);
+          await loaded;
+          const ready = await cdp.evaluate(inst.conn, sid, `(async () => { for (let i = 0; i < 100; i++) { if (document.querySelector('.identity .dot.good')) return true; await new Promise((r) => setTimeout(r, 50)); } return false; })()`);
+          assert.ok(ready, `${lang} at ${width}: the paired page drew`);
+          assert.equal(await cdp.evaluate(inst.conn, sid, "matchMedia('(pointer: coarse)').matches"), width < 600, 'a phone has a touch screen');
+          assert.equal(await cdp.evaluate(inst.conn, sid, 'document.documentElement.lang'), lang, 'the page is in the language asked for');
+          if (width < 600) assert.equal(await cdp.evaluate(inst.conn, sid, SHEET), 0, `${lang} at ${width}: Mirror takes touches of the first display`);
+          let n = 0;
+          for (; await cdp.evaluate(inst.conn, sid, OPEN(n)); n++) {
+            const list = await cdp.evaluate(inst.conn, sid, `new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))).then(() => (${wrong})().map((w) => (document.querySelector('.page h1, .page h2') || {}).textContent + ': ' + w))`);
+            for (const w of list) found.set(w, [...(found.get(w) || []), `${lang} ${width}`]);
+            drawn += 1;
+          }
+          assert.ok(n >= 16, `${lang} at ${width}: opened all pages (${n})`);
         }
-        assert.ok(n >= 16, `${lang} at ${width}: opened all pages (${n})`);
+        await inst.conn.send('Target.closeTarget', { targetId }).catch(() => {});
       }
-      await inst.conn.send('Target.closeTarget', { targetId }).catch(() => {});
+    } finally {
+      await cdp.close(inst);
     }
+  }
+  try {
+    const results = await Promise.allSettled(Array.from({ length: 3 }, worker));
+    for (const result of results) if (result.status === 'rejected') throw result.reason;
   } finally {
-    await cdp.close(inst);
     server.closeAllConnections();
     server.close();
   }

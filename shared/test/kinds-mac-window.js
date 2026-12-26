@@ -119,9 +119,6 @@ async function testMode(mode) {
         qs: kind === 'android' ? { wifi: true, bluetooth: false } : null, top: [] };
       return s;
     };
-    const as = async (kind) => { state = session(kind); push(); await delay(120); };
-    const go = async (id) => { win.webContents.send('go', id); await delay(80); };
-
     if (auroraOnly) {
       await require('./aurora-window')({
         win, mode, settings, setState: (next) => { state = next; push(); }, initial: base, ipad: session('ipad'), requests,
@@ -130,6 +127,30 @@ async function testMode(mode) {
       console.log(`Aurora ${mode}: command navigation, exact device, retired card and minimum window passed`);
       return;
     }
+
+    // Both shells render synchronously in their IPC handlers. Subscribe after them
+    // and arm the next acknowledgement before sending, even for a repeated tab.
+    await read(`(() => {
+      window.__seen = {};
+      window.macshare.onGo(id => window.__seen.go?.(id));
+      window.macshare.onState(s => window.__seen.state?.(s.__step));
+    })()`);
+    let step = 0;
+    const dispatch = async (channel, value, expected) => {
+      await read(`window.__handled = new Promise(resolve => {
+        window.__seen.${channel} = value => {
+          if (value === ${JSON.stringify(expected)}) requestAnimationFrame(() => resolve(true));
+        };
+      }); undefined`);
+      win.webContents.send(channel, value);
+      await read('window.__handled');
+    };
+    const update = () => {
+      step++;
+      return dispatch('state', { ...state, ui: settings.ui, __step: step }, step);
+    };
+    const as = async (kind) => { state = session(kind); await update(); };
+    const go = (id) => dispatch('go', id, id);
 
     for (const kind of ['computer', 'android', 'tv', 'ios']) {
       await as(kind);
@@ -197,7 +218,7 @@ async function testMode(mode) {
           ? { on: true, connected: true, from: camPeer.id, peerShares: true, sources: [{ id: camPeer.id, name: camPeer.name, os: camPeer.os }] }
           : { on: true, connected: true, peerShares: true };
         state.phone.bridge = { state: 'off', windows: [] }; // no wireless debugging: it isn't needed
-        push(); await delay(120); await go('camera');
+        await update(); await go('camera');
         const c = await text('camera');
         assert.ok(!/wireless debugging/i.test(c), `${mode} ${kind}: its camera needs no wireless debugging (${c.slice(0, 200)})`);
         assert.strictEqual(await read(`${startBtn}.disabled`), false, `${mode} ${kind}: Start can be pressed`);
@@ -208,10 +229,10 @@ async function testMode(mode) {
       state = session('android');
       state.camera = { on: true, connected: false };
       state.phone.bridge = { state: 'off', windows: [] };
-      push(); await delay(120); await go('camera');
+      await update(); await go('camera');
       assert.ok(/wireless debugging/i.test(await text('camera')), `${mode}: an Android phone's camera still needs wireless debugging`);
       state.phone.bridge = { state: 'ready', windows: [] };
-      push(); await delay(120);
+      await update();
       await read(spy);
       await read(`${startBtn}.click()`);
       assert.deepStrictEqual(await read('__cam'), [['phoneCamera', true]], `${mode}: an Android phone's camera starts through ADB`);

@@ -14,7 +14,8 @@ app.on('window-all-closed', () => {});
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const watchdog = setTimeout(() => { console.error('HUD test timed out'); app.exit(1); }, 45000);
 app.whenReady().then(async () => {
-  for (const platform of ['mac']) for (const locale of ['zh-CN', 'en', 'de', 'es']) {
+  const platform = 'mac';
+  await Promise.all(['zh-CN', 'en', 'de', 'es'].map(async (locale) => {
     const errors = [];
     const win = new BrowserWindow({ show: false, frame: false, width: platform === 'windows' ? 380 : 360, height: 64, webPreferences: { preload: path.join(root, platform, 'preload-hud.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, offscreen: true, backgroundThrottling: false } });
     win.webContents.on('console-message', (event) => { if (event.level === 'error') errors.push(event.message); });
@@ -50,6 +51,6 @@ app.whenReady().then(async () => {
     assert.equal(await read("document.getElementById('pill').classList.contains('on')"), false, 'a dismissed HUD stays hidden');
     assert.deepEqual(errors, [], platform + ' preload/renderer errors');
     win.destroy();
-  }
+  }));
   clearTimeout(watchdog); console.log('i18n-hud-window: ok'); app.exit(0);
 }).catch((error) => { console.error(error); app.exit(1); });

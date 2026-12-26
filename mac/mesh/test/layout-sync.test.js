@@ -10,7 +10,8 @@ const P = require('../../../shared/protocol.js');
 const L = require('../../../shared/layout.js');
 const { LinkManager } = require('../links.js');
 const LayoutSync = require('../layout-sync.js');
-const { runTests } = require('./lib/run.js');
+const { describe, test: run, after } = require('node:test');
+const { startClock } = require('./lib/run.js');
 const { node: baseNode, close, waitFor, pair } = require('./lib/mesh.js');
 
 const tests = [];
@@ -402,4 +403,7 @@ test('the same arrangement on five Macs, a full mesh: each edit arrives once eve
   }
 });
 
-runTests(tests, { virtualTime: true });
+after(startClock());
+describe('Mesh layout', { concurrency: 4 }, () => {
+  for (const [name, fn] of tests) run(name, fn);
+});

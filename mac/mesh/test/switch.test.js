@@ -11,8 +11,8 @@ const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { execFileSync } = require('child_process');
-const { runTests } = require('./lib/run.js');
+const execFile = require('node:util').promisify(require('node:child_process').execFile);
+const { describe, test: run } = require('node:test');
 
 const MAC = path.resolve(__dirname, '..', '..');
 
@@ -27,7 +27,7 @@ function tempDir() {
 // One start: electron stubbed (userData = dir), then mac/main.js. Prints the app files it loaded at
 // startup and again after the whenReady callback, which is the real startup path and runs
 // loadLater(). `ready: false` stops at startup, for the mesh handover whose own callback this is not.
-function start(dir, { ready = true } = {}) {
+async function start(dir, { ready = true } = {}) {
   const script = `
     const Module = require('module');
     const values = { getPath: () => ${JSON.stringify(dir)}, getVersion: () => '0.0.0-test', isPackaged: false, hasSwitch: () => false,
@@ -56,8 +56,8 @@ function start(dir, { ready = true } = {}) {
     console.log(JSON.stringify({ before, after: files(), error }));
     process.exit(0); // startup leaves timers and listeners; the snapshot above is all this child is for
   `;
-  const out = execFileSync(process.execPath, ['-e', `const path = require('path');${script}`], { env: process.env, encoding: 'utf8' });
-  return JSON.parse(out.trim().split('\n').pop());
+  const { stdout } = await execFile(process.execPath, ['-e', `const path = require('path');${script}`], { env: process.env, encoding: 'utf8' });
+  return JSON.parse(stdout.trim().split('\n').pop());
 }
 
 const MESH_CORE = ['shared/mesh.js', 'shared/intro.js', 'shared/layout.js', 'shared/kvm-edges.js', 'shared/screen-mesh.js'];
@@ -65,9 +65,9 @@ const MESH_CORE = ['shared/mesh.js', 'shared/intro.js', 'shared/layout.js', 'sha
 const tests = [];
 const test = (name, fn) => tests.push([name, fn]);
 
-test('off (no multi.json): main.js loads nothing of the mesh, and the one-to-one app only once ready', () => {
+test('off (no multi.json): main.js loads nothing of the mesh, and the one-to-one app only once ready', async () => {
   const dir = tempDir();
-  const { before, after, error } = start(dir);
+  const { before, after, error } = await start(dir);
   assert.ok(before.includes('mac/main.js'), 'mac/main.js loaded');
   assert.ok(!before.includes('mac/link.js'), 'mac/link.js waits for the window (loadLater), not startup');
   assert.ok(after.includes('mac/link.js'), `the one-to-one app loaded once ready${error ? ` (startup: ${error})` : ''}`);
@@ -75,21 +75,23 @@ test('off (no multi.json): main.js loads nothing of the mesh, and the one-to-one
   assert.deepStrictEqual(before.filter((f) => MESH_CORE.includes(f)), [], 'no mesh core');
 });
 
-test('off (on: false): the same', () => {
+test('off (on: false): the same', async () => {
   const dir = tempDir();
   fs.writeFileSync(path.join(dir, 'multi.json'), JSON.stringify({ on: false, layout: { rev: 3 } }));
-  const { before, after } = start(dir);
+  const { before, after } = await start(dir);
   assert.deepStrictEqual(before.filter((f) => f.startsWith('mac/mesh/') || MESH_CORE.includes(f)), []);
   assert.ok(after.includes('mac/link.js'), 'the one-to-one app loaded once ready');
 });
 
-test('on: main.js hands over to mesh/main.js, which loads with all it requires', () => {
+test('on: main.js hands over to mesh/main.js, which loads with all it requires', async () => {
   const dir = tempDir();
   fs.writeFileSync(path.join(dir, 'multi.json'), JSON.stringify({ on: true }));
-  const { before } = start(dir, { ready: false });
+  const { before } = await start(dir, { ready: false });
   for (const f of ['mac/mesh/main.js', 'mac/mesh/hub.js', 'mac/mesh/server.js', 'mac/mesh/kvm.js', 'mac/mesh/ipc.js', 'mac/mesh/services.js', 'shared/mesh.js']) {
     assert.ok(before.includes(f), `${f} loaded`);
   }
 });
 
-runTests(tests);
+describe('Multi-device switch', { concurrency: 4 }, () => {
+  for (const [name, fn] of tests) run(name, fn);
+});

@@ -94,11 +94,20 @@ assert.ok(/guard let s = NavOrder\.load\(\) else/.test(tabsSource), 'the phone t
 }
 
 
+// The rows and the checked-in copy must agree with the same generated text.
+const android = require(path.join(ROOT, 'android/tools/gen-search.js'));
+const iosGenerator = require(path.join(ROOT, 'ios/tools/gen-search.js'));
+const androidText = android.make();
+const ios = iosGenerator.make();
+
 // Overview and Connection share OverviewPage. A row that renders only when connection is true is
 // indexed on Connection, an untitled MacCard does not keep the previous card's group, and Screen
 // and Messages stay on Overview as well as Connection.
 {
-  const generated = require(path.join(ROOT, 'android/tools/gen-search.js')).make();
+  const generated = androidText;
+  const { settings } = android;
+  const code = android.source();
+  const originalRows = settings([], code);
   const line = (en, k, page) => `        Entry(${JSON.stringify(en)}, { tr(${JSON.stringify(en)}) }, ${JSON.stringify(k)}, ${JSON.stringify(page)}, ""),`;
   for (const [en, k, page] of [
     ['Pair a computer', '', 'Connection'],
@@ -124,8 +133,6 @@ assert.ok(/guard let s = NavOrder\.load\(\) else/.test(tabsSource), 'the phone t
   // A Kotlin comment is neither a reached call nor a shown label: naming the USB hint in a comment
   // on OverviewPage must not move it from General to Connection, which draws no such hint.
   {
-    const { settings, source } = require(path.join(ROOT, 'android/tools/gen-search.js'));
-    const code = source();
     const start = code.indexOf('fun OverviewPage(');
     assert.ok(start >= 0, 'OverviewPage is in the Android sources');
     const brace = code.indexOf('{', start) + 1;
@@ -137,13 +144,11 @@ assert.ok(/guard let s = NavOrder\.load\(\) else/.test(tabsSource), 'the phone t
   // A quoted MIME type inside a valid Kotlin string template is string data, not a comment opener:
   // it must not hide the rest of the page, and the file after it, from the walk.
   {
-    const { settings, source } = require(path.join(ROOT, 'android/tools/gen-search.js'));
-    const code = source();
     const start = code.indexOf('fun OverviewPage(');
     assert.ok(start >= 0, 'OverviewPage is in the Android sources');
     const brace = code.indexOf('{', start) + 1;
     const templated = code.slice(0, brace) + '\n    val mimeLabel = "Accept: ${if (connection) "image/*" else "text/plain"}"\n' + code.slice(brace) + '\n/* end of file */\n';
-    assert.deepStrictEqual(settings([], templated), settings([], code), 'a string template hid the code after it');
+    assert.deepStrictEqual(settings([], templated), originalRows, 'a string template hid the code after it');
   }
   // Kotlin nests block comments, and a raw string's ${...} may hold another raw string: each
   // template must end at its own brace, not at the first delimiter inside it.
@@ -162,13 +167,11 @@ assert.ok(/guard let s = NavOrder\.load\(\) else/.test(tabsSource), 'the phone t
     // at two dollars would open a template here and hide the rest.
     ['a $$$ prefix leaves $$ literal', 'val three = $$$"Type $${ to start a template"', '\n/* end of file */\n'],
   ]) {
-    const { settings, source } = require(path.join(ROOT, 'android/tools/gen-search.js'));
-    const code = source();
     const start = code.indexOf('fun OverviewPage(');
     assert.ok(start >= 0, 'OverviewPage is in the Android sources');
     const brace = code.indexOf('{', start) + 1;
     const templated = code.slice(0, brace) + '\n    ' + line + '\n' + code.slice(brace) + tail;
-    assert.deepStrictEqual(settings([], templated), settings([], code), `${what} hid the code after it`);
+    assert.deepStrictEqual(settings([], templated), originalRows, `${what} hid the code after it`);
   }
   // Every scanner skips the same non-code: a char literal's quote or brace, a backtick identifier's
   // contents, an outer block comment that nests another, and a comment inside a string's ${...}
@@ -187,20 +190,16 @@ assert.ok(/guard let s = NavOrder\.load\(\) else/.test(tabsSource), 'the phone t
     ['a block comment in a template naming a label', 'val usb = "${connection /* tr("Connected over USB") */}"'],
     ['a line comment in a raw template naming a row and a call', 'val row = """${connection // MacRow(tr("Connected over USB")) PairComputer(\n}"""'],
   ]) {
-    const { settings, source } = require(path.join(ROOT, 'android/tools/gen-search.js'));
-    const code = source();
     const start = code.indexOf('fun OverviewPage(');
     assert.ok(start >= 0, 'OverviewPage is in the Android sources');
     const brace = code.indexOf('{', start) + 1;
     const injected = code.slice(0, brace) + '\n    ' + line + '\n' + code.slice(brace) + '\n/* end of file */\n';
-    assert.deepStrictEqual(settings([], injected), settings([], code), `${what} moved a row`);
+    assert.deepStrictEqual(settings([], injected), originalRows, `${what} moved a row`);
   }
   // A parameter list is scanned by the same skips: a backtick identifier holding an apostrophe, a
   // char literal or a comment in it neither ends it early nor runs it on, and a brace char literal
   // inside a card does not close the card that holds a hint.
   {
-    const { settings, source } = require(path.join(ROOT, 'android/tools/gen-search.js'));
-    const code = source();
     const inParams = (fn, text) => code.replace(`fun ${fn}(`, `fun ${fn}(` + text);
     const lab = code.indexOf('tr("Connected over USB")');
     assert.ok(lab >= 0, 'the USB hint is in the Android sources');
@@ -213,7 +212,7 @@ assert.ok(/guard let s = NavOrder\.load\(\) else/.test(tabsSource), 'the phone t
       ['a brace char literal inside a card', code.slice(0, open + 1) + "\n        val shut = '}'\n" + code.slice(open + 1)],
     ]) {
       assert.notStrictEqual(edited, code, `${what}: the edit did not apply`);
-      assert.deepStrictEqual(settings([], edited), settings([], code), `${what} moved a row`);
+      assert.deepStrictEqual(settings([], edited), originalRows, `${what} moved a row`);
     }
   }
   // A title that names this phone with {device} stays findable and passes the word the page passes.
@@ -246,7 +245,7 @@ assert.ok(/guard let s = NavOrder\.load\(\) else/.test(tabsSource), 'the phone t
     .map((m) => JSON.parse(`"${m[1]}"`))
     .filter((t) => !t.includes('{')); // a title with a device's name is not a setting
   assert.ok(labels.length >= 10, `About has its rows (${labels.length})`);
-  const generated = require(path.join(ROOT, 'android/tools/gen-search.js')).make();
+  const generated = androidText;
   const lines = generated.split('\n');
   for (const t of labels) {
     const onAbout = lines.filter((l) => l.startsWith(`        Entry(${JSON.stringify(t)},`) && l.endsWith('", "About", ""),'));
@@ -256,15 +255,16 @@ assert.ok(/guard let s = NavOrder\.load\(\) else/.test(tabsSource), 'the phone t
 }
 
 // The phones' copies.
-for (const g of ['android/tools/gen-search.js', 'ios/tools/gen-search.js']) {
-  const { make, OUT } = require(path.join(ROOT, g));
-  assert.strictEqual(fs.readFileSync(OUT, 'utf8'), make(), `${path.basename(OUT)} is out of date: run node ${g}`);
+for (const [g, OUT, generated] of [
+  ['android/tools/gen-search.js', android.OUT, androidText],
+  ['ios/tools/gen-search.js', iosGenerator.OUT, ios],
+]) {
+  assert.strictEqual(fs.readFileSync(OUT, 'utf8'), generated, `${path.basename(OUT)} is out of date: run node ${g}`);
 }
 
 // The iPhone's rows: a title's every branch, a literal card title and each tr() a title property
 // returns are indexed on the page that draws them; a title with a device's name is not.
 {
-  const ios = require(path.join(ROOT, 'ios/tools/gen-search.js')).make();
   const line = (en) => `        Entry(en: ${JSON.stringify(en)}, title: { tr(${JSON.stringify(en)}) }, k: "", page: "connection", dir: ""),`;
   for (const en of ['Not found on Wi-Fi yet', 'Not plugged in', 'Connected through the cable', 'Tailscale', 'Sign in required',
     'Disconnecting from Tailscale…', 'Off', 'Starting Tailscale…', 'Waiting for Tailscale device approval',
