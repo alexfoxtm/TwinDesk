@@ -9,7 +9,7 @@ struct ActivityEntry: Identifiable {
     let at: Double; let kind: String; let title: String; let text: String
     var truncated = false
     var copyable: Bool { kind == "clip" && !truncated }
-    var preview: String { String(text.prefix(20_000)) }
+    var preview: String { History.preview(text) }
     var id: String { "\(kind):\(at):\(title.prefix(30))" }
 }
 
@@ -54,8 +54,9 @@ struct ActivityView: View {
     }
 
     private var list: some View {
-        let all = core.peerMode ? core.peer.activity : computerActivity()
-        let list = Array((kind == "all" ? all : all.filter { $0.kind == kind }).prefix(200))
+        let peer = core.peerMode
+        let all = peer ? core.peer.activity : computerActivity()
+        let list = Array((peer && kind != "all" ? all.filter { $0.kind == kind } : all).prefix(200))
         return PageScroll(title: tr("Activity")) {
             Toggle(tr("Activity"), isOn: $on).font(.headline).glassCard()
             Text(tr("Clipboard, notifications and files, newest first.")).font(.subheadline).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
@@ -90,14 +91,16 @@ struct ActivityView: View {
     }
 
     private func computerActivity() -> [ActivityEntry] {
-        let clips = core.history.clip().map { entry in
+        let clipboard = core.history.clip()
+        let notifications = core.history.notifs()
+        let clips = (kind == "all" || kind == "clip" ? clipboard : []).map { entry in
             let title: String
             if entry.dir != "in" { title = tr("Copied here") }
             else if let name = entry.sourceName, !name.isEmpty { title = tr("Copied on {name}", ["name": name]) }
             else { title = tr("Clipboard") }
             return ActivityEntry(at: entry.at, kind: "clip", title: title, text: entry.text, truncated: !entry.clipCopyable)
         }
-        let notifs = core.history.notifs().map {
+        let notifs = (kind == "all" || kind == "notif" ? notifications : []).map {
             ActivityEntry(at: $0.at, kind: "notif", title: [$0.app, $0.title].filter { !$0.isEmpty }.joined(separator: ": "), text: $0.text)
         }
         let files = kind == "all" || kind == "file" ? receivedFiles.map {

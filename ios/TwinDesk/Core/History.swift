@@ -58,11 +58,17 @@ final class History {
     func clip() -> [Entry] { load(); return clipList }
     func notifs() -> [Entry] { load(); return notifList }
 
+    static func preview(_ text: String) -> String {
+        // A UTF-8 byte per character is the minimum. Longer inputs still need a grapheme boundary.
+        if text.isContiguousUTF8 && text.utf8.count <= clipLimit { return text }
+        return String(text.prefix(clipLimit))
+    }
+
     func addClip(_ dir: String, _ text: String, source: Computer? = nil) {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         if save { load() }
         clipList.removeAll { $0.text == text && $0.dir == dir && $0.sourceId == source?.id }
-        let preview = String(text.prefix(History.clipLimit))
+        let preview = History.preview(text)
         clipList.insert(Entry(at: Date().timeIntervalSince1970, text: preview, dir: dir, sourceId: source?.id, sourceName: source?.name, truncated: preview != text), at: 0)
         if clipList.count > History.max { clipList.removeLast(clipList.count - History.max) }
         write()
