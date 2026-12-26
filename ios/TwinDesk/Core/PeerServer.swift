@@ -260,14 +260,19 @@ final class PeerServer {
             }
         }
 
+        private static func chunkLength(_ line: String) -> Int64? {
+            // Screen packets normally have just a hex length. Keep the full parser for extensions and whitespace.
+            if let n = Int64(line, radix: 16) { return n }
+            guard let size = line.split(separator: ";", omittingEmptySubsequences: false).first else { return nil }
+            return Int64(size.trimmingCharacters(in: .whitespaces), radix: 16)
+        }
+
         private func chunkSize(_ cb: @escaping (Data?, Bool) -> Void) {
             func line(_ got: @escaping (String?) -> Void) {
                 conn.through(Data("\r\n".utf8), got)
             }
             line { s in
-                guard let s = s else { return cb(nil, true) }
-                guard let size = s.split(separator: ";", omittingEmptySubsequences: false).first,
-                      let n = Int64(size.trimmingCharacters(in: .whitespaces), radix: 16), n >= 0 else { return cb(nil, true) }
+                guard let s, let n = Self.chunkLength(s), n >= 0 else { return cb(nil, true) }
                 if n == 0 {
                     func trailers() {
                         line { t in
@@ -310,15 +315,21 @@ final class PeerServer {
         init(_ conn: Conn) { self.conn = conn }
         var address: String { conn.address }
 
-        func send(_ text: String) { conn.q.async { self.frame(0x1, Data(text.utf8)) } }
+        func send(_ text: String) { conn.q.async { self.frame(0x1, text.utf8) } }
 
-        func frame(_ op: UInt8, _ p: Data) {
+        func frame<Payload: Collection>(_ op: UInt8, _ p: Payload) where Payload.Element == UInt8 {
             if closed { return }
-            var h = Data([0x80 | op])
-            if p.count < 126 { h.append(UInt8(p.count)) }
-            else if p.count < 65536 { h.append(contentsOf: [126, UInt8(p.count >> 8), UInt8(p.count & 255)]) }
-            else { h.append(127); for i in (0..<8).reversed() { h.append(UInt8((p.count >> (i * 8)) & 255)) } }
-            conn.write(h + p)
+            let n = p.count
+            var frame = Data(capacity: n + (n < 126 ? 2 : n < 65536 ? 4 : 10))
+            frame.append(0x80 | op)
+            if n < 126 { frame.append(UInt8(n)) }
+            else if n < 65536 { frame.append(contentsOf: [126, UInt8(n >> 8), UInt8(n & 255)]) }
+            else {
+                frame.append(127)
+                withUnsafeBytes(of: UInt64(n).bigEndian) { frame.append(contentsOf: $0) }
+            }
+            frame.append(contentsOf: p)
+            conn.write(frame)
         }
 
         func close() {
