@@ -51,6 +51,19 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 // UTF-8 needs one to three bytes per UTF-16 unit (four for a pair). Keep the
 // platform encoder's exact replacement behavior when the bounds overlap the cap.
+// Another phone's file offer. Controls, ':', '/' and '\\' become '_'; "." and ".." cannot be stored.
+internal fun peerFileName(s: String): String {
+    val raw = wholeChars(s)
+    var dirty = false
+    for (c in raw) if (c <= '\u001f' || c == '/' || c == ':' || c == '\\') { dirty = true; break }
+    val cleaned = if (!dirty) raw else buildString(raw.length) {
+        for (c in raw) append(if (c <= '\u001f' || c == '/' || c == ':' || c == '\\') '_' else c)
+    }
+    var n = cleaned.trim()
+    if (n.isEmpty() || n == "." || n == "..") n = "file"
+    return cutName(n)
+}
+
 internal fun peerClipFits(text: String): Boolean =
     text.length <= Proto.CLIP_MAX_BYTES / 3 ||
         (text.length <= Proto.CLIP_MAX_BYTES && text.toByteArray().size <= Proto.CLIP_MAX_BYTES)
@@ -1045,11 +1058,7 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
         core.changed()
     }
 
-    private fun clean(s: String): String {
-        var n = wholeChars(s).replace(Regex("[\\u0000-\\u001f/:\\\\]"), "_").trim()
-        if (n.isEmpty() || n == "." || n == "..") n = "file"
-        return cutName(n)
-    }
+    private fun clean(s: String) = peerFileName(s)
 
     // ---- requests: the other phone's Messages, Photos, Files, screen ----
 

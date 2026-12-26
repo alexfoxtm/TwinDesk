@@ -9,20 +9,18 @@ import org.json.JSONArray
 
 object Lan {
     private const val MAX = 3
-    private val V4 = Regex("^(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})$")
 
     fun isPrivate(a: String): Boolean {
-        val m = V4.find(a) ?: return false
-        val b1 = m.groupValues[1].toInt()
-        val b2 = m.groupValues[2].toInt()
+        val o = v4Octets(a) ?: return false
+        val b1 = o[0]
+        val b2 = o[1]
         return b1 == 10 || (b1 == 172 && b2 in 16..31) || (b1 == 192 && b2 == 168)
     }
 
     // 169.254.1.0 to 169.254.254.255 (RFC 3927): two devices on a network with no DHCP server (from PR #294).
     fun isLinkLocal(a: String): Boolean {
-        val m = V4.find(a) ?: return false
-        val (b1, b2, b3, b4) = m.destructured
-        return b1.toInt() == 169 && b2.toInt() == 254 && b3.toInt() in 1..254 && b4.toInt() in 0..255
+        val o = v4Octets(a) ?: return false
+        return o[0] == 169 && o[1] == 254 && o[2] in 1..254 && o[3] in 0..255
     }
 
     private fun usable(a: String) = isPrivate(a) || isLinkLocal(a)
@@ -45,9 +43,74 @@ object Lan {
     // narrower, as most LANs), nearest first. None when the phone has no private address (mobile data).
     fun reachable(lan: List<String>, mine: List<String> = mine()): List<String> {
         if (mine.isEmpty()) return emptyList()
-        val prefixes = mine.map { it.split('.').take(2).joinToString(".") }
-        val near = lan.filter { a -> prefixes.any { a.startsWith("$it.") } }
-        val sameThree = mine.map { it.substringBeforeLast('.') }
-        return near.sortedBy { a -> if (sameThree.any { a.startsWith("$it.") }) 0 else 1 }
+        val first = ArrayList<String>()
+        val second = ArrayList<String>()
+        for (a in lan) {
+            var near = false
+            var close = false
+            for (m in mine) {
+                if (!near && prefixDot(a, m, twoOctetPrefixLen(m))) near = true
+                if (!close && prefixDot(a, m, threeOctetPrefixLen(m))) close = true
+            }
+            if (!near) continue
+            if (close) first.add(a) else second.add(a)
+        }
+        if (first.isEmpty()) return if (second.isEmpty()) emptyList() else second
+        if (second.isNotEmpty()) first.addAll(second)
+        return first
+    }
+
+    // Same addresses the old matcher accepted, including one trailing line break (`$` matches before it).
+    private fun v4Octets(a: String): IntArray? {
+        var i = 0
+        val out = IntArray(4)
+        for (part in 0..3) {
+            if (i >= a.length || a[i] !in '0'..'9') return null
+            var v = 0
+            var digits = 0
+            while (i < a.length && a[i] in '0'..'9') {
+                digits++
+                if (digits > 3) return null
+                v = v * 10 + (a[i] - '0')
+                i++
+            }
+            out[part] = v
+            if (part < 3) {
+                if (i >= a.length || a[i] != '.') return null
+                i++
+            }
+        }
+        if (!oneLineEnd(a, i)) return null
+        return out
+    }
+
+    private fun oneLineEnd(s: String, i: Int): Boolean {
+        val left = s.length - i
+        if (left == 0) return true
+        if (left == 2 && s[i] == '\r' && s[i + 1] == '\n') return true
+        if (left != 1) return false
+        val c = s[i]
+        return c == '\n' || c == '\r' || c == '\u0085' || c == '\u2028' || c == '\u2029'
+    }
+
+    private fun twoOctetPrefixLen(s: String): Int {
+        var dots = 0
+        for (i in s.indices) if (s[i] == '.') {
+            dots++
+            if (dots == 2) return i
+        }
+        return s.length
+    }
+
+    private fun threeOctetPrefixLen(s: String): Int {
+        val i = s.lastIndexOf('.')
+        return if (i < 0) s.length else i
+    }
+
+    private fun prefixDot(a: String, p: String, prefixLen: Int): Boolean {
+        val need = prefixLen + 1
+        if (a.length < need || p.length < prefixLen) return false
+        for (i in 0 until prefixLen) if (a[i] != p[i]) return false
+        return a[prefixLen] == '.'
     }
 }

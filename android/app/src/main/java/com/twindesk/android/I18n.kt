@@ -85,14 +85,58 @@ object I18n {
     fun text(key: String): String = (if (lang == "en") null else messages[key]) ?: key.substringAfter('|')
 }
 
-private val VAR = Regex("\\{(\\w+)\\}")
-
 // The text in this phone's language. {name} parts are filled once, so braces or dollars in a
-// device's name stay as they are.
+// device's name stay as they are. A name is ASCII [A-Za-z0-9_], the same set as \w without Unicode.
 fun tr(text: String, vararg vars: Pair<String, Any?>): String {
     val s = I18n.text(text)
     if (vars.isEmpty()) return s
-    return VAR.replace(s) { m -> vars.firstOrNull { it.first == m.groupValues[1] }?.second?.toString() ?: m.value }
+    return fill(s, vars)
+}
+
+private fun fill(s: String, vars: Array<out Pair<String, Any?>>): String {
+    val n = s.length
+    val brace = s.indexOf('{')
+    if (brace < 0) return s
+    val sb = StringBuilder(n)
+    var last = 0
+    var changed = false
+    var i = brace
+    while (i < n) {
+        if (s[i] == '{') {
+            var j = i + 1
+            while (j < n) {
+                val c = s[j]
+                if (c in '0'..'9' || c in 'A'..'Z' || c in 'a'..'z' || c == '_') j++ else break
+            }
+            if (j > i + 1 && j < n && s[j] == '}') {
+                var value: String? = null
+                var found = false
+                for (v in vars) {
+                    val key = v.first
+                    if (key.length == j - (i + 1)) {
+                        var eq = true
+                        for (k in key.indices) if (s[i + 1 + k] != key[k]) { eq = false; break }
+                        if (eq) {
+                            found = true
+                            value = v.second?.toString()
+                            break
+                        }
+                    }
+                }
+                if (found && value != null) {
+                    sb.append(s, last, i).append(value)
+                    changed = true
+                    i = j + 1
+                    last = i
+                    continue
+                }
+            }
+        }
+        i++
+    }
+    if (!changed) return s
+    if (last < n) sb.append(s, last, n)
+    return sb.toString()
 }
 
 // "1 file" / "3 files", in this phone's language (Files.plural stays English for the computer).
