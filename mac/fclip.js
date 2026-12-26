@@ -22,6 +22,7 @@ const { connectionOf } = require('../shared/asked-send.js');
 const { reserveFileWrite } = require('./drop.js');
 
 const T = P.T;
+const MODS = { ControlLeft: 'Control', ControlRight: 'Control', AltLeft: 'Alt', AltRight: 'Alt', ShiftLeft: 'Shift', ShiftRight: 'Shift', MetaLeft: 'Command', MetaRight: 'Command' };
 const DESKTOP = path.join(os.homedir(), 'Desktop');
 // This fork and upstream TwinDesk are not apps to paste files into.
 function ownBundle(id) {
@@ -59,7 +60,11 @@ class FileClip extends EventEmitter {
     server.on(`t:${T.FCLIP_OFFER}`, (m, ctx, ws) => {
       const route = source(ctx, ws);
       if (!route || typeof m.id !== 'string' || !Array.isArray(m.items)) return;
-      const items = m.items.slice(0, 1000).map((i) => ({ name: String(i.name || '').slice(0, 200), dir: !!i.dir, size: Number(i.size) || 0 }));
+      const items = m.items.slice(0, 1000);
+      for (const [index, i] of items.entries()) {
+        if (typeof i?.name !== 'string') return;
+        items[index] = { name: i.name.slice(0, 200), dir: !!i.dir, size: Number(i.size) || 0 };
+      }
       this.incoming = { id: m.id, from: route.deviceId, route, items, files: Number(m.files) || 0, bytes: Number(m.bytes) || 0, at: Date.now() };
       this.emit('change');
     });
@@ -168,24 +173,26 @@ class FileClip extends EventEmitter {
   // are sent: our own copy/paste shortcut becomes `fclip.key`, so it happens where the pointer is.
   // Returns true when the event was used up.
   intercept(e) {
-    const MODS = { ControlLeft: 'Control', ControlRight: 'Control', AltLeft: 'Alt', AltRight: 'Alt', ShiftLeft: 'Shift', ShiftRight: 'Shift', MetaLeft: 'Command', MetaRight: 'Command' };
+    if (e.t !== T.K_KEY_DOWN && e.t !== T.K_KEY_UP) return false;
     if (!this.held) this.held = new Set();
     if (!this.eaten) this.eaten = new Set();
-    if (e.t !== T.K_KEY_DOWN && e.t !== T.K_KEY_UP) return false;
     if (MODS[e.code]) {
       if (e.t === T.K_KEY_DOWN) this.held.add(e.code);
       else this.held.delete(e.code);
       return false;
     }
     if (e.t === T.K_KEY_UP) return this.eaten.delete(e.code);
-    if (this.cfg.shortcuts === false) return false;
-    const mods = [...new Set([...this.held].map((c) => MODS[c]))].sort().join('+');
+    const cfg = this.cfg;
+    if (cfg.shortcuts === false) return false;
     const key = /^Key[A-Z]$/.test(e.code) ? e.code.slice(3) : /^Digit\d$/.test(e.code) ? e.code.slice(5) : e.code;
+    // Most keystrokes cannot be either shortcut, regardless of held modifiers.
+    if (!String(cfg.copyKeys || '').endsWith(key) && !String(cfg.pasteKeys || '').endsWith(key)) return false;
+    const mods = [...new Set([...this.held].map((c) => MODS[c]))].sort().join('+');
     const match = (acc) => {
       const parts = String(acc || '').split('+');
       return parts.pop() === key && parts.sort().join('+') === mods;
     };
-    const action = match(this.cfg.copyKeys) ? 'copy' : match(this.cfg.pasteKeys) ? 'paste' : '';
+    const action = match(cfg.copyKeys) ? 'copy' : match(cfg.pasteKeys) ? 'paste' : '';
     if (!action) return false;
     this.eaten.add(e.code);
     this.server.sendToClient({ t: T.FCLIP_KEY, action });
