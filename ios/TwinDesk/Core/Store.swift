@@ -35,6 +35,9 @@ final class Store {
     // there is ended, unless a new pairing was saved first. Empty again once a removal is saved.
     private var ended: Set<PairRecord> = []
     private var ending: Set<String> = []
+    // Only hosts() takes the fast path. Authorization (hostsRead/whileSaved) and
+    // read-modify-write operations still require a fresh, readable Keychain.
+    private var cachedHosts: [String: [Computer]] = [:]
 
     let deviceId: String
 
@@ -88,6 +91,7 @@ final class Store {
     // list: "hosts" (computers), or "peerHosts" (phones, Peer.swift), kept apart.
     func hosts(_ list: String = "hosts") -> [Computer] {
         lock.lock(); defer { lock.unlock() }
+        if ending.isEmpty, let cached = cachedHosts[list] { return cached }
         return readHosts(list)
     }
 
@@ -105,8 +109,10 @@ final class Store {
     // ended is not here even while the Keychain still holds it, and its removal is retried. nil when
     // the Keychain could not be read now (locked, an error, unreadable data): not "nothing paired".
     private func readHostsOrNil(_ list: String = "hosts") -> [Computer]? {
+        cachedHosts[list] = nil
         guard let hosts = keychainHosts(list) else { return nil }
         for h in hosts where ending.contains(endKey(h.id, list)) {
+            cachedHosts.removeAll() // ended records apply across both lists
             ended.insert(PairRecord(id: h.id, fp: h.fp, token: h.token))
         }
         let kept = hosts.filter { !isEnded($0) }
@@ -114,6 +120,7 @@ final class Store {
             // Nothing ended is left in this list, so what was kept for it goes too.
             for h in hosts where isEnded(h) { forgetDefaults(h.id, list) }
             ending = ending.filter { !$0.hasPrefix(endKey("", list)) }
+            cachedHosts[list] = kept
         }
         return kept
     }
@@ -143,18 +150,22 @@ final class Store {
 
     @discardableResult
     private func writeHosts(_ list: [Computer], _ account: String = "hosts") -> Bool {
+        cachedHosts[account] = nil
         guard let data = try? JSONEncoder().encode(list) else { return false }
         let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
                                 kSecAttrAccount as String: account]
         // After first unlock: the app reconnects in the background while the phone is locked.
         let attrs: [String: Any] = [kSecValueData as String: data, kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
-        let result = SecItemUpdate(q as CFDictionary, attrs as CFDictionary)
+        var result = SecItemUpdate(q as CFDictionary, attrs as CFDictionary)
         if result == errSecItemNotFound {
             var add = q
             for (k, v) in attrs { add[k] = v }
-            return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
+            result = SecItemAdd(add as CFDictionary, nil)
         }
-        return result == errSecSuccess
+        guard result == errSecSuccess else { return false }
+        // A raw Forget can leave another previously refused record on disk.
+        if !list.contains(where: isEnded) { cachedHosts[account] = list }
+        return true
     }
 
     func host(_ id: String, _ list: String = "hosts") -> Computer? { hosts(list).first { $0.id == id } }
@@ -250,6 +261,7 @@ final class Store {
     @discardableResult
     func forgetHost(_ id: String, _ list: String = "hosts") -> Bool {
         lock.lock(); defer { lock.unlock() }
+        cachedHosts.removeAll()
         guard let hosts = keychainHosts(list) else {
             ending.insert(endKey(id, list))
             forgetDefaults(id, list)
@@ -269,6 +281,7 @@ final class Store {
     @discardableResult
     func forgetHost(_ record: PairRecord, _ list: String = "hosts") -> Bool {
         lock.lock(); defer { lock.unlock() }
+        cachedHosts.removeAll()
         ended.insert(record)
         guard let hosts = keychainHosts(list),
               hosts.first(where: { $0.id == record.id }).flatMap({ PairRecord(id: $0.id, fp: $0.fp, token: $0.token) }) == record,

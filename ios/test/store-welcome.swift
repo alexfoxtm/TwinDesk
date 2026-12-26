@@ -10,11 +10,13 @@ import Security
 
 // ---- an in-memory Keychain, with the failures the app must survive ----
 var keychain: [String: Data] = [:]
+var keychainReads = 0
 var keychainReadFails = false
 var keychainWriteFails = false
 
 func SecItemCopyMatching(_ query: CFDictionary, _ result: UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus {
     let account = (query as NSDictionary)[kSecAttrAccount as String] as? String ?? ""
+    keychainReads += 1
     if keychainReadFails { return errSecInteractionNotAllowed }
     guard let data = keychain[account] else { return errSecItemNotFound }
     result?.pointee = data as CFTypeRef
@@ -84,6 +86,19 @@ struct StoreWelcomeTest {
     static func main() {
         let store = Store.shared
 
+        // A locked first read must not turn into a cached "no pairings".
+        let cached = mac("cached", "a", "token-cached")
+        keychain["hosts"] = try! JSONEncoder().encode([cached])
+        keychainReadFails = true
+        precondition(store.hostsRead() == nil && store.hosts().isEmpty)
+        keychainReadFails = false
+        let cold = keychainReads
+        for _ in 0..<60 { precondition(store.hosts() == [cached]) }
+        precondition(keychainReads == cold + 1, "one successful read warms the list")
+        precondition(store.forgetHost(cached.id))
+        let saved = keychainReads
+        precondition(store.hosts().isEmpty && keychainReads == saved, "Forget writes through")
+
         // A welcome commits the record it started from.
         reset()
         let a = mac("mac-a", "a", "token-a")
@@ -99,7 +114,9 @@ struct StoreWelcomeTest {
         precondition(!store.forgetHost("mac-w"), "the failed removal is reported")
         precondition(!store.commitWelcome(w, from: PairRecord(w)!), "an ended pairing never commits again")
         precondition(keychainIds().contains("mac-w"), "the Keychain still holds it")
-        precondition(store.host("mac-w") == nil, "but no read gives it back")
+        let retry = keychainReads
+        for _ in 0..<2 { precondition(store.host("mac-w") == nil, "no read gives it back") }
+        precondition(keychainReads == retry + 2, "every read retries an unsaved Forget")
         precondition(store.forgetUnsaved(), "and the person is still told")
         UserDefaults.standard.set("on", forKey: "sync.mac-w")
         keychainWriteFails = false

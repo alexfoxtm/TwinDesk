@@ -103,6 +103,7 @@ struct FilesReceivedTests {
         precondition(files.onMessage(Proto.T.fileChunk, ["id": id, "seq": 0, "data": bytes.base64EncodedString()]))
         let sha = Data(SHA256.hash(data: bytes)).hex
         precondition(files.onMessage(Proto.T.fileEnd, ["id": id, "sha256": sha]))
+        precondition(spinMain { !files.receiving } && files.batches[0].ok && files.batches[0].got == bytes.count)
     }
 
     // A kept receive paused or dropped before the computer answers file.resume: off and have
@@ -141,6 +142,7 @@ struct FilesReceivedTests {
         offer("k1", "kb1")
         fill("k1", ranges[0].len)
         precondition(files.onMessage(Proto.T.fileCancel, ["id": "k1", "pause": true]))
+        precondition(spinMain { !files.receiving })
         precondition(exists(url), "a paused receive with a whole range is kept")
         let h0 = Fx2.hashRanges(url, ranges, 1)!.hashes
 
@@ -149,12 +151,14 @@ struct FilesReceivedTests {
         offer("k2", "kb2")
         precondition(resumeHashes(core, "k2") == h0, "a kept prefix is proposed in file.accept")
         precondition(files.onMessage(Proto.T.fileCancel, ["id": "k2", "pause": true]))
+        precondition(spinMain { !files.receiving })
         precondition(exists(url), "a pause before file.resume keeps the proposed prefix")
 
         // A dropped session keeps it too (onClosed).
         offer("k3", "kb3")
         precondition(resumeHashes(core, "k3") == h0)
         files.onClosed()
+        precondition(spinMain { !files.receiving })
         precondition(exists(url), "a dropped session keeps the proposed prefix")
 
         // Another relative path, size or computer is not this prefix: it starts at 0.
@@ -179,6 +183,7 @@ struct FilesReceivedTests {
         try! fh.close()
         precondition(files.onMessage(Proto.T.fileCancel, ["id": "k7", "pause": true]))
         offer("k8", "kb8")
+        precondition(spinMain { accept(core, "k8") != nil })
         guard let flipped = resumeHashes(core, "k8") else { fatalError("the flipped prefix is still a prefix") }
         precondition(flipped != h0, "a flipped byte is hashed again, not trusted from the old proposal")
 
@@ -187,6 +192,7 @@ struct FilesReceivedTests {
         precondition(fileSize(url) == 0, "the answer 0 truncates the file")
         precondition(files.onMessage(Proto.T.fileCancel, ["id": "k8", "pause": true]))
         offer("k9", "kb9")
+        precondition(spinMain { accept(core, "k9") != nil })
         precondition(resumeHashes(core, "k9") == nil, "a truncated prefix is not resurrected")
     }
 
@@ -206,6 +212,7 @@ struct FilesReceivedTests {
         }
         func pause(_ id: String) {
             precondition(files.onMessage(Proto.T.fileCancel, ["id": id, "pause": true]))
+            precondition(spinMain { !files.receiving })
         }
         // One whole leading range arrives, then the computer pauses: the file is kept.
         func keepOneRange(_ id: String, _ rel: String) -> URL {
@@ -489,6 +496,53 @@ struct FilesReceivedTests {
         precondition(dirEntries(pullTmp).isEmpty, "normal pull cleans up fx-* temp file")
     }
 
+    // Block the actual writer so every terminal message arrives before its chunks run.
+    static func queuedTermination() {
+        let core = Core()
+        let files = core.files
+        let size: Int64 = (9 << 20) + 1
+        let prefix = Int(Fx2.plan(size)[0].len)
+        let bytes = Data(repeating: 47, count: Proto.fileChunkBytes)
+        let data = bytes.base64EncodedString()
+        for action in ["end", "cancel", "batch", "close", "bad"] {
+            let name = "queued-\(action).bin"
+            let url = testRoot.appendingPathComponent(name)
+            let count = action == "close" ? prefix / bytes.count : 2
+            let total = action == "close" ? size : Int64(count * bytes.count)
+            precondition(files.onMessage(Proto.T.fileOffer, ["id": action, "rel": name, "size": total, "drop": "send"]))
+            let gate = DispatchSemaphore(value: 0)
+            files.io.async { precondition(gate.wait(timeout: .now() + 5) == .success) }
+            for seq in 0..<count {
+                precondition(files.onMessage(Proto.T.fileChunk, ["id": action, "seq": action == "bad" ? 1 : seq, "data": data]))
+            }
+            switch action {
+            case "end", "bad":
+                let sha = Data(SHA256.hash(data: bytes + bytes)).hex
+                precondition(files.onMessage(Proto.T.fileEnd, ["id": action, "sha256": sha]))
+            case "cancel": precondition(files.onMessage(Proto.T.fileCancel, ["id": action]))
+            case "batch": precondition(files.onMessage(Proto.T.fileCancel, ["id": action, "batch": action, "_filesRoute": core.link.route!]))
+            default: files.onClosed()
+            }
+            precondition(fileSize(url) == 0 && files.receiving, "no writes or close ahead of io")
+            if action != "close" { precondition(!files.batches[0].finished, "no terminal receipt before queued bytes") }
+            gate.signal()
+            precondition(spinMain { !files.receiving })
+            let row = files.batches[0]
+            precondition(row.finished && row.ok == (action == "end"))
+            switch action {
+            case "end": precondition(read(url) == bytes + bytes && row.got == total && Files.partialRun(url) == nil)
+            case "close":
+                precondition(fileSize(url) == Int64(prefix) && row.got == Int64(prefix))
+                precondition(files.onMessage(Proto.T.fileOffer, ["id": "retry", "rel": name, "size": size, "drop": "send"]))
+                precondition(resumeHashes(core, "retry") == Fx2.hashRanges(url, Fx2.plan(size), 1)?.hashes)
+                precondition(files.onMessage(Proto.T.fileCancel, ["id": "retry"]))
+            default:
+                precondition(!exists(url))
+                precondition(row.got == (action == "bad" ? 0 : total))
+            }
+        }
+    }
+
     static func main() {
         let base = testBase.appendingPathComponent("Documents", isDirectory: true).appendingPathComponent("Received", isDirectory: true)
         testRoot = base
@@ -513,6 +567,7 @@ struct FilesReceivedTests {
         transfer(files, core, id: "f4", batch: "b4", rel: "flat.txt", "two")
         precondition(read(base.appendingPathComponent("flat.txt")) == Data("one".utf8))
         precondition(read(base.appendingPathComponent("flat 2.txt")) == Data("two".utf8))
+        queuedTermination()
         keptPrefix()
         keptExpiry()
         adoptOwnership()

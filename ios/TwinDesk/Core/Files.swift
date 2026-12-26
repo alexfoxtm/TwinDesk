@@ -99,8 +99,13 @@ final class Files: Feature {
         var have: [String] = [] // the proposal the computer accepted (fx2 skips these ranges)
         let fx2Done = Fx2.Finished() // fx2: the ranges finished, in whatever order they arrive (locked: the fx2 queue writes, keep() reads)
         var off: Int64 = 0 // where the computer's bytes start (file.resume)
+        // Main admits messages. From the first chunk through close, only io touches
+        // the offset, proposal, sequence, byte count, and running hash.
         var started = false
-        var seeded = false
+        var ending = false
+        var chunkError: String? // io only
+        var reportAt = -Double.infinity // io only
+        var reported: Int64 = 0 // chunk progress delivered on main
         init(id: String, batch: String, name: String, rel: String, size: Int64, url: URL, handle: FileHandle, from: String) {
             self.id = id; self.batch = batch; self.name = name; self.rel = rel; self.size = size; self.url = url; self.handle = handle; self.from = from
         }
@@ -206,9 +211,10 @@ final class Files: Feature {
     // screen is off was never pulled (the app suspended: the computer's 10 s wait for file.pull ran
     // out) and its file.chunk stopped when the session dropped.
     private var task: UIBackgroundTaskIdentifier = .invalid
-    var busy: Bool { !incoming.isEmpty || !outgoing.isEmpty }
+    private var closing = 0 { didSet { keepRunning() } }
+    var busy: Bool { receiving || !outgoing.isEmpty }
     // What the Doctor's Files row can truthfully name, by direction.
-    var receiving: Bool { !incoming.isEmpty }
+    var receiving: Bool { !incoming.isEmpty || closing > 0 }
     var sending: Bool { !outgoing.isEmpty }
     private func keepRunning() {
         let busy = self.busy
@@ -231,11 +237,13 @@ final class Files: Feature {
     private var cancelledFileIDs: [String: Set<String>] = [:] // Known IDs for a retry, or an empty set for a retired batch.
     private var fxBroken = false
     private var fx2Broken = false // fx2 failed before a byte went: the fx way for the rest of the session
-    private let io = DispatchQueue(label: "td.files")
+    let io = DispatchQueue(label: "td.files")
+    // An outbound send can wait for the link to drain. Never strand receives behind it.
+    private let uploads = DispatchQueue(label: "td.files.upload")
     private var pumping = false
     var pullTempDir: () -> URL = { FileManager.default.temporaryDirectory } // tests isolate fx-* temp files
     var onPullCopyChunk: (() -> Void)? // tests synchronize mid-copy cancellation
-    func drainIO() { io.sync {} }
+    func drainIO() { io.sync {}; uploads.sync {} }
 
     // An interrupted receive worth continuing: its complete leading ranges, by computer, relative
     // path and size. The file stays in Received until it is resumed, dropped, or keptMs passes
@@ -248,6 +256,8 @@ final class Files: Feature {
         let at: Date
     }
     private var kept: [String: Kept] = [:]
+    private var keeping: [String: Incoming] = [:]
+    private var waitingOffers: [String: UUID] = [:]
     private static let keptMax = 8
     static let keptMs: TimeInterval = 24 * 3600
     var now: () -> Date = Date.init // the tests move the clock past keptMs
@@ -301,20 +311,35 @@ final class Files: Feature {
     // Keep the complete leading ranges of a file the computer cut off or paused. Less than one
     // whole range, or a whole file, is not worth a continuation: the file goes.
     private func keep(_ f: Incoming) {
-        f.stopAndClose()
-        // fx2 finishes ranges out of order and pre-sizes the file, so the prefix is what finished
-        // in order, not the file's length or a byte count. A range named past a file shortened by
-        // an early failure is forgotten: the prefix still in the file is kept.
+        guard !f.ending else { return } // end/abort already owns this handle
         let key = Self.keptKey(f.from, f.rel, f.size)
-        if let old = kept.removeValue(forKey: key), old.url != f.url { try? FileManager.default.removeItem(at: old.url) }
-        // A kept file's proposed ranges are in it already: the computer has not answered
-        // file.resume, so off and have are still empty and only the proposal names them.
-        guard let prefix = Fx2.keepable(f.url, size: f.size, off: f.off, got: f.got, fx2: f.fx2Done.snapshot(), have: f.have, proposal: f.proposal) else {
-            try? FileManager.default.removeItem(at: f.url)
-            return
+        if !f.started { f.stopAndClose() } // interrupt an active pull immediately
+        let row = batches.first { $0.id == f.batch && $0.dir == "in" && !$0.finished }?.rowID
+        keeping[key] = f
+        closing += 1
+        io.async {
+            f.closeHandle()
+            // fx2 writes out of order. Before file.resume only the proposal names
+            // the prefix. Re-read the actual ranges in either case.
+            let prefix = f.chunkError == nil ? Fx2.keepable(f.url, size: f.size, off: f.off, got: f.got,
+                fx2: f.fx2Done.snapshot(), have: f.have, proposal: f.proposal) : nil
+            if prefix == nil { try? FileManager.default.removeItem(at: f.url) }
+            DispatchQueue.main.async {
+                defer { self.closing -= 1 }
+                // Detaching the file fences late progress. Credit its remaining
+                // bytes only to the original row, even if the next link reuses the id.
+                if f.started, let i = self.batches.firstIndex(where: { $0.rowID == row }) {
+                    self.batches[i].got += f.got - f.reported
+                }
+                if self.keeping[key] === f { self.keeping[key] = nil }
+                if let old = self.kept.removeValue(forKey: key), old.url != f.url { try? FileManager.default.removeItem(at: old.url) }
+                if let prefix {
+                    self.kept[key] = Kept(from: f.from, rel: f.rel, size: f.size, url: f.url, hashes: prefix.hashes, at: self.now())
+                    self.pruneKept()
+                }
+                self.core.changed()
+            }
         }
-        kept[key] = Kept(from: f.from, rel: f.rel, size: f.size, url: f.url, hashes: prefix.hashes, at: now())
-        pruneKept()
     }
 
     private func dropKept(_ key: String) {
@@ -429,6 +454,7 @@ final class Files: Feature {
         batchCancelIDs.removeAll()
         pendingFileAcks.removeAll()
         expected.removeAll()
+        waitingOffers.removeAll()
         pasteFileIDs.removeAll()
         cancelledFileIDs.removeAll()
         if let prompt = sharePrompt {
@@ -436,9 +462,8 @@ final class Files: Feature {
             shareError = tr("Couldn’t send to {name}", ["name": prompt.hostName])
         }
         for file in outgoing { file.state = "cancelled"; file.stop?() }
-        let activeIncoming = Array(incoming.values)
+        for f in incoming.values { keep(f) } // a dropped session may be continued
         incoming.removeAll()
-        for f in activeIncoming { keep(f) } // a dropped session may be continued
         outgoing.removeAll()
         var interrupted = [String]()
         for i in batches.indices where !batches[i].finished {
@@ -465,13 +490,19 @@ final class Files: Feature {
             let id = m.str("id", max: 128)
             if !m.bool("pause"), let batch = m["batch"] as? String, !batch.isEmpty {
                 if let route = m["_filesRoute"] as? Link.FileRoute, core.link.fileRouteCurrent(route) {
+                    waitingOffers[id] = nil
                     cancelIncomingBatch(batch, id: id, route: route)
                 }
                 return true
             }
+            waitingOffers[id] = nil
             if m.bool("pause") {
                 // The computer paused its batch: keep what arrived for its continuation.
-                if let f = incoming.removeValue(forKey: id) { keep(f) }
+                if let f = incoming[id], !f.ending {
+                    keep(f)
+                    incoming[id] = nil
+                    core.changed()
+                }
                 return true
             }
             pendingFileAcks.removeValue(forKey: id)
@@ -539,7 +570,7 @@ final class Files: Feature {
 
     private func offer(_ m: JSON) {
         let id = m.str("id", max: 128)
-        guard !id.isEmpty, incoming[id] == nil else { return }
+        guard !id.isEmpty, incoming[id] == nil, waitingOffers[id] == nil else { return }
         let drop = m.str("drop")
         guard ["send", "paste", "drag", "rezume"].contains(drop) else { return refuse(id, "not_allowed") }
         let size = m.int64("size", -1)
@@ -548,6 +579,24 @@ final class Files: Feature {
         let relRaw = m.str("rel", max: 4096).isEmpty ? m.str("name", max: 4096) : m.str("rel", max: 4096)
         let rel = relRaw.split(separator: "/").map { clean(String($0)) }
         guard let name = rel.last else { return refuse(id, "bad_name") }
+        let from = core.link.host?.id ?? ""
+        let relPath = rel.joined(separator: "/")
+        let keptKey = Self.keptKey(from, relPath, size)
+        if keeping[keptKey] != nil {
+            // A quick retry must see the queued prefix, on this same link only.
+            guard let route = m["_filesRoute"] as? Link.FileRoute ?? core.link.fileRoute() else { return }
+            let ticket = UUID()
+            waitingOffers[id] = ticket
+            io.async {
+                DispatchQueue.main.async {
+                    guard self.waitingOffers[id] == ticket else { return }
+                    self.waitingOffers[id] = nil
+                    if self.core.link.fileRouteCurrent(route) { self.offer(m) }
+                }
+            }
+            return
+        }
+        if batches.contains(where: { $0.id == batchId && $0.dir == "in" && $0.cancelled && !$0.finished }) { return refuse(id, "not_allowed") }
         if let retired = cancelledFileIDs[batchId], retired.isEmpty || retired.contains(id) { return refuse(id, "not_allowed") }
         if !batches.contains(where: { $0.id == batchId && $0.dir == "in" && !$0.finished }) {
             if cancelledFileIDs[batchId] != nil && (drop != "paste" || expected[batchId] != .paste) { return refuse(id, "not_allowed") }
@@ -560,9 +609,6 @@ final class Files: Feature {
         if drop == "paste", !pasteFileIDs[batchId, default: []].insert(id).inserted { return refuse(id, "not_allowed") }
         // A file the computer may continue: the complete leading ranges we kept for this computer,
         // relative path and size. It writes into the same file, from the offset the computer answers.
-        let from = core.link.host?.id ?? ""
-        let relPath = rel.joined(separator: "/")
-        let keptKey = Self.keptKey(from, relPath, size)
         pruneKept()
         if let rec = kept.removeValue(forKey: keptKey) {
             if let proposal = Fx2.propose(rec.hashes, of: size), FileManager.default.fileExists(atPath: rec.url.path),
@@ -609,8 +655,6 @@ final class Files: Feature {
     // The first byte of a receive: where it comes from. A proposal the computer did not honour
     // (no file.resume, or another offset) starts the file over.
     private func begin(_ f: Incoming, _ m: JSON) {
-        guard !f.started else { return }
-        f.started = true
         let off = Fx2.resumeOffset(m.has("off") ? m.int64("off", -1) : nil, proposal: f.proposal, size: f.size)
         if off == 0 {
             // The computer did not start after the proposal: its bytes are cut off, so the
@@ -620,8 +664,7 @@ final class Files: Feature {
         }
         f.seek(toOffset: UInt64(off))
         f.off = off
-        if off > 0, !f.seeded {
-            f.seeded = true
+        if off > 0 {
             if let whole = Fx2.hashRanges(f.url, Fx2.plan(f.size), f.proposal.count)?.whole { f.hash = whole }
         }
     }
@@ -629,7 +672,7 @@ final class Files: Feature {
     // file.resume: the computer checked what we proposed and starts at off. Anything else means
     // the file starts over.
     private func resume(_ m: JSON) {
-        guard let f = incoming[m.str("id", max: 128)], !f.proposal.isEmpty, !f.started else { return }
+        guard let f = incoming[m.str("id", max: 128)], !f.started, !f.ending, !f.proposal.isEmpty else { return }
         let off = Fx2.resumeOffset(m.has("off") ? m.int64("off", -1) : nil, proposal: f.proposal, size: f.size)
         f.off = off
         f.have = off > 0 ? f.proposal : []
@@ -644,35 +687,105 @@ final class Files: Feature {
     }
 
     private func chunk(_ m: JSON) {
-        guard let f = incoming[m.str("id", max: 128)] else { return }
-        if f.pulling && f.stop2 != nil && f.got == 0 { drop2(f) } // the computer gave up on fx2 (no bytes in time): its chunks instead
+        guard let f = incoming[m.str("id", max: 128)], !f.ending else { return }
+        if f.pulling && f.stop2 != nil && f.got == 0 { drop2(f) } // fx2 timed out before the first byte
         if f.pulling { return abort(f.id, "out of order", tell: true) }
-        begin(f, m)
-        guard let d = Data(base64Encoded: m.str("data", max: Proto.fileChunkBytes * 2)), m.int("seq") == f.seq,
-              f.off + f.got + Int64(d.count) <= f.size else { return abort(f.id, "out of order", tell: true) }
-        do { try f.write(d) }
-        catch { return abort(f.id, "write failed: \(error.localizedDescription)", tell: true) }
-        f.seq += 1
-        f.hash.update(data: d)
-        f.got += Int64(d.count)
-        addGot(f.batch, Int64(d.count))
+        let first = !f.started
+        f.started = true
+        io.async {
+            guard f.chunkError == nil else { return }
+            if first { self.begin(f, m) }
+            guard m.int("seq") == f.seq,
+                  let encoded = m["data"] as? String, encoded.utf8.count <= Proto.fileChunkBytes * 2,
+                  let d = Data(base64Encoded: encoded),
+                  f.off + f.got + Int64(d.count) <= f.size else { return self.chunkFailed(f, "out of order") }
+            do { try f.write(d) }
+            catch { return self.chunkFailed(f, "write failed: \(error.localizedDescription)") }
+            f.seq += 1
+            f.hash.update(data: d)
+            f.got += Int64(d.count)
+            let now = ProcessInfo.processInfo.systemUptime
+            guard now - f.reportAt >= 0.1 else { return }
+            f.reportAt = now
+            let total = f.got
+            DispatchQueue.main.async { self.report(f, total) }
+        }
+    }
+
+    // Main sees immutable byte totals from io, including the tail at end or cancel.
+    private func report(_ f: Incoming, _ total: Int64) {
+        guard incoming[f.id] === f, total > f.reported else { return }
+        addGot(f.batch, total - f.reported)
+        f.reported = total
+    }
+
+    private func chunkFailed(_ f: Incoming, _ why: String) {
+        f.chunkError = why
+        DispatchQueue.main.async {
+            guard self.incoming[f.id] === f else { return }
+            self.abort(f.id, why, tell: true)
+        }
     }
 
     private func end(_ m: JSON) {
-        guard let f = incoming[m.str("id", max: 128)] else { return }
+        guard let f = incoming[m.str("id", max: 128)], !f.ending else { return }
         if f.pulling { f.heldEnd = m; return }
-        incoming.removeValue(forKey: f.id)
-        f.closeHandle()
-        let ok = f.off + f.got == f.size && (f.fx2Hashes.map { Fx2.same(m["fx2"], $0) } ?? (Data(f.hash.finalize()).hex == m.str("sha256", max: 64)))
-        if !ok {
-            try? FileManager.default.removeItem(at: f.url)
-            core.send(msg(Proto.T.fileDone, ["id": f.id, "ok": false, "error": "checksum"]))
-            return finished(f.batch, false)
+        f.ending = true
+        closing += 1
+        io.async {
+            f.closeHandle()
+            let error = f.chunkError
+            let ok = error == nil && f.off + f.got == f.size &&
+                (f.fx2Hashes.map { Fx2.same(m["fx2"], $0) } ?? (Data(f.hash.finalize()).hex == m.str("sha256", max: 64)))
+            if ok { Self.unmarkPartial(f.url) }
+            else { try? FileManager.default.removeItem(at: f.url) }
+            DispatchQueue.main.async {
+                defer { self.closing -= 1 }
+                guard self.incoming[f.id] === f else { return }
+                if f.started { self.report(f, f.got) }
+                self.incoming[f.id] = nil
+                if error != nil {
+                    self.core.send(msg(Proto.T.fileCancel, ["id": f.id]))
+                } else if ok {
+                    self.dropKept(Self.keptKey(f.from, f.rel, f.size))
+                    self.core.send(msg(Proto.T.fileDone, ["id": f.id, "ok": true, "path": "TwinDesk/Received/\(f.rel)"]))
+                } else {
+                    self.core.send(msg(Proto.T.fileDone, ["id": f.id, "ok": false, "error": "checksum"]))
+                }
+                self.finished(f.batch, ok)
+            }
         }
-        Self.unmarkPartial(f.url) // finished: no sweep may remove it
-        dropKept(Self.keptKey(f.from, f.rel, f.size)) // an older partial is no longer needed
-        core.send(msg(Proto.T.fileDone, ["id": f.id, "ok": true, "path": "TwinDesk/Received/\(f.rel)"]))
-        finished(f.batch, true)
+    }
+
+    // Seal admission now. Chunk progress and cleanup must precede the receipt.
+    // In-flight pulls still need immediate cancellation (including during copy).
+    private func discard(_ files: [Incoming], done: @escaping () -> Void) {
+        let active = files.filter { !$0.ending }
+        for f in active {
+            f.ending = true
+            if !f.started {
+                f.stopAndClose()
+                incoming[f.id] = nil
+                try? FileManager.default.removeItem(at: f.url)
+            }
+        }
+        let queued = active.filter { $0.started }
+        guard !queued.isEmpty || active.count != files.count else { return done() }
+        closing += 1
+        io.async {
+            for f in queued {
+                f.closeHandle()
+                try? FileManager.default.removeItem(at: f.url)
+            }
+            DispatchQueue.main.async {
+                defer { self.closing -= 1 }
+                for f in queued where self.incoming[f.id] === f {
+                    self.report(f, f.got)
+                    self.incoming[f.id] = nil
+                }
+                done()
+            }
+        }
     }
 
     private func cancelIncomingBatch(_ batch: String, id: String, route: Link.FileRoute) {
@@ -686,28 +799,28 @@ final class Files: Feature {
             cancelledFileIDs[batch] = []
         }
         expected[batch] = nil
-        let files = incoming.values.filter { $0.batch == batch }
-        for f in files {
-            incoming.removeValue(forKey: f.id)
-            f.stopAndClose()
-            try? FileManager.default.removeItem(at: f.url)
-        }
-        batches[i].finished = true
-        batches[i].ok = false
+        let row = batches[i].rowID
         batches[i].cancelled = true
-        core.link.sendFile(msg(Proto.T.filesDone, ["batch": batch, "ok": false, "cancelled": true, "files": batches[i].done]), route: route)
-        refreshReceivedActivity(for: [batch])
-        targets.removeValue(forKey: batch)?.done(false)
-        core.changed()
+        discard(incoming.values.filter { $0.batch == batch }) {
+            guard let i = self.batches.firstIndex(where: { $0.rowID == row && !$0.finished }) else { return }
+            self.batches[i].finished = true
+            self.batches[i].ok = false
+            self.core.link.sendFile(msg(Proto.T.filesDone, ["batch": batch, "ok": false, "cancelled": true, "files": self.batches[i].done]), route: route)
+            self.refreshReceivedActivity(for: [batch])
+            self.targets.removeValue(forKey: batch)?.done(false)
+            self.core.changed()
+        }
     }
 
     private func abort(_ id: String, _ why: String, tell: Bool) {
-        guard let f = incoming.removeValue(forKey: id) else { return }
-        f.stopAndClose()
-        try? FileManager.default.removeItem(at: f.url)
-        if tell { core.send(msg(Proto.T.fileCancel, ["id": id])) }
-        NSLog("TwinDesk: file %@: %@", f.name, why)
-        finished(f.batch, false)
+        guard let f = incoming[id], !f.ending else { return }
+        let row = batches.first { $0.id == f.batch && $0.dir == "in" && !$0.finished }?.rowID
+        discard([f]) {
+            guard self.batches.contains(where: { $0.rowID == row && !$0.finished }) else { return }
+            if tell { self.core.send(msg(Proto.T.fileCancel, ["id": id])) }
+            NSLog("TwinDesk: file %@: %@", f.name, why)
+            self.finished(f.batch, false)
+        }
     }
 
     // file.pull (fast files): GET the bytes of a file we accepted; {failed} when we can't, and the
@@ -716,7 +829,7 @@ final class Files: Feature {
         let id = m.str("id", max: 128)
         if m.has("fx2") { return pull2(id, m.int64("size", -1)) }
         if let f = incoming[id], f.pulling, f.stop2 != nil, f.got == 0 { drop2(f) } // fx2 given up on by the computer: fx now
-        guard let f = incoming[id], !fxBroken, !f.pulling, f.got == 0, f.seq == 0,
+        guard let f = incoming[id], !fxBroken, !f.pulling, !f.started, !f.ending, f.got == 0,
               let req = core.link.fxRequest(id, method: "GET") else {
             core.send(msg(Proto.T.filePull, ["id": id, "failed": true]))
             return
@@ -784,7 +897,7 @@ final class Files: Feature {
     // file.pull {fx2, size}: its ranges fetched at once, each written at its offset. {failed, fx2}
     // when we can't (before a byte): the computer sends it the fx way.
     private func pull2(_ id: String, _ size: Int64) {
-        guard let f = incoming[id], !fxBroken, !fx2Broken, !f.pulling, f.got == 0, f.seq == 0, size == f.size,
+        guard let f = incoming[id], !fxBroken, !fx2Broken, !f.pulling, !f.started, !f.ending, f.got == 0, size == f.size,
               let to = core.link.fx2Target() else {
             core.send(msg(Proto.T.filePull, ["id": id, "failed": true, "fx2": 1]))
             return
@@ -851,8 +964,14 @@ final class Files: Feature {
         return (h, n)
     }
 
+    private var lastProgress = -Double.infinity
+
     private func addGot(_ batch: String, _ n: Int64) {
-        if let i = batches.firstIndex(where: { $0.id == batch && !$0.finished }) { batches[i].got += n }
+        guard let i = batches.firstIndex(where: { $0.id == batch && !$0.finished }) else { return }
+        batches[i].got += n
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now - lastProgress >= 0.1 else { return }
+        lastProgress = now
         core.changed()
     }
 
@@ -1052,6 +1171,7 @@ final class Files: Feature {
             if f.state == "awaitingDone" { f.cleanUpData() }
             else { self.outgoing.removeAll { $0 === f } }
             self.pumping = false
+            self.core.changed()
             self.pump()
         }
         if f.route == nil, !fxBroken, !fx2Broken, let to = core.link.fx2Target() {
@@ -1077,7 +1197,7 @@ final class Files: Feature {
             return
         }
         if f.route == nil, !fxBroken, let req = core.link.fxRequest(f.id, method: "PUT") {
-            io.async {
+            uploads.async {
                 let sha = Self.hashFile(f.url)
                 DispatchQueue.main.async {
                     guard let sha = sha else {
@@ -1114,16 +1234,26 @@ final class Files: Feature {
 
     // The bytes as base64 file.chunk on the session, while it drains.
     private func chunks(_ f: Outgoing, _ done: @escaping () -> Void) {
-        io.async {
+        uploads.async {
             var h = f.seed ?? SHA256() // a resume starts the whole-file hash where the kept ranges end
             var seq = 0
+            var pending: Int64 = 0
+            var reportAt = -Double.infinity
+            func report() {
+                guard pending > 0 else { return }
+                let n = pending
+                pending = 0
+                DispatchQueue.main.async { self.addGot(f.batch, n) }
+            }
             let failed = {
+                report()
                 DispatchQueue.main.async {
                     self.failOutgoingFile(f)
                     done()
                 }
             }
             let disconnected = {
+                report()
                 DispatchQueue.main.async { self.cancel(f.batch); done() }
             }
             guard let r = try? FileHandle(forReadingFrom: f.url) else { failed(); return }
@@ -1145,9 +1275,11 @@ final class Files: Feature {
                     return
                 }
                 seq += 1
-                let n = Int64(d.count)
-                DispatchQueue.main.async { self.addGot(f.batch, n) }
+                pending += Int64(d.count)
+                let now = ProcessInfo.processInfo.systemUptime
+                if now - reportAt >= 0.1 { reportAt = now; report() }
             }
+            report()
             let sha = Data(h.finalize()).hex
             DispatchQueue.main.async {
                 if self.sendFor(f, msg(Proto.T.fileEnd, ["id": f.id, "sha256": sha])) {

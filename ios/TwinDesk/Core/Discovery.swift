@@ -136,14 +136,14 @@ final class Discovery {
     }
 
     private func tick() {
-        let me = beaconMsg()
+        let me = packet(beaconMsg())
         // Broadcast where iOS allows it (it doesn't without the multicast entitlement: an error, ignored).
         for b in Self.interfaces().map({ $0.broadcast }) { send(me, to: b) }
         var targets = Set(known())
         for f in found.values { targets.insert(f.address) }
         for a in targets where !a.isEmpty && a != "127.0.0.1" { send(me, to: a) }
         if peerOn() { // they hear us only this way (no broadcast here), and answer probes
-            let p = probeMsg()
+            let p = packet(probeMsg())
             for f in phones.values { send(me, to: f.address); send(p, to: f.address) }
         }
         // The subnet sweep: every 10 s while looking, else every 60 s (a computer that moved).
@@ -156,7 +156,7 @@ final class Discovery {
     }
 
     private func sweep() {
-        let p = probeMsg()
+        let p = packet(probeMsg())
         for i in Self.interfaces() {
             for a in i.hosts where a != i.address { send(p, to: a) }
         }
@@ -173,13 +173,20 @@ final class Discovery {
     private func probeMsg() -> JSON { ["t": Proto.T.probe, "v": Proto.version, "id": self_().id] }
 
     private func send(_ m: JSON, to address: String, port: UInt16 = Proto.discoveryPort) {
-        guard fd >= 0, let text = encodeJSON(m) else { return }
+        send(packet(m), to: address, port: port)
+    }
+
+    private func packet(_ m: JSON) -> [UInt8]? {
+        encodeJSON(m).map { Array($0.utf8) }
+    }
+
+    private func send(_ packet: [UInt8]?, to address: String, port: UInt16 = Proto.discoveryPort) {
+        guard fd >= 0, let bytes = packet else { return }
         var addr = sockaddr_in()
         addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
         addr.sin_family = sa_family_t(AF_INET)
         addr.sin_port = port.bigEndian
         guard inet_pton(AF_INET, address, &addr.sin_addr) == 1 else { return }
-        let bytes = Array(text.utf8)
         _ = withUnsafePointer(to: &addr) { p in
             p.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
                 bytes.withUnsafeBufferPointer { b in sendto(fd, b.baseAddress, b.count, 0, sa, socklen_t(MemoryLayout<sockaddr_in>.size)) }
