@@ -890,6 +890,95 @@ class Gate(unittest.TestCase):
         self.assertEqual(last['note'], 'cleanup: survived: pid 42 (fixture)')
         self.assertEqual(self.receipt()['survivors'], ['pid 42 (fixture)'])
 
+    def test_native_buckets_overlap_with_private_output_and_ordered_receipts(self):
+        steps = [LC.node_step(self.repo, 'trial.js'), *LC.network_steps(self.repo)[:2],
+                 *[LC.Step(name, [[name]], ['xcode'], bucket='swift') for name in ('slow', 'fast')],
+                 *[LC.gradle_step(self.repo, project, 'test', []) for project in ('android', 'android-tv')]]
+        trial = threading.Barrier(2, timeout=5)
+        builds = threading.Barrier(3, timeout=5)
+        finished = threading.Event()
+        seen, scratch = [], set()
+
+        def attempt(iso, argv, cwd, seconds, log, survivors):
+            trial.wait()
+            return 0, []
+
+        def spawn(argv, cwd, env, log, seconds, survivors):
+            name = argv[1] if argv[0] == 'go' else (
+                os.path.basename(cwd) if argv[0] == './gradlew' else argv[0])
+            seen.append(name)
+            scratch.add(env['TMPDIR'])
+            gradle = name.startswith('android')
+            path = self.env['TWINDESK_GRADLE_LOCK' if gradle else 'TWINDESK_XCODE_LOCK']
+            with self.assertRaises(BlockingIOError):
+                self.assert_free(path)
+            if gradle or argv[0] == 'go':
+                self.assertTrue(os.path.isdir(self.env['TWINDESK_COMPILE_SLOT']))
+            if name == 'vet':
+                trial.wait()
+            if name in ('slow', 'fast', 'android'):
+                builds.wait()
+            if name == 'slow':
+                self.assertTrue(finished.wait(5))
+            log.write(('private output ' + name + '\n').encode())
+            if name == 'fast':
+                finished.set()
+            return 0, None
+
+        with mock.patch.dict(os.environ, dict(self.env, TWINDESK_CHECK_WORKERS='2'), clear=True), \
+                mock.patch.object(LC, 'plan_steps', return_value=(steps, [])), \
+                mock.patch.object(LC.Isolation, 'works', return_value=True), \
+                mock.patch.object(LC.Isolation, 'run', attempt), mock.patch.object(LC, 'spawn', spawn), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            code = LC.execute(LC.parse_args(self.command()[2:]), time.monotonic())
+        self.assertEqual(code, 0, out.getvalue())
+        self.assertEqual([n for n in seen if n not in ('slow', 'fast')],
+                         ['vet', 'test', 'android', 'android-tv'])
+        self.assertEqual(len(scratch), 6)
+        records = self.receipt()['steps']
+        self.assertEqual([r['name'] for r in records], [s.name for s in steps])
+        self.assertEqual([r['outcome'] for r in records], ['pass'] * len(steps))
+        with open(self.receipt()['log']) as log:
+            self.assertEqual(re.findall(r'^private output (.*)$', log.read(), re.M),
+                             ['vet', 'test', 'slow', 'fast', 'android', 'android-tv'])
+        self.assert_no_scratch()
+        self.assertFalse(os.path.exists(self.env['TWINDESK_COMPILE_SLOT']))
+
+    def test_swift_pool_preserves_failure_and_timeout_and_stops_on_survivor(self):
+        steps = [LC.Step(name, [[name]], ['xcode'], timeout=2, bucket='swift')
+                 for name in ('fail', 'timeout', 'survivor', 'pending')]
+        steps[-1].bucket = None  # a serial barrier after the pool
+        started = threading.Barrier(2, timeout=5)
+        released = threading.Event()
+
+        def spawn(argv, cwd, env, log, seconds, survivors):
+            self.assertTrue(0 < seconds <= 2)
+            if argv[0] == 'fail':
+                started.wait()
+                return 7, None
+            if argv[0] == 'timeout':
+                started.wait()
+                self.assertTrue(released.wait(5))
+                return None, None
+            self.assertEqual(argv[0], 'survivor')
+            survivors.append('fixture group')
+            released.set()
+            return 0, None
+
+        with mock.patch.dict(os.environ, dict(self.env, TWINDESK_CHECK_WORKERS='2'), clear=True), \
+                mock.patch.object(LC, 'plan_steps', return_value=(steps, [])), \
+                mock.patch.object(LC.Isolation, 'works', return_value=False), \
+                mock.patch.object(LC, 'spawn', spawn), contextlib.redirect_stdout(io.StringIO()) as out:
+            code = LC.execute(LC.parse_args(self.command()[2:]), time.monotonic())
+        self.assertEqual(code, 1, out.getvalue())
+        receipt = self.receipt()
+        self.assertEqual([(r['name'], r['exit'], r['outcome']) for r in receipt['steps']],
+                         [('fail', 7, 'failure'), ('timeout', None, 'timeout'),
+                          ('survivor', 0, 'environment')])
+        self.assertEqual(receipt['survivors'], ['fixture group'])
+        self.assert_free(self.env['TWINDESK_XCODE_LOCK'])
+        self.assertTrue(os.listdir(self.scratch))
+
     def test_no_lock_is_held_while_another_is_waited_for(self):
         def free(path):
             with open(path, 'a') as handle:

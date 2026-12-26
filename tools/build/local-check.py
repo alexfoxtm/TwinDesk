@@ -48,6 +48,11 @@ never unlinked and never preempted: ~/orca/tmp/appshare-xcode.lock and
 and taken again on the new one. A step tries Apple, Gradle, then the compile slot. On contention
 it releases everything and waits for the busy lock first. A wait that runs out is an environment result.
 
+TWINDESK_CHECK_WORKERS=1 restores serial build scheduling. Otherwise up to eight Swift fixtures
+share one Apple lock, each with private scratch and output. Sandbox trials can overlap builds.
+Go and Cargo precede the Swift pool, and Gradle can overlap it. All slot users remain serial.
+Locked retries, port-sensitive Node suites, tools and plan checks remain barriers.
+
 Processes. This script signals only the process group of a step it started, and only while that
 step's leader is still its unreaped child, so the group id cannot belong to anyone else. It never
 looks a process up by name. When something in a group survives the kill, the run stops, is not a
@@ -382,11 +387,12 @@ class Isolation:
 class Step:
     def __init__(self, name, commands=(), locks=(), cwd='', timeout=180, env=None, slot=False,
                  node=False, check=None, skip=None, problem=None, prepare=None, show=None,
-                 isolate=False):
+                 isolate=False, bucket=None):
         self.name, self.commands, self.locks, self.cwd = name, list(commands), list(locks), cwd
         self.timeout, self.env, self.slot, self.node = timeout, env or {}, slot, node
         self.check, self.skip, self.problem, self.prepare = check, skip, problem, prepare
         self.show, self.isolate = show, isolate
+        self.bucket = bucket
 
     @property
     def command(self):
@@ -433,6 +439,7 @@ sys.exit(code)
 
 def syntax_step(name, files):
     return Step(name, [['node', '--check', f] for f in sorted(files)], node=True, timeout=600,
+                bucket='syntax',
                 show='node --check ' + (files[0] if len(files) == 1 else '<%d files>' % len(files)))
 
 
@@ -477,7 +484,7 @@ def swift_steps(name, recipe, root):
         compile_ = (['xcrun', 'swiftc'] + recipe.get('flags', []) + variant + ['-o', out]
                     + extra + recipe['sources'] + [name])
         steps.append(Step(label, [compile_, [out] + recipe.get('args', [])], ['xcode'],
-                          timeout=300, prepare=prepare))
+                          timeout=300, prepare=prepare, bucket='swift'))
     return steps
 
 
@@ -508,7 +515,8 @@ def gradle_step(root, project, task, filters):
     command = ['./gradlew', GRADLE_NO_WATCH, '--offline', *GRADLE_FRESH, task]
     for name in filters:
         command += ['--tests', name]
-    return Step('gradle-' + project, [command], ['gradle'], cwd=project, timeout=900, slot=True)
+    return Step('gradle-' + project, [command], ['gradle'], cwd=project, timeout=900, slot=True,
+                bucket='gradle')
 
 
 # What runs when no test matches the change. An empty list runs the module's whole unit suite.
@@ -533,7 +541,8 @@ def gradle_filters(root, project, changed):
 
 def network_steps(root):
     def go(name, args, **kw):
-        return Step(name, [['go'] + args], ['xcode'], cwd='network', timeout=600, slot=True, **kw)
+        return Step(name, [['go'] + args], ['xcode'], cwd='network', timeout=600, slot=True,
+                    bucket='compile', **kw)
     steps = [
         go('go-vet', ['vet', './...']),
         go('go-test', ['test', '-count=1', './...']),
@@ -570,6 +579,20 @@ def tests_in(tracked, pattern):
 def mentioning(root, tracked, changed_path):
     needle = os.path.basename(changed_path)
     return [f for f in tracked if needle in read(root, f)]
+
+
+# These runners only read the checkout and use private output. Keep new runners serial until
+# reviewed, particularly ones that might invoke Xcode or need a fixed local port.
+# Keep share-in-files serial. Its client races asynchronous listener startup under load.
+SWIFT_RUNNERS = {
+    'ios/test/run-' + name + '.py' for name in """
+    activity-card ble-guard broadcast-session card-header-wrap clipboard-columns drop-file-picture
+    drop-policy drop-receipts duo-layout-guard file-share-targets files-received files-resume
+    files-transfer-typecheck files-view home-controls-typecheck io-buffers orientation-mask
+    peer-files peer-on-default qr-pair-confirm route-picker-tint share-session
+    signer-view transfer-hot-paths updates-fork usb-loopback
+    """.split()
+}
 
 
 def plan_steps(root, tracked, changed, mode, plan_checks):
@@ -631,12 +654,13 @@ def plan_steps(root, tracked, changed, mode, plan_checks):
         text = read(root, rel)
         if full or rel in changed or any(
                 p.startswith('ios/') and os.path.basename(p) in text for p in changed):
-            steps.append(Step(rel, [['python3', rel]], ['xcode'], timeout=600, node=False))
+            steps.append(Step(rel, [['python3', rel]], ['xcode'], timeout=600,
+                              bucket='swift' if rel in SWIFT_RUNNERS else None))
 
     if (full or any(p.startswith('native/tdfast/') for p in changed)) and \
             'native/tdfast/Cargo.toml' in exists:
         steps.append(Step('cargo-test', [['cargo', 'test', '--locked']], ['xcode'],
-                          cwd='native/tdfast', timeout=900, slot=True,
+                          cwd='native/tdfast', timeout=900, slot=True, bucket='compile',
                           env={'CARGO_TARGET_DIR': '{scratch}/cargo'}))
 
     for project, task in (('android', ':app:testFullDebugUnitTest'),
@@ -729,8 +753,8 @@ def pr_head(number):
 class FileLock:
     """flock(2) on a file that is created once and never removed, as `lockf -k` does."""
 
-    def __init__(self, path):
-        self.path, self.fd = path, None
+    def __init__(self, path, stopped=None):
+        self.path, self.fd, self.stopped = path, None, stopped
 
     def try_acquire(self, deadline=None):
         os.makedirs(os.path.dirname(self.path), exist_ok=True)
@@ -758,7 +782,7 @@ class FileLock:
                 while True:
                     interrupt_point()
                     left = deadline - time.monotonic()
-                    if left <= 0:
+                    if left <= 0 or (self.stopped and self.stopped.is_set()):
                         return False
                     try:
                         status = waiter.wait(timeout=min(left, 0.1))
@@ -816,7 +840,7 @@ class CompileSlot:
         self.token = None
 
 
-def acquire_all(wanted, deadline, known_busy=()):
+def acquire_all(wanted, deadline, known_busy=(), stopped=None):
     """Take every (name, lock) of `wanted`, or none of them.
 
     Returns None when all are held. Otherwise returns the name that was busy at the deadline, or
@@ -844,7 +868,7 @@ def acquire_all(wanted, deadline, known_busy=()):
             return None
         interrupt_point()
         left = deadline - time.monotonic()
-        if blocked in known_busy or left <= 0:
+        if blocked in known_busy or left <= 0 or (stopped and stopped.is_set()):
             return blocked
         if isinstance(lock, FileLock):
             order.insert(0, order.pop(index))
@@ -1054,13 +1078,17 @@ def sandbox_attempt(step, context):
                               output.read(), step_survivors, ran)
 
 
+def sandbox_parallel(step, context):
+    return bool(context['isolation'] and step.isolate and not step.slot
+                and step.name not in SERIAL_NODE)
+
+
 def sandbox_batches(steps, context):
     """Refill free workers until a serial step. Drain before logging or retrying under locks."""
     def parallel(step):
-        return bool(context['isolation'] and step.isolate and not step.slot
-                    and step.name not in SERIAL_NODE)
+        return sandbox_parallel(step, context)
 
-    stopped = threading.Event()
+    stopped = context.get('stopped') or threading.Event()
 
     def attempt(step):
         if stopped.is_set():
@@ -1096,7 +1124,7 @@ def sandbox_batches(steps, context):
                 return
 
 
-def run_step(step, context, attempt=None):
+def run_step(step, context, attempt=None, swift_lock=None):
     root, scratch, log = context['root'], context['scratch'], context['log']
     deadline, paths = context['deadline'], context['paths']
     record = {'name': step.name, 'command': step.command, 'exit': None, 'seconds': 0.0,
@@ -1152,22 +1180,35 @@ def run_step(step, context, attempt=None):
                'exit %s' % code if code != 0 else 'it reported a skip')
         log.write(('not proven inside the sandbox (%s); running under its lock\n' % why).encode())
 
-    held = []
+    held, stopped = [], context.get('stopped')
     try:
-        wanted = [(n, FileLock(paths[n])) for n in ('xcode', 'gradle') if n in step.locks]
-        if step.slot:
-            wanted.append(('slot', CompileSlot(paths['slot'])))
-        queued = time.monotonic()
-        blocked = acquire_all(wanted, min(deadline, queued + context['lock_wait']), context['busy'])
-        record['wait_seconds'] = round(time.monotonic() - queued, 1)
-        if blocked:
-            context['busy'].add(blocked)
-            context['starved'] = True
-            return finish('environment', 'lock busy: ' + paths[blocked])
-        for name, lock in wanted:
-            context['busy'].discard(name)
-            held.append(lock)
-            record['locks'].append(paths[name])
+        if swift_lock:
+            # Only reviewed standalone fixtures share this lease. Check the inode again on
+            # dispatch, since the file could have been replaced during an earlier fixture.
+            assert step.locks == ['xcode'] and not step.slot and step.bucket == 'swift'
+            lock, waited = swift_lock
+            record['wait_seconds'] = waited
+            if not lock:
+                return finish('environment', 'lock busy: ' + paths['xcode'])
+            if not lock.current():
+                return finish('environment', 'shared xcode lock replaced during Swift batch')
+            record['locks'].append(paths['xcode'])
+        else:
+            wanted = [(n, FileLock(paths[n], stopped)) for n in ('xcode', 'gradle') if n in step.locks]
+            if step.slot:
+                wanted.append(('slot', CompileSlot(paths['slot'])))
+            queued = time.monotonic()
+            blocked = acquire_all(wanted, min(deadline, queued + context['lock_wait']),
+                                  context['busy'], stopped)
+            record['wait_seconds'] = round(time.monotonic() - queued, 1)
+            if blocked:
+                context['busy'].add(blocked)
+                context['starved'] = True
+                return finish('environment', 'lock busy: ' + paths[blocked])
+            for name, lock in wanted:
+                context['busy'].discard(name)
+                held.append(lock)
+                record['locks'].append(paths[name])
         log.write(('locks=%s\n' % ','.join(record['locks'])).encode())
 
         env = dict(clean_env(), TMPDIR=scratch, PYTHONDONTWRITEBYTECODE='1')
@@ -1195,6 +1236,8 @@ def run_step(step, context, attempt=None):
                 json.dump([c[2] for c in commands], handle)
             commands = [[sys.executable, '-I', '-c', SYNTAX_DRIVER, manifest]]
         for argv in commands:
+            if stopped and stopped.is_set() and time.monotonic() < deadline:
+                return finish('environment', 'stopped after another worker failed cleanup')
             argv = [a.replace('{scratch}', scratch) for a in argv]
             left = step_deadline - time.monotonic()
             code, reason = (None, None) if left <= 0 else \
@@ -1231,6 +1274,143 @@ def run_step(step, context, attempt=None):
             # Something of this step may still be building: leave the slot for a person to inspect.
             if not (survivors and isinstance(lock, CompileSlot)):
                 lock.release()
+
+
+def build_workers():
+    default = min(8, max(1, (os.cpu_count() or 1) // 2))
+    try:
+        return max(1, min(8, int(os.environ.get('TWINDESK_CHECK_WORKERS', default))))
+    except ValueError:
+        return default
+
+
+def parallel_batch(batch, context, workers):
+    """Overlap only known builders and proven isolation trials. Replay in plan order."""
+    stopped = threading.Event()
+    completed = {}
+    paths, deadline = context['paths'], context['deadline']
+
+    def ready():
+        interrupt_point()
+        return not stopped.is_set() and time.monotonic() < deadline
+
+    def build(step, lease=None):
+        if not ready() and not (lease and lease[0] is None):
+            return
+        scratch = tempfile.mkdtemp(dir=context['scratch'])
+        path = os.path.join(scratch, 'step.log')
+        local = dict(context, scratch=scratch, log_path=path, excerpts=[], survivors=[],
+                     stopped=stopped)
+        try:
+            with open(path, 'ab') as local['log']:
+                record = run_step(step, local, swift_lock=lease)
+            completed[step] = record, path, local['excerpts']
+        except BaseException:
+            stopped.set()
+            raise
+        finally:
+            if local['starved']:
+                context['starved'] = True
+            if local['survivors']:
+                stopped.set()
+                context['survivors'].extend(local['survivors'])
+
+    def swift_pool(fixtures):
+        if not fixtures or not ready():
+            return
+        lock = FileLock(paths['xcode'], stopped)
+        queued = time.monotonic()
+        try:
+            blocked = acquire_all([('xcode', lock)], min(deadline, queued + context['lock_wait']),
+                                  context['busy'], stopped)
+            waited = round(time.monotonic() - queued, 1)
+            if blocked:
+                context['busy'].add(blocked)
+                context['starved'] = True
+                build(fixtures[0], (None, waited))
+                for step in fixtures[1:]:
+                    build(step)
+                return
+            context['busy'].discard('xcode')
+            # Start the long real-time broadcast waits early without changing receipt order.
+            fixtures.sort(key=lambda s: s.name != 'ios/test/run-broadcast-session.py')
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                list(pool.map(lambda s: build(s, (lock, waited if s is fixtures[0] else 0.0)),
+                              fixtures))
+        finally:
+            lock.release()
+
+    def builds():
+        # All Go, Cargo and Gradle invocations need the same single compile slot. Finish
+        # the Apple users first, then let Gradle overlap the Apple-only fixtures.
+        for step in batch:
+            if step.bucket == 'compile':
+                build(step)
+        fixtures = [s for s in batch if s.bucket == 'swift']
+        gradle = [s for s in batch if s.bucket == 'gradle']
+        if fixtures and gradle and paths['xcode'] != paths['gradle']:
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                future = pool.submit(swift_pool, fixtures)
+                for step in gradle:
+                    build(step)
+                future.result()
+        else:
+            swift_pool(fixtures)
+            for step in gradle:
+                build(step)
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        native = pool.submit(builds)
+        try:
+            for step in batch:
+                if step.bucket == 'syntax':
+                    build(step)
+            trials = [s for s in batch if s.isolate]
+            attempts = dict(sandbox_batches(trials, dict(context, stopped=stopped)))
+            native.result()
+        finally:
+            stopped.set()
+
+    reported_deadline = False
+    for step in batch:
+        if step in completed:
+            record, path, excerpts = completed[step]
+            with open(path, 'rb') as output:
+                shutil.copyfileobj(output, context['log'])
+            context['excerpts'].extend(excerpts)
+            yield step, None, record
+        elif step in attempts and attempts[step].ran:
+            yield step, attempts[step], None
+        elif step.skip and time.monotonic() < deadline:
+            yield step, None, None
+        elif not context['survivors'] and not reported_deadline:
+            # A later worker may already have completed. Keep its output and verdict.
+            reported_deadline = True
+            outcome = 'environment' if context['starved'] else 'timeout'
+            yield step, None, dict(name=step.name, command=step.command, exit=None, seconds=0.0,
+                                   wait_seconds=0.0, locks=[], outcome=outcome)
+    return reported_deadline
+
+
+def scheduled_steps(steps, context):
+    workers = build_workers()
+
+    def eligible(step):
+        return workers > 1 and bool(step.bucket or step.skip or sandbox_parallel(step, context))
+
+    for parallel, group in itertools.groupby(steps, eligible):
+        if context['survivors']:
+            return
+        batch = list(group)
+        if parallel and any(s.bucket in ('compile', 'gradle', 'swift') for s in batch):
+            if (yield from parallel_batch(batch, context, workers)):
+                return
+        else:
+            for step, attempt in sandbox_batches(batch, context):
+                had_survivors = bool(context['survivors'])
+                yield step, attempt, None
+                if context['survivors'] and not had_survivors:
+                    return
 
 
 # --- the run ----------------------------------------------------------------------------------
@@ -1405,9 +1585,9 @@ def check(run, deadline, paths):
             if isolation.works(run.log, run.survivors):
                 context['isolation'] = isolation
         run.say('sandbox=%s' % ('on' if context['isolation'] else 'off, every run step is locked'))
-        for step, attempt in sandbox_batches(steps, context):
+        for step, attempt, record in scheduled_steps(steps, context):
             interrupt_point()
-            if (attempt is None or not attempt.ran) and time.monotonic() >= deadline:
+            if record is None and (attempt is None or not attempt.ran) and time.monotonic() >= deadline:
                 # A budget spent waiting for a shared lock says nothing about the commit.
                 outcome = 'environment' if context['starved'] else 'timeout'
                 receipt['steps'].append({'name': step.name, 'command': step.command, 'exit': None,
@@ -1415,14 +1595,12 @@ def check(run, deadline, paths):
                                          'outcome': outcome})
                 run.say('timed out before ' + step.name)
                 break
-            record = run_step(step, context, attempt)
+            if record is None:
+                record = run_step(step, context, attempt)
             receipt['steps'].append(record)
             waited = record['wait_seconds']
             run.say('%-11s %6.1fs %s%s' % (record['outcome'], record['seconds'], record['name'],
                                           ' (waited %.1fs for locks)' % waited if waited else ''))
-            # Report already completed sandbox attempts. No more commands may start.
-            if run.survivors and (attempt is None or record['locks']):
-                break
 
         interrupt_point()
         # A step that moved HEAD, or a pull request that moved, makes the result stale.
