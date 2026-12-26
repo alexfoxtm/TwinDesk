@@ -2,7 +2,7 @@
 'use strict';
 const assert = require('assert');
 const P = require('../protocol.js');
-const { Clock, Latest, compare, validStamp, textMessage, imageMessage, readImage } = require('../clipsync.js');
+const { Clock, Latest, compare, validStamp } = require('../clipsync.js');
 
 const dev = (id, t0) => { let t = t0; const clk = new Clock(() => t); return { id, set: (n) => { t = n; }, clock: clk, latest: new Latest({ selfId: id, clock: clk }) }; };
 
@@ -10,9 +10,9 @@ const dev = (id, t0) => { let t = t0; const clk = new Clock(() => t); return { i
 {
   const w = dev('W', 1000);
   const m = dev('M', 1000);
-  const a = textMessage('A', w.latest.copied('text'));     // copy on Windows at t=1000
+  const a = w.latest.copied('text');     // copy on Windows at t=1000
   m.set(1500);
-  const b = textMessage('B', m.latest.copied('text'));     // copy on the Mac, later, before A arrived
+  const b = m.latest.copied('text');     // copy on the Mac, later, before A arrived
   m.set(1600);
   assert.strictEqual(m.latest.accept(a, 'text'), false, 'the older A must not overwrite the Mac\'s newer B');
   w.set(1700);
@@ -24,10 +24,10 @@ const dev = (id, t0) => { let t = t0; const clk = new Clock(() => t); return { i
 {
   const w = dev('W', 5000);
   const m = dev('M', 1000); // the Mac's clock is 4 s behind
-  const a = textMessage('A', w.latest.copied('text'));
+  const a = w.latest.copied('text');
   m.set(1100);
   assert.strictEqual(m.latest.accept(a, 'text'), true);
-  const b = textMessage('B', m.latest.copied('text')); // the Mac copies right after: wall time is 1100 < 5000
+  const b = m.latest.copied('text'); // the Mac copies right after: wall time is 1100 < 5000
   assert.ok(b.ts > a.ts, 'the clock moved past what it saw: B > A');
   w.set(5200);
   assert.strictEqual(w.latest.accept(b, 'text'), true, 'Windows takes B although the Mac clock is behind');
@@ -55,32 +55,6 @@ const dev = (id, t0) => { let t = t0; const clk = new Clock(() => t); return { i
   assert.strictEqual(validStamp({ ts: 1 }), false);
 }
 
-// clip.latest: tells who holds the newer copy.
-{
-  const w = dev('W', 1000);
-  const m = dev('M', 1000);
-  assert.strictEqual(w.latest.latestMessage(), null);
-  w.latest.copied('text');
-  const lm = w.latest.latestMessage();
-  assert.strictEqual(lm.t, P.T.CLIP_LATEST);
-  assert.strictEqual(m.latest.isNewer(lm), true, 'the Mac has nothing: the Windows copy is newer');
-  m.set(2000);
-  m.latest.copied('image');
-  assert.strictEqual(w.latest.isNewer(m.latest.latestMessage()), true);
-  assert.strictEqual(m.latest.isNewer(w.latest.latestMessage()), false);
-}
-
-// images
-{
-  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(100, 1)]);
-  const msg = imageMessage({ id: 'i1', w: 4, h: 3, png }, { ts: 10, o: 'W' });
-  assert.strictEqual(msg.t, P.T.CLIP_IMAGE);
-  const back = readImage(msg);
-  assert.ok(back && back.png.equals(png) && back.w === 4 && back.h === 3);
-  assert.strictEqual(readImage({ ...msg, png: Buffer.from('not a png at all').toString('base64') }), null, 'not a PNG');
-  assert.strictEqual(imageMessage({ id: 'i', w: 1, h: 1, png: Buffer.alloc(P.CLIP_IMAGE_MAX_BYTES + 1) }, { ts: 1, o: 'a' }), null, 'too big to send');
-  assert.strictEqual(readImage({ id: 'i', png: 'A'.repeat(P.CLIP_IMAGE_MAX_BYTES * 2) }), null, 'too big to take');
-}
 // An older app's item (no time) relayed to B, then A copies: A's clock never saw B's arrival time,
 // so A's copy can carry the same millisecond or a little less. It came after, so it wins. A copy
 // from long before the untimed item is still a late repeat.

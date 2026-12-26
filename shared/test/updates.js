@@ -4,7 +4,7 @@
 'use strict';
 
 const assert = require('assert');
-const { Updates, pickAsset, formatReleaseNotes, compare, parse, installedVersion } = require('../updates.js');
+const { Updates, pickAsset, compare, parse, installedVersion } = require('../updates.js');
 
 const ordered = ['2.5.0-alpha', '2.5.0-alpha.1', '2.5.0-alpha.beta', '2.5.0-beta', '2.5.0-beta.2', '2.5.0-beta.10', '2.5.0-rc.1', '2.5.0'];
 for (let i = 1; i < ordered.length; i++) {
@@ -72,33 +72,12 @@ assert.strictEqual(pickE(editions, 'linux', 'x64', 'deb', true), 'TwinDesk-FullK
 assert.strictEqual(pickE(both, 'win', 'x64', '', true), null);
 assert.strictEqual(pickE(editions, 'mac', 'arm64'), 'TwinDesk-3.2.0-arm64.dmg');
 
-// Release notes formatting (Quotio-style markdown parser)
 const notes = `## What's Changed
 * Fix KVM socket backpressure coalescing by @InukaAsith in #54
 * Add Homebrew Cask and headless installer by @user in #60
 * Performance **improvements** and \`zero-gc\` latency
 
 Check details at https://github.com/InukaAsith/TwinDesk`;
-
-const formatted = formatReleaseNotes(notes);
-assert(formatted.includes('<h4 class="updater-heading">What&#39;s Changed</h4>') || formatted.includes('What&#39;s Changed') || formatted.includes('What\'s Changed'));
-assert(formatted.includes('<ul class="updater-list">'));
-assert(formatted.includes('<span class="updater-mention">@InukaAsith</span>'));
-assert(formatted.includes('<span class="updater-issue">#54</span>'));
-assert(formatted.includes('<strong>improvements</strong>'));
-assert(formatted.includes('<code class="mono">zero-gc</code>'));
-assert(formatted.includes('https://github.com/InukaAsith/TwinDesk') && !formatted.includes('<a '));
-
-// HTML escaping verification
-const dirty = '## <script>alert(1)</script>\n* <img src=x onerror=alert(2)>';
-const safe = formatReleaseNotes(dirty);
-assert(!safe.includes('<script>'));
-assert(!safe.includes('<img'));
-assert(safe.includes('&lt;script&gt;'));
-assert(safe.includes('&lt;img'));
-
-// Empty notes fallback
-assert(formatReleaseNotes('').includes('No release notes provided'));
 
 // Updates class skip & unskip logic
 let savedSettings = { updates: { auto: true, notified: '', skipped: '' } };

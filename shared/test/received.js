@@ -1,12 +1,12 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
-// shared/received.js: General › Received files, the folder in use and what's kept of a saved one.
+// shared/received.js: General › Received files, the folder in use.
 'use strict';
 
 const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { receivedDir, normalizeFolder } = require('../received.js');
+const { receivedDir } = require('../received.js');
 
 const DL = path.join(os.homedir(), 'Downloads');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'twindesk-received-'));
@@ -29,12 +29,6 @@ try {
   assert.strictEqual(at(file), DL);
   assert.strictEqual(at('Received'), DL);
 
-  // Saved: an absolute path as it is, anything else ''.
-  assert.strictEqual(normalizeFolder(dir), dir);
-  assert.strictEqual(normalizeFolder(''), '');
-  assert.strictEqual(normalizeFolder('relative/dir'), '');
-  assert.strictEqual(normalizeFolder(42), '');
-  assert.strictEqual(normalizeFolder(path.join(dir, 'x'.repeat(1200))), '');
   console.log('received: ok');
 } finally {
   fs.rmSync(dir, { recursive: true, force: true });

@@ -86,43 +86,6 @@ class Latest {
   _afterArrival(stamp) {
     return !!(this.cur && this.cur.arrival && !stamp.arrival && stamp.ts >= this.cur.ts - ARRIVAL_SKEW_MS);
   }
-
-  // What to say after welcome (`clip.latest`): null when nothing was copied yet.
-  latestMessage() {
-    return this.cur ? { t: P.T.CLIP_LATEST, ts: this.cur.ts, o: this.cur.o, kind: this.cur.kind } : null;
-  }
-
-  // The other side's `clip.latest`: true when it holds a newer copy than we know of (ask it for it).
-  isNewer(msg) {
-    if (!validStamp(msg)) return false;
-    this.clock.observe(msg.ts);
-    return !this.cur || compare({ ts: msg.ts, o: msg.o }, this.cur) > 0;
-  }
 }
 
-// ---- messages ----
-
-const stampOf = (s) => ({ ts: s.ts, o: s.o });
-
-function textMessage(text, stamp) {
-  return { t: P.T.CLIP, text, ...stampOf(stamp) };
-}
-
-// png: a Buffer. Returns null when it is too big to send.
-function imageMessage({ id, w, h, png }, stamp) {
-  if (!png || png.length === 0 || png.length > P.CLIP_IMAGE_MAX_BYTES) return null;
-  return { t: P.T.CLIP_IMAGE, id, w: w | 0, h: h | 0, png: Buffer.from(png).toString('base64'), ...stampOf(stamp) };
-}
-
-// An incoming clip.image checked: {id, w, h, png: Buffer} or null.
-function readImage(m) {
-  if (!m || typeof m.png !== 'string' || m.png.length === 0 || m.png.length > Math.ceil(P.CLIP_IMAGE_MAX_BYTES * 4 / 3) + 8) return null;
-  if (typeof m.id !== 'string' || m.id.length === 0 || m.id.length > MAX_ID) return null;
-  const png = Buffer.from(m.png, 'base64');
-  if (png.length === 0 || png.length > P.CLIP_IMAGE_MAX_BYTES) return null;
-  // PNG signature: the receiver only ever writes a PNG to its clipboard.
-  if (png.length < 8 || png.readUInt32BE(0) !== 0x89504e47 || png.readUInt32BE(4) !== 0x0d0a1a0a) return null;
-  return { id: m.id, w: Math.max(0, m.w | 0), h: Math.max(0, m.h | 0), png };
-}
-
-module.exports = { Clock, Latest, compare, validStamp, textMessage, imageMessage, readImage };
+module.exports = { Clock, Latest, compare, validStamp };
