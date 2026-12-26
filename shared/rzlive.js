@@ -224,11 +224,12 @@ class LiveShare {
       case 'PROPFIND': {
         const st = this._stat(s, name);
         if (!st) return done(404);
-        let body = this._entry(this._href(token, s, name), st);
+        const href = this._href(token, s, name);
+        let body = this._entry(href, st);
         if (st.dir && req.headers.depth !== '0') {
           for (const n of new Set([s.file, ...s.made, ...s.sidecars.keys()])) {
             const e = this._stat(s, n);
-            if (e) body += this._entry(this._href(token, s, n), e);
+            if (e) body += this._entry(href + encodeURIComponent(n), e);
           }
         }
         return multistatus(body);

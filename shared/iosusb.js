@@ -170,7 +170,7 @@ class IosUsbScreen extends EventEmitter {
     const header = Buffer.allocUnsafe(12);
     let used = 0;
     let frame = null;
-    let ptsFlags;
+    let flags, pts;
     stream.on('data', (chunk) => {
       let off = 0;
       while (off < chunk.length) {
@@ -191,7 +191,9 @@ class IosUsbScreen extends EventEmitter {
           }
           const size = header.readUInt32BE(8);
           if (size > MAX_FRAME) return this.stop();
-          ptsFlags = header.readBigUInt64BE(0);
+          // As in NativeScreen, scale the 29 timestamp bits exactly before the final rounding.
+          flags = header.readUInt32BE(0);
+          pts = (flags & 0x1fffffff) * 0x100000000 + header.readUInt32BE(4);
           frame = Buffer.allocUnsafe(size);
         }
         // Fill the viewer's own buffer once, even for a keyframe split across many reads.
@@ -200,12 +202,11 @@ class IosUsbScreen extends EventEmitter {
         used += n;
         if (used < frame.length) return;
         const data = frame;
-        const f = ptsFlags;
         frame = null;
         used = 0;
-        const config = !!(f & (1n << 62n));
+        const config = !!(flags & 0x40000000);
         if (config) this.config = data; // the latest parameter sets: a viewer that comes later starts with them (shared/phone-relay.js)
-        this.emit('video', { config, key: !!(f & (1n << 61n)), pts: Number(f & ((1n << 61n) - 1n)), data });
+        this.emit('video', { config, key: !!(flags & 0x20000000), pts, data });
       }
     });
   }
