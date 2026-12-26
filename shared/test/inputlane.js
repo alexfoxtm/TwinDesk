@@ -330,7 +330,7 @@ const keepAlive = setInterval(() => {}, 1000); // the lane's own timers don't ho
     }
     await wait(80);
     // 30% loss on each of the last packet and its two resends: lost all three about 3% of runs.
-    assert.ok(sx === 60 || sx >= 50, `the pointer ends where it should (${sx})`);
+    assert.ok(sx >= 50, `the pointer ends where it should (${sx})`);
     g.close();
     h.close();
   }

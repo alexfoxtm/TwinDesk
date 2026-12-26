@@ -94,8 +94,11 @@ function fakeHelper({ old = false } = {}) {
     // Its events come only to it.
     const evA = [], evB = [];
     a.on('event', (m) => evA.push(m)); b.on('event', (m) => evB.push(m));
-    guest.sendEvent({ t: 'k.kd', code: 'KeyB', es: guest.nextEs() });
-    await until(() => evB.length === 1, 'device 2 event');
+    const event = { t: 'k.kd', code: 'KeyB', es: guest.nextEs() };
+    guest.sendEvent(event);
+    // Raw lane events can include both tail resends before the first poll.
+    await until(() => evB.length > 0, 'device 2 event');
+    for (const copy of evB) assert.deepStrictEqual(copy, event);
     assert.strictEqual(evA.length, 0);
     // Closing a device's lane frees the helper's.
     pool.drop(ctx);
