@@ -10,7 +10,7 @@
 
 const path = require('path');
 const { EventEmitter } = require('events');
-const { BrowserWindow, ipcMain, systemPreferences } = require('electron');
+const { BrowserWindow, ipcMain } = require('electron');
 
 class WebRecv extends EventEmitter {
   constructor({ allowed = () => true } = {}) {

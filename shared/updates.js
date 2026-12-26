@@ -16,8 +16,6 @@ const fs = require('fs');
 const I18n = require('./i18n.js');
 const REPO = 'InukaAsith/TwinDesk';
 const MAC_FORK_REPO = 'alexfoxtm/twindesk';
-const API = `https://api.github.com/repos/${REPO}/releases/latest`;
-const RELEASES = `https://github.com/${REPO}/releases`;
 // The fork publishes every build as a prerelease, so GitHub's Latest is never the newest one:
 // its recent releases are read instead (newest first) and the highest build is taken.
 const FORK_PER_PAGE = 30;

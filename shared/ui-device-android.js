@@ -15,7 +15,7 @@
   const setHidden = (n, v) => { v = !!v; if (n.hidden !== v) n.hidden = v; };
   const setDisabled = (n, v) => { v = !!v; if (n.disabled !== v) n.disabled = v; };
   const D = UI.deviceParts;
-  const { t, glyph } = D;
+  const { t } = D;
   const PHONE_QS = [
     // id, label, icon (20×20 strokes)
     ['wifi', t('Wi-Fi'), 'M2.5 7.5a11 11 0 0 1 15 0 M5 10.3a7.3 7.3 0 0 1 10 0 M7.6 13a3.5 3.5 0 0 1 4.8 0 M10 15.8v.1'],
@@ -50,7 +50,7 @@
     desc: '',
     hidden: (s) => !D.linked(s),
     build(body, page) {
-      const { el, api } = UI;
+      const { api } = UI;
       const { h1, desc, row, doIt } = D.setup(body, page);
 
       const showBtn = D.button(t('Show screen'), 'show', () => api.phoneScreen(true));

@@ -54,7 +54,6 @@ UI.tab({
     let selection = 0;
     let picked = null; // the device whose card is open
     let statusTimer = null;
-    let helloTimer = null;
 
     const onScreen = () => !page.hidden && !document.hidden;
     const peersOf = (s) => (s.peers || []).filter((p) => p && p.id && p.id !== me);
@@ -430,7 +429,7 @@ UI.tab({
     body.append(back, thisCard, devCard, pickCard, actCard);
 
     // Every HELLO_MS while on screen; at once when the page comes up.
-    helloTimer = setInterval(helloAll, HELLO_MS);
+    setInterval(helloAll, HELLO_MS);
     new MutationObserver(() => { if (onScreen()) { helloAll(); if (picked) refreshStatus(); } }).observe(page, { attributes: true, attributeFilter: ['hidden'] });
     document.addEventListener('visibilitychange', () => { if (onScreen()) helloAll(); });
 

@@ -110,7 +110,7 @@
 .au-shell #nav li.gap:has(> .au-group-label) { margin-top: var(--space-12); }
 
 /* Device rows and the Devices section: one row shape and one selection highlight (#236 1.10). */
-.au-me, .au-dev {
+.au-dev {
   display: flex;
   align-items: center;
   gap: var(--space-8);
@@ -138,7 +138,7 @@
 .au-dev strong { font-weight: 600; }
 .au-dev small { color: var(--muted); font-size: var(--text-subheadline); }
 .au-dev small:empty { display: none; }
-.au-me svg, .au-dev svg, .au-command svg {
+.au-dev svg, .au-command svg {
   flex: none;
   width: 17px;
   height: 17px;
