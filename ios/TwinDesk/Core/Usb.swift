@@ -34,7 +34,6 @@ final class Usb: Feature {
     // main: a computer on the cable this device isn't paired with yet (Pair on Connection's USB card:
     // pairing through the cable, the code compared as over Wi-Fi, any network or none).
     private(set) var unpaired: (id: String, name: String)?
-    private var lastSeen = Date.distantPast
     private var droppedAt = Date.distantPast // main: when a session on the cable last failed
     var ready: Bool { computerId != nil }
 
@@ -129,7 +128,6 @@ final class Usb: Feature {
                 default: break
                 }
             }
-            self.lastSeen = Date()
             DispatchQueue.main.async { self.seen(id, name) }
             self.servePending()
         }

@@ -189,11 +189,9 @@ class Ble(
         @Volatile private var opKind = "" // the callback the running operation waits for
         @Volatile private var alive = true
         private val readyWait = java.util.concurrent.CountDownLatch(1)
-        // The pipe: its socket here, and whether the computer opened its end.
         @Volatile private var sock: Socket? = null
         val piped get() = sock != null
         @Volatile private var pipeGen = 0 // the pipe a queued UP chunk belongs to: a closed pipe's never go out
-        @Volatile private var opened: java.util.concurrent.CountDownLatch? = null
         private val upSlots = java.util.concurrent.Semaphore(16) // UP writes in flight
 
         fun start() {
@@ -314,8 +312,6 @@ class Ble(
         fun openPipe(timeoutMs: Long): Int? {
             if (!readyWait.await(timeoutMs, TimeUnit.MILLISECONDS)) return null
             closePipe(true)
-            val latch = java.util.concurrent.CountDownLatch(1)
-            opened = latch
             val server = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
             thread(name = "td-ble-pipe", isDaemon = true) {
                 val s = runCatching { server.soTimeout = timeoutMs.toInt(); server.accept() }.getOrNull()
