@@ -103,17 +103,18 @@ final class PeerScreenFeed: NSObject, URLSessionDataDelegate {
         DispatchQueue.main.async { e() }
     }
 
-    private func be32(_ d: Data, _ at: Int) -> Int {
-        let i = d.startIndex + at
+    private func be32(_ d: Data, _ i: Int) -> Int {
         return Int(d[i]) << 24 | Int(d[i + 1]) << 16 | Int(d[i + 2]) << 8 | Int(d[i + 3])
     }
 
     private func parse() {
-        while buf.count >= 12 {
-            let s = buf.startIndex
+        // Slice coalesced packets in place. Keep only an incomplete tail between receives.
+        var s = buf.startIndex
+        defer { if s != buf.startIndex { buf = Data(buf[s...]) } }
+        while buf.endIndex - s >= 12 {
             if buf[s] & 0x80 != 0 { // a session packet: the size
-                let w = be32(buf, 4), h = be32(buf, 8)
-                buf = Data(buf[(s + 12)...])
+                let w = be32(buf, s + 4), h = be32(buf, s + 8)
+                s += 12
                 if w > 0 && h > 0 {
                     DispatchQueue.main.async {
                         self.size = CGSize(width: w, height: h)
@@ -123,30 +124,37 @@ final class PeerScreenFeed: NSObject, URLSessionDataDelegate {
                 }
                 continue
             }
-            let len = be32(buf, 8)
-            if len <= 0 || len > 8 * 1024 * 1024 { task?.cancel(); buf.removeAll(); return }
-            guard buf.count >= 12 + len else { return }
+            let len = be32(buf, s + 8)
+            if len <= 0 || len > 8 * 1024 * 1024 { task?.cancel(); s = buf.endIndex; return }
+            guard buf.endIndex - s >= 12 + len else { return }
             let config = buf[s] & 0x40 != 0
-            let body = Data(buf[(s + 12)..<(s + 12 + len)])
-            buf = Data(buf[(s + 12 + len)...])
+            let body = buf[(s + 12)..<(s + 12 + len)]
+            s += 12 + len
             frame(body, config: config)
         }
     }
 
-    // Annex B NAL units.
+    // Annex B NAL units. Search for the final 01 of each 00 00 01 start code.
     private func nals(_ d: Data) -> [Data] {
-        var out: [Data] = []
-        let b = [UInt8](d)
-        var i = 0, start = -1
-        while i + 3 <= b.count {
-            if b[i] == 0, b[i + 1] == 0, b[i + 2] == 1 {
-                if start >= 0 { var e = i; if e > start, b[e - 1] == 0 { e -= 1 }; out.append(Data(b[start..<e])) }
-                i += 3
+        guard d.count >= 3 else { return [] }
+        return d.withUnsafeBytes { b in
+            var out: [Data] = []
+            let base = b.baseAddress!
+            var i = 2, start = -1
+            while i < b.count, let one = memchr(base + i, 1, b.count - i) {
+                let marker = base.distance(to: one) - 2
+                i = marker + 3
+                guard b[marker] == 0, b[marker + 1] == 0 else { continue }
+                if start >= 0 {
+                    var end = marker
+                    if end > start, b[end - 1] == 0 { end -= 1 }
+                    out.append(d[(d.startIndex + start)..<(d.startIndex + end)])
+                }
                 start = i
-            } else { i += 1 }
+            }
+            if start >= 0, start < b.count { out.append(d[(d.startIndex + start)...]) }
+            return out
         }
-        if start >= 0, start < b.count { out.append(Data(b[start...])) }
-        return out
     }
 
     private func frame(_ d: Data, config: Bool) {
@@ -154,8 +162,9 @@ final class PeerScreenFeed: NSObject, URLSessionDataDelegate {
         var key = false
         for n in nals(d) where !n.isEmpty {
             switch n[n.startIndex] & 0x1f {
-            case 7: sps = n; format = nil
-            case 8: pps = n; format = nil
+            // Parameter sets outlive this frame. Don't retain the whole receive buffer.
+            case 7: sps = Data(n); format = nil
+            case 8: pps = Data(n); format = nil
             default:
                 if n[n.startIndex] & 0x1f == 5 { key = true }
                 var l = UInt32(n.count).bigEndian
