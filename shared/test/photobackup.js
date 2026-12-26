@@ -55,7 +55,7 @@ function takeOf(sent) {
   return sent.find((m) => m.t === 'backup.take');
 }
 
-function acceptBody(box, take, bytes) {
+function sendChunks(box, take, bytes) {
   const echo = {
     req: take.req, inv: take.inv, scan: take.scan, batch: take.batch,
     item: take.item, gen: take.gen, rev: take.rev, mrev: take.mrev,
@@ -67,7 +67,11 @@ function acceptBody(box, take, bytes) {
     box.mac.onChunk({ t: 'backup.chunk', ...echo, seq, data: part.toString('base64') }, box.s);
     seq += 1;
   }
-  box.mac.onEnd({ t: 'backup.end', ...echo, size: bytes.length, sha256: sha(bytes) }, box.s);
+  return { t: 'backup.end', ...echo, size: bytes.length, sha256: sha(bytes) };
+}
+
+function acceptBody(box, take, bytes) {
+  box.mac.onEnd(sendChunks(box, take, bytes), box.s);
 }
 
 function filesUnder(dir) {
@@ -146,6 +150,7 @@ function main() {
   const recoveryLedger = path.join(root, 'recover.json');
   again.mac.hooks.afterLink = () => {
     fs.copyFileSync(path.join(root, 'photo-backup.json'), recoveryLedger);
+    fs.copyFileSync(path.join(root, 'photo-backup.journal'), path.join(root, 'recover.journal'));
     throw new Error('crash');
   };
   acceptBody(again, take2, second);
@@ -163,6 +168,70 @@ function main() {
   assert.ok(!takeOf(again.sent));
   assert.deepStrictEqual(filesUnder(folder).sort(), [dest, dest2].sort());
   fs.rmSync(root, { recursive: true, force: true });
+}
+
+function journalRecovery() {
+  const root = fs.mkdtempSync(path.join(scratch, 'twindesk-pb-journal-'));
+  const file = path.join(root, 'ledger.json');
+  const journal = path.join(root, 'ledger.journal');
+  const key = PB.itemKey('external', '版本', 1);
+  const previous = { state: 'done', dest: 'old.jpg', part: '' };
+  const legacy = JSON.stringify({ v: 1, peers: { phone: { items: { [key]: { 1: previous, 2: previous } } } } });
+  try {
+    fs.writeFileSync(file, legacy);
+    const ledger = new PB.Ledger(file);
+    assert.deepStrictEqual(ledger.get('phone', key, 1), previous);
+    ledger.drop('phone', key, 1);
+    ledger.set('phone', key, 3, { ...previous, dest: '新.jpg' });
+    ledger.save();
+    assert.strictEqual(fs.readFileSync(file, 'utf8'), legacy, 'ordinary saves leave v1 intact');
+    const prefix = fs.readFileSync(journal);
+    assert.strictEqual(prefix.toString().trimEnd().split('\n').length, 2);
+    const expected = structuredClone(ledger.data);
+    const write = fs.writeFileSync;
+    ledger.drop('phone', key, 2);
+    try {
+      fs.writeFileSync = (fd, data) => {
+        write(fd, Buffer.from(data).subarray(0, Buffer.byteLength(data.slice(0, data.indexOf('版'))) + 1));
+        throw new Error('ENOSPC');
+      };
+      assert.throws(() => ledger.save(), /ENOSPC/);
+    } finally { fs.writeFileSync = write; }
+    assert.throws(() => ledger.save(), /unreadable/, 'never append after an uncertain write');
+    const torn = fs.readFileSync(journal);
+    const preview = new PB.Ledger(file, { readOnly: true });
+    assert.deepStrictEqual(preview.data, expected);
+    assert.deepStrictEqual(fs.readFileSync(journal), torn, 'preview must not repair a live writer');
+    const resumed = new PB.Ledger(file);
+    assert.strictEqual(resumed.broken, false);
+    assert.deepStrictEqual(resumed.data, expected);
+    resumed.set('phone', key, 4, previous);
+    resumed.save();
+    const replay = new PB.Ledger(file);
+    assert.deepStrictEqual(replay.data, resumed.data, 'next record starts at the last whole byte boundary');
+    assert.strictEqual(replay.broken, false);
+
+    for (let gen = 5; gen <= 201; gen++) replay.set('phone', key, gen, previous);
+    replay.save();
+    assert.deepStrictEqual(JSON.parse(fs.readFileSync(file)), replay.data, 'transition 200 compacts across restarts');
+    assert.ok(!fs.existsSync(journal));
+    // A crash between the durable snapshot rename and unlink can leave both files.
+    fs.writeFileSync(journal, prefix);
+    const both = new PB.Ledger(file);
+    assert.deepStrictEqual(both.data, replay.data);
+    both.drop('phone', key, 2);
+    both.save();
+    const mac = new PB.Mac(both);
+    arm({ mac, sent: [], s: sock() }, { folder: root });
+    mac.unbind();
+    assert.ok(!fs.existsSync(journal));
+    assert.deepStrictEqual(JSON.parse(fs.readFileSync(file)), both.data);
+
+    fs.writeFileSync(journal, Buffer.concat([prefix, Buffer.from('bad\n'), prefix]));
+    const corrupt = new PB.Ledger(file);
+    assert.ok(corrupt.broken, 'corruption before later records must fail closed');
+    assert.throws(() => corrupt.save(), /unreadable/);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
 }
 
 // A volume without hard links (exFAT, many network shares): the verified photo is copied into place instead.
@@ -280,10 +349,18 @@ async function failure() {
   assert.strictEqual(filesUnder(folder).length, 0);
 
   arm(box, { folder, mrev: 2 });
-  feed(box, [row]);
+  const large = Buffer.alloc(PB.CHUNK + 1, 7);
+  feed(box, [{ ...row, size: large.length }]);
   const fresh = takeOf(box.sent);
   assert.ok(fresh && fresh.req !== take.req);
-  acceptBody(box, fresh, photo);
+  let flush;
+  const flushPart = box.mac._flushPart.bind(box.mac);
+  box.mac._flushPart = (flight) => (flush = flushPart(flight));
+  const end = sendChunks(box, fresh, large);
+  await flush;
+  assert.strictEqual(box.mac.flight.flushed, large.length);
+  assert.ok(!box.sent.some((m) => m.t === 'backup.done'), 'flush cannot publish without end');
+  box.mac.onEnd(end, box.s);
   assert.ok(box.sent.some((m) => m.t === 'backup.done' && m.req === fresh.req));
   assert.strictEqual(filesUnder(folder).length, 1);
 
@@ -355,6 +432,7 @@ async function failure() {
 }
 
 main();
+journalRecovery();
 noLinks();
 failure().then(() => console.log('photobackup: ok'), (error) => {
   console.error(error);

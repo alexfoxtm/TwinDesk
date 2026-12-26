@@ -135,6 +135,7 @@ async function main() {
     const legacy = new PB.Ledger(file);
     legacy.set(origin, item, 1, receiving);
     legacy.save();
+    legacy.compact();
     const legacyBase = fs.readFileSync(file);
     const revoked = start();
     await revoked.wire('backup.sync');
