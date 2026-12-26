@@ -11,9 +11,11 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.experimental.LazyApplication
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], manifest = Config.NONE)
+@LazyApplication(LazyApplication.LazyLoad.ON)
 class ReceivedFilesIntentTest {
     private val first = Uri.parse("content://media/external/downloads/1") to "image/jpeg"
     private val second = Uri.parse("content://media/external/downloads/2") to "text/plain"

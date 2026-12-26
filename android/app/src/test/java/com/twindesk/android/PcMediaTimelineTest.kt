@@ -8,9 +8,11 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.experimental.LazyApplication
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], manifest = Config.NONE)
+@LazyApplication(LazyApplication.LazyLoad.ON)
 class PcMediaTimelineTest {
     @Test fun playingUsesTheReportedRateAndStopsAtTheEnd() {
         val timeline = requireNotNull(PcMedia.Timeline.from(JSONObject("""{"position":10,"duration":18,"rate":2}""")))

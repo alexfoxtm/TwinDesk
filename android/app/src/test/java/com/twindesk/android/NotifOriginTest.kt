@@ -9,12 +9,14 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.experimental.LazyApplication
 
 // NotifOrigin decides, from StatusBarNotification.getUser(), whether the notification came from
 // the phone's own user. The Mac refuses to open an app unless this is "own". This proves the
 // decision only; no notification listener runs here.
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], manifest = Config.NONE)
+@LazyApplication(LazyApplication.LazyLoad.ON)
 class NotifOriginTest {
     private fun handle(id: Int): UserHandle {
         val p = Parcel.obtain()
