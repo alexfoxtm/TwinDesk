@@ -86,9 +86,23 @@
       const to = by < 0 ? li.previousElementSibling : li.nextElementSibling;
       if (!to) return;
       if (by < 0) list.insertBefore(li, to); else list.insertBefore(to, li);
+      dropMeasure();
       li.querySelector(by < 0 ? '.arrange-up' : '.arrange-down').focus();
     };
     let dragging = null;
+    // The row under the pointer, and the midline measured for it. A dragover fires far more often
+    // than the list actually changes holes: measuring and moving on every event lays the dialog
+    // out again. The midline stays valid until the order changes or the list scrolls or resizes.
+    let dragBox = null;
+    const nextEl = (node) => {
+      if (!node) return null;
+      if (node.nextElementSibling !== undefined) return node.nextElementSibling;
+      const kids = node.parentNode && node.parentNode.children;
+      if (!kids) return null;
+      for (let i = 0; i < kids.length - 1; i++) if (kids[i] === node) return kids[i + 1];
+      return null;
+    };
+    const dropMeasure = () => { dragBox = null; };
     // A space or a separator (a line) in the sidebar between pages; the cross removes it.
     const sepItem = (id) => {
       const rule = id === RULE;
@@ -100,9 +114,9 @@
         el('span', { class: 'arrange-label', text: rule ? t('Separator') : t('Space') }),
         x,
       ]);
-      x.onclick = () => li.remove();
-      li.addEventListener('dragstart', (e) => { dragging = li; li.classList.add('dragging'); try { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', id); } catch (_) { /* fine */ } });
-      li.addEventListener('dragend', () => { li.classList.remove('dragging'); dragging = null; });
+      x.onclick = () => { dropMeasure(); li.remove(); };
+      li.addEventListener('dragstart', (e) => { dragging = li; dragBox = null; li.classList.add('dragging'); try { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', id); } catch (_) { /* fine */ } });
+      li.addEventListener('dragend', () => { li.classList.remove('dragging'); dragging = null; dragBox = null; });
       return li;
     };
     for (const it of current()) {
@@ -117,8 +131,8 @@
       ]);
       up.onclick = () => move(li, -1);
       down.onclick = () => move(li, 1);
-      li.addEventListener('dragstart', (e) => { dragging = li; li.classList.add('dragging'); try { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', it.id); } catch (_) { /* fine */ } });
-      li.addEventListener('dragend', () => { li.classList.remove('dragging'); dragging = null; });
+      li.addEventListener('dragstart', (e) => { dragging = li; dragBox = null; li.classList.add('dragging'); try { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', it.id); } catch (_) { /* fine */ } });
+      li.addEventListener('dragend', () => { li.classList.remove('dragging'); dragging = null; dragBox = null; });
       list.append(li);
     }
     list.addEventListener('dragover', (e) => {
@@ -126,12 +140,25 @@
       e.preventDefault();
       const over = e.target.closest && e.target.closest('.arrange-item');
       if (!over || over === dragging) return;
-      const r = over.getBoundingClientRect();
-      list.insertBefore(dragging, e.clientY > r.top + r.height / 2 ? over.nextElementSibling : over);
+      if (!dragBox || dragBox.over !== over) {
+        const r = over.getBoundingClientRect();
+        dragBox = { over, mid: r.top + r.height / 2 };
+      }
+      const before = e.clientY > dragBox.mid ? nextEl(over) : over;
+      // Already in that hole, including insertBefore(node, node), which a browser leaves put.
+      if (before === dragging || before === nextEl(dragging)) return;
+      list.insertBefore(dragging, before);
+      dragBox = null;
     });
+    list.addEventListener('scroll', dropMeasure, { passive: true });
     list.addEventListener('drop', (e) => e.preventDefault());
 
-    const close = () => { if (!open) return; open.remove(); open = null; document.removeEventListener('keydown', onKey, true); };
+    const close = () => {
+      if (!open) return;
+      open.remove(); open = null; dragBox = null;
+      document.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('resize', dropMeasure);
+    };
     const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); close(); } };
     const done = () => {
       // Spaces and separators only between pages, one at a time (a separator wins over a space beside it).
@@ -147,7 +174,7 @@
       while (ids.length && MARK.has(ids[ids.length - 1])) ids.pop();
       write(ids); close(); location.reload();
     };
-    const add = (id) => { const li = sepItem(id); list.append(li); li.scrollIntoView({ block: 'nearest' }); };
+    const add = (id) => { const li = sepItem(id); list.append(li); dropMeasure(); li.scrollIntoView({ block: 'nearest' }); };
     const reset = () => { write(null); close(); location.reload(); };
     const pop = el('div', { class: 'arrange-pop', attrs: { role: 'dialog', 'aria-modal': 'true', 'aria-label': t('Arrange the sidebar') } }, [
       el('h2', { text: t('Arrange the sidebar') }),
@@ -165,6 +192,8 @@
     open = el('div', { class: 'arrange-overlay' }, [pop]);
     open.addEventListener('mousedown', (e) => { if (e.target === open) close(); });
     document.addEventListener('keydown', onKey, true);
+    window.addEventListener('resize', dropMeasure);
+    open.addEventListener('scroll', dropMeasure, true);
     document.body.append(open);
     const first = list.querySelector('button');
     if (first) first.focus();

@@ -220,7 +220,7 @@
       const count = el('span', { class: 'hint' });
       const grid = el('div', { class: 'app-grid' });
       const notice = UI.deviceParts.phoneAppsNotice();
-      search.oninput = () => { key = ''; UI.state && render(UI.state); };
+      search.oninput = () => { if (UI.state) render(UI.state); };
       const menuWord = mac ? 'add it to the Dock' : linux ? '' : 'pin it to Start';
       // Install Apps (shared/apkinstall.js): .apk files from here, over ADB; only while it's ready.
       const installBtn = api.phoneInstallApps ? UI.button(tr('+ Install Apps'), () => api.phoneInstallApps(), 'small') : null;
@@ -229,8 +229,17 @@
 
       let key = '';
       let renderedApps;
-      // Bumped whenever the grid is rebuilt, so a retained tile from an older build can tell it
-      // was replaced and send nothing.
+      // Personal tiles stay for their package. Typing a search used to build every tile again,
+      // including the ones still on screen. Profile rows are not kept: a replaced tile must not
+      // send the handle it was built with.
+      let gridKey = '';
+      let tileStruct = '';
+      let tilePool = new Map();
+      let profileKey = '';
+      let profileNodes = [];
+      // Bumped only when the profile plan changes. A personal-tile repaint keeps this number,
+      // so a button from the current plan still sends. A button from an older plan sees the
+      // new number and sends nothing.
       let generation = 0;
       // A covered window can miss a withdrawal or a lock, and a read that settles while covered is
       // not proof of the current profile set. Drop the rendered groups and the cached key; the
@@ -266,17 +275,52 @@
         }
         notice.update(ph, apps, ready, '', profileTotal);
         const k = JSON.stringify([deviceId, term, ph.assets, ready, profiles]);
-        if (k === key && renderedApps === UI.phoneAssets?.apps) return;
-        key = k;
-        renderedApps = UI.phoneAssets?.apps;
-        generation += 1;
-        const gen = generation;
+        const appsNow = UI.phoneAssets?.apps;
+        if (k === key && renderedApps === appsNow) return;
+        const personal = shown.slice(0, 400);
+        const listed = UI.phoneAssets && Object.prototype.hasOwnProperty.call(UI.phoneAssets, 'appsDeviceId')
+          ? UI.phoneAssets.appsDeviceId : UI.phoneAssets?.deviceId;
+        const infoOn = !!(api.phoneAppInfo && deviceId && listed === deviceId);
+        const menuOn = !!(api.phoneAppMenu && menuWord);
+        const struct = `${infoOn ? 1 : 0}\0${menuOn ? 1 : 0}\0${deviceId || ''}`;
+        if (struct !== tileStruct) { tileStruct = struct; tilePool = new Map(); }
+        else {
+          const keep = new Set(apps.map((a) => a.id));
+          for (const id of tilePool.keys()) if (!keep.has(id)) tilePool.delete(id);
+        }
+        const openTitle = (name) => tr(mac ? 'Open {app} · Right-click to add it to the Dock' : menuWord ? 'Open {app} · Right-click to pin it to Start' : 'Open {app}', { app: name });
+        const used = new Set();
+        let freshTiles = false;
+        const tiles = personal.map((a) => {
+          const title = openTitle(a.name);
+          const icon = a.icon || '';
+          const hit = tilePool.get(a.id);
+          if (hit && !used.has(hit.node) && hit.name === a.name && hit.icon === icon && hit.ready === ready && hit.title === title) {
+            used.add(hit.node);
+            return hit.node;
+          }
+          freshTiles = true;
+          const b = el('button', { class: 'app-tile', attrs: { 'data-literal': '' }, title, disabled: !ready }, [UI.appIcon(a.icon), el('span', { text: a.name })]);
+          b.onclick = () => api.phoneOpenApp({ id: a.id, name: a.name });
+          if (menuOn) b.oncontextmenu = (e) => { e.preventDefault(); api.phoneAppMenu({ id: a.id, name: a.name }); };
+          let node = b;
+          if (infoOn) {
+            const label = tr('Open {app}’s App info on the phone', { app: a.name });
+            const info = el('button', { class: 'btn small', type: 'button', text: tr('App info'),
+              title: label, attrs: { 'aria-label': label, 'data-literal': '' } });
+            info.onclick = () => api.phoneAppInfo({ deviceId, package: a.id });
+            node = el('div', { class: 'phone-app-entry' }, [b, info]);
+          }
+          tilePool.set(a.id, { name: a.name, icon, ready, title, node });
+          used.add(node);
+          return node;
+        });
         // Profiles are separate labelled groups after the personal grid: each has its own cap, so a
         // long personal list never starves them, and two profiles of one kind are numbered.
         const kindCount = {};
         if (profiles) for (const g of profiles.groups) kindCount[g.kind] = (kindCount[g.kind] || 0) + 1;
         const kindIndex = {};
-        const profileGroups = [];
+        const plan = [];
         if (profiles) for (const g of profiles.groups) {
           kindIndex[g.kind] = (kindIndex[g.kind] || 0) + 1;
           const label = kindCount[g.kind] > 1
@@ -286,13 +330,20 @@
             : g.state === 'locked' ? tr('Unlock this profile on the phone to see its apps.') : '';
           const list = g.state === 'ready' ? (term ? g.apps.filter((a) => matches(a.name)) : g.apps).slice(0, 400) : [];
           if (g.state === 'ready' && term && !list.length) continue;
-          profileGroups.push(el('section', { class: `profile-group ${g.kind} ${g.state}`, attrs: { 'aria-label': label } }, [
+          plan.push({ kind: g.kind, state: g.state, label, hint, apps: list });
+        }
+        const planKey = JSON.stringify([ready, profiles ? profiles.snapshot : '', plan.map((g) => [g.kind, g.state, g.label, g.hint, g.apps.map((a) => [a.name, a.handle])])]);
+        const profileDirty = planKey !== profileKey;
+        if (profileDirty) {
+          generation += 1;
+          const gen = generation;
+          profileNodes = plan.map((g) => el('section', { class: `profile-group ${g.kind} ${g.state}`, attrs: { 'aria-label': g.label } }, [
             el('div', { class: 'profile-group-head' }, [
-              el('span', { class: 'profile-group-name', attrs: { role: 'heading', 'aria-level': '3' }, text: label }),
-              hint ? el('span', { class: 'hint', text: hint }) : null,
+              el('span', { class: 'profile-group-name', attrs: { role: 'heading', 'aria-level': '3' }, text: g.label }),
+              g.hint ? el('span', { class: 'hint', text: g.hint }) : null,
             ]),
-            ...list.map((a) => {
-              const openLabel = tr('Open {app} in {profile}', { app: a.name, profile: label });
+            ...g.apps.map((a) => {
+              const openLabel = tr('Open {app} in {profile}', { app: a.name, profile: g.label });
               const b = el('button', { class: 'app-tile', attrs: { 'data-literal': '', 'aria-label': openLabel }, title: openLabel, disabled: !ready }, [el('span', { class: `app-initial ${g.kind}`, text: initialOf(a.name), attrs: { 'aria-hidden': 'true' } }), el('span', { text: a.name })]);
               // A tile can outlive the catalog it was built from: the grid is replaced on the next
               // read, but a retained node's handler would still send its old handle and snapshot.
@@ -310,20 +361,18 @@
               return b;
             }),
           ]));
+          profileKey = planKey;
         }
-        grid.replaceChildren(...shown.slice(0, 400).map((a) => {
-          const b = el('button', { class: 'app-tile', attrs: { 'data-literal': '' }, title: tr(mac ? 'Open {app} · Right-click to add it to the Dock' : menuWord ? 'Open {app} · Right-click to pin it to Start' : 'Open {app}', { app: a.name }), disabled: !ready }, [UI.appIcon(a.icon), el('span', { text: a.name })]);
-          b.onclick = () => api.phoneOpenApp({ id: a.id, name: a.name });
-          if (api.phoneAppMenu && menuWord) b.oncontextmenu = (e) => { e.preventDefault(); api.phoneAppMenu({ id: a.id, name: a.name }); };
-          const listed = UI.phoneAssets && Object.prototype.hasOwnProperty.call(UI.phoneAssets, 'appsDeviceId')
-            ? UI.phoneAssets.appsDeviceId : UI.phoneAssets?.deviceId;
-          if (!api.phoneAppInfo || !deviceId || listed !== deviceId) return b;
-          const label = tr('Open {app}’s App info on the phone', { app: a.name });
-          const info = el('button', { class: 'btn small', type: 'button', text: tr('App info'),
-            title: label, attrs: { 'aria-label': label, 'data-literal': '' } });
-          info.onclick = () => api.phoneAppInfo({ deviceId, package: a.id });
-          return el('div', { class: 'phone-app-entry' }, [b, info]);
-        }), ...profileGroups);
+        const idsKey = personal.map((a) => a.id).join('\n');
+        if (!freshTiles && !profileDirty && idsKey === gridKey) {
+          key = k;
+          renderedApps = appsNow;
+          return;
+        }
+        gridKey = idsKey;
+        grid.replaceChildren(...tiles, ...profileNodes);
+        key = k;
+        renderedApps = appsNow;
       }
       return render;
     },
