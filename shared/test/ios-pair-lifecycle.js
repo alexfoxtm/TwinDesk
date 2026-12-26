@@ -199,7 +199,7 @@ const coreForget = declaration(CORE, '    func forget(_ id: String) {');
     'a removal that could not be saved is said');
   // Link.forget always ends in refresh(), so a message set in forget would be wiped at once.
   const refresh = declaration(CORE, '    private func refresh() {');
-  assert.match(refresh, /self\.store\.hosts\(\)[\s\S]*self\.message = l\.message\n[\s\S]*let unsaved = self\.store\.forgetUnsaved\(\)[\s\S]*self\.forgetUnsaved = unsaved/,
+  assert.match(refresh, /self\.store\.hosts\(\)[\s\S]*let message = l\.message\n\s*if self\.message != message \{ self\.message = message \}[\s\S]*let unsaved = self\.store\.forgetUnsaved\(\)[\s\S]*if self\.forgetUnsaved != unsaved \{ self\.forgetUnsaved = unsaved \}/,
     'an unsaved Forget is looked up on every refresh, after the read that retries it, apart from the link\'s message');
   // Drawn outside Hero, which says nothing while connected, connecting or pairing.
   const home = fs.readFileSync(path.join(ROOT, 'ios/TwinDesk/UI/HomeView.swift'), 'utf8');
