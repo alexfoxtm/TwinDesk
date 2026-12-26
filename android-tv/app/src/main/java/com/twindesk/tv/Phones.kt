@@ -105,10 +105,25 @@ class Phones(private val tv: Tv) : PeerServer.Handler {
 
     // ---- paired phones ----
 
-    private fun guests(): JSONObject = runCatching { JSONObject(prefs.getString("guests", "{}") ?: "{}") }.getOrDefault(JSONObject())
-    private fun saveGuests(g: JSONObject) = prefs.edit().putString("guests", g.toString()).apply()
+    private fun guestData() = runCatching { prefs.getString("guests", "{}") }.getOrNull() ?: "{}"
+    private fun guests(raw: String = guestData()) = runCatching { JSONObject(raw) }.getOrElse { JSONObject() }
+    private fun saveGuests(g: JSONObject) {
+        pairedNames = null
+        prefs.edit().putString("guests", g.toString()).apply()
+    }
+
+    // Only the read-only display list is reused. Pairing and authentication always parse fresh records.
+    private class PairedNames(val raw: String, val names: List<Pair<String, String>>)
+    private var pairedNames: PairedNames? = null
     fun paired(): List<Pair<String, String>> = synchronized(lock) {
-        guests().let { g -> g.keys().asSequence().map { it to (g.optJSONObject(it)?.optString("name") ?: "Phone") }.toList() }
+        val raw = guestData()
+        pairedNames?.takeIf { it.raw == raw }?.let { return it.names }
+        val g = guests(raw)
+        val names = buildList {
+            for (id in g.keys()) add(id to (g.optJSONObject(id)?.optString("name") ?: "Phone"))
+        }
+        pairedNames = PairedNames(raw, names)
+        names
     }
 
     fun forget(phoneId: String) {
