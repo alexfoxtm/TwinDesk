@@ -2,7 +2,7 @@
 'use strict';
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { EventEmitter } = require('node:events');
+const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const https = require('node:https');
@@ -43,9 +43,10 @@ async function setup(t, embedded) {
   }
   await share.host();
   const offer = () => messages.at(-1);
-  const request = (operation, rel = '', method = 'GET', body, token = offer().token) => new Promise((resolve, reject) => {
+  const request = (operation, rel = '', method = 'GET', body, { token = offer().token, name } = {}) => new Promise((resolve, reject) => {
     const req = https.request({ hostname: '127.0.0.1', port: embedded ? listener.address().port : share.port,
-      path: (embedded ? EMBEDDED_FOLDER : '') + `/${token}/${operation}?p=${encodeURIComponent(rel)}`, method, ca: tls.cert },
+      path: (embedded ? EMBEDDED_FOLDER : '') + `/${token}/${operation}?p=${encodeURIComponent(rel)}` +
+        (name ? `&name=${encodeURIComponent(name)}` : ''), method, ca: tls.cert },
     async res => {
       const chunks = [];
       for await (const part of res) chunks.push(part);
@@ -77,6 +78,20 @@ test('assigned virtual folders browse and edit through direct, USB and embedded 
     assert.equal((await f.request('file', 'Photos/outside/private.txt')).code, 400);
     assert.equal((await f.request('mkdir', '', 'POST')).code, 403);
     assert.equal((await f.request('delete', 'Photos', 'POST')).code, 403);
+    assert.equal((await f.request('mkdir', 'Photos/album', 'POST')).code, 201);
+    assert.equal((await f.request('mkdir', 'Photos/album', 'POST')).code, 409);
+    assert.equal((await f.request('delete', 'Photos/outside', 'POST')).code, 204);
+    assert.equal(fs.lstatSync(path.join(f.folders[0], 'outside'), { throwIfNoEntry: false }), undefined);
+    assert.equal(fs.readFileSync(path.join(f.folders[2], 'private.txt'), 'utf8'), 'private');
+    assert.equal((await f.request('delete', 'Photos/outside', 'POST')).code, 404);
+    const missing = path.join(f.folders[2], 'absent'), link = path.join(f.folders[0], 'dangling');
+    fs.symlinkSync(missing, link);
+    const rename = (from, name) => f.request('rename', 'Photos/' + from, 'POST', undefined, { name });
+    assert.equal((await rename('one.txt', 'dangling')).code, 412);
+    assert.equal((await rename('missing', 'unused')).code, 409);
+    assert.equal((await f.request('file', 'Photos/dangling', 'PUT', 'data')).code, 409);
+    assert.equal(fs.readlinkSync(link), missing);
+    assert.equal(fs.existsSync(missing), false);
     assert.equal((await f.request('file', 'Photos/new.txt', 'PUT', 'new photo')).code, 201);
     assert.equal(fs.readFileSync(path.join(f.folders[0], 'new.txt'), 'utf8'), 'new photo');
     const old = f.offer().token;
@@ -87,6 +102,50 @@ test('assigned virtual folders browse and edit through direct, USB and embedded 
     assert.notEqual(f.offer().token, old);
     assert.equal(f.offer().virtual, undefined);
     assert.deepEqual(await f.request('file', 'one.txt'), { code: 200, body: 'first photo' });
+  }
+});
+
+test('uploads own their temporary file and interrupted writes preserve the previous file', async t => {
+  const f = await setup(t, false);
+  const target = path.join(f.folders[0], 'one.txt');
+  const randomBytes = crypto.randomBytes;
+  t.mock.method(crypto, 'randomBytes', (size, ...args) => size === 8 ? Buffer.alloc(8) : randomBytes(size, ...args));
+  const tmp = target + '.twindesk-part-0000000000000000';
+  fs.writeFileSync(tmp, 'occupied');
+  assert.equal((await f.request('file', 'Photos/one.txt', 'PUT', 'collision')).code, 409);
+  assert.equal(fs.readFileSync(tmp, 'utf8'), 'occupied');
+  fs.unlinkSync(tmp);
+
+  const upload = https.request({ hostname: '127.0.0.1', port: f.share.port, ca: f.tls.cert, method: 'PUT',
+    path: `/${f.offer().token}/file?p=Photos%2Fone.txt`, headers: { 'Content-Length': 128 } });
+  upload.on('error', () => {}); // aborted below
+  upload.write('partial');
+  const waitFor = async predicate => {
+    for (let i = 0; i < 200 && !predicate(); i++) await new Promise(resolve => setTimeout(resolve, 10));
+    assert.ok(predicate());
+  };
+  await waitFor(() => fs.statSync(tmp, { throwIfNoEntry: false })?.size === 7);
+  assert.equal(fs.statSync(tmp).mode & 0o777, 0o600);
+  upload.destroy();
+  await waitFor(() => !fs.existsSync(tmp) && !f.share.live.size);
+  assert.equal(fs.readFileSync(target, 'utf8'), 'first photo');
+  assert.equal((await f.request('file', 'Photos/one.txt', 'PUT', 'replacement')).code, 201);
+  assert.equal(fs.existsSync(tmp), false);
+  assert.equal(fs.readFileSync(target, 'utf8'), 'replacement');
+});
+
+test('GET and HEAD reject a link installed after path resolution', async t => {
+  const f = await setup(t, false);
+  const local = f.share._local.bind(f.share);
+  t.mock.method(f.share, '_local', async (...args) => {
+    const file = await local(...args);
+    fs.unlinkSync(file);
+    fs.symlinkSync(path.join(f.folders[2], 'private.txt'), file);
+    return file;
+  });
+  for (const method of ['GET', 'HEAD']) {
+    fs.writeFileSync(path.join(f.folders[0], method), 'original');
+    assert.equal((await f.request('file', 'Photos/' + method, method)).code, 404);
   }
 });
 
@@ -109,7 +168,7 @@ test('revoked assignments and replacement owners reject old capabilities and abo
     assert.notEqual(f.offer().token, old);
     await ended;
     assert.equal(fs.existsSync(path.join(f.folders[0], 'blocked.txt')), false);
-    const stale = await f.request('file', 'Photos/one.txt', 'GET', undefined, old).catch(() => ({ code: 0 }));
+    const stale = await f.request('file', 'Photos/one.txt', 'GET', undefined, { token: old }).catch(() => ({ code: 0 }));
     assert.ok([0, 403, 404].includes(stale.code), 'old token cannot read another mount');
     await new Promise(resolve => setTimeout(resolve, 20));
     assert.equal(fs.readdirSync(f.folders[0]).some(name => name.startsWith('blocked.txt.twindesk-part')), false);
