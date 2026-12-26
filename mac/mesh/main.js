@@ -119,8 +119,8 @@ let modulesAtStart = []; // General › Modules: the ones off at start aren't lo
 let quitting = false;
 let startHidden = process.argv.includes('--hidden');
 // server: this Mac's server (many clients); links: the hosts we dial; hub: the mesh (hub.js);
-// peer: the SELECTED device for the one-to-one features; phonePeer: the phone, wherever it is selected.
-let autoJoin, settings, id, server, pairing, discovery, links, hub, mesh, layoutSync, peer, phonePeer, svc, actions, pairSync, updates;
+// peer: the SELECTED device for the one-to-one features.
+let autoJoin, settings, id, server, pairing, discovery, links, hub, mesh, layoutSync, peer, svc, actions, pairSync, updates;
 let proximityLock = null;
 let web = null; // TwinDesk Web (shared/web/webwire.js), beside the mesh as in the one-to-one app
 let dbg = null; // Debug (shared/debug-start.js): this computer's tools and the mesh's

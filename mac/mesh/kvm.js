@@ -270,7 +270,6 @@ class Kvm extends EventEmitter {
       return this.setLinked(on);
     }
     this._bleCheck(this.partner); // config() too
-    const k = this.cfg;
     if (this.mode === 'driving' && !this._driveOtherFor(this.partner)) this.goHome('Turned off');
     if (this.mode === 'driven' && !this._beDrivenFor(this.partner)) this._sendHome(undefined, 'Turned off');
   }
@@ -799,10 +798,6 @@ class Kvm extends EventEmitter {
 
   // ---- owner: this Mac drives a device ----
 
-  _canDrive() {
-    return this.mode === 'home' && this._canDriveTo(this.hub.selectedId);
-  }
-
   _canDriveTo(id) {
     return this._connectedTo(id) && this._peerOs(id) !== P.OS.IOS && this._driveOtherFor(id) && this._linkedFor(id) && !this._pausedFor(id);
   }
@@ -816,7 +811,7 @@ class Kvm extends EventEmitter {
     return null;
   }
 
-  // id: the device the input goes to (the selected one for the hotkey, the neighbour for an edge).
+  // id: the device the input goes to.
   // back: the device selected before a crossing selected id, selected again if id doesn't take the input.
   _take(fields, id, back = null) {
     this.selBack = back && back !== id ? back : null;
@@ -972,14 +967,6 @@ class Kvm extends EventEmitter {
       // Double-tap: switches mouse and keyboard sharing off (everything home) and on again.
       case 'hotkey':
         if (!this.hub.bus.connectedIds().length) break; // nothing connected: the hotkey does nothing (no sharing to switch)
-        if (false && k.hotkeySwitch && !k.mouse && k.keyboard && this.linked) { // keyboard-only switching is one-to-one only
-          if (this.mode === 'home') {
-            if (!this._canDrive()) return;
-            this.helper.send('capture', { on: true, mouse: false, keyboard: true });
-            this._take({ where: {} }, this.hub.selectedId);
-          } else this.home();
-          break;
-        }
         // Off (by the switch, the hotkey or the other computer) → on, cursor included: the same
         // state the Cursor tab's one switch shows. On → off.
         if (this.linked && k.mouse) this.setLinked(false);

@@ -47,7 +47,7 @@ Input can leave the TLS session for an encrypted UDP lane (tdv2, AES-256-GCM, ke
 | Mode | When | Process |
 |---|---|---|
 | Direct | Multi-device off (the default) | `main.js` on that desktop. Mesh modules are not loaded. |
-| Multi-device | `multi.json` `on`, read once at start | Restart into `mesh/main.js`. One-to-one files are read, not written. Pairings live in `pairings.json` / `paired-mesh.json`. |
+| Multi-device | `multi.json` `on`, read once at start | Restart into `mesh/main.js`. Mesh imports Direct pairings and writes its own lists to `hosts-mesh.json` and `paired-mesh.json`. Both modes share `settings.json`. |
 
 Rules and file split: [multi-device.md](multi-device.md). The mesh design notes: [mesh.md](mesh.md), [screen-mesh.md](screen-mesh.md), [mesh-graph.md](mesh-graph.md).
 
