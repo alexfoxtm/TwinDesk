@@ -81,3 +81,42 @@ test('Photos reads the visible set once and prefetches past an already requested
   assert.deepEqual(requests, [items.slice(70, 83).map((x) => x.id), ['69', ...items.slice(83, 95).map((x) => x.id)]]);
   assert.equal(context.scans, 1);
 });
+
+test('Photos clears dayFormat after each pass so a timezone change before Select never poisons dayLabels', () => {
+  const { context, body, load } = photos();
+  context.I18n.locale = 'en';
+  // Simulate a live timezone switch from UTC to America/New_York without relying on host TZ mutation.
+  vm.runInContext(`
+    globalThis.currentTz = 'UTC';
+    const RealDTF = Intl.DateTimeFormat;
+    Intl.DateTimeFormat = class extends RealDTF {
+      constructor(locale, opts = {}) { super(locale, { ...opts, timeZone: currentTz }); }
+    };
+    const RealDate = Date;
+    globalThis.Date = class extends RealDate {
+      getFullYear() { return Number(new RealDTF('en-CA', { timeZone: currentTz, year: 'numeric' }).format(this)); }
+      getMonth() { return Number(new RealDTF('en-CA', { timeZone: currentTz, month: '2-digit' }).format(this)) - 1; }
+      getDate() { return Number(new RealDTF('en-CA', { timeZone: currentTz, day: '2-digit' }).format(this)); }
+    };
+  `, context);
+
+  const ts = Date.parse('2026-06-15T01:00:00Z');
+  load([{ id: 'p1', at: ts }]);
+  assert.deepEqual(body.querySelectorAll('.hub-day').map((h) => [h.dataset.day, h.textContent]),
+    [['2026-06-15', 'Jun 15, 2026']]);
+
+  // Switch timezone to America/New_York (UTC-4): same timestamp is now local day 2026-06-14.
+  context.currentTz = 'America/New_York';
+  // Enter Select mode so loadedDays() formats the new local day key outside appendItems().
+  const selectBtn = body.querySelectorAll('button').find((b) => b.textContent === 'Select');
+  assert.ok(selectBtn, 'Select button present');
+  selectBtn.click();
+  const options = body.querySelectorAll('option').map((o) => [o.value, o.textContent]);
+  assert.ok(options.some(([v, text]) => v === '2026-06-14' && text.includes('Jun 14, 2026')),
+    `expected 2026-06-14 to format as Jun 14, 2026, got ${JSON.stringify(options)}`);
+
+  // Loading another photo on 2026-06-14 must also render Jun 14, 2026 (dayLabels not poisoned).
+  load([{ id: 'p2', at: Date.parse('2026-06-14T16:00:00Z') }]);
+  assert.deepEqual(body.querySelectorAll('.hub-day').map((h) => [h.dataset.day, h.textContent]),
+    [['2026-06-15', 'Jun 15, 2026'], ['2026-06-14', 'Jun 14, 2026']]);
+});

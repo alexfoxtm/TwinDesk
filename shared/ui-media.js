@@ -525,16 +525,20 @@ UI.tab({
     }
 
     function appendItems(fresh) {
-      dayFormat = null; // Share one formatter within a page, picking up the current time zone on the next.
-      for (const it of fresh) {
-        const key = dayKeyOf(it);
-        if (key && key !== lastDayKey) {
-          grid.append(dayHeading(it, key));
-          lastDayKey = key;
+      dayFormat = null; // Share one formatter within a pass, picking up the current time zone on the next.
+      try {
+        for (const it of fresh) {
+          const key = dayKeyOf(it);
+          if (key && key !== lastDayKey) {
+            grid.append(dayHeading(it, key));
+            lastDayKey = key;
+          }
+          const t = tile(it);
+          t.dataset.day = key;
+          grid.append(t);
         }
-        const t = tile(it);
-        t.dataset.day = key;
-        grid.append(t);
+      } finally {
+        dayFormat = null;
       }
     }
 
@@ -571,17 +575,22 @@ UI.tab({
     const daysByList = new WeakMap();
     function loadedDays() {
       if (daysByList.has(items)) return daysByList.get(items);
-      const byDay = new Map();
-      for (const it of items) {
-        const key = dayKeyOf(it);
-        if (!key) continue;
-        let g = byDay.get(key);
-        if (!g) { g = { key, label: dayLabelFor(key, it.at), ids: [] }; byDay.set(key, g); }
-        g.ids.push(it.id);
+      dayFormat = null;
+      try {
+        const byDay = new Map();
+        for (const it of items) {
+          const key = dayKeyOf(it);
+          if (!key) continue;
+          let g = byDay.get(key);
+          if (!g) { g = { key, label: dayLabelFor(key, it.at), ids: [] }; byDay.set(key, g); }
+          g.ids.push(it.id);
+        }
+        const days = [...byDay.values()].sort((a, b) => b.key.localeCompare(a.key));
+        daysByList.set(items, days);
+        return days;
+      } finally {
+        dayFormat = null;
       }
-      const days = [...byDay.values()].sort((a, b) => b.key.localeCompare(a.key));
-      daysByList.set(items, days);
-      return days;
     }
 
     function daySelection(key, days) {
