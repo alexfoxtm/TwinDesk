@@ -44,6 +44,8 @@ final class SampleHandler: RPBroadcastSampleHandler {
     private var sentConfig: Data?
     private var inflight = 0 // bytes handed to the socket not yet sent
     private var rx = Data()
+    private var head = 0
+    private static let maxPayload = 32 * 1024 * 1024 // same wire limit as Mirror
     private var active = false // this broadcast's session is current; its old callbacks are dropped
     private var finished = false // this broadcast ended: its encoder was released; nothing runs again
     private var started = false
@@ -70,6 +72,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
             acked = false
             wanted = false
             rx = Data()
+            head = 0
             inflight = 0
             lastFrame = .invalid
             forceKey = true
@@ -141,12 +144,12 @@ final class SampleHandler: RPBroadcastSampleHandler {
     }
 
     override func processSampleBuffer(_ sampleBuffer: CMSampleBuffer, with sampleBufferType: RPSampleBufferType) {
-        guard sampleBufferType == .video, started, let raw = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        guard sampleBufferType == .video, let raw = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
         let orient = (CMGetAttachment(sampleBuffer, key: RPVideoSampleOrientationKey as CFString, attachmentModeOut: nil) as? NSNumber)
             .flatMap { CGImagePropertyOrientation(rawValue: $0.uint32Value) } ?? .up
         q.sync {
-            guard active else { return }
+            guard active, started else { return }
             // At most `fps`, and never while the socket is backed up (frames dropped, not queued).
             if lastFrame.isValid, CMTimeGetSeconds(CMTimeSubtract(pts, lastFrame)) < 1.0 / Double(fps) - 0.002 { return }
             if inflight > 3 << 20 { forceKey = true; return }
@@ -299,23 +302,34 @@ final class SampleHandler: RPBroadcastSampleHandler {
                 packet(flags: 1 << 62, pts: 0, cfg)
             }
         }
-        // AVCC (4-byte lengths) to Annex B (start codes).
-        var len = 0
-        var ptr: UnsafeMutablePointer<CChar>?
-        guard CMBlockBufferGetDataPointer(block, atOffset: 0, lengthAtOffsetOut: nil, totalLengthOut: &len, dataPointerOut: &ptr) == noErr, let base = ptr else { return }
-        var out = Data(capacity: len + 16)
-        var off = 0
-        base.withMemoryRebound(to: UInt8.self, capacity: len) { b in
-            while off + 4 <= len {
-                let n = Int(b[off]) << 24 | Int(b[off + 1]) << 16 | Int(b[off + 2]) << 8 | Int(b[off + 3])
-                off += 4
-                if n <= 0 || off + n > len { break }
-                out.append(contentsOf: [0, 0, 0, 1])
-                out.append(b + off, count: n)
-                off += n
+        if let frame = Self.videoFrame(block, key: key, pts: us) { sendFrame(frame) }
+    }
+
+    // AVCC lengths and Annex B start codes both occupy four bytes. Copy even a
+    // segmented block directly into its final wire offset, then replace lengths in place.
+    static func videoFrame(_ block: CMBlockBuffer, key: Bool, pts: UInt64) -> Data? {
+        let len = CMBlockBufferGetDataLength(block)
+        guard len > 0, len <= maxPayload - 12 else { return nil }
+        var frame = Data(count: 17 + len)
+        let valid = frame.withUnsafeMutableBytes { (bytes: UnsafeMutableRawBufferPointer) -> Bool in
+            bytes[0] = 2
+            bytes.storeBytes(of: UInt32(len + 12).bigEndian, toByteOffset: 1, as: UInt32.self)
+            let v = (key ? UInt64(1) << 61 : 0) | (pts & ((1 << 61) - 1))
+            bytes.storeBytes(of: v.bigEndian, toByteOffset: 5, as: UInt64.self)
+            bytes.storeBytes(of: UInt32(len).bigEndian, toByteOffset: 13, as: UInt32.self)
+            guard CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: len,
+                                             destination: bytes.baseAddress! + 17) == noErr else { return false }
+            var off = 17
+            while off < bytes.count {
+                guard bytes.count - off >= 4 else { return false }
+                let n = Int(UInt32(bigEndian: bytes.loadUnaligned(fromByteOffset: off, as: UInt32.self)))
+                guard n > 0, n <= bytes.count - off - 4 else { return false }
+                bytes.storeBytes(of: UInt32(1).bigEndian, toByteOffset: off, as: UInt32.self)
+                off += 4 + n
             }
+            return true
         }
-        packet(flags: key ? 1 << 61 : 0, pts: us, out)
+        return valid ? frame : nil
     }
 
     private func packet(flags: UInt64, pts: UInt64, _ data: Data) {
@@ -333,10 +347,14 @@ final class SampleHandler: RPBroadcastSampleHandler {
     }
 
     private func send(_ type: UInt8, _ payload: Data) {
-        guard let c = conn else { return }
         var f = Data([type])
         f.append(be32(UInt32(payload.count)))
         f.append(payload)
+        sendFrame(f)
+    }
+
+    private func sendFrame(_ f: Data) {
+        guard let c = conn else { return }
         let n = f.count
         inflight += n
         c.send(content: f, completion: .contentProcessed { [weak self] _ in
@@ -360,12 +378,14 @@ final class SampleHandler: RPBroadcastSampleHandler {
     }
 
     private func parse() {
-        while rx.count >= 5 {
-            let n = Int(rx[rx.startIndex + 1]) << 24 | Int(rx[rx.startIndex + 2]) << 16 | Int(rx[rx.startIndex + 3]) << 8 | Int(rx[rx.startIndex + 4])
-            guard rx.count >= 5 + n else { return }
-            let type = rx[rx.startIndex]
-            let body = rx.subdata(in: (rx.startIndex + 5)..<(rx.startIndex + 5 + n))
-            rx = rx.subdata(in: (rx.startIndex + 5 + n)..<rx.endIndex)
+        while rx.count - head >= 5 {
+            let s = head
+            let n = Int(rx[s + 1]) << 24 | Int(rx[s + 2]) << 16 | Int(rx[s + 3]) << 8 | Int(rx[s + 4])
+            guard n <= Self.maxPayload else { return end(2, tr("TwinDesk stopped sharing the screen.")) }
+            guard rx.count - s >= 5 + n else { break }
+            let type = rx[s]
+            head += 5 + n
+            let body = rx[(s + 5)..<head]
             guard type == 1, let m = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] else { continue }
             if m["stop"] != nil {
                 end(3, tr("Stopped from the computer."))
@@ -380,6 +400,13 @@ final class SampleHandler: RPBroadcastSampleHandler {
             if let v = m["fps"] as? Int, v > 0 { fps = min(60, v) }
             if changed, srcSize.w > 0 { makeSession(srcSize.w, srcSize.h) }
             else if m["want"] != nil { forceKey = true; sentConfig = nil }
+        }
+        if head == rx.count {
+            rx.removeAll(keepingCapacity: true)
+            head = 0
+        } else if head >= 65536 && head * 2 >= rx.count {
+            rx.removeSubrange(0..<head)
+            head = 0
         }
     }
 
