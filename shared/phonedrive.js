@@ -59,7 +59,7 @@ class PhoneDrive extends EventEmitter {
     this.busy = '';
     this.message = '';
     this.sidecars = new Map(); // phone path -> {data, mtime}
-    this.lists = new Map(); // dir -> {at, entries}
+    this.lists = new Map(); // dir -> {at, entries, byName?}
     this.timer = null; // only while mounted
   }
 
@@ -273,15 +273,23 @@ class PhoneDrive extends EventEmitter {
   }
 
   async _stat(serial, p) {
+    const name = base(p);
     const sc = this.sidecars.get(p);
-    if (sc) return { dir: false, size: sc.data.length, mtime: sc.mtime, name: base(p) };
-    if (this.mounter.hide.test(base(p)) || this.mounter.sidecar.test(base(p))) return null;
+    if (sc) return { dir: false, size: sc.data.length, mtime: sc.mtime, name };
+    if (this.mounter.hide.test(name) || this.mounter.sidecar.test(name)) return null;
     // The file manager asks about every entry right after listing the folder: answer from that listing.
     const c = p !== ROOT && this.lists.get(dirOf(p));
-    if (c && Date.now() - c.at < LIST_CACHE_MS) return c.entries.find((e) => e.name === base(p)) || null;
+    if (c && Date.now() - c.at < LIST_CACHE_MS) {
+      // Index only listings used for stat, keeping the first match just like Array.find.
+      if (!c.byName) {
+        c.byName = new Map();
+        for (const e of c.entries) if (!c.byName.has(e.name)) c.byName.set(e.name, e);
+      }
+      return c.byName.get(name) || null;
+    }
     const r = await this._sh(serial, `stat -L -c '%F\t%s\t%Y' ${q(p === ROOT ? `${ROOT}/` : p)}`);
     const m = /^([^\t]+)\t(\d+)\t(\d+)/.exec(r.out.trim());
-    return m ? { dir: m[1] === 'directory', size: Number(m[2]), mtime: Number(m[3]) * 1000, name: p === ROOT ? this.volume : base(p) } : null;
+    return m ? { dir: m[1] === 'directory', size: Number(m[2]), mtime: Number(m[3]) * 1000, name: p === ROOT ? this.volume : name } : null;
   }
 
   async _list(serial, dir) {

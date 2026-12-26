@@ -176,20 +176,26 @@ function copyMove(to, s) {
 // events: [{es, json: Buffer}], newest last. As many of the newest as fit.
 function encodeEvents(events) {
   const room = MAX_PACKET - HDR - TAG - 1;
-  const parts = [];
+  let count = 0;
   let used = 0;
-  for (let i = events.length - 1; i >= 0 && parts.length < EVENTS_KEEP * 2; i--) {
-    const e = events[i];
-    const len = 6 + e.json.length;
+  for (let i = events.length - 1; i >= 0 && count < EVENTS_KEEP; i--) {
+    const len = 6 + events[i].json.length;
     if (used + len > room) break;
-    const h = Buffer.allocUnsafe(6);
-    h.writeUInt32LE(e.es >>> 0, 0);
-    h.writeUInt16LE(e.json.length, 4);
-    parts.unshift(h, e.json);
+    count++;
     used += len;
   }
-  if (!parts.length) return null;
-  return Buffer.concat([Buffer.from([parts.length / 2]), ...parts]);
+  if (!count) return null;
+  const body = Buffer.allocUnsafe(1 + used);
+  body[0] = count;
+  let off = 1;
+  for (let i = events.length - count; i < events.length; i++) {
+    const { es, json } = events[i];
+    body.writeUInt32LE(es >>> 0, off);
+    body.writeUInt16LE(json.length, off + 4);
+    body.set(json, off + 6);
+    off += 6 + json.length;
+  }
+  return body;
 }
 
 function decodeEvents(b) {
