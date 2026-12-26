@@ -253,27 +253,48 @@ class Session extends EventEmitter {
 
   // Byte readers: each socket feeds a small buffer, and an async loop takes exact lengths.
   _reader(sock) {
-    let buf = Buffer.alloc(0);
+    // Collect fragments until a read needs them. A large frame copies its prefix
+    // once, and a length header alone never triggers a payload allocation.
+    const empty = Buffer.alloc(0);
+    let buf = empty, parts = null, available = 0;
     let want = null;
+    const take = (n, own) => {
+      if (buf.length < n) {
+        buf = Buffer.concat(parts, available);
+        parts = null;
+        if (available === n) own = false; // already a dedicated copy
+      }
+      const out = buf.length === n ? buf : buf.subarray(0, n);
+      buf = buf.length === n ? empty : buf.subarray(n);
+      if (parts) parts[0] = buf;
+      available -= n;
+      return own ? Buffer.from(out) : out;
+    };
     sock.on('data', (d) => {
-      buf = buf.length ? Buffer.concat([buf, d]) : d;
-      if (want && buf.length >= want.n) {
+      if (!d.length) return;
+      if (parts) parts.push(d);
+      else if (buf.length) parts = [buf, d];
+      else buf = d;
+      available += d.length;
+      if (want && available >= want.n) {
         const w = want;
         want = null;
-        const out = buf.subarray(0, w.n);
-        buf = buf.subarray(w.n);
-        w.resolve(out);
+        w.resolve(take(w.n, w.own));
       }
     });
-    sock.on('close', () => want && want.reject(localError('closed')));
-    sock.resume();
-    return (n) => new Promise((resolve, reject) => {
-      if (buf.length >= n) {
-        const out = buf.subarray(0, n);
-        buf = buf.subarray(n);
-        return resolve(out);
+    sock.on('close', () => {
+      if (want) {
+        want.reject(localError('closed'));
+        want = null;
+        parts = null;
+        buf = empty;
+        available = 0;
       }
-      want = { n, resolve, reject };
+    });
+    sock.resume();
+    return (n, own = false) => new Promise((resolve, reject) => {
+      if (available >= n) return resolve(take(n, own));
+      want = { n, own, resolve, reject };
     });
   }
 
@@ -295,7 +316,7 @@ class Session extends EventEmitter {
           }
           const ptsFlags = h.readBigUInt64BE(0);
           const size = h.readUInt32BE(8);
-          const data = Buffer.from(await read(size)); // own copy: it goes to the window
+          const data = await read(size, true); // own copy: it goes to the window
           const config = !!(ptsFlags & (1n << 62n));
           if (!config && !this.videoStarted) {
             this.videoStarted = true;
@@ -321,7 +342,7 @@ class Session extends EventEmitter {
           const h = await read(12);
           const ptsFlags = h.readBigUInt64BE(0);
           const size = h.readUInt32BE(8);
-          const data = Buffer.from(await read(size));
+          const data = await read(size, true);
           this.emit('audio', { config: !!(ptsFlags & (1n << 62n)), pts: Number(ptsFlags & ((1n << 61n) - 1n)), data });
         }
       })());
