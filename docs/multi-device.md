@@ -21,19 +21,19 @@ It is off by default, and while it is off TwinDesk runs exactly the code it runs
 3. **Everything for several devices is in the Multi-device tab**: the layout of the screens (which device
    each edge leads to) and *Join every device automatically*. The device list is the sidebar's. The
    other tabs stay as they are.
-4. **Storage of its own.** The one-to-one app's files are read by the mesh, never written:
+4. **Separate pairing lists.** Mesh reads the one-to-one app's pairing lists and writes its own copies.
 
    | | one-to-one app | mesh |
    | --- | --- | --- |
    | hosts this computer dials | `hosts.json` | `hosts-mesh.json` |
    | devices that dial this computer | `paired.json` | `paired-mesh.json` |
-   | settings only the mesh has | – | `multi.json` (`layout`, `mesh`) |
+   | settings only the mesh has | – | `multi.json` (`layout`, `layoutDisplays`, `mesh`) |
 
    A pairing of the one-to-one app joins the mesh's list once (`multi.json` › `imported`): one forgotten
    in the mesh stays forgotten, one paired again in the one-to-one app joins again, and its new token replaces the old one.
    The ids of the devices forgotten in the mesh are in `forgotten-mesh.json` (rule 8). Settings both have
    (speed, clipboard, …) stay in `settings.json`, the same choices in both; `kvm.pcSide` is kept.
-   Switching off gives back exactly what was there.
+   Switching off returns to the one-to-one pairing lists and keeps changes to shared settings.
 5. **Older devices and devices with it off** are plain one-to-one peers to a multi-device one: no
    roster, no relayed items. Their `kvm.layout` places them where they say, as the one-to-one app does;
    between mesh devices the shared layout is the one map.

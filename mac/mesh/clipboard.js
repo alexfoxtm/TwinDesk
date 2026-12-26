@@ -439,7 +439,6 @@ class Clip extends EventEmitter {
   // received. An answer to clip.request is the same thing: a copy, published to every device that
   // accepts it (the requester included).
   async sendIfChanged(why) {
-    const c = this.cfg;
     if (!this._anySend()) return;
     if (!this.peerAccepts) return this._skip("A connected device doesn’t accept this Mac’s clipboard");
     if (why === 'instant' && this.remote) return; // Universal Clipboard: see ../clipboard.js (#211)

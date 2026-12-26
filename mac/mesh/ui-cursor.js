@@ -16,7 +16,7 @@ UI.tab({
   master: { label: I18n.t('Cursor sharing'), get: (s) => !!(s.kvm && s.kvm.mouse && s.kvm.linked !== false && !(s.input && s.input.paused)), set: (v) => UI.api.setKvm(v ? { mouse: true, shared: true } : { shared: false }) },
   badge: (s) => (s.kvm && s.kvm.mouse && s.kvm.linked !== false && !(s.input && s.input.paused) ? 'on' : ''),
   build(body) {
-    const { el, api } = UI;
+    const { api } = UI;
     const status = UI.note('info', '', { literal: true });
     const lock = UI.cursorLock();
 
