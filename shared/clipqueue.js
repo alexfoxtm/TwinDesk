@@ -13,36 +13,35 @@ const MAX_BYTES = 1024 * 1024;
 
 class ClipQueue {
   constructor() {
-    this.items = []; // oldest first: {text, at}
+    this.items = []; // oldest first: {text, at, bytes}
   }
 
   get size() { return this.items.length; }
 
   // A copy here while nobody took it. False: not kept (empty, too big, the same as the last one).
   add(text, maxKB = 256) {
-    if (typeof text !== 'string' || !text || !P.clipAllowed(text) || Buffer.byteLength(text, 'utf8') > maxKB * 1024) return false;
+    if (typeof text !== 'string' || !text || !P.clipAllowed(text)) return false;
+    const bytes = Buffer.byteLength(text, 'utf8');
+    if (bytes > maxKB * 1024) return false;
     const last = this.items[this.items.length - 1];
     if (last && last.text === text) return false;
     this.items = this.items.filter((x) => x.text !== text); // copied again: it moves to the end
-    this.items.push({ text, at: Date.now() });
+    this.items.push({ text, at: Date.now(), bytes });
     while (this.items.length > MAX) this.items.shift();
-    while (this.items.length > 1 && bytes(this.items) > MAX_BYTES) this.items.shift();
+    let total = this.items.reduce((n, x) => n + x.bytes, 0);
+    while (this.items.length > 1 && total > MAX_BYTES) total -= this.items.shift().bytes;
     return true;
   }
 
   // The message to send (null: nothing queued); the queue empties.
   take() {
     if (!this.items.length) return null;
-    const items = this.items;
+    const items = this.items.map(({ text, at }) => ({ text, at }));
     this.items = [];
     return { t: P.T.CLIP_QUEUE, items };
   }
 
   clear() { this.items = []; }
-}
-
-function bytes(items) {
-  return items.reduce((n, x) => n + Buffer.byteLength(x.text, 'utf8'), 0);
 }
 
 // The items of a clip.queue that came in, oldest first, checked: [{text, at}].
@@ -194,8 +193,9 @@ class MeshClipQueue {
     const q = this.queues.get(id);
     if (!q?.size || !pair || this.activePair(id) !== pair || !this.knownPair(id, pair) ||
         !this.sendsTo(id) || !this.applies() || m?.queue !== true || m.accept === false) return;
+    const queued = q.items;
     const msg = q.take();
-    if (!this.clip.bus.send(id, msg)) { q.items = msg.items; return; }
+    if (!this.clip.bus.send(id, msg)) { q.items = queued; return; }
     this.changed();
   }
 

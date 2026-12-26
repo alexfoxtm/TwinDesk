@@ -45,9 +45,10 @@
       locale,
       dir: isRtl(locale) ? 'rtl' : 'ltr',
       t(key, vars) {
-        const text = textAt(messages, key) || textAt(english, key) || key;
+        const text = String(textAt(messages, key) || textAt(english, key) || key);
+        if (!vars) return text;
         // A single pass preserves literal dollars, markup and braces in names or paths.
-        return String(text).replace(/\{(\w+)\}/g, (match, name) => own(vars, name) ? String(vars[name]) : match);
+        return text.replace(/\{(\w+)\}/g, (match, name) => own(vars, name) ? String(vars[name]) : match);
       },
     };
   }
