@@ -70,9 +70,15 @@ function attachServer(shared, server) {
   };
   if (!m) return;
   m.listen(server.tls);
+  server.once('closing', () => {
+    // The in-process listener is assigned only once its pending bind completes.
+    const engine = m.fx2.engine;
+    if (engine && !engine.server) m.fx2.once('port', () => engine.server?.close());
+    m.fx2.close();
+  });
   server.fx2Port = () => m.port;
   server.fx2Wait = (ms) => m.whenReady(ms);
-  server.https.on('secureConnection', () => m.warm());
+  server.https.on('secureConnection', () => { if (!server.closed) m.warm(); });
 }
 
 // The guest's side: hello says fx2 while the engine can run.

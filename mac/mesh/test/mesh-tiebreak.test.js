@@ -5,7 +5,7 @@
 
 const assert = require('assert');
 const { EventEmitter, once } = require('events');
-const { execFileSync } = require('child_process');
+const { makeCa } = require('../../../shared/web/x509.js');
 const fs = require('fs');
 const https = require('https');
 const Module = require('module');
@@ -16,7 +16,7 @@ const P = require('../../../shared/protocol.js');
 const overlappingDials = require('../../../shared/test/lib/mesh-overlapping-dials.js');
 const { runTests } = require('./lib/run.js');
 const { Peer } = require('../peer.js');
-const { node, close, waitFor, pair, linked, socketCount, loadTestCert, hello } = require('./lib/mesh.js');
+const { node, close, waitFor, pair, linked, socketCount, loadTestCert, closeDirect, hello } = require('./lib/mesh.js');
 const directStore = require('../../store.js');
 const { Server: DirectServer } = require('../../server.js');
 const { Pairing: DirectPairing } = require('../../pairing.js');
@@ -229,10 +229,8 @@ test('Connect dials the address discovery just gave, not the stored one', async 
 // Anyone on the network can send a beacon with the host's id, and its old address may be another device's now.
 test('A discovered address where something else answers is not believed', async () => {
   const { host, guest } = await disconnected();
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'twindesk-tiebreak-other-'));
-  const [key, crt] = [path.join(dir, 'k.pem'), path.join(dir, 'c.pem')];
-  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', key, '-out', crt, '-days', '2', '-subj', '/CN=Other'], { stdio: 'ignore' });
-  const other = https.createServer({ key: fs.readFileSync(key), cert: fs.readFileSync(crt) }).listen(0, '127.0.0.1');
+  const { keyPem: key, certPem: cert } = makeCa({ cn: 'Other', days: 2, constrain: false });
+  const other = https.createServer({ key, cert }).listen(0, '127.0.0.1');
   const wss = new WebSocketServer({ server: other });
   try {
     await once(other, 'listening');
@@ -250,7 +248,6 @@ test('A discovered address where something else answers is not believed', async 
     close(host, guest);
     for (const c of wss.clients) c.terminate();
     other.close();
-    fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 
@@ -385,7 +382,7 @@ async function directMac(id, m) {
     },
     close() {
       link.disconnect();
-      server.close();
+      closeDirect(server);
     },
   };
 }

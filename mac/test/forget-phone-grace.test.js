@@ -7,7 +7,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { test, mock } = require('node:test');
-const { execFileSync } = require('child_process');
+const { makeCa } = require('../../shared/web/x509.js');
 process.env.NODE_PATH = [process.env.NODE_PATH, path.join(__dirname, '../../mac/node_modules')].filter(Boolean).join(path.delimiter);
 require('module').Module._initPaths();
 const P = require('../../shared/protocol');
@@ -58,8 +58,7 @@ async function deferred(server, mutate) {
 }
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'forget-phone-'));
-execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=test', '-keyout', path.join(root, 'key'), '-out', path.join(root, 'cert')], { stdio: 'ignore' });
-const tls = { keyPem: fs.readFileSync(path.join(root, 'key')), certPem: fs.readFileSync(path.join(root, 'cert')) };
+const tls = makeCa({ cn: 'test', days: 1, constrain: false });
 let n = 0;
 function nextDir() { return path.join(root, String(++n)); }
 

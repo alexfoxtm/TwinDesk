@@ -7,6 +7,7 @@
 
 const assert = require('assert');
 const net = require('net');
+const { makeCa } = require('../web/x509.js');
 const { FastFiles } = require('../fastfile.js');
 const { Engine } = require('../fx2-engine.js');
 
@@ -39,16 +40,8 @@ const { Engine } = require('../fx2-engine.js');
   }
 
   // The engine listens on the port it had before, when it's free; else on any.
-  const tls = (() => {
-    const { execFileSync } = require('child_process');
-    const fs = require('fs');
-    const os = require('os');
-    const path = require('path');
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-fb-'));
-    execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=test',
-      '-keyout', path.join(dir, 'key.pem'), '-out', path.join(dir, 'cert.pem')], { stdio: 'ignore' });
-    return { key: fs.readFileSync(path.join(dir, 'key.pem'), 'utf8'), cert: fs.readFileSync(path.join(dir, 'cert.pem'), 'utf8') };
-  })();
+  const { keyPem: key, certPem: cert } = makeCa({ cn: 'test', days: 1, constrain: false });
+  const tls = { key, cert };
   const freePort = () => new Promise((res) => { const s = net.createServer().listen(0, () => { const p = s.address().port; s.close(() => res(p)); }); });
   const portOf = (want) => new Promise((res) => {
     const e = new Engine((m) => { if (m.ev === 'port') res({ port: m.port, e }); });

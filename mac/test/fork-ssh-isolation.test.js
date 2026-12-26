@@ -10,7 +10,7 @@ const path = require('node:path');
 const { EventEmitter } = require('node:events');
 const vm = require('node:vm');
 const Module = require('node:module');
-const { execFileSync } = require('node:child_process');
+const { makeCa } = require('../../shared/web/x509.js');
 const { test, after } = require('node:test');
 
 const root = path.join(__dirname, '..', '..');
@@ -398,15 +398,15 @@ test('the terminal row shows both reach commands', () => {
 
 test('a late close keeps the replacement fork entry', () => {
   writeSeed();
-  const certDir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-fork-ssh-cert-'));
-  const keyPath = path.join(certDir, 'k.pem');
-  const certPath = path.join(certDir, 'c.pem');
-  execFileSync('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes', '-keyout', keyPath, '-out', certPath, '-days', '1', '-subj', '/CN=Test'], { stdio: 'ignore' });
+  // The two client offers need an existing fixture key in the temporary home.
+  const key = path.join(sshDir, 'alexfoxtm_twindesk_ed25519');
+  fs.writeFileSync(key, 'fixture-only\n', { mode: 0o600 });
+  fs.writeFileSync(key + '.pub', KEYLINE);
   const saved = { TWINDESK_NO_FX2: process.env.TWINDESK_NO_FX2, TWINDESK_NO_IL: process.env.TWINDESK_NO_IL };
   process.env.TWINDESK_NO_FX2 = process.env.TWINDESK_NO_IL = '1';
   const { Server } = require('../server.js');
   const { Peer } = require('../peer.js');
-  const raw = new Server({ keyPem: fs.readFileSync(keyPath, 'utf8'), certPem: fs.readFileSync(certPath, 'utf8') }, { hold: true });
+  const raw = new Server(makeCa({ cn: 'Test', days: 1, constrain: false }), { hold: true });
   const link = Object.assign(new EventEmitter(), { poke() {} });
   let peer;
   try { peer = new Peer(raw, link); }
@@ -442,7 +442,6 @@ test('a late close keeps the replacement fork entry', () => {
     upstream('replaced', false);
   } finally {
     raw.close();
-    fs.rmSync(certDir, { recursive: true, force: true });
   }
 });
 

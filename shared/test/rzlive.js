@@ -1,7 +1,7 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // ReZume's live documents (shared/rzlive.js): only the shared file and what the app makes next to
 // it while saving can be listed, read or written; a Word-style save lands on the original.
-// Run with: node shared/test/rzlive.js (needs openssl for a test certificate; skipped without it)
+// Run with: node shared/test/rzlive.js
 'use strict';
 
 const assert = require('assert');
@@ -10,22 +10,17 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const https = require('https');
-const { execFileSync } = require('child_process');
+const { makeCa } = require('../web/x509.js');
 const { LiveShare, volumeOf, MAX_SIDECAR_BYTES, MAX_SIDECARS } = require('../rzlive.js');
 
 const SP = fs.mkdtempSync(path.join(os.tmpdir(), 'rzlive-'));
-try {
-  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', path.join(SP, 'k.pem'), '-out', path.join(SP, 'c.pem'), '-days', '2', '-subj', '/CN=t'], { stdio: 'ignore' });
-} catch (_) {
-  console.log('rzlive: skipped (no openssl)');
-  process.exit(0);
-}
 assert.strictEqual(volumeOf('/x/Q3: plan*.docx'), 'Q3 plan (ReZume)');
 const dir = path.join(SP, 'docs');
 fs.mkdirSync(dir);
 fs.writeFileSync(path.join(dir, 'Report.docx'), 'v1');
 fs.writeFileSync(path.join(dir, 'secret.txt'), 'no');
-const opts = { key: fs.readFileSync(path.join(SP, 'k.pem')), cert: fs.readFileSync(path.join(SP, 'c.pem')) };
+const { keyPem: key, certPem: cert } = makeCa({ cn: 't', days: 2, constrain: false });
+const opts = { key, cert };
 
 (async () => {
  const ls=new LiveShare({tls:()=>opts});

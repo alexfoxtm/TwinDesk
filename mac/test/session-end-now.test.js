@@ -27,7 +27,7 @@ const store = require('../store.js');
 const { Server } = require('../server.js');
 const { Pairing } = require('../pairing.js');
 const { Peer } = require('../peer.js');
-const { loadTestCert, hello, rawConnect, waitFor } = require('../mesh/test/lib/mesh.js');
+const { loadTestCert, closeDirect, hello, rawConnect, waitFor } = require('../mesh/test/lib/mesh.js');
 
 const load = Module._load;
 Module._load = function (id, ...args) {
@@ -55,7 +55,7 @@ async function mac(t) {
   await once(server.https, 'listening');
   const pairing = new Pairing(server, { macId: 'd'.repeat(32), macName: 'Mac', fp: tls.fp });
   const peer = new Peer(server, Object.assign(new EventEmitter(), { poke() {}, ctx: null }));
-  t.after(() => { server.close(); peer.il.close(); });
+  t.after(() => { closeDirect(server); peer.il.close(); });
   return { server, pairing, peer, port: server.https.address().port };
 }
 

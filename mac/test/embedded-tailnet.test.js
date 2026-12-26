@@ -2,7 +2,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { execFileSync } = require('node:child_process');
+const { makeCa, makeLeaf } = require('../../shared/web/x509.js');
 const { EventEmitter, once } = require('node:events');
 const fs = require('node:fs');
 const http = require('node:http');
@@ -18,12 +18,10 @@ const { FolderShare } = require('../../shared/foldershare.js');
 
 test('embedded control and TURN require a current engine witness and TURN follows the owning session', { timeout: 15000 }, async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-embedded-test-'));
-  const key = path.join(dir, 'key.pem');
-  const cert = path.join(dir, 'cert.pem');
-  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', key, '-out', cert,
-    '-days', '1', '-subj', '/CN=TwinDesk Fixture', '-addext', 'subjectAltName=IP:127.0.0.1'], { stdio: 'ignore' });
+  const ca = makeCa({ days: 1 });
+  const { keyPem: key, certPem: cert } = makeLeaf({ ca, cn: 'TwinDesk Fixture', ips: ['127.0.0.1'], days: 1 });
   const wss = new WebSocketServer({ noServer: true });
-  const server = Object.assign(new EventEmitter(), { wss, tls: { key: fs.readFileSync(key), cert: fs.readFileSync(cert) } });
+  const server = Object.assign(new EventEmitter(), { wss, tls: { key, cert } });
   server.send = (ctx, msg) => { ctx.ws.send(JSON.stringify(msg)); return true; };
   const host = new EmbeddedTailnet({
     server, dir, identity: { macId: 'fixture-mac', macName: 'Fixture Mac', fp: 'a'.repeat(64) },
@@ -57,7 +55,7 @@ test('embedded control and TURN require a current engine witness and TURN follow
     ws.on('message', (data) => server.emit('message', JSON.parse(data), ws.ctx, ws));
     server.emit('client', server.current);
   });
-  const dial = (route = '/', headers) => new WebSocket(`wss://127.0.0.1:${port}${route}`, { ca: server.tls.cert, headers });
+  const dial = (route = '/', headers) => new WebSocket(`wss://127.0.0.1:${port}${route}`, { ca: ca.certPem, headers });
   const rejected = dial();
   await assert.rejects(once(rejected, 'open'));
   assert.equal(accepted, 0);
@@ -95,7 +93,7 @@ test('embedded control and TURN require a current engine witness and TURN follow
   await sharing;
   const upload = () => new Promise((resolve, reject) => {
     const req = https.request(`https://127.0.0.1:${port}/twindesk/mirror`, {
-      method: 'POST', ca: server.tls.cert, headers: { 'x-twindesk-mirror': screen.secret },
+      method: 'POST', ca: ca.certPem, headers: { 'x-twindesk-mirror': screen.secret },
     }, (res) => {
       res.resume();
       resolve(res.statusCode);
@@ -125,7 +123,7 @@ test('embedded control and TURN require a current engine witness and TURN follow
   assert.equal(offer.embedded, 1);
   const folderResponse = () => new Promise((resolve, reject) => {
     https.get(`https://127.0.0.1:${port}/embedded/folder/${offer.token}/file?p=fixture.txt`,
-      { ca: server.tls.cert }, async (res) => {
+      { ca: ca.certPem }, async (res) => {
         const chunks = [];
         for await (const data of res) chunks.push(data);
         resolve([res.statusCode, Buffer.concat(chunks).toString()]);
@@ -142,7 +140,7 @@ test('embedded control and TURN require a current engine witness and TURN follow
   t.after(() => phone.close());
   const phonePort = phone.address().port;
   const proxy = await share._proxy({
-    host: '127.0.0.1', port: phonePort, cert: server.tls.cert,
+    host: '127.0.0.1', port: phonePort, cert: ca.certPem,
     open: (callback) => server.current.openEmbeddedDav('fixture-share', callback),
   });
   const ticketMessage = once(ws, 'message');

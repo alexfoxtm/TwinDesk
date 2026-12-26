@@ -8,10 +8,9 @@
 
 const assert = require('assert');
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
 const http = require('http');
-const { execFileSync } = require('child_process');
+const { makeCa } = require('../web/x509.js');
 const { FastFiles } = require('../fastfile.js');
 const { Engine } = require('../fx2-engine.js');
 
@@ -45,10 +44,8 @@ const until = async (cond, what, ms = 5000) => {
 
   // The files engine (fx2): its HTTPS and plain servers.
   {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rqt-'));
-    execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=test',
-      '-keyout', path.join(dir, 'key.pem'), '-out', path.join(dir, 'cert.pem')], { stdio: 'ignore' });
-    const tls = { key: fs.readFileSync(path.join(dir, 'key.pem'), 'utf8'), cert: fs.readFileSync(path.join(dir, 'cert.pem'), 'utf8') };
+    const { keyPem: key, certPem: cert } = makeCa({ cn: 'test', days: 1, constrain: false });
+    const tls = { key, cert };
     const e = new Engine(() => {});
     e.handle({ op: 'listen', tls });
     e.handle({ op: 'plain', on: true });
@@ -57,7 +54,6 @@ const until = async (cond, what, ms = 5000) => {
     assert.strictEqual(e.plainServer.requestTimeout, 0, 'fx2 plain server: no whole-request cap');
     e.server.close();
     e.plainServer.close();
-    fs.rmSync(dir, { recursive: true, force: true });
   }
 
   // fx's plain server (Encrypt file transfers off).

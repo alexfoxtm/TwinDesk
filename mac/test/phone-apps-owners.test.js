@@ -15,7 +15,7 @@ const { Peer } = require('../peer.js');
 const { Phone } = require('../phone.js');
 const store = require('../store.js');
 const P = require('../../shared/protocol.js');
-const { loadTestCert, rawConnect, waitFor } = require('../mesh/test/lib/mesh.js');
+const { loadTestCert, closeDirect, rawConnect, waitFor } = require('../mesh/test/lib/mesh.js');
 
 const { T } = P;
 const id = 'fixture-phone';
@@ -43,7 +43,7 @@ async function fixture(t) {
   const clients = [];
   t.after(() => {
     for (const client of clients) client.close();
-    raw.close();
+    closeDirect(raw);
     fs.rmSync(profile, { recursive: true, force: true });
   });
   raw.https.listen(0, '127.0.0.1');
