@@ -33,11 +33,15 @@ function read(name, fallback) {
   }
 }
 
-function write(name, data) {
+function write(name, data, { ifChanged = false } = {}) {
   const target = filePath(name);
+  const json = JSON.stringify(data, null, 2);
+  if (ifChanged) {
+    try { if (fs.readFileSync(target, 'utf8') === json) return; } catch {} // missing or unreadable: write as usual
+  }
   const tmp = `${target}.${process.pid}.tmp`;
   fs.mkdirSync(path.dirname(target), { recursive: true });
-  fs.writeFileSync(tmp, JSON.stringify(data, null, 2));
+  fs.writeFileSync(tmp, json);
   fs.renameSync(tmp, target);
 }
 
@@ -230,8 +234,8 @@ function loadSettings() {
   return out;
 }
 
-function saveSettings(s) {
-  write('settings.json', s);
+function saveSettings(s, options) {
+  write('settings.json', s, options);
 }
 
 module.exports = { init, filePath, read, write, loadSettings, saveSettings, profilePath, validScrollSpeed };

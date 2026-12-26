@@ -627,9 +627,13 @@ function createWindow() {
   });
   // Saved once the person stops moving or resizing it, and on hide or close: the next open,
   // even after the idle five minutes destroy this window, comes back here.
+  // Close also hides the window. Skip duplicate writes, but still flush a changed tab.
   windowBounds.track(win, (bounds) => {
+    const prev = settings.ui.window;
+    const same = prev && prev.x === bounds.x && prev.y === bounds.y &&
+      prev.width === bounds.width && prev.height === bounds.height;
     settings.ui.window = bounds;
-    store.saveSettings(settings);
+    store.saveSettings(settings, { ifChanged: same });
   });
   win.webContents.on('console-message', (e) => {
     if (e.level === 'warning' || e.level === 'error') console.log(`[window] ${e.level}: ${e.message}`);
@@ -844,20 +848,23 @@ function updateTray() {
   if (typeof updateTrayTitle === 'function') updateTrayTitle();
   const c = state.client;
   const phone = !!(c && P.isPhoneOs(c.os));
-  const name = c ? c.name : t('Other Computer');
   const k = settings.kvm;
   const where = state.input && state.input.where;
   const found = (state.found || []).filter((d) => !c || d.id !== c.id);
   const phoneView = !!(phone && svc && svc.phoneViews.list().some((v) => v.kind === 'screen'));
-  const OS = { mac: 'Mac', linux: 'Linux', android: t('Phone'), ios: 'iPhone' };
-  const g = (svc && link && link.view()) || { status: {}, hosts: [] };
-  const again = !c && g.hosts.length && (g.status.state === 'stopped' || !!g.status.busy);
+  const g = !c && svc && link && link.view();
+  const again = g && g.hosts.length && (g.status.state === 'stopped' || !!g.status.busy);
   const againTo = again && (shownHost(link) || g.hosts[0]); // the item names it, and connectAgain() goes to it
-  const key = JSON.stringify([c && c.name, c && c.transport, phone, again && [againTo.id, againTo.name, !!g.status.busy], where, k.linked, k.ble, svc && svc.kvm.locked, settings.keys.lockKeys, k.driveOther, k.beDriven, settings.sharing.on, displayMode(),
-    !!(svc && svc.pcView.isOpen), phoneView, settings.clipboard.enabled, settings.audio.send, settings.app.hud, k.keyboard, settings.files.dragEdge, settings.files.shortcuts, settings.files.copyKeys, rezumeItems().map((i) => i.label),
+  // Both mode checkmarks are clear while sharing is off. Avoid enumerating displays then.
+  const mode = settings.sharing.on ? displayMode() : null;
+  const rezume = rezumeItems();
+  const key = JSON.stringify([c && c.name, c && c.transport, phone, again && [againTo.id, againTo.name, !!g.status.busy], where, k.linked, k.ble, svc && svc.kvm.locked, settings.keys.lockKeys, k.driveOther, k.beDriven, settings.sharing.on, mode,
+    !!(svc && svc.pcView.isOpen), phoneView, settings.clipboard.enabled, settings.audio.send, settings.app.hud, k.keyboard, settings.files.dragEdge, settings.files.shortcuts, settings.files.copyKeys, settings.files.pasteKeys, rezume.map((i) => i.label),
     found.map((d) => [d.id, d.name, d.os]), updates && updates.status.available && updates.status.latest]);
   if (key === trayKey) return;
   trayKey = key;
+  const name = c ? c.name : t('Other Computer');
+  const OS = { mac: 'Mac', linux: 'Linux', android: t('Phone'), ios: 'iPhone' };
   tray.setToolTip(c ? `TwinDesk Fork: ${c.name}` : 'TwinDesk Fork');
   const model = {
     off: modulesAtStart, // General › Modules
@@ -873,8 +880,8 @@ function updateTray() {
     popup: { checked: settings.app.hud !== false, set: (on) => actions.setApp({ hud: on }) },
     screen: [
       { label: t('Share Screen'), checked: settings.sharing.on, set: (on) => actions.setSharing(on) }, // in the mode picked here
-      { label: t('Extend'), checked: !!settings.sharing.on && displayMode() === 'extend', set: (on) => shareAs(on ? 'extend' : null) },
-      { label: t('Mirror'), checked: !!settings.sharing.on && displayMode() === 'mirror', set: (on) => shareAs(on ? 'mirror' : null) },
+      { label: t('Extend'), checked: mode === 'extend', set: (on) => shareAs(on ? 'extend' : null) },
+      { label: t('Mirror'), checked: mode === 'mirror', set: (on) => shareAs(on ? 'mirror' : null) },
       { sep: true },
       phone
         ? { label: t('Show Phone Screen'), checked: phoneView, set: (on) => actions.phoneScreen(on) }
@@ -890,7 +897,7 @@ function updateTray() {
     again: again ? { label: t(g.status.busy ? 'Take Over {name}' : 'Connect to {name}', { name: againTo.name }), click: () => actions.connectAgain(againTo.id) } : null,
     disconnect: c ? { label: phone ? t('Disconnect Phone') : t('Disconnect {name}', { name }), click: () => actions.disconnect() } : null,
     update: updates && updates.status.available ? { label: t('TwinDesk {version} available…', { version: updates.status.latest }), click: showUpdateWindow } : null,
-    rezume: rezumeItems(),
+    rezume,
     fileShelf: () => actions.showFileShelf(),
     open: showWindow,
     settings: () => openSettingsWindow(), // Settings… ⌘, opens its own window (#238)
