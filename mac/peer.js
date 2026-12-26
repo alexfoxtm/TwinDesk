@@ -162,11 +162,6 @@ class Peer extends EventEmitter {
     this.link.disconnect();
   }
 
-  get sameOs() {
-    const c = this.current;
-    return !!c && c.os === P.OS.MAC;
-  }
-
   // Ctrl/Cmd swap for keys from the peer (never between two Macs).
   keySwap(settings) {
     const c = this.current;

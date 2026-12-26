@@ -384,7 +384,10 @@ class PhoneViews extends EventEmitter {
     // _open adds the Bottom bar below the picture when the window has navigation: take it out of
     // the picture first, so the window content stays within the work area's budget.
     const bar = (navigation) => (this._controls(navigation) === 'bottom' ? BOTTOM_NAV : 0);
-    if (c.relay) return void this._open({ kind: 'screen', relay: { ...c.relay, name }, title: name || 'iPhone', titleKey: '', width: w, height: h - bar(true), opts: {} }) || true;
+    if (c.relay) {
+      this._open({ kind: 'screen', relay: { ...c.relay, name }, title: name || 'iPhone', titleKey: '', width: w, height: h - bar(true), opts: {} });
+      return true;
+    }
     if (this.onUsbScreen) this.onUsbScreen(c.udid);
     // A USB cable without control is view-only: _open gives it no navigation and no bar.
     this._open({ kind: 'screen', usb: c.udid, title: name || 'iPhone', titleKey: '', width: w, height: h - bar(!!c.control), opts: { maxSize: 0, videoBitRate: 12000000, control: c.control } });
