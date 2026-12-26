@@ -29,8 +29,7 @@ import kotlin.io.path.deleteRecursively
 class FsBrowseDavBenchmarkTest {
     // Time only the actual operation. Report medians, never gate correctness on host load.
     private fun <T> measure(name: String, run: () -> T): T {
-        var result = run()
-        repeat(15) { run() }
+        var result = run() // Warm the same tree once before the 15 timed samples.
         val times = LongArray(15)
         for (i in times.indices) {
             val start = System.nanoTime()

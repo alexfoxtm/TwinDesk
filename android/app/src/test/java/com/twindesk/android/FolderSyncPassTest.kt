@@ -73,11 +73,11 @@ class FolderSyncPassTest {
         core.folderSync.syncNow()
         core.files.cancel(batch)
         waitUntil("the cancel") { socket.frames.map(::JSONObject).any { it.optString("t") == Proto.T.FILE_CANCEL && it.optString("id") == firstId } }
-        val quiet = System.nanoTime() + 1_500_000_000
-        while (System.nanoTime() < quiet) {
-            assertEquals("a cancelled pass started again", 1, offers(socket).size)
-            Thread.sleep(20)
-        }
+        // The single pass worker decides on a restart in finally, after clearing running.
+        // Join that decision. A restart queued behind the barrier also sets running first.
+        (core.folderSync.read("io") as ExecutorService).submit {}.get(5, TimeUnit.SECONDS)
+        assertFalse("a restart is queued", (core.folderSync.read("running") as AtomicBoolean).get())
+        assertEquals("a cancelled pass started again", 1, offers(socket).size)
 
         // A genuinely later Sync now still runs.
         core.folderSync.syncNow()
@@ -204,7 +204,7 @@ class FolderSyncPassTest {
         val end = System.nanoTime() + 5_000_000_000
         while (!check()) {
             assertTrue("Timed out waiting for $what", System.nanoTime() < end)
-            Thread.sleep(10)
+            Thread.sleep(1)
         }
     }
 

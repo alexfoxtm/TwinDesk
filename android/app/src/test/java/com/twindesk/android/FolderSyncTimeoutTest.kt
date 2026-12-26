@@ -107,11 +107,20 @@ class FolderSyncTimeoutTest {
         var firstOfferAt = 0L
         var firstEndAt = 0L
         val limit = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
+        // The socket only appends. Parse each frame once, including large base64 chunks.
+        var next = 0
         while (ended.size < 2) {
             assertTrue("the pass did not finish both files", System.nanoTime() < limit)
-            for (f in all()) {
+            val size = frames.frames.size
+            if (next == size) {
+                Thread.sleep(2)
+                continue
+            }
+            while (next < size) {
+                val f = JSONObject(frames.frames[next++])
                 val id = f.optString("id")
                 when (f.optString("t")) {
+                    Proto.T.FILE_CANCEL -> fail("a healthy $route transfer was retired")
                     Proto.T.FILE_OFFER -> if (offered.add(id)) {
                         if (firstOfferAt == 0L) firstOfferAt = System.nanoTime()
                         // The Mac answers at once: this test is about the upload, not the offer.
@@ -123,7 +132,6 @@ class FolderSyncTimeoutTest {
                     }
                 }
             }
-            Thread.sleep(2)
         }
         assertEquals(2, offered.size)
         assertTrue("the first upload did not outlive the idle bound", firstEndAt - firstOfferAt > idle)
@@ -204,6 +212,9 @@ class FolderSyncTimeoutTest {
             shadowOf(core.ctx.contentResolver).registerInputStreamSupplier(nextUri) { ByteArrayInputStream(small) }
 
             connect(core, socket, server?.port ?: 0, route == Route.FX2)
+            // Build the link's cached HTTP client before the transfer's idle clock
+            // starts. First-use TLS initialization is unrelated to upload progress.
+            if (server != null) checkNotNull(core.link.fx())
             // Shorten the wait's bounds through the same fields production reads. Reflection keeps
             // this regression runnable on the pin, where the bound is not injectable: it fails
             // there instead of not compiling.
@@ -290,11 +301,13 @@ class FolderSyncTimeoutTest {
                     paths.add(first.split(' ').getOrElse(1) { "" })
                     var left = length
                     val buf = ByteArray(256 * 1024)
+                    // Pace by bytes, not TCP segmentation. A short read must not add
+                    // another pause, especially while draining the last buffered writes.
                     while (left > 0) {
-                        val n = input.read(buf, 0, minOf(buf.size.toLong(), left).toInt())
-                        if (n < 0) break
+                        val n = minOf(buf.size.toLong(), left).toInt()
+                        if (input.readNBytes(buf, 0, n) != n) return
                         left -= n
-                        Thread.sleep(pauseMs)
+                        if (left > 0) Thread.sleep(pauseMs)
                     }
                     it.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
                     it.getOutputStream().flush()

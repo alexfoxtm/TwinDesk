@@ -198,8 +198,8 @@ class PhoneAppsDispatchTest {
         assertTrue(logs().any { "reason=stale-route requestId=$staleId" in it })
         val bytes = reply.toString().toByteArray(Charsets.UTF_8).size
         val queued = "requestId=$liveId bytes=$bytes queued=true"
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
-        while (System.nanoTime() < deadline && logs().none { queued in it }) Thread.sleep(5)
+        // The fixture has one bg worker. Join the publication that logged after send().
+        core.bg.submit {}.get(2, TimeUnit.SECONDS)
         assertTrue(logs().any { queued in it })
     }
 

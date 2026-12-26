@@ -49,10 +49,12 @@ class OutgoingPerfTest {
         val names = List(2000) { "photo.jpg" }
         val files = offers(names.size)
         val ids = files.map { String(it.id.toCharArray()) }
+        // The quadratic reference sees identical input in every round.
+        val expected: List<String>
+        val oldNames = measureNanoTime { expected = legacyNames(names) }
+        println("n=${names.size} ms reference names ${oldNames/1e6}")
         repeat(8) {
-            val expected: List<String>
             val actual: List<String>
-            val oldNames = measureNanoTime { expected = legacyNames(names) }
             val newNames = measureNanoTime { actual = names.map(Files.OfferNames()::unique) }
             check(expected == actual)
             val old = ConcurrentLinkedQueue(files)
@@ -66,7 +68,7 @@ class OutgoingPerfTest {
             val oldDone = measureNanoTime { for (id in ids.asReversed()) check(old.remove(old.first { it.id == id })) }
             val newDone = measureNanoTime { for (id in ids.asReversed()) check(indexed.remove(indexed[id]!!)) }
             check(indexed.next() == null && indexed.snapshot().isEmpty())
-            println("n=${names.size} ms before/after names ${oldNames/1e6}/${newNames/1e6} " +
+            println("n=${names.size} ms names ${newNames/1e6} before/after " +
                 "accept ${oldAccept/1e6}/${newAccept/1e6} contains(8) ${oldContains/1e6}/${newContains/1e6} " +
                 "done(reverse) ${oldDone/1e6}/${newDone/1e6}")
         }
