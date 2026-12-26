@@ -460,6 +460,7 @@ struct PeerThreadsView: View {
     @State private var perm = ""
 
     var body: some View {
+        let dates = PeerThreadDates()
         List {
             if !error.isEmpty {
                 VStack(alignment: .leading, spacing: 10) {
@@ -477,7 +478,7 @@ struct PeerThreadsView: View {
                         HStack {
                             Text((t["name"] as? String) ?? "").fontWeight((t["unread"] as? Bool) == true ? .bold : .regular).lineLimit(1)
                             Spacer()
-                            Text(when(t["at"])).font(.caption).foregroundStyle(.secondary)
+                            Text(dates.when(t["at"])).font(.caption).foregroundStyle(.secondary)
                         }
                         Text((t["snippet"] as? String) ?? "").font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
                     }
@@ -504,14 +505,24 @@ struct PeerThreadsView: View {
     }
 }
 
-func when(_ v: Any?) -> String {
-    guard let ms = (v as? NSNumber)?.doubleValue, ms > 0 else { return "" }
-    let d = Date(timeIntervalSince1970: ms / 1000)
-    let f = DateFormatter()
-    f.doesRelativeDateFormatting = true
-    f.dateStyle = Calendar.current.isDateInToday(d) ? .none : .short
-    f.timeStyle = Calendar.current.isDateInToday(d) ? .short : .none
-    return f.string(from: d)
+// Share each style across rows in this render only. A refresh picks up new system settings.
+@MainActor final class PeerThreadDates {
+    private lazy var time = formatter(today: true)
+    private lazy var date = formatter(today: false)
+
+    private func formatter(today: Bool) -> DateFormatter {
+        let f = DateFormatter()
+        f.doesRelativeDateFormatting = true
+        f.dateStyle = today ? .none : .short
+        f.timeStyle = today ? .short : .none
+        return f
+    }
+
+    func when(_ v: Any?) -> String {
+        guard let ms = (v as? NSNumber)?.doubleValue, ms > 0 else { return "" }
+        let d = Date(timeIntervalSince1970: ms / 1000)
+        return (Calendar.current.isDateInToday(d) ? time : date).string(from: d)
+    }
 }
 
 struct PeerThreadView: View {

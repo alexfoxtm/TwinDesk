@@ -132,7 +132,7 @@ struct ArrangeSheet: View {
 
 // MARK: - Search
 
-enum SearchMatch {
+@MainActor final class SearchMatch {
     struct Item: Identifiable {
         let en: String, title: String, k: String, page: String, dir: String, whereName: String, isPage: Bool
         var id: String { (isPage ? "p:" : "e:") + en }
@@ -165,17 +165,38 @@ enum SearchMatch {
         return first.0 == "c" ? "c2p" : "p2c"
     }
 
-    static func match(_ q: String, _ items: [Item]) -> [Item] {
+    // The catalogue depends on page visibility, page order and the app language.
+    // Keep just this view's current index, never the person's queries.
+    private struct Indexed {
+        let item: Item, bag: Set<String>, all: [String], title: String
+    }
+    private var pages: [Page] = []
+    private var language = ""
+    private var index: [Indexed] = []
+
+    func match(_ q: String, pages: [Page]) -> [Item] {
         var seen = Set<String>()
-        let qt = tokens(q).filter { seen.insert($0.w).inserted }
+        let qt = Self.tokens(q).filter { seen.insert($0.w).inserted }
         if qt.isEmpty { return [] }
+        let lang = I18n.shared.lang
+        if self.pages != pages || language != lang {
+            self.pages = pages
+            language = lang
+            index = Self.items(pages).map { e in
+                let title = Self.tokens(e.title)
+                let english = e.en == e.title ? [] : Self.tokens(e.en)
+                let tk = english + Self.tokens(e.k) + title + Self.tokens(e.whereName)
+                let bag = Set(tk.map(\.w))
+                return Indexed(item: e, bag: bag, all: Array(bag.union(tk.map(\.raw))),
+                               title: title.map(\.w).joined(separator: " "))
+            }
+        }
         let qs = qt.map(\.w)
-        let dir = direction(q)
+        let phrase = qs.joined(separator: " ")
+        let dir = Self.direction(q)
         var hits: [(Item, Double, Int)] = []
-        for (i, e) in items.enumerated() {
-            let tk = tokens(e.en) + tokens(e.k) + tokens(e.title) + tokens(e.whereName)
-            let bag = Set(tk.map(\.w))
-            let all = Array(bag) + tk.map(\.raw)
+        for (i, entry) in index.enumerated() {
+            let e = entry.item, bag = entry.bag, all = entry.all
             var s = 0.0, most = 0.0
             for t in qt {
                 let wt = SearchIndex.light.contains(t.w) ? 0.4 : 1.0
@@ -187,14 +208,14 @@ enum SearchMatch {
             var score = s / most
             if score < (qs.count >= 3 ? 0.6 : 0.5) { continue }
             if !dir.isEmpty && !e.dir.isEmpty { score += e.dir == dir ? 0.3 : -0.3 }
-            if tokens(e.title).map(\.w).joined(separator: " ").hasPrefix(qs.joined(separator: " ")) { score += 0.2 }
+            if entry.title.hasPrefix(phrase) { score += 0.2 }
             hits.append((e, score, i))
         }
         return hits.sorted { $0.1 != $1.1 ? $0.1 > $1.1 : $0.2 < $1.2 }.map(\.0)
     }
 
     // The pages shown now and the entries on them.
-    static func items(_ pages: [Page]) -> [Item] {
+    private static func items(_ pages: [Page]) -> [Item] {
         let ids = Set(pages.map(\.rawValue))
         return pages.map { Item(en: $0.rawValue, title: $0.title, k: $0.rawValue, page: $0.rawValue, dir: "", whereName: "", isPage: true) } +
             SearchIndex.entries.filter { ids.contains($0.page) }.map { e in
@@ -212,12 +233,12 @@ struct SearchView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.verticalSizeClass) private var height
     @State private var q = ""
+    @State private var search = SearchMatch()
     @FocusState private var focused: Bool
 
     var body: some View {
         let _ = core.tick
-        let items = SearchMatch.items(Page.allCases.filter { $0.shown(core) })
-        let found = Array(SearchMatch.match(q, items).prefix(20))
+        let found = Array(search.match(q, pages: Page.allCases.filter { $0.shown(core) }).prefix(20))
         List {
             if found.isEmpty {
                 Text(q.trimmingCharacters(in: .whitespaces).isEmpty ? tr("Try “share pc audio to phone”, “dark mode” or “send a file”") : tr("Nothing found"))
@@ -261,8 +282,7 @@ struct SearchView: View {
                 .autocorrectionDisabled()
                 .submitLabel(.search)
                 .onSubmit {
-                    let items = SearchMatch.items(Page.allCases.filter { $0.shown(core) })
-                    if let f = SearchMatch.match(q, items).first { pick(f) }
+                    if let f = search.match(q, pages: Page.allCases.filter { $0.shown(core) }).first { pick(f) }
                 }
             if !q.isEmpty {
                 Button { q = "" } label: {
