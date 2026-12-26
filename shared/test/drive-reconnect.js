@@ -10,21 +10,14 @@ const path = require('path');
 const https = require('https');
 const crypto = require('crypto');
 const { EventEmitter } = require('events');
-const { execFileSync } = require('child_process');
+const { makeCa } = require('../web/x509.js');
 const { Drive } = require('../drive.js');
 const { DriveLink } = require('../drive-link.js');
 const { create } = require('../drive-host.js');
 const P = require('../protocol.js');
 
 const base = fs.mkdtempSync(path.join(os.tmpdir(), 'td-drivereconnect-'));
-try {
-  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=td', '-keyout', path.join(base, 'k.pem'), '-out', path.join(base, 'c.pem')], { stdio: 'ignore' });
-} catch {
-  console.log('drive-reconnect: skipped (no openssl)');
-  process.exit(0);
-}
-const key = fs.readFileSync(path.join(base, 'k.pem'));
-const cert = fs.readFileSync(path.join(base, 'c.pem'));
+const { keyPem: key, certPem: cert } = makeCa({ cn: 'td', days: 1, constrain: false });
 const fp = P.normFingerprint(new crypto.X509Certificate(cert).fingerprint256);
 const token = crypto.randomBytes(16).toString('hex');
 const later = Date.now() + 60000;

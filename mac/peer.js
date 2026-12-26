@@ -25,6 +25,12 @@ class Peer extends EventEmitter {
     // … and v2 (shared/fx2.js): through the files engine, a utility process with its own server.
     this.fx2 = fx2Off() ? null : new Fx2({ tls: server.tls });
     if (this.fx2) {
+      server.once('closing', () => {
+        // The in-process listener is assigned only once its pending bind completes.
+        const engine = this.fx2.engine;
+        if (engine && !engine.server) this.fx2.once('port', () => engine.server?.close());
+        this.fx2.close();
+      });
       // The engine starts when this session will pin it: the welcome waits for a peer that
       // asked (server.js fx2Wait), or a hello we send. A TLS socket by itself does not.
       // A phone that never gets the port would otherwise fork the process and stop it 30s

@@ -6,19 +6,14 @@
 'use strict';
 
 const assert = require('assert');
-const fs = require('fs');
-const path = require('path');
-const os = require('os');
 const { EventEmitter } = require('events');
-const { execFileSync } = require('child_process');
+const { makeCa } = require('../web/x509.js');
 const { Fx2 } = require('../fx2.js');
 
 require('module').Module._initPaths();
 
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fx2w-'));
-execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=test',
-  '-keyout', path.join(dir, 'key.pem'), '-out', path.join(dir, 'cert.pem')], { stdio: 'ignore' });
-const tls = { key: fs.readFileSync(path.join(dir, 'key.pem')), cert: fs.readFileSync(path.join(dir, 'cert.pem')) };
+const { keyPem: key, certPem: cert } = makeCa({ cn: 'test', days: 1, constrain: false });
+const tls = { key, cert };
 
 // A server without its sockets: authenticate() alone, as pairing.js / hostpair.js call it.
 function server(file, fx2) {
@@ -102,7 +97,28 @@ const until = async (cond, what, ms = 5000) => {
     assert.strictEqual(fx2d.state, 'stopped', `${name}: nor a start`);
     fx2d.close();
   }
-  fs.rmSync(dir, { recursive: true, force: true });
+  // Shutdown stops a pinned listener even if the bind is still pending.
+  const { Server } = require('../../mac/server.js');
+  const { Peer } = require('../../mac/peer.js');
+  const { node } = require('../../mac/mesh/test/lib/mesh.js');
+  for (const pending of [false, true]) {
+    const direct = new Server({ keyPem: key, certPem: cert }, { hold: true });
+    const peer = new Peer(direct, new EventEmitter());
+    const mesh = await node('Mesh');
+    for (const [host, fx2] of [[direct, peer.fx2], [mesh.server, mesh.hub.sessions.fxShared.fx2.fx2]]) {
+      fx2.need('host', true);
+      const ready = host.fx2Wait(1500);
+      if (!pending) {
+        await ready;
+        assert.ok(fx2.engine.server.listening);
+      }
+      host.close();
+      if (pending) await ready;
+      assert.strictEqual(fx2.engine.server.listening, false);
+    }
+    peer.il?.close();
+    mesh.links.close();
+  }
   console.log('fx2-welcome: ok');
   process.exit(0);
 })().catch((e) => {

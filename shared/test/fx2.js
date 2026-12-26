@@ -11,7 +11,8 @@ const os = require('os');
 const path = require('path');
 const https = require('https');
 const crypto = require('crypto');
-const { execFileSync, fork } = require('child_process');
+const { fork } = require('child_process');
+const { makeCa } = require('../web/x509.js');
 const P = require('../protocol.js');
 const { FastFiles, receiverHook } = require('../fastfile.js');
 const { Fx2 } = require('../fx2.js');
@@ -29,10 +30,7 @@ Module._load = loadModule;
 
 const T = P.T;
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fx2-'));
-execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=test',
-  '-keyout', path.join(dir, 'key.pem'), '-out', path.join(dir, 'cert.pem')], { stdio: 'ignore' });
-const key = fs.readFileSync(path.join(dir, 'key.pem'));
-const cert = fs.readFileSync(path.join(dir, 'cert.pem'));
+const { keyPem: key, certPem: cert } = makeCa({ cn: 'test', days: 1, constrain: false });
 const fp = P.normFingerprint(new crypto.X509Certificate(cert).fingerprint256);
 const token = P.randomHex(16);
 

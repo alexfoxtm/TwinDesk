@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const crypto = require('node:crypto');
-const { execFileSync } = require('node:child_process');
+const { makeCa, makeLeaf } = require('../web/x509.js');
 const fs = require('node:fs');
 const https = require('node:https');
 const os = require('node:os');
@@ -12,10 +12,9 @@ const { FolderShare, embeddedFolder, EMBEDDED_FOLDER } = require('../foldershare
 
 async function setup(t, embedded) {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'td-multiple-folders-'));
-  const key = path.join(temp, 'key.pem'), cert = path.join(temp, 'cert.pem');
-  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', key, '-out', cert,
-    '-days', '1', '-subj', '/CN=TwinDesk Fixture', '-addext', 'subjectAltName=IP:127.0.0.1'], { stdio: 'ignore' });
-  const tls = { key: fs.readFileSync(key), cert: fs.readFileSync(cert) };
+  const ca = makeCa({ days: 1 });
+  const { keyPem: key, certPem: cert } = makeLeaf({ ca, cn: 'TwinDesk Fixture', ips: ['127.0.0.1'], days: 1 });
+  const tls = { key, cert, ca: ca.certPem };
   const folders = ['first/Photos', 'second/Photos', 'secret'].map(n => path.join(temp, n));
   for (const folder of folders) fs.mkdirSync(folder, { recursive: true });
   fs.writeFileSync(path.join(folders[0], 'one.txt'), 'first photo');
@@ -46,7 +45,7 @@ async function setup(t, embedded) {
   const request = (operation, rel = '', method = 'GET', body, { token = offer().token, name } = {}) => new Promise((resolve, reject) => {
     const req = https.request({ hostname: '127.0.0.1', port: embedded ? listener.address().port : share.port,
       path: (embedded ? EMBEDDED_FOLDER : '') + `/${token}/${operation}?p=${encodeURIComponent(rel)}` +
-        (name ? `&name=${encodeURIComponent(name)}` : ''), method, ca: tls.cert },
+        (name ? `&name=${encodeURIComponent(name)}` : ''), method, ca: tls.ca },
     async res => {
       const chunks = [];
       for await (const part of res) chunks.push(part);
@@ -146,7 +145,7 @@ test('uploads own their temporary file and interrupted writes preserve the previ
   assert.equal(fs.readFileSync(tmp, 'utf8'), 'occupied');
   fs.unlinkSync(tmp);
 
-  const upload = https.request({ hostname: '127.0.0.1', port: f.share.port, ca: f.tls.cert, method: 'PUT',
+  const upload = https.request({ hostname: '127.0.0.1', port: f.share.port, ca: f.tls.ca, method: 'PUT',
     path: `/${f.offer().token}/file?p=Photos%2Fone.txt`, headers: { 'Content-Length': 128 } });
   upload.on('error', () => {}); // aborted below
   upload.write('partial');
@@ -184,7 +183,7 @@ test('revoked assignments and replacement owners reject old capabilities and abo
     const f = await setup(t, embedded);
     const old = f.offer().token;
     const endpoint = embedded ? f.listener.address().port : f.share.port;
-    const uploading = https.request({ hostname: '127.0.0.1', port: endpoint, ca: f.tls.cert, method: 'PUT',
+    const uploading = https.request({ hostname: '127.0.0.1', port: endpoint, ca: f.tls.ca, method: 'PUT',
       path: (embedded ? EMBEDDED_FOLDER : '') + `/${old}/file?p=Photos%2Fblocked.txt`,
       headers: { 'Content-Length': 128 } });
     const ended = new Promise(resolve => {

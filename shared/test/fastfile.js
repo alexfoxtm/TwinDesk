@@ -1,6 +1,6 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // Tests for shared/fastfile.js: a host and a guest in one process, a real HTTPS server (a
-// throwaway self-signed certificate from openssl), files both ways, file.end waiting for the last
+// throwaway self-signed certificate), files both ways, file.end waiting for the last
 // bytes, and the cases that must fall back to file.chunk.
 // Run with: node shared/test/fastfile.js
 'use strict';
@@ -11,16 +11,13 @@ const os = require('os');
 const path = require('path');
 const https = require('https');
 const crypto = require('crypto');
-const { execFileSync } = require('child_process');
+const { makeCa } = require('../web/x509.js');
 const P = require('../protocol.js');
 const { FastFiles } = require('../fastfile.js');
 
 const T = P.T;
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fastfile-'));
-execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=test',
-  '-keyout', path.join(dir, 'key.pem'), '-out', path.join(dir, 'cert.pem')], { stdio: 'ignore' });
-const key = fs.readFileSync(path.join(dir, 'key.pem'));
-const cert = fs.readFileSync(path.join(dir, 'cert.pem'));
+const { keyPem: key, certPem: cert } = makeCa({ cn: 'test', days: 1, constrain: false });
 const fp = P.normFingerprint(new crypto.X509Certificate(cert).fingerprint256);
 const token = P.randomHex(16);
 

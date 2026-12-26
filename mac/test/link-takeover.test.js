@@ -8,7 +8,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { execFileSync } = require('node:child_process');
+const { makeCa } = require('../../shared/web/x509.js');
 const { EventEmitter, once } = require('node:events');
 const fs = require('node:fs');
 const https = require('node:https');
@@ -24,7 +24,7 @@ const { Server } = require('../server.js');
 const { Pairing } = require('../pairing.js');
 const { Link } = require('../link.js');
 const { Link: MeshLink } = require('../mesh/link.js');
-const { loadTestCert, hello, waitFor } = require('../mesh/test/lib/mesh.js');
+const { loadTestCert, closeDirect, hello, waitFor } = require('../mesh/test/lib/mesh.js');
 
 const ME = 'cccccccc-0000-4000-8000-000000000009';
 const A = 'aaaaaaaa-0000-4000-8000-00000000000a';
@@ -47,7 +47,7 @@ async function busyHost(t, id, port = 0) {
   const server = new Server(tls, { hold: true });
   server.https.listen(port, '127.0.0.1');
   await once(server.https, 'listening');
-  t.after(() => server.close());
+  t.after(() => closeDirect(server));
   const pairing = new Pairing(server, { macId: id, macName: id[0], fp: tls.fp }, {});
   const at = server.https.address().port;
   const { client } = await hello(at, { id: PHONE, name: 'Phone', os: P.OS.ANDROID, token: 'ph' });
@@ -317,11 +317,8 @@ test('Direct: a new pairing says hello without a Take over left from before', (t
 
 // Something with another certificate, as a device that got the host's old address or a forged beacon.
 async function stranger(t) {
-  const dir = fs.mkdtempSync(path.join(profile, 'c-'));
-  const key = path.join(dir, 'k.pem');
-  const crt = path.join(dir, 'c.pem');
-  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', key, '-out', crt, '-days', '2', '-subj', '/CN=Other'], { stdio: 'ignore' });
-  const srv = https.createServer({ key: fs.readFileSync(key), cert: fs.readFileSync(crt) }).listen(0, '127.0.0.1');
+  const { keyPem: key, certPem: cert } = makeCa({ cn: 'Other', days: 2, constrain: false });
+  const srv = https.createServer({ key, cert }).listen(0, '127.0.0.1');
   const wss = new WebSocketServer({ server: srv });
   await once(srv, 'listening');
   t.after(() => { for (const c of wss.clients) c.terminate(); srv.close(); });
@@ -791,7 +788,7 @@ test('Direct Peer: disconnecting a two-way inbound Mac stops our guest link so c
   const srv = new Server(tls, { hold: true });
   srv.https.listen(0, '127.0.0.1');
   await once(srv.https, 'listening');
-  t.after(() => srv.close());
+  t.after(() => closeDirect(srv));
   new Pairing(srv, { macId: ME, macName: 'me', fp: tls.fp }, {});
   const { link } = direct(t, [entry(A, await freePort())], { canConnect: () => !srv.current });
   const peer = new Peer(srv, link);
@@ -941,7 +938,7 @@ test('ipc.js + pairing.js: cancelling a pending invite revokes pairing.expected,
   const srv = new Server(tls, { hold: true });
   srv.https.listen(0, '127.0.0.1');
   await once(srv.https, 'listening');
-  t.after(() => srv.close());
+  t.after(() => closeDirect(srv));
   const pairing = new Pairing(srv, { macId: ME, macName: 'me', fp: tls.fp }, {});
   const { link } = direct(t, [entry(B, 9)]);
   const server = new EventEmitter();
@@ -1045,7 +1042,7 @@ test('Direct: switching from two-way Mac A to B refuses A\'s reverse poke while 
   const srv = new Server(tls, { hold: true });
   srv.https.listen(0, '127.0.0.1');
   await once(srv.https, 'listening');
-  t.after(() => srv.close());
+  t.after(() => closeDirect(srv));
   const { link, hellos } = direct(t, [entry(A, a.port), entry(B, b.port)], {
     canConnect: () => !srv.current,
     inbound: () => srv.current,
@@ -1253,7 +1250,7 @@ test('pairing.js: a deferred invited hello waiting on fx2Wait does not replace a
   srv.fx2Port = () => 0;
   srv.https.listen(0, '127.0.0.1');
   await once(srv.https, 'listening');
-  t.after(() => srv.close());
+  t.after(() => closeDirect(srv));
   const pairing = new Pairing(srv, { macId: ME, macName: 'me', fp: tls.fp }, {});
   pairing.expect(B);
 

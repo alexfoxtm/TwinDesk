@@ -5,10 +5,7 @@
 
 const assert = require('assert');
 const crypto = require('crypto');
-const fs = require('fs');
-const os = require('os');
-const path = require('path');
-const { execFileSync } = require('child_process');
+const { makeCa } = require('../../../../shared/web/x509.js');
 const WebSocket = require('ws');
 const P = require('../../../../shared/protocol.js');
 const { Mesh } = require('../../../../shared/mesh.js');
@@ -20,19 +17,12 @@ const { Hub } = require('../../hub.js');
 const HOST = '127.0.0.1';
 
 let cert = null;
-// A throwaway self-signed certificate (PEM), made once per test process in a temp folder that is
-// removed when the process exits. No key material is kept in the repository.
+// One throwaway self-signed certificate per test process, kept in memory.
 function loadTestCert() {
   if (cert) return cert;
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'twindesk-mac-test-'));
-  process.on('exit', () => fs.rmSync(dir, { recursive: true, force: true }));
-  const key = path.join(dir, 'k.pem');
-  const crt = path.join(dir, 'c.pem');
-  const env = { ...process.env, MSYS_NO_PATHCONV: '1' };
-  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', key, '-out', crt, '-days', '2', '-subj', '/CN=Test'], { env, stdio: 'ignore' });
-  const certPem = fs.readFileSync(crt, 'utf8');
+  const { keyPem, certPem } = makeCa({ cn: 'Test', days: 2, constrain: false });
   const fp = P.normFingerprint(new crypto.X509Certificate(certPem).fingerprint256);
-  cert = { keyPem: fs.readFileSync(key, 'utf8'), certPem, fp };
+  cert = { keyPem, certPem, fp };
   return cert;
 }
 
@@ -77,7 +67,16 @@ function close(...nodes) {
   for (const n of nodes) {
     n.links.close();
     n.server.close();
+    const fx2 = n.hub.sessions.fxShared.fx2?.fx2;
+    if (fx2 && !fx2.closing) fx2.close();
   }
+}
+
+// A Direct phone socket can start its reconnect grace after Server.close() clears timers.
+// End that grace once all the fixture's WebSockets have finished closing.
+function closeDirect(server) {
+  server.wss.once('close', () => server.endPhoneGrace());
+  server.close();
 }
 
 async function waitFor(fn, what = 'condition', ms = 10000) {
@@ -191,6 +190,6 @@ async function helloPhone(c, { id, name = 'Phone', token }) {
 }
 
 module.exports = {
-  HOST, node, close, waitFor, pair, linked, socketCount, memoryStorage, loadTestCert,
+  HOST, node, close, closeDirect, waitFor, pair, linked, socketCount, memoryStorage, loadTestCert,
   RawClient, rawConnect, hello, pairPhone, helloPhone,
 };

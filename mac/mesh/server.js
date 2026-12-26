@@ -514,6 +514,7 @@ class Server extends EventEmitter {
 
   close() {
     this.closed = true;
+    this.emit('closing');
     clearInterval(this.tick);
     if (this.unquiet) this.unquiet();
     this.ilPool.close();

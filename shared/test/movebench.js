@@ -11,11 +11,10 @@
 // but not yet written on the other side) at its largest and at the end. Goal: p95 ≤ 16 ms, no growth.
 'use strict';
 
-const fs = require('fs');
-const os = require('os');
 const path = require('path');
 const https = require('https');
-const { execFileSync, spawn } = require('child_process');
+const { spawn } = require('child_process');
+const { makeCa } = require('../web/x509.js');
 
 const WebSocket = (() => {
   for (const app of ['mac']) {
@@ -31,10 +30,8 @@ const opt = (name, def) => { const i = args.indexOf(name); return i >= 0 ? args[
 
 function serve() {
   const port = Number(args[1]) || 47590;
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'movebench-'));
-  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=bench',
-    '-keyout', path.join(dir, 'k.pem'), '-out', path.join(dir, 'c.pem')], { stdio: 'ignore' });
-  const server = https.createServer({ key: fs.readFileSync(path.join(dir, 'k.pem')), cert: fs.readFileSync(path.join(dir, 'c.pem')) });
+  const { keyPem: key, certPem: cert } = makeCa({ cn: 'bench', days: 1, constrain: false });
+  const server = https.createServer({ key, cert });
   const wss = new WebSocket.Server({ server });
   wss.on('connection', (ws) => {
     ws._socket.setNoDelay(true);
