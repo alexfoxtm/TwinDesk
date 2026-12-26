@@ -127,7 +127,7 @@ class Clip(core: Core) : Feature(core) {
         var last: String? = null
         for (i in maxOf(0, arr.length() - 50) until arr.length()) {
             val t = arr.optJSONObject(i)?.optString("text").orEmpty()
-            if (t.isEmpty() || t.toByteArray().size > Proto.CLIP_MAX_BYTES) continue
+            if (t.isEmpty() || !peerClipFits(t)) continue
             remember(Item("in", t))
             last = t
         }
@@ -190,7 +190,7 @@ class Clip(core: Core) : Feature(core) {
         if (!core.link.connected && text != lastIn && text != lastOut) { enqueue(text); return false } // away: queued
         if (!core.link.connected || text.isEmpty()) return false
         if (!force && (text == lastOut || text == lastIn)) return false
-        if (text.toByteArray().size > Proto.CLIP_MAX_BYTES) return false
+        if (!peerClipFits(text)) return false
         if (!force && !peerAccepts) return false
         outId = "" // a picture still going is out of date
         lastOut = text
@@ -330,7 +330,7 @@ class Clip(core: Core) : Feature(core) {
                 outId = ""
                 pics.execute { inPic = null }
                 val text = m.optString("text")
-                if (core.sync.get("clipboard", "in") && text.isNotEmpty() && text.toByteArray().size <= Proto.CLIP_MAX_BYTES) receiveText(text)
+                if (core.sync.get("clipboard", "in") && text.isNotEmpty() && peerClipFits(text)) receiveText(text)
             }
             Proto.T.CLIP_QUEUE -> receiveQueue(m, route)
             Proto.T.CLIP_IMAGE -> pics.execute { header(m) }

@@ -164,6 +164,7 @@ class Dav(private val root: File, private val secret: String, private val volume
         }
 
         fun drain() {
+            if (done) return
             val buf = ByteArray(16 * 1024)
             while (read(buf, 0, buf.size) >= 0) Unit
         }
