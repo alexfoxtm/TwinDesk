@@ -122,7 +122,9 @@ test('large listings keep directory order and report only reachable files and li
   assert.equal(list.code, 200);
   const { items, free } = JSON.parse(list.body);
   assert.ok(Number.isFinite(free));
-  assert.deepEqual(items, names.sort().map(name => {
+  const reachable = new Set(names);
+  assert.equal(items.length, names.length);
+  assert.deepEqual(items, fs.readdirSync(folder).filter(name => reachable.has(name)).map(name => {
     const st = fs.statSync(path.join(folder, name));
     return { name, dir: st.isDirectory(), size: st.isDirectory() ? 0 : st.size, mtime: Math.floor(st.mtimeMs) };
   }));
