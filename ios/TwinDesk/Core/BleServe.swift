@@ -344,11 +344,16 @@ final class BleServe: NSObject, CBPeripheralManagerDelegate {
     // Notifications in order; when iOS's queue is full, the rest wait for peripheralManagerIsReady.
     private func flush() {
         guard let pm = pm else { return }
-        while let n = notes.first {
-            if let peer = n.peer, peer.gen != n.gen { notes.removeFirst(); continue } // that pipe is over
-            if !pm.updateValue(n.d, for: n.c, onSubscribedCentrals: [n.to]) { return }
-            notes.removeFirst()
+        // Move the unsent suffix just once, even when a socket read fills the queue.
+        var consumed = 0
+        while consumed < notes.count {
+            let n = notes[consumed]
+            if let peer = n.peer, peer.gen != n.gen { consumed += 1; continue } // that pipe is over
+            if !pm.updateValue(n.d, for: n.c, onSubscribedCentrals: [n.to]) { break }
+            consumed += 1
         }
+        if consumed > 0 { notes.removeFirst(consumed) }
+        guard notes.isEmpty else { return }
         // Drained: the pipes that stopped reading for it read on.
         for p in peers.values { if let s = p.sock { read(p, s, p.gen) } }
     }

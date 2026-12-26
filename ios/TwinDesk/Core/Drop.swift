@@ -24,7 +24,12 @@ final class Drop: Feature {
     private static let batch = 6 * 1024 * 1024
 
     struct FileInfo { let name: String; let size: Int64; let mime: String
-        var image: Bool { mime.range(of: "^image/(png|jpe?g|gif|webp|bmp|heic)$", options: .regularExpression) != nil }
+        var image: Bool {
+            switch mime {
+            case "image/png", "image/jpg", "image/jpeg", "image/gif", "image/webp", "image/bmp", "image/heic": return true
+            default: return false
+            }
+        }
     }
     final class Item: Identifiable {
         let id: String, from: String, name: String, os: String, at: Int64, to: String, k: Int64
@@ -312,6 +317,12 @@ final class Drop: Feature {
         // As shared/drop.js: bidi overrides and invisible marks go, so a name cannot read as a
         // different one ("Report\u{202e}fdp.exe" would show as "Reportexe.pdf"); controls and
         // separators become "_" (DEL included, as there).
+        // Short printable ASCII with no replacements or trimming is already a safe name.
+        let bytes = n.utf8
+        if (1...200).contains(bytes.count), bytes.first != UInt8(ascii: "."), bytes.first != UInt8(ascii: " "),
+           bytes.last != UInt8(ascii: " "), bytes.allSatisfy({
+               (32...126).contains($0) && !"\\/:*?\"<>|".utf8.contains($0)
+           }) { return n }
         var s = String(n.prefix(200))
             .replacingOccurrences(of: "[\u{200b}-\u{200f}\u{202a}-\u{202e}\u{2060}-\u{2069}\u{feff}\u{061c}]", with: "", options: .regularExpression)
             .replacingOccurrences(of: "[\\\\/:*?\"<>|\\p{Cc}]", with: "_", options: .regularExpression)
