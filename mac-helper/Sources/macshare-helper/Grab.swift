@@ -63,7 +63,7 @@ final class WindowGrab {
   func tryGrab(at p: CGPoint, flags: UInt64) -> Bool {
     guard !keys.isEmpty, win == nil, held(flags) else { return false }
     let me = Int(getpid())
-    let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
+    let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [NSDictionary]) ?? []
     for w in list { // front to back: the first app window under the pointer
       guard (w[kCGWindowLayer as String] as? Int) == 0, let pid = w[kCGWindowOwnerPID as String] as? Int,
             let b = w[kCGWindowBounds as String] as? [String: Double] else { continue }

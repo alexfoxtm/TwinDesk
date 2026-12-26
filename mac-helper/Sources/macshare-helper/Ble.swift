@@ -205,10 +205,11 @@ final class BlePeripheral: NSObject, CBPeripheralManagerDelegate {
     // on every send. Reclaim consumed storage on refill even if the pipe never drains.
     var q = out.removeValue(forKey: id) ?? []
     if q.startIndex > 0 && q.startIndex >= q.count { q = Array(q)[...] }
-    var i = 0
-    while i < data.count {
-      let n = Swift.min(max, data.count - i)
-      q.append((chr, data.subdata(in: i..<(i + n))))
+    // The queue only passes chunks to CoreBluetooth. Share the packet until it drains.
+    var i = data.startIndex
+    while i < data.endIndex {
+      let n = Swift.min(max, data.endIndex - i)
+      q.append((chr, data[i..<(i + n)]))
       i += n
     }
     out[id] = q
