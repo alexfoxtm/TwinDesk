@@ -99,22 +99,30 @@ class DragIn {
     const list = Array.isArray(m.list) ? m.list : [];
     const dirs = Array.isArray(m.dirs) ? m.dirs : [];
     if (!items.length || items.length > MAX_FILES || list.length > MAX_FILES || dirs.length > MAX_FILES) return fail();
-    const names = new Set();
+    // Each file promise owns one top-level name. Keep the helper's items wire-only.
+    const names = new Map();
+    const groups = [];
     for (const it of items) {
       const p = splitRel(it && it.name);
       if (!p || p.length !== 1 || names.has(it.name)) return fail();
-      names.add(it.name);
+      names.set(it.name, groups.length);
+      groups.push({ files: [], dirs: [], waiting: 0 });
     }
     const files = new Map(); // rel -> {size, state: 'waiting'|'here'|'placed'|'failed', id}
     for (const f of list) {
       const p = splitRel(f && f.rel);
       const size = Number(f && f.size);
       if (!p || !names.has(p[0]) || files.has(f.rel) || !(size >= 0) || size > P.FILE_MAX_BYTES) return fail();
-      files.set(f.rel, { size, state: 'waiting', id: null });
+      const index = names.get(p[0]);
+      const file = { size, state: 'waiting', id: null, index };
+      files.set(f.rel, file);
+      groups[index].files.push([f.rel, file]);
+      groups[index].waiting++;
     }
     for (const r of dirs) {
       const p = splitRel(r);
       if (!p || !names.has(p[0])) return fail();
+      if (p.length > 1) groups[names.get(p[0])].dirs.push(r);
     }
     const id = m.drag;
     const root = path.join(ROOT, crypto.createHash('sha1').update(id).digest('hex').slice(0, 12));
@@ -126,7 +134,7 @@ class DragIn {
       return fail();
     }
     this.cur = {
-      id, root, files, dirs,
+      id, root, files, groups,
       items: items.map((it) => ({ name: it.name, dir: !!it.dir })),
       writes: new Map(), // index -> dest path, until written
       written: 0,
@@ -185,8 +193,9 @@ class DragIn {
     if (!d || m.drag !== d.id) return;
     const f = d.files.get(m.rel);
     if (!f || f.id !== m.id) return;
+    if (f.state === 'waiting') d.groups[f.index].waiting--;
     f.state = ok ? 'here' : 'failed';
-    for (const i of [...d.writes.keys()]) this._tryWrite(i);
+    if (d.writes.has(f.index)) this._tryWrite(f.index);
   }
 
   // Ours: is this file of the current drag?
@@ -232,8 +241,8 @@ class DragIn {
     const d = this.cur;
     const it = d.items[index];
     const dest = d.writes.get(index);
-    const mine = [...d.files.entries()].filter(([rel]) => rel === it.name || rel.startsWith(`${it.name}/`));
-    if (mine.some(([, f]) => f.state === 'waiting')) return; // still streaming in
+    const { files: mine, dirs, waiting } = d.groups[index];
+    if (waiting) return; // still streaming in
     d.writes.delete(index);
     const failed = mine.filter(([, f]) => f.state === 'failed');
     let error = failed.length ? `${failed.length} file(s) didn’t arrive` : null;
@@ -242,7 +251,7 @@ class DragIn {
       write = this.reserveFileWrite(path.dirname(dest), path.basename(dest), { exact: true, tree: it.dir });
       if (it.dir) {
         fs.mkdirSync(dest, { recursive: true });
-        for (const r of d.dirs) if (r.startsWith(`${it.name}/`)) {
+        for (const r of dirs) {
           const dir = path.join(dest, ...r.split('/').slice(1));
           write.checkChild?.(dir);
           fs.mkdirSync(dir, { recursive: true });
