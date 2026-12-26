@@ -8,7 +8,7 @@ const assert = require('assert');
 const net = require('net');
 const path = require('path');
 const { spawn } = require('child_process');
-const { EventEmitter } = require('events');
+const { EventEmitter, once } = require('events');
 const R = require('../relay.js');
 
 const PORT = 47000 + Math.floor(Math.random() * 900);
@@ -93,6 +93,7 @@ function client(id, key, send) {
     // to the server afterwards.
     await new Promise((resolve, reject) => {
       const https = new EventEmitter();
+      const takes = new EventEmitter();
       let delivered = 0;
       https.on('connection', () => delivered++);
       const stubRelay = net.createServer((s) => {
@@ -102,24 +103,29 @@ function client(id, key, send) {
             s.write('ok\n');
             s.write('call 1\n');
           } else {
-            setTimeout(() => { if (!s.destroyed) s.write('ok\n'); }, 300);
+            takes.emit('take', s);
           }
         });
       });
       stubRelay.listen(0, '127.0.0.1', async () => {
         try {
           const midDial = new R.RelayHost({ server: { https }, addr: `127.0.0.1:${stubRelay.address().port}`, id: R.idOf('mid-dial') });
-          await new Promise((r) => { midDial.on('state', (v) => v.state === 'ready' && r()); midDial.start(); });
-          await new Promise((r) => setTimeout(r, 120)); // the take is connected and waiting for ok
+          const pending = once(takes, 'take', { signal: AbortSignal.timeout(5000) });
+          const ready = new Promise((r) => { midDial.on('state', (v) => v.state === 'ready' && r()); midDial.start(); });
+          const [[take]] = await Promise.all([pending, ready]);
+          // Stop can reset the peer while its late reply is in flight.
+          take.once('close', () => takes.emit('closed'));
+          const closed = once(takes, 'closed', { signal: AbortSignal.timeout(5000) });
           midDial.stop();
-          await new Promise((r) => setTimeout(r, 500)); // the delayed ok would have landed by now
+          take.write('ok\n'); // release the delayed reply only after Stop
+          await closed;
           assert.strictEqual(delivered, 0);
           // One already handed over is the server's: switching off does not cut it.
-          let given = null;
-          https.on('connection', (c) => { given = c; });
+          const handoff = once(https, 'connection', { signal: AbortSignal.timeout(5000) });
+          takes.once('take', (s) => s.write('ok\n'));
           const later = new R.RelayHost({ server: { https }, addr: `127.0.0.1:${stubRelay.address().port}`, id: R.idOf('later') });
           later.start();
-          for (let i = 0; i < 100 && !given; i++) await new Promise((r) => setTimeout(r, 50));
+          const [given] = await handoff;
           assert.ok(given, 'handed over');
           later.stop();
           assert.ok(!given.destroyed, 'a session that is already on goes on');

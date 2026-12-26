@@ -129,10 +129,11 @@ const opts = { key, cert };
  assert.strictEqual((await req('GET', base + '/.DS_Store')).d, 'updated', 'existing sidecar content updated at cap');
 
  // tooLarge settles promptly when socket is already destroyed/aborted or closes mid-drain
- const raceTimeout = (p, label) => Promise.race([
-  p,
-  new Promise((_, rej) => setTimeout(() => rej(new Error(label + ' did not settle')), 500)),
- ]);
+ const raceTimeout = (p, label) => {
+  let timer;
+  const timeout = new Promise((_, rej) => { timer = setTimeout(() => rej(new Error(label + ' did not settle')), 500); });
+  return Promise.race([p, timeout]).finally(() => clearTimeout(timer));
+ };
  const mkFake = (props) => {
   const r = Object.assign(new EventEmitter(), {
    method: 'PUT',

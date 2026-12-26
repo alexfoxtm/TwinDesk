@@ -3,13 +3,19 @@ import { createSocket } from 'node:dgram'
 import { once } from 'node:events'
 import { createConnection, createServer } from 'node:net'
 import { performance } from 'node:perf_hooks'
-import { test } from 'node:test'
+import { describe, test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { startRelay } from './relay.mjs'
 
 const host = '127.0.0.1'
 
-test('TCP preserves bytes and FIN under modeled stalls, shapes bulk traffic, and reconnects after a cut', { timeout: 15000 }, async t => {
+// The TCP and UDP fixtures have disjoint listener pairs and independent relay state.
+describe('loopback relays', { concurrency: true }, () => {
+  test('TCP preserves bytes and FIN under modeled stalls, shapes bulk traffic, and reconnects after a cut', { timeout: 15000 }, tcp)
+  test('UDP limits loss, queues and exposure and retires per-client state on cut or idle', { timeout: 8000 }, udp)
+})
+
+async function tcp(t) {
   const targetPort = 43170, port = 43171
   const server = createServer(socket => {
     socket.on('error', () => {})
@@ -72,9 +78,9 @@ test('TCP preserves bytes and FIN under modeled stalls, shapes bulk traffic, and
   assert.ok(relay.stats().rejected >= 1)
   relay.reconnect()
   assert.deepEqual(await echo(short), short)
-})
+}
 
-test('UDP limits loss, queues and exposure and retires per-client state on cut or idle', { timeout: 8000 }, async t => {
+async function udp(t) {
   const targetPort = 43172, port = 43173
   const target = createSocket('udp4')
   target.on('message', (data, sender) => target.send(data, sender.port, host))
@@ -131,4 +137,4 @@ test('UDP limits loss, queues and exposure and retires per-client state on cut o
   assert.equal(await send(clients[0], 'new flow'), 'new flow')
   for (let retry = 0; retry < 40 && relay.stats().active; retry++) await sleep(50)
   assert.equal(relay.stats().active, 0)
-})
+}

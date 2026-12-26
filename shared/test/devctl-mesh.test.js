@@ -6,6 +6,7 @@
 'use strict';
 
 const assert = require('assert');
+const { mock } = require('node:test');
 const { EventEmitter } = require('events');
 const { DevCtl } = require('../devctl.js');
 const { devCtlSet, onHub } = require('../devctl-mesh.js');
@@ -28,6 +29,8 @@ const local = {
 };
 
 async function main() {
+  const flush = () => new Promise((resolve) => setImmediate(resolve));
+  mock.timers.enable({ apis: ['setTimeout'] });
   const links = {};
   let selected = 'A';
   const set = devCtlSet({
@@ -39,12 +42,12 @@ async function main() {
   set.ensure('A');
   assert.strictEqual(set.byId.size, 2, 'one each, made once');
   for (const id of ['A', 'B']) links[id].e.emit('welcome', {});
-  await new Promise((r) => setTimeout(r, 10));
+  await flush();
   assert.ok(links.B.e.sent.some((m) => m.t === 'dev.state'), 'B, not selected, is told this computer’s state');
 
   // B rings this computer while A is selected.
   links.B.e.emit('dev.do', { do: 'ring' });
-  await new Promise((r) => setTimeout(r, 10));
+  await flush();
   assert.deepStrictEqual(local.did, ['ring'], 'B’s dev.do reached this computer');
   assert.strictEqual(local.ringFrom, 'Dev-B');
   // A goes: B's ring goes on. B goes: it stops.
@@ -68,7 +71,7 @@ async function main() {
   // The ring stopping by itself: every device is told.
   const before = links.A.e.sent.length + links.B.e.sent.length;
   local.onStop();
-  await new Promise((r) => setTimeout(r, 10));
+  await flush();
   assert.ok(links.A.e.sent.length + links.B.e.sent.length >= before + 2, 'both told');
   set.stop();
 
@@ -93,7 +96,6 @@ async function main() {
     on: (t, fn) => route.on(t === 'welcome' ? 'client' : t === 'closed' ? t : 't:' + t, fn),
   });
   const mesh = onHub(hub, { local, make: (link) => new DevCtl({ link, local, sharedLocal: true, watching: () => true }) });
-  const flush = () => new Promise((resolve) => setImmediate(resolve));
   route.deliver({ t: 'dev.state', battery: 42, asks: 1 }, host);
   route.deliver({ t: 'dev.do', do: 'ring' }, host);
   await flush();
@@ -116,6 +118,8 @@ async function main() {
   assert.strictEqual(mesh.selected.polls, false, 'the old demand expired on handoff');
   assert.deepStrictEqual(sent.slice(2).map((m) => [m.battery, m.ask]), [[49, true]]);
   mesh.stop();
+  mock.timers.tick(300); // drain both delayed ring replies after teardown
+  mock.timers.reset();
   console.log('devctl-mesh: ok');
 }
 

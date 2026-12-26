@@ -5,6 +5,7 @@
 'use strict';
 
 const assert = require('assert');
+const { mock } = require('node:test');
 const { EventEmitter } = require('events');
 
 // Fake timers: setInterval's tick is called by hand.
@@ -106,6 +107,7 @@ const flush = () => new Promise((r) => setImmediate(r));
     assert.strictEqual(s.d.view?.volume, 0.4, 'fallback reports before promotion');
     const commands = [];
     s.local.do = async (m) => commands.push(m.do);
+    mock.timers.enable({ apis: ['setTimeout'] });
     s.ev.emit('dev.do', { do: 'volume' }, ctx, alt);
     await s.d.do({ do: 'lock' });
     await flush();
@@ -120,6 +122,8 @@ const flush = () => new Promise((r) => setImmediate(r));
     assert.deepStrictEqual(s.sent.map((m) => [m.volume, m.ask]), [[0.5, true]], 'fresh reply only on promotion');
     assert.strictEqual(s.d.polls, true, 'the promoted socket keeps its own request');
     s.d.stop();
+    mock.timers.tick(300); // the delayed command reply runs after Stop
+    mock.timers.reset();
   }
   // No command or deferred reply survives an invalid source, another resume or Stop.
   {

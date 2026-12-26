@@ -93,7 +93,7 @@ async function main() {
     viewport._updateClip(); viewport._updateScale();
     assert.equal(viewport._display.absX(180), 7680, 'portrait fit keeps crop input aligned');
     await ardFixture();
-    authFixture('main');
+    authFixture();
     f.recv({ t: 'closed' });
     assert.match(f.element('status').textContent, /connection ended/);
 }
@@ -139,7 +139,7 @@ async function ardFixture() {
     cryptoDone(new Uint8Array(16)); await new Promise(resolve => setImmediate(resolve));
     assert.equal(writes, 2); assert.equal(ctx._rfbInitState, 'SecurityResult'); assert.deepEqual(ctx._rfbCredentials, {});
 }
-function authFixture(mode) {
+function authFixture() {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'twindesk-lock-auth-'));
     try {
         const test = path.join(dir, 'LockAuthFixture.java');
@@ -166,11 +166,12 @@ public final class LockAuthFixture {
 }`);
         const source = path.join(base, '../java/com/twindesk/android/LockAuth.java');
         execFileSync('javac', ['-encoding', 'UTF-8', '-d', dir, source, test], { stdio: 'pipe' });
-        execFileSync('java', ['-cp', dir, 'com.twindesk.android.LockAuthFixture', mode], { stdio: 'pipe', timeout: 10000 });
+        for (const mode of ['main', 'failure']) {
+            execFileSync('java', ['-cp', dir, 'com.twindesk.android.LockAuthFixture', mode], { stdio: 'pipe', timeout: 10000 });
+        }
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
 function failure() {
-    authFixture('failure');
     const rfb = fs.readFileSync(path.join(base, 'novnc/core/rfb.js'), 'utf8');
     const select = rfb.match(/_isSupportedSecurityType\(type\) \{([\s\S]*?)\n    \}/)[1];
     const supports = new Function('type', 'securityTypeARD', select);

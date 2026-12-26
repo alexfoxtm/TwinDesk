@@ -315,9 +315,10 @@ async function failurePath() {
     assert(tcp.destroyed, 'a changed primary layout invalidates the crop before more input');
     assert.strictEqual(ws.readyState, 3);
   } finally { movedScreen.server.close(); }
-  for (const identity of [{ table: null }, { table: ownership(1) }, { uid: '502' }, { badSignature: true }, { finalPid: 999 }]) {
+  const identities = [{ table: null }, { table: ownership(1) }, { uid: '502' }, { badSignature: true }, { finalPid: 999 }];
+  await Promise.all(identities.map(async (identity) => {
     assert.strictEqual(await verifyScreenSharingPeer(peerSocket(), identityCommands(identity)), false);
-  }
+  }));
   assert.strictEqual(servicePid('untrusted job'), null);
   for (const name of ['fake screensharingd.123', 'fake:123 actual:999', 'screensharingd.123,extra', 'screensharingd.123\nextra']) {
     assert.strictEqual(ownsTuple(ownership().replace('screensharingd.123', name), 45678, 123), false, 'process-name text cannot supply the trusted PID');
