@@ -29,6 +29,7 @@ import java.net.InetSocketAddress
 import java.net.MulticastSocket
 import java.net.NetworkInterface
 import java.net.Socket
+import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.net.URLDecoder
 import java.net.URLEncoder
@@ -56,6 +57,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLEngine
+import javax.net.ssl.SSLException
 import javax.net.ssl.SSLServerSocket
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.X509ExtendedKeyManager
@@ -93,6 +95,48 @@ data class LsTransfer(
 
 // One file to send: its name (folders with "/"), its size and how to read it.
 class LsSource(val name: String, val size: Long, val type: String, val sha256: String = "", val open: () -> InputStream)
+
+// Each occupied name also records the first suffix not yet tried for that original.
+internal class LsSourceNames {
+    private val nextIndex = HashMap<String, Int>()
+
+    fun next(original: String): String {
+        var i = nextIndex[original]
+        if (i == null) {
+            nextIndex[original] = 2
+            return original
+        }
+        val stem = original.substringBeforeLast('.')
+        val extension = original.substringAfterLast('.', "").let { if (it.isEmpty()) "" else ".$it" }
+        var name: String
+        do { name = "$stem ${i++}$extension" } while (name in nextIndex)
+        nextIndex[original] = i
+        nextIndex[name] = 2
+        return name
+    }
+}
+
+// Written under the session lock, once for each committed file. A snapshot keeps a fixed
+// prefix of the append-only array, so later arrivals cannot change a previous event.
+internal class LsReceipts(val total: Int) {
+    var arrived = 0
+        private set
+    private val paths = arrayOfNulls<String>(total)
+    private var count = 0
+
+    fun commit(where: String, inFolder: Boolean): Boolean {
+        if (!inFolder || count == 0) paths[count++] = where
+        return ++arrived == total
+    }
+
+    fun saved(): List<String> = object : AbstractList<String>() {
+        override val size = count
+        override fun get(index: Int): String {
+            if (index !in indices) throw IndexOutOfBoundsException()
+            return paths[index]!!
+        }
+    }
+}
 
 // Where accepted files go. The names it gets are already safe (Ls.splitName).
 interface LsSink {
@@ -353,12 +397,23 @@ private fun readHead(inp: InputStream): Pair<String, Map<String, String>>? {
         total += line.length
         if (total > 32768 || headers.size > 100) throw IOException("headers")
         val i = line.indexOf(':')
-        if (i > 0) headers[line.substring(0, i).trim().lowercase(Locale.ROOT)] = line.substring(i + 1).trim()
+        if (i <= 0) throw IOException("header")
+        val key = line.substring(0, i).trim().lowercase(Locale.ROOT)
+        val value = line.substring(i + 1).trim()
+        if (key == "content-length" && (key in headers || value.toLongOrNull() == null || value.any { it !in '0'..'9' }))
+            throw IOException("content-length")
+        headers[key] = if (key in headers) "${headers[key]},$value" else value
     }
+    if ("transfer-encoding" in headers && ("content-length" in headers || !headers["transfer-encoding"].equals("chunked", true)))
+        throw IOException("transfer-encoding")
     return first to headers
 }
 
+private fun persistent(version: String, headers: Map<String, String>) =
+    version == "HTTP/1.1" && headers["connection"].orEmpty().split(',').none { it.trim().equals("close", true) }
+
 private class LimitedIn(private val src: InputStream, private var left: Long) : InputStream() {
+    val consumed get() = left == 0L
     override fun read(): Int {
         val one = ByteArray(1)
         return if (read(one, 0, 1) < 0) -1 else one[0].toInt() and 0xff
@@ -374,19 +429,26 @@ private class LimitedIn(private val src: InputStream, private var left: Long) : 
 
 private class ChunkedIn(private val src: InputStream) : InputStream() {
     private var left = 0L
-    private var done = false
+    var consumed = false
+        private set
     override fun read(): Int {
         val one = ByteArray(1)
         return if (read(one, 0, 1) < 0) -1 else one[0].toInt() and 0xff
     }
     override fun read(b: ByteArray, off: Int, len: Int): Int {
-        if (done) return -1
+        if (consumed) return -1
         if (left == 0L) {
             val size = (readLine(src, 1024) ?: throw EOFException()).substringBefore(';').trim().toLongOrNull(16)
             if (size == null || size < 0) throw IOException("chunk")
             if (size == 0L) {
-                while (true) { val t = readLine(src, 8192) ?: break; if (t.isEmpty()) break }
-                done = true
+                var total = 0
+                while (true) {
+                    val line = readLine(src, 8192) ?: throw EOFException()
+                    if (line.isEmpty()) break
+                    total += line.length
+                    if (total > 32768) throw IOException("trailers")
+                }
+                consumed = true
                 return -1
             }
             left = size
@@ -394,14 +456,21 @@ private class ChunkedIn(private val src: InputStream) : InputStream() {
         val n = src.read(b, off, minOf(len.toLong(), left).toInt())
         if (n < 0) throw EOFException("the body ended early")
         left -= n
-        if (left == 0L) readLine(src, 16) // the line end after a chunk
+        if (left == 0L && readLine(src, 16) != "") throw IOException("chunk terminator")
         return n
     }
 }
 
+// readHead has rejected ambiguous lengths and transfer encodings.
 private fun bodyOf(inp: InputStream, headers: Map<String, String>): InputStream =
-    if (headers["transfer-encoding"]?.lowercase(Locale.ROOT)?.contains("chunked") == true) ChunkedIn(inp)
-    else LimitedIn(inp, headers["content-length"]?.toLongOrNull()?.coerceAtLeast(0) ?: 0)
+    if ("transfer-encoding" in headers) ChunkedIn(inp)
+    else LimitedIn(inp, headers["content-length"]?.toLong() ?: 0)
+
+private fun InputStream.consumed() = when (this) {
+    is LimitedIn -> consumed
+    is ChunkedIn -> consumed
+    else -> false
+}
 
 private fun readAll(inp: InputStream, max: Int): ByteArray {
     val out = ByteArrayOutputStream()
@@ -450,15 +519,15 @@ class LocalSendCore(
     }
     private class Session(val id: String, val ip: String, val files: Map<String, InFile>, val alias: String, val names: List<String>, val total: Long) {
         val done = AtomicLong(0)
-        val saved = ArrayList<String>()
-        val sockets = HashSet<Socket>()
+        val receipts = LsReceipts(files.size)
+        val sockets = HashSet<Socket>() // one request per socket at a time: size is the active upload count
         @Volatile var cancelled = false
         @Volatile var active = System.currentTimeMillis()
         @Volatile var last = 0L
         val at = System.currentTimeMillis()
         val transferId = "in-$id"
     }
-    private class Pending(val offer: LsOffer) {
+    private class Pending(val offer: LsOffer, val socket: SSLSocket) {
         val latch = CountDownLatch(1)
         @Volatile var accepted = false
         @Volatile var why = ""
@@ -483,7 +552,7 @@ class LocalSendCore(
     private val knownBefore = LinkedHashMap<String, Pair<String, Long>>() // fingerprint -> its name and when: exchanged files with before
     private val life = Any() // a start and a stop, one after the other
     private val verifying = AtomicInteger(0)
-    private val connections = AtomicInteger(0)
+    private val connections = HashSet<SSLSocket>()
     private val perIp = HashMap<String, Int>() // address -> its open connections
     private val pool = Executors.newCachedThreadPool { r -> Thread(r, "td-localsend").apply { isDaemon = true } }
     private var ticker: ScheduledExecutorService? = null
@@ -543,11 +612,13 @@ class LocalSendCore(
     }
 
     fun stop() {
-        synchronized(life) {
-            synchronized(lock) {
+        val close = synchronized(life) {
+            val open = synchronized(lock) {
                 if (!running) return
                 running = false
                 receiving = false
+                // Pending offers still need their decline response.
+                connections - offers.values.map { it.socket }.toSet()
             }
             ticker?.shutdownNow()
             ticker = null
@@ -555,7 +626,9 @@ class LocalSendCore(
             udp = null
             runCatching { server?.close() }
             server = null
+            open
         }
+        for (s in close) runCatching { s.close() }
         for (id in synchronized(lock) { offers.keys.toList() }) answer(id, false)
         for (s in synchronized(lock) { sessions.values.toList() }) endSession(s, "cancelled")
         for (id in synchronized(lock) { outs.keys.toList() }) cancel(id)
@@ -638,16 +711,22 @@ class LocalSendCore(
                 if (s.localAddress?.let(opts.allowLocal) != true) { runCatching { s.close() }; continue }
                 // One address can't hold every connection (and so keep everyone else out).
                 val from = s.inetAddress?.hostAddress ?: ""
-                val room = synchronized(perIp) {
+                val room = synchronized(lock) {
                     val n = perIp[from] ?: 0
-                    if (connections.get() >= Ls.MAX_CONNECTIONS || n >= Ls.MAX_CONNECTIONS_PER_IP) false else { perIp[from] = n + 1; true }
+                    if (!running || ss.isClosed || connections.size >= Ls.MAX_CONNECTIONS || n >= Ls.MAX_CONNECTIONS_PER_IP) false
+                    else {
+                        perIp[from] = n + 1
+                        connections.add(s)
+                    }
                 }
                 if (!room) { runCatching { s.close() }; continue }
-                connections.incrementAndGet()
                 pool.execute {
                     try { serve(s) } finally {
-                        connections.decrementAndGet()
-                        synchronized(perIp) { val n = (perIp[from] ?: 1) - 1; if (n <= 0) perIp.remove(from) else perIp[from] = n }
+                        synchronized(lock) {
+                            connections.remove(s)
+                            val n = (perIp[from] ?: 1) - 1
+                            if (n <= 0) perIp.remove(from) else perIp[from] = n
+                        }
                     }
                 }
             }
@@ -747,8 +826,10 @@ class LocalSendCore(
     // /info). fingerprint: what it must be; null: whatever its certificate is.
     private fun verify(ip: String, port: Int, fingerprint: String?): LsPeer {
         val register = receiving
-        val res = request(ip, port, fingerprint, if (register) "POST" else "GET", "${Ls.API}/${if (register) "register" else "info"}",
-            body = if (register) info().toString().toByteArray(Charsets.UTF_8) else null, type = if (register) "application/json" else "")
+        val res = Client(ip, port, fingerprint).use {
+            if (register) it.request("POST", "${Ls.API}/register", body = info().toString().toByteArray(Charsets.UTF_8), type = "application/json")
+            else it.request("GET", "${Ls.API}/info")
+        }
         val dto = (if (res.status in 200..299) Ls.parse(res.body) else null) ?: throw LsException("answer", "HTTP ${res.status}")
         // What it is, is what its certificate is: the fingerprint in the body counts for nothing.
         dto.put("fingerprint", res.fingerprint).put("protocol", "https")
@@ -811,18 +892,21 @@ class LocalSendCore(
 
     // ---- the server ----
 
-    private fun reply(out: OutputStream, status: Int, json: JSONObject? = null) {
-        val body = json?.toString()?.toByteArray(Charsets.UTF_8)
-        val head = StringBuilder("HTTP/1.1 $status ${REASONS[status] ?: "Error"}\r\nConnection: close\r\n")
-        if (body != null) head.append("Content-Type: application/json\r\n")
-        head.append("Content-Length: ${body?.size ?: 0}\r\n\r\n")
-        out.write(head.toString().toByteArray(Charsets.ISO_8859_1))
-        if (body != null) out.write(body)
-        out.flush()
+    private class Response(val output: OutputStream, val body: InputStream, var keep: Boolean) {
+        fun reply(status: Int, json: JSONObject? = null) {
+            keep = keep && status == 200 && body.consumed()
+            val data = json?.toString()?.toByteArray(Charsets.UTF_8)
+            val head = StringBuilder("HTTP/1.1 $status ${REASONS[status] ?: "Error"}\r\n")
+            head.append("Connection: ${if (keep) "keep-alive" else "close"}\r\n")
+            if (data != null) head.append("Content-Type: application/json\r\n")
+            head.append("Content-Length: ${data?.size ?: 0}\r\n\r\n")
+            output.write(head.toString().toByteArray(Charsets.ISO_8859_1))
+            if (data != null) output.write(data)
+            output.flush()
+        }
     }
     private fun msg(text: String) = JSONObject().put("message", text)
 
-    // One request on one connection.
     private fun serve(sock: SSLSocket) {
         try {
             sock.soTimeout = 10_000
@@ -832,52 +916,65 @@ class LocalSendCore(
             // The certificate it showed on this connection, as its fingerprint, or "" when it showed none.
             val cert = runCatching { Ls.fingerprintOf(sock.session.peerCertificates[0].encoded) }.getOrDefault("")
             val inp = BufferedInputStream(sock.inputStream, 65536)
-            val out = BufferedOutputStream(sock.outputStream, 16384)
-            val (first, headers) = readHead(inp) ?: return
-            val parts = first.split(' ')
-            if (parts.size < 2) return
-            val method = parts[0]
-            val target = parts[1]
-            val path = target.substringBefore('?')
+            val output = BufferedOutputStream(sock.outputStream, 16384)
             val from = sock.inetAddress
             val ip = from.hostAddress ?: return
-            var drain = true
-            try {
-                if (!running || !opts.allow(from)) return reply(out, 403, msg("Not from this network"))
-                if (headers["expect"]?.lowercase(Locale.ROOT) == "100-continue") { out.write("HTTP/1.1 100 Continue\r\n\r\n".toByteArray(Charsets.ISO_8859_1)); out.flush() }
+            while (running) {
+                val (first, headers) = readHead(inp) ?: return
+                val parts = first.split(' ')
+                if (parts.size < 2) return
+                val method = parts[0]
+                val target = parts[1]
+                val path = target.substringBefore('?')
                 val body = bodyOf(inp, headers)
-                when ("$method $path") {
-                    "GET ${Ls.API}/info" -> reply(out, 200, info())
-                    "POST ${Ls.API}/register" -> {
-                        val dto = runCatching { Ls.parse(readAll(body, Ls.MAX_SMALL_JSON)) }.getOrNull()
-                        // A sender that showed a certificate is that device: it can't register another one's fingerprint.
-                        if (dto != null && Ls.str(dto, "fingerprint") != fingerprint) Ls.peerFrom(dto, ip)?.let { if (cert.isEmpty() || it.protocol != "https" || cert == it.fingerprint) heard(it, false) }
-                        reply(out, 200, info())
+                val out = Response(output, body, persistent(parts.getOrNull(2).orEmpty(), headers))
+                try {
+                    if (!running || !opts.allow(from)) return out.reply(403, msg("Not from this network"))
+                    if (headers["expect"]?.lowercase(Locale.ROOT) == "100-continue") { output.write("HTTP/1.1 100 Continue\r\n\r\n".toByteArray(Charsets.ISO_8859_1)); output.flush() }
+                    when ("$method $path") {
+                        "GET ${Ls.API}/info" -> out.reply(200, info())
+                        "POST ${Ls.API}/register" -> {
+                            val dto = runCatching { Ls.parse(readAll(body, Ls.MAX_SMALL_JSON)) }.getOrNull()
+                            // A sender that showed a certificate is that device: it can't register another one's fingerprint.
+                            if (dto != null && Ls.str(dto, "fingerprint") != fingerprint) Ls.peerFrom(dto, ip)?.let { if (cert.isEmpty() || it.protocol != "https" || cert == it.fingerprint) heard(it, false) }
+                            out.reply(200, info())
+                        }
+                        "POST ${Ls.API}/prepare-upload" -> prepare(sock, inp, body, out, ip, cert)
+                        "POST ${Ls.API}/upload" -> upload(sock, headers, body, out, ip, queryOf(target))
+                        "POST ${Ls.API}/cancel" -> {
+                            val session = synchronized(lock) { sessions[queryOf(target)["sessionId"]] }
+                            if (session != null && session.ip == ip) endSession(session, "cancelled")
+                            out.reply(200)
+                        }
+                        else -> out.reply(404, msg("Not found"))
                     }
-                    "POST ${Ls.API}/prepare-upload" -> prepare(sock, inp, body, out, ip, cert) { drain = false }
-                    "POST ${Ls.API}/upload" -> upload(sock, headers, body, out, ip, queryOf(target))
-                    "POST ${Ls.API}/cancel" -> {
-                        val session = synchronized(lock) { sessions[queryOf(target)["sessionId"]] }
-                        if (session != null && session.ip == ip) endSession(session, "cancelled")
-                        reply(out, 200)
-                    }
-                    else -> reply(out, 404, msg("Not found"))
+                } catch (e: LsException) {
+                    opts.log("$method $path: $e")
+                    runCatching { out.reply(if (e.code == "big") 400 else 500, msg("error")) }
                 }
-            } catch (e: LsException) {
-                opts.log("$method $path: $e")
-                runCatching { reply(out, if (e.code == "big") 400 else 500, msg("error")) }
+                if (!out.keep) {
+                    // Give an early rejection a chance to reach a sender still writing its body.
+                    if (!body.consumed()) runCatching {
+                        sock.soTimeout = 500
+                        val junk = ByteArray(8192)
+                        var n = 0
+                        while (n < 262144) { val r = inp.read(junk); if (r < 0) break; n += r }
+                    }
+                    return
+                }
             }
-            // What it still sends is read for a moment, so the answer isn't lost with a reset. (Not
-            // after a question: its watcher is still reading, and closing the socket below ends it.)
-            if (drain) runCatching { sock.soTimeout = 500; val junk = ByteArray(8192); var n = 0; while (n < 262144) { val r = inp.read(junk); if (r < 0) break; n += r } }
         } catch (e: Exception) { /* it hung up, or it wasn't TLS */ } finally { runCatching { sock.close() } }
+    }
+
+    private companion object {
+        val FILE_SIZE = Regex("^\\d{1,15}$")
     }
 
     private class Offered(val info: JSONObject, val files: List<InFile>, val total: Long)
 
     // The offer in a prepare-upload request, or null when it was answered here as not one.
-    private fun offered(body: InputStream, out: OutputStream): Offered? {
-        val bad = { reply(out, 400, msg("Invalid body")); null }
+    private fun offered(body: InputStream, out: Response): Offered? {
+        val bad = { out.reply(400, msg("Invalid body")); null }
         val dto = runCatching { Ls.parse(readAll(body, Ls.MAX_JSON)) }.getOrNull() ?: return bad()
         val list = dto.optJSONObject("files")
         val infoDto = dto.optJSONObject("info")
@@ -889,7 +986,7 @@ class LocalSendCore(
             val f = list.optJSONObject(key) ?: return bad()
             val id = Ls.str(f, "id").ifEmpty { key }
             val fileName = Ls.str(f, "fileName")
-            val size = f.opt("size")?.toString()?.takeIf { Regex("^\\d{1,15}$").matches(it) }?.toLong() // a whole number of bytes, nothing else
+            val size = f.opt("size")?.toString()?.takeIf { FILE_SIZE.matches(it) }?.toLong() // a whole number of bytes, nothing else
             if (id.length > 256 || !ids.add(id) || fileName.isEmpty() || fileName.length > 4096 || size == null) return bad()
             val (folder, name) = Ls.splitName(fileName)
             total += size
@@ -900,7 +997,7 @@ class LocalSendCore(
         }
         files.sortBy { (it.folder + it.name).joinToString("/") }
         val free = runCatching { sink.free() }.getOrDefault(-1)
-        if (free in 0 until total + Ls.SPACE_MARGIN) { reply(out, 507, msg("Not enough space")); return null }
+        if (free in 0 until total + Ls.SPACE_MARGIN) { out.reply(507, msg("Not enough space")); return null }
         return Offered(infoDto, files, total)
     }
 
@@ -924,8 +1021,8 @@ class LocalSendCore(
     // An offer: nothing is written and no token is given until the person here says yes.
     // cert: the certificate the sender showed on this connection ("" for none). It is who the
     // sender is, and nothing it says is: not the fingerprint in its offer, not its address.
-    private fun prepare(sock: SSLSocket, inp: InputStream, body: InputStream, out: OutputStream, ip: String, cert: String, watched: () -> Unit) {
-        fun no(status: Int) = reply(out, status, msg(if (status == 409) "Blocked by another session" else if (status == 403) "Rejected" else "Too many requests"))
+    private fun prepare(sock: SSLSocket, inp: BufferedInputStream, body: InputStream, out: Response, ip: String, cert: String) {
+        fun no(status: Int) = out.reply(status, msg(if (status == 409) "Blocked by another session" else if (status == 403) "Rejected" else "Too many requests"))
         // Looked at before the offer is read (a sender that's refused uploads nothing) and again
         // under the same lock that lists it: of offers that arrive together only the first is asked about.
         val early = synchronized(lock) {
@@ -946,7 +1043,7 @@ class LocalSendCore(
             if (status == 0) {
                 val offer = LsOffer(Ls.token(), ip, alias, Ls.clip(Ls.str(o.info, "deviceModel"), 64), cert, cert.isNotEmpty() && knownBefore.containsKey(cert),
                     names, files.size, total, if (files.size == 1) files[0].text else "", verified = cert.isNotEmpty(), imitates = imitates(alias, cert))
-                pending = Pending(offer).also { offers[offer.id] = it }
+                pending = Pending(offer, sock).also { offers[offer.id] = it }
             }
             status
         }
@@ -954,10 +1051,27 @@ class LocalSendCore(
         val offer = asked.offer
         events.offer(offer)
         // The person may take a minute; the sender that gives up meanwhile ends its question.
-        sock.soTimeout = 0
-        watched()
-        pool.execute { val gone = try { inp.read() < 0 } catch (e: IOException) { true }; if (gone) answer(offer.id, false, "gone") }
-        if (!asked.latch.await(opts.approvalMs, TimeUnit.MILLISECONDS)) answer(offer.id, false, "timeout")
+        // Keep a single reader: a background disconnect watcher could steal the next request.
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(opts.approvalMs)
+        while (asked.latch.count != 0L) {
+            val left = deadline - System.nanoTime()
+            if (left <= 0) { answer(offer.id, false, "timeout"); break }
+            sock.soTimeout = TimeUnit.NANOSECONDS.toMillis(left).coerceIn(1, 150).toInt()
+            try {
+                inp.mark(1)
+                if (inp.read() < 0) answer(offer.id, false, "gone")
+                else {
+                    inp.reset()
+                    if (!asked.latch.await(deadline - System.nanoTime(), TimeUnit.NANOSECONDS)) answer(offer.id, false, "timeout")
+                }
+                break
+            } catch (_: SocketTimeoutException) {
+                // Check for an answer or expiry.
+            } catch (_: IOException) {
+                answer(offer.id, false, "gone")
+                break
+            }
+        }
         asked.latch.await()
         sock.soTimeout = Ls.IO_MS
         if (!asked.accepted || !running) {
@@ -967,6 +1081,7 @@ class LocalSendCore(
         }
         val session = Session(Ls.token(), ip, files.associateBy { it.id }, offer.alias, names, total)
         synchronized(lock) {
+            if (!running) return no(403)
             if (sessions.size >= Ls.MAX_SESSIONS) return no(409)
             sessions[session.id] = session
         }
@@ -974,7 +1089,7 @@ class LocalSendCore(
         events.transfer(snapshot(session, "running"))
         val tokens = JSONObject()
         for (f in files) tokens.put(f.id, f.token)
-        reply(out, 200, JSONObject().put("sessionId", session.id).put("files", tokens))
+        out.reply(200, JSONObject().put("sessionId", session.id).put("files", tokens))
     }
 
     // A device the person here took files from or sent files to: known from now on, by its
@@ -1018,11 +1133,11 @@ class LocalSendCore(
         return true
     }
 
-    private fun upload(sock: SSLSocket, headers: Map<String, String>, body: InputStream, out: OutputStream, ip: String, q: Map<String, String>) {
+    private fun upload(sock: SSLSocket, headers: Map<String, String>, body: InputStream, out: Response, ip: String, q: Map<String, String>) {
         val sid = q["sessionId"].orEmpty()
         val fid = q["fileId"].orEmpty()
         val tok = q["token"].orEmpty()
-        if (sid.isEmpty() || fid.isEmpty() || tok.isEmpty()) return reply(out, 400, msg("Missing parameters"))
+        if (sid.isEmpty() || fid.isEmpty() || tok.isEmpty()) return out.reply(400, msg("Missing parameters"))
         var session: Session? = null
         var f: InFile? = null
         var mismatch = false
@@ -1040,13 +1155,13 @@ class LocalSendCore(
             session = s
             f = x
         }
-        if (mismatch) return reply(out, 400, msg("Size mismatch"))
-        val s = session ?: return reply(out, 403, msg("Invalid token or IP address"))
+        if (mismatch) return out.reply(400, msg("Size mismatch"))
+        val s = session ?: return out.reply(403, msg("Invalid token or IP address"))
         val file = f!!
         var got = 0L
         var counted = 0L // what of it the progress already shows
         var dest: LsOut? = null
-        try {
+        val all = try {
             dest = sink.open(s.id, file.folder, file.name, file.type)
             val md = MessageDigest.getInstance("SHA-256")
             val buf = ByteArray(65536)
@@ -1066,16 +1181,13 @@ class LocalSendCore(
             if (got != file.size) throw LsException("size", "less than was offered")
             if (file.sha256.isNotEmpty() && Ls.hex(md.digest()) != file.sha256) throw LsException("integrity")
             dest.out.flush()
-            val all = synchronized(lock) {
-                if (s.cancelled || !sessions.containsKey(s.id)) throw LsException("cancelled")
+            synchronized(lock) {
+                if (!running || s.cancelled || !sessions.containsKey(s.id)) throw LsException("cancelled")
                 val where = dest.commit()
                 file.state = "done"
                 s.sockets.remove(sock)
-                if (file.folder.isEmpty() || s.saved.isEmpty()) s.saved.add(where)
-                s.files.values.all { it.state == "done" }
+                s.receipts.commit(where, file.folder.isNotEmpty())
             }
-            if (all) endSession(s, "done")
-            reply(out, 200)
         } catch (e: Exception) {
             // The code, never the exception's text: an IOException message can carry the MediaStore
             // path and the received file's name.
@@ -1089,15 +1201,17 @@ class LocalSendCore(
                 sessions.containsKey(s.id)
             }
             if (live && counted > 0) events.transfer(snapshot(s, "running")) // what was shown of it is taken back
-            reply(out, if (!live) 409 else if (code == "size") 400 else if (code == "integrity") 422 else 500,
+            return out.reply(if (!live) 409 else if (code == "size") 400 else if (code == "integrity") 422 else 500,
                 msg(if (!live) "Cancelled" else if (code == "size") "Size mismatch" else if (code == "integrity") "Checksum mismatch" else "Upload interrupted"))
         }
+        if (all) endSession(s, "done")
+        // A lost acknowledgement must never discard a file already committed.
+        out.reply(200)
     }
 
-    private fun snapshot(s: Session, state: String): LsTransfer {
-        val arrived = s.files.values.count { it.state == "done" }
-        return LsTransfer(s.transferId, true, s.alias, s.ip, s.names, s.files.size, s.total, if (state == "done") s.total else s.done.get(), state,
-            arrived = arrived, saved = synchronized(lock) { s.saved.toList() }, at = s.at)
+    private fun snapshot(s: Session, state: String): LsTransfer = synchronized(lock) {
+        LsTransfer(s.transferId, true, s.alias, s.ip, s.names, s.receipts.total, s.total, if (state == "done") s.total else s.done.get(), state,
+            arrived = s.receipts.arrived, saved = s.receipts.saved(), at = s.at)
     }
 
     private fun progress(s: Session) {
@@ -1119,83 +1233,135 @@ class LocalSendCore(
 
     // ---- the client side: every connection is TLS and its certificate is checked first ----
 
-    // One request. body, or stream + length. Nothing is written before the certificate is the one
-    // expected (fingerprint null: any, the caller compares what the device then says); the check is
-    // in the handshake, so a device that isn't the expected one doesn't get our certificate either.
-    private fun request(
-        ip: String, port: Int, fingerprint: String?, method: String, path: String, body: ByteArray? = null, stream: InputStream? = null, length: Long = 0,
-        type: String = "", waitMs: Int = Ls.IO_MS, max: Int = Ls.MAX_SMALL_JSON, out: Out? = null, onSent: ((Int) -> Unit)? = null,
-    ): HttpRes {
-        var got = ""
-        val trust = object : X509TrustManager {
+    private class Channel(val socket: SSLSocket, val fingerprint: String) {
+        val input = BufferedInputStream(socket.inputStream, 16384)
+        val output = BufferedOutputStream(socket.outputStream, 65536)
+        val buffer = ByteArray(65536)
+    }
+
+    // One immutable destination and pin per transfer. Discovery and cancellation are one-shot.
+    private inner class Client(val ip: String, val port: Int, fingerprint: String?, val out: Out? = null) : java.io.Closeable {
+        private val expected = fingerprint?.lowercase(Locale.ROOT)
+        private var channel: Channel? = null
+        private val trust = object : X509TrustManager {
             override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) = throw CertificateException("no clients")
             override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {
-                got = Ls.fingerprintOf((chain?.firstOrNull() ?: throw CertificateException("no certificate")).encoded)
-                if (fingerprint != null && got != fingerprint.lowercase(Locale.ROOT)) throw CertificateException("the certificate is not that device's")
+                // Check during the handshake, before the peer can receive our certificate.
+                val cert = chain?.firstOrNull() ?: throw CertificateException("no certificate")
+                if (expected != null && Ls.fingerprintOf(cert.encoded) != expected) throw CertificateException("the certificate is not that device's")
             }
             override fun getAcceptedIssuers(): Array<X509Certificate> = arrayOf()
         }
-        val raw = Socket()
-        out?.socket = raw
-        try {
-            if (out?.cancelled == true) throw LsException("cancelled")
-            try { raw.connect(InetSocketAddress(InetAddress.getByName(ip), port), Ls.CONNECT_MS) } catch (e: IOException) { throw LsException("unreachable", e.message ?: "unreachable") }
-            val s = SSLContext.getInstance("TLS").apply { init(arrayOf(keys), arrayOf(trust), null) }.socketFactory.createSocket(raw, ip, port, true) as SSLSocket
-            s.soTimeout = Ls.CONNECT_MS
-            configureTls(s)
-            try { s.startHandshake() } catch (e: IOException) {
-                var c: Throwable? = e
-                while (c != null && c !is CertificateException) c = c.cause
-                throw if (c != null) LsException("fingerprint", "the certificate is not that device's") else LsException("unreachable", e.message ?: "unreachable")
+        private val factory = SSLContext.getInstance("TLS").apply { init(arrayOf(keys), arrayOf(trust), null) }.socketFactory
+
+        override fun close() {
+            runCatching { channel?.socket?.close() }
+            channel = null
+            out?.socket = null
+        }
+
+        private fun connect(): Channel {
+            val raw = Socket()
+            out?.socket = raw
+            try {
+                if (out?.cancelled == true) throw LsException("cancelled")
+                raw.connect(InetSocketAddress(InetAddress.getByName(ip), port), Ls.CONNECT_MS)
+                val s = factory.createSocket(raw, ip, port, true) as SSLSocket
+                s.soTimeout = Ls.CONNECT_MS
+                configureTls(s)
+                try { s.startHandshake() } catch (e: IOException) {
+                    var c: Throwable? = e
+                    while (c != null && c !is CertificateException) c = c.cause
+                    if (c != null) throw LsException("fingerprint")
+                    throw e
+                }
+                // A resumed TLS session may not call the trust manager again.
+                val got = Ls.fingerprintOf(s.session.peerCertificates.first().encoded)
+                if (expected != null && got != expected) throw LsException("fingerprint")
+                return Channel(s, got).also { channel = it }
+            } catch (e: Exception) {
+                runCatching { raw.close() }
+                throw e
             }
-            if (got.isEmpty() || (fingerprint != null && got != fingerprint.lowercase(Locale.ROOT))) throw LsException("fingerprint")
-            s.soTimeout = waitMs
-            val o = BufferedOutputStream(s.outputStream, 65536)
-            val head = StringBuilder("$method $path HTTP/1.1\r\nHost: $ip:$port\r\nConnection: close\r\n")
-            if (type.isNotEmpty()) head.append("Content-Type: $type\r\n")
-            if (method == "POST") head.append("Content-Length: ${body?.size?.toLong() ?: length}\r\n")
-            head.append("\r\n")
-            o.write(head.toString().toByteArray(Charsets.ISO_8859_1))
-            if (body != null) o.write(body)
-            if (stream != null) {
-                val buf = ByteArray(65536)
-                var sent = 0L
-                while (sent < length) {
-                    val n = try { stream.read(buf, 0, minOf(buf.size.toLong(), length - sent).toInt()) } catch (e: IOException) { throw LsException("read", e.message ?: "read") }
-                    // Fewer bytes than promised (the file changed under us): the request can't be finished honestly.
-                    if (n < 0) throw LsException("read", "the file changed while it was sent")
-                    o.write(buf, 0, n)
-                    sent += n
-                    onSent?.invoke(n)
+        }
+
+        fun request(method: String, path: String, body: ByteArray? = null, file: LsSource? = null,
+                    type: String = "", waitMs: Int = Ls.IO_MS, max: Int = Ls.MAX_SMALL_JSON): HttpRes {
+            var retry = channel != null && file != null
+            val before = out?.done?.get() ?: 0L
+            while (true) {
+                try {
+                    if (out?.cancelled == true) throw LsException("cancelled")
+                    val c = channel ?: connect()
+                    if (expected != null && c.fingerprint != expected) throw LsException("fingerprint")
+                    c.socket.soTimeout = waitMs
+                    val head = StringBuilder("$method $path HTTP/1.1\r\nHost: $ip:$port\r\nConnection: ${if (out != null) "keep-alive" else "close"}\r\n")
+                    if (type.isNotEmpty()) head.append("Content-Type: $type\r\n")
+                    if (method == "POST") head.append("Content-Length: ${body?.size?.toLong() ?: file?.size ?: 0}\r\n")
+                    head.append("\r\n")
+                    c.output.write(head.toString().toByteArray(Charsets.ISO_8859_1))
+                    if (body != null) c.output.write(body)
+                    if (file != null && file.size > 0) writeFile(c, file)
+                    c.output.flush()
+                    // A closed idle connection may accept a write and give EOF on the first read.
+                    c.input.mark(1)
+                    if (c.input.read() < 0) throw EOFException()
+                    c.input.reset()
+                    retry = false
+                    return response(c, max)
+                } catch (e: IOException) {
+                    close()
+                    if (out?.cancelled == true) throw LsException("cancelled")
+                    if (e is LsException) throw e
+                    if (e is SocketTimeoutException) throw LsException("timeout", "no answer")
+                    if (!retry || (e !is EOFException && e !is SocketException && e !is SSLException))
+                        throw LsException("unreachable", e.message ?: "unreachable")
+                    // Only retry an upload on a stale connection, once, with the same single-use
+                    // file token. Never repeat an offer, a local read error or an HTTP response.
+                    retry = false
+                    out?.done?.set(before)
                 }
             }
-            o.flush()
-            val inp = BufferedInputStream(s.inputStream, 16384)
+        }
+
+        private fun writeFile(c: Channel, file: LsSource) {
+            val transfer = checkNotNull(out)
+            val src = try { file.open() } catch (e: IOException) { throw LsException("read") }
+            src.use {
+                var left = file.size
+                while (left > 0) {
+                    if (transfer.cancelled) throw LsException("cancelled")
+                    val n = try { src.read(c.buffer, 0, minOf(c.buffer.size.toLong(), left).toInt()) }
+                        catch (e: IOException) { throw LsException("read") }
+                    if (n < 0) throw LsException("read", "the file changed while it was sent")
+                    c.output.write(c.buffer, 0, n)
+                    left -= n
+                    transfer.done.addAndGet(n.toLong())
+                    val now = System.currentTimeMillis()
+                    if (now - transfer.last >= Ls.PROGRESS_MS) { transfer.last = now; events.transfer(snapshot(transfer)) }
+                }
+            }
+        }
+
+        private fun response(c: Channel, max: Int): HttpRes {
+            val inp = c.input
             var status: Int
             var headers: Map<String, String>
-            while (true) {
+            var version: String
+            do {
                 val (first, h) = readHead(inp) ?: throw LsException("unreachable", "no answer")
+                version = first.substringBefore(' ')
                 status = first.split(' ').getOrNull(1)?.toIntOrNull() ?: throw LsException("answer", "not HTTP")
                 headers = h
-                if (status != 100) break
-            }
-            val bodyIn: InputStream = when {
+            } while (status == 100)
+            val body = when {
                 status == 204 || status == 304 -> LimitedIn(inp, 0)
-                headers["transfer-encoding"]?.lowercase(Locale.ROOT)?.contains("chunked") == true -> ChunkedIn(inp)
-                headers["content-length"] != null -> LimitedIn(inp, headers["content-length"]?.toLongOrNull()?.coerceAtLeast(0) ?: 0)
+                "transfer-encoding" in headers || "content-length" in headers -> bodyOf(inp, headers)
                 else -> inp // until it closes
             }
-            val data = try { readAll(bodyIn, max) } catch (e: LsException) { throw LsException("answer", "the answer is too long") }
-            return HttpRes(status, data, got)
-        } catch (e: LsException) {
-            throw if (out?.cancelled == true) LsException("cancelled") else e
-        } catch (e: SocketTimeoutException) {
-            throw if (out?.cancelled == true) LsException("cancelled") else LsException("timeout", "no answer")
-        } catch (e: IOException) {
-            throw if (out?.cancelled == true) LsException("cancelled") else LsException("unreachable", e.message ?: "unreachable")
-        } finally {
-            runCatching { raw.close() }
-            out?.socket = null
+            val data = try { readAll(body, max) } catch (e: LsException) { throw LsException("answer", "the answer is too long") }
+            if (out == null || status !in 200..299 || !body.consumed() || !persistent(version, headers)) close()
+            return HttpRes(status, data, c.fingerprint)
         }
     }
 
@@ -1226,7 +1392,10 @@ class LocalSendCore(
         return o.id
     }
 
-    private fun run(o: Out, list: List<LsSource>, pin: String?) {
+    private fun run(o: Out, list: List<LsSource>, pin: String?) =
+        Client(o.peer.ip, o.peer.port, o.peer.fingerprint, o).use { sendFiles(it, o, list, pin) }
+
+    private fun sendFiles(client: Client, o: Out, list: List<LsSource>, pin: String?) {
         val peer = o.peer
         val files = JSONObject()
         val ids = ArrayList<String>()
@@ -1238,8 +1407,8 @@ class LocalSendCore(
                 .also { if (Ls.isFp(f.sha256)) it.put("sha256", f.sha256.lowercase(Locale.ROOT)) })
         }
         val q = if (!pin.isNullOrEmpty()) "?pin=${enc(pin)}" else ""
-        val res = request(peer.ip, peer.port, peer.fingerprint, "POST", "${Ls.API}/prepare-upload$q",
-            body = JSONObject().put("info", info()).put("files", files).toString().toByteArray(Charsets.UTF_8), type = "application/json", waitMs = Ls.ANSWER_WAIT_MS, max = Ls.MAX_JSON, out = o)
+        val res = client.request("POST", "${Ls.API}/prepare-upload$q",
+            body = JSONObject().put("info", info()).put("files", files).toString().toByteArray(Charsets.UTF_8), type = "application/json", waitMs = Ls.ANSWER_WAIT_MS, max = Ls.MAX_JSON)
         when (res.status) {
             204 -> return // it has them, or needs none
             401 -> throw LsException("pin", "that device asks for a PIN")
@@ -1258,19 +1427,16 @@ class LocalSendCore(
                 val tok = Ls.str(tokens, ids[i])
                 if (tok.isEmpty()) { o.total -= f.size; return@forEachIndexed } // it took only some of them
                 val target = "${Ls.API}/upload?sessionId=${enc(sid)}&fileId=${enc(ids[i])}&token=${enc(tok)}"
-                val up = (if (f.size > 0) f.open() else null).use { src ->
-                    request(peer.ip, peer.port, peer.fingerprint, "POST", target, stream = src, length = f.size, type = "application/octet-stream", waitMs = Ls.IO_MS * 2, out = o) { n ->
-                        o.done.addAndGet(n.toLong())
-                        val now = System.currentTimeMillis()
-                        if (now - o.last >= Ls.PROGRESS_MS) { o.last = now; events.transfer(snapshot(o)) }
-                    }
-                }
+                val up = client.request("POST", target, file = f, type = "application/octet-stream", waitMs = Ls.IO_MS * 2)
                 if (up.status == 422) throw LsException("integrity", "a file arrived changed")
                 if (up.status !in 200..299) throw LsException("answer", "HTTP ${up.status}")
             }
         } catch (e: Exception) {
             // The other side is told, so it doesn't keep waiting for the rest.
-            runCatching { request(peer.ip, peer.port, peer.fingerprint, "POST", "${Ls.API}/cancel?sessionId=${enc(sid)}", waitMs = 5000) }
+            client.close()
+            runCatching {
+                Client(peer.ip, peer.port, peer.fingerprint).use { it.request("POST", "${Ls.API}/cancel?sessionId=${enc(sid)}", waitMs = 5000) }
+            }
             throw e
         }
         remember(peer.fingerprint, peer.alias) // files went to it: a device the person here knows
