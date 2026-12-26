@@ -46,7 +46,7 @@ final class Injector {
   func type(_ text: String) {}
   func moveRel(_ x: Double, _ y: Double) { moves.append(CGPoint(x: x, y: y)) }
 SWIFT
-sed -n '/^  static func point(/,/^  }/p; /^  func input(/,/^  }/p' Sources/macshare-helper/Inject.swift
+sed -n '/^  static func clampedPoint(/,/^  }/p; /^  static func point(/,/^  }/p; /^  func input(/,/^  }/p' Sources/macshare-helper/Inject.swift
 echo '}'
 echo 'let injector = Injector()'
 sed -n '/^private let pendLock = /,/^#endif/{ /^#endif/!p; }' Sources/macshare-helper/Lane.swift

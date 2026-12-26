@@ -118,15 +118,21 @@ final class NativeLane {
     }
   }
 
-  /// A move from the tap while capturing: nil when it went on the lane (write nothing), else the k.mm
-  /// to write (with the totals while the lane is down).
-  func move(_ dx: Double, _ dy: Double) -> [String: Any]? {
-    if !driving { return ["t": "k.mm", "dx": dx, "dy": dy] }
+  /// A move from the tap while capturing. `.sent` went on the lane (write nothing). `.plain` is the
+  /// k.mm with just the deltas. `.fields` carries the lane totals while the lane is down.
+  enum LanePointer {
+    case sent
+    case plain
+    case fields([String: Any])
+  }
+
+  func move(_ dx: Double, _ dy: Double) -> LanePointer {
+    if !driving { return .plain }
     var r: UInt32 = 0, mn: UInt32 = 0, cx = 0.0, cy = 0.0
     switch td_move(dx, dy, &r, &mn, &cx, &cy) {
-    case 1: return nil
-    case 0: return ["t": "k.mm", "dx": dx, "dy": dy, "route": Int(r), "mn": Int(mn), "mc": [cx, cy]]
-    default: return ["t": "k.mm", "dx": dx, "dy": dy]
+    case 1: return .sent
+    case 0: return .fields(["t": "k.mm", "dx": dx, "dy": dy, "route": Int(r), "mn": Int(mn), "mc": [cx, cy]])
+    default: return .plain
     }
   }
 
