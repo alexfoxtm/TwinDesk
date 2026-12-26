@@ -1394,6 +1394,10 @@ class WifiFast(ctx: Context) {
     }
 }
 
+internal fun motionSample(a: DoubleArray, up: DoubleArray): String =
+    String.format(java.util.Locale.ROOT, "%.6f,%.6f,%.6f,%.6f,%.6f,%.6f",
+        a[0], a[1], a[2], up[0], up[1], up[2])
+
 // The phone's turning, for remote.html (tdMotion): the gyroscope's radians about the phone's x, y and z
 // added up between calls (about every 12 ms), and which way is up (gravity, a unit vector), all in
 // the phone's frame. "null" when there's no gyroscope.
@@ -1435,8 +1439,7 @@ class Motion(ctx: Context, private val out: (String) -> Unit) : android.hardware
         val now = android.os.SystemClock.uptimeMillis()
         if (now - lastOut < 12) return
         lastOut = now
-        val f = { d: Double -> String.format(java.util.Locale.ROOT, "%.6f", d) }
-        out("${f(a[0])},${f(a[1])},${f(a[2])},${f(up[0])},${f(up[1])},${f(up[2])}")
+        out(motionSample(a, up))
         a.fill(0.0)
     }
 

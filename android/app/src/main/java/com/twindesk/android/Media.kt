@@ -149,7 +149,7 @@ class Media(private val hub: Hub, private val core: Core, internal val route: Li
 
     // These next: the ones still waiting from before are dropped (scrolled past).
     fun thumbs(ids: JSONArray?) {
-        val list = (0 until (ids?.length() ?: 0)).map { ids!!.optString(it).take(40) }.filter { it.isNotEmpty() }.take(300)
+        val list = thumbnailIds(ids)
         synchronized(want) {
             want.clear()
             want.addAll(list)
@@ -364,6 +364,17 @@ class Media(private val hub: Hub, private val core: Core, internal val route: Li
         private const val MAX_IDS = 300
         private const val RECONCILE_MS = 250L
         private val MEDIA_ID = Regex("^[iv][0-9]{1,18}$")
+
+        internal fun thumbnailIds(ids: JSONArray?): List<String> {
+            if (ids == null) return emptyList()
+            val result = ArrayList<String>(minOf(ids.length(), MAX_IDS))
+            for (i in 0 until ids.length()) {
+                val id = ids.optString(i).take(40)
+                if (id.isNotEmpty()) result.add(id)
+                if (result.size == MAX_IDS) break
+            }
+            return result
+        }
     }
 
     private fun jpeg(b: Bitmap, q: Int): String {
