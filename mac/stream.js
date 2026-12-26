@@ -9,6 +9,7 @@
 
 const path = require('path');
 const ScreenCodec = require('../shared/screencodec.js');
+const Spaces = require('../shared/mac-spaces.js');
 const { loopback } = require('./audiohub.js');
 const { PointerFeed } = require('./pointer-feed.js');
 const util = require('util');
@@ -450,27 +451,33 @@ class Stream extends EventEmitter {
   // Advances when the selected display id changes, including a return to an id
   // that was current earlier. A desktop switch captured the previous number.
   noteViewIdentity() {
-    const Spaces = require('../shared/mac-spaces.js');
+    return this._viewSelection().generation;
+  }
+
+  // Use the same display inventory for the generation and the picture it describes.
+  _viewSelection() {
     if (!this.viewSlot) this.viewSlot = { key: null, generation: 0 };
+    let want;
     let id = '';
     try {
-      const want = this.displays.target();
+      want = this.displays.target();
       if (want && want.id != null) id = String(want.id);
-    } catch (_) { id = 'err'; }
-    return Spaces.noteGeneration(this.viewSlot, `default:${id}:${this.session}`);
+    } catch (_) { id = 'err'; want = undefined; }
+    return { want, generation: Spaces.noteGeneration(this.viewSlot, `default:${id}:${this.session}`) };
   }
 
   // The display this viewer is being shown, or null while the picture is off or still catching
   // up with a newly picked screen. A desktop switch uses this and no other display.
   // generation is the selection epoch above, so A→B→A does not look unchanged.
   viewedDisplay() {
-    const generation = this.noteViewIdentity();
-    const view = require('../shared/mac-spaces.js').viewedDisplay({
+    const { want, generation } = this._viewSelection();
+    const view = Spaces.viewedDisplay({
       viewer: this.viewer,
       waitingPolicy: this.waitingPolicy,
       sharing: this.getSettings().sharing.on === true,
       activeId: this.active ? this.active.displayId : null,
-      want: this.displays.target(),
+      // A failed identity probe still gets the usual second attempt. Null means no display.
+      want: want === undefined ? this.displays.target() : want,
     });
     if (!view) return null;
     // session is the capture that active names. It is assigned before a frame is decoded.

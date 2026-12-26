@@ -20,7 +20,8 @@ const { linkLane, peerIp } = require('../../shared/inputlane.js');
 const { diagnosticRole, guestPair } = require('../../shared/debug-pair.js');
 const T = P.T;
 // A host without `os` is an older Mac.
-const osOf = (o) => (Object.values(P.OS).includes(o) ? o : P.OS.MAC);
+const HOST_OS = Object.values(P.OS);
+const osOf = (o) => (HOST_OS.includes(o) ? o : P.OS.MAC);
 const KEEPALIVE_TICK_MS = 250; // how often the keep-alive decides whether to ping
 // A device id is 32 lowercase hex characters, or a lowercase UUID (8-4-4-4-12 hex): a newline,
 // a path, uppercase or a prefix is not one, and a pairing that sends one is refused.
