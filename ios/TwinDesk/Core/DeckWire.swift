@@ -4,8 +4,7 @@
 //   deck.save {layout, base}       edited here, from the layout with revision base. The computer
 //                                  applies only this phone's changes on top of its own layout.
 // An older computer ignores base and takes the whole layout, as before; an older phone sends
-// none. Foundation only, so the wire fixture can run it.
-import Foundation
+// none.
 
 enum DeckWire {
     // The revision of a deck.layout, '' when an older computer sends none.

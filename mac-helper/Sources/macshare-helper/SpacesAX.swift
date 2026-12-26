@@ -44,7 +44,6 @@
 // the viewed display change. Reordering desktops without changing the count, while the
 // overview is opening, can point this index at the wrong thumbnail; a count change is
 // refused. Full-screen spaces count only as list entries. Reduce Motion is not changed.
-import Foundation
 
 enum MCShow: Equatable {
   case hidden

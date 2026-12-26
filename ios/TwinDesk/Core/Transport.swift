@@ -1,7 +1,6 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // The transport a connected session is on, named once for every status line (Overview's Hero,
 // the sidebar's device row on iPhone and iPad, and the viewer's connection indicator).
-import Foundation
 
 enum Transport: Equatable {
     case tailnet, usb, bluetooth, ethernet, wifi

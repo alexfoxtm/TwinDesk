@@ -2,7 +2,6 @@
 // What the soft keyboard types: a US key where one types the character, or the text itself (another
 // alphabet, an accent, CJK, an emoji), which the Mac types as it is (in.text, mac-helper Inject.type).
 // Screen.typeText sends these; ios/test/soft-keys.swift checks the policy.
-import Foundation
 
 enum SoftKeys {
     enum Event: Equatable {

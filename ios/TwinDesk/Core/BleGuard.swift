@@ -1,5 +1,4 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
-import Foundation
 
 // A reverse Bluetooth invitation (the computer's invite, or a pipe it opened because it cannot
 // advertise) may start a session only for the computer last chosen here, and only while nothing

@@ -5,7 +5,6 @@
 // more while the OS still allows it. A phone that is not connected, not paired or not allowed has
 // nothing to decide: this adds no wake-up, background mode or extra ping.
 import Foundation
-import UserNotifications
 
 // One strict reading of the Mac's laptopPower fields.
 struct LaptopPowerSample: Equatable {

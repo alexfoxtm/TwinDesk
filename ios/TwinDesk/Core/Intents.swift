@@ -3,7 +3,6 @@
 // on the computer), Save Copied Files, Connect. They open TwinDesk for a moment where iOS needs the
 // app in front to read the clipboard.
 import AppIntents
-import UIKit
 
 struct SendClipboardIntent: AppIntent {
     static var title: LocalizedStringResource = "Send Clipboard to Computer"

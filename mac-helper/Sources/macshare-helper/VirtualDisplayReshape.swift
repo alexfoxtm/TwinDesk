@@ -5,7 +5,6 @@
 // fallback: macOS drops the old display's windows onto the main display.
 // Pure, no private API: VirtualDisplay.swift does the CGVirtualDisplay calls, test/virtual-display-reshape.swift
 // drives this file with a stand-in display.
-import Foundation
 
 struct ReshapePixels: Equatable {
   let width: Int
