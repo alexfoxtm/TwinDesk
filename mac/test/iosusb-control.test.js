@@ -45,7 +45,8 @@ test('the mouse is one finger, across the picture', () => {
   ]);
 });
 
-test('keys go by their place, buttons by name, Recents is two presses of home', async () => {
+test('keys go by their place, buttons by name, Recents is two presses of home', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const { s, sent } = screen();
   assert.strictEqual(s.keyCode('KeyA', true), true);
   s.keyCode('ShiftLeft', false);
@@ -54,7 +55,7 @@ test('keys go by their place, buttons by name, Recents is two presses of home', 
   s.tap(ANDROID.POWER);
   s.tap(ANDROID.BACK); // iOS has none
   s.tap(ANDROID.APP_SWITCH);
-  await new Promise((r) => setTimeout(r, 200));
+  t.mock.timers.tick(200);
   assert.deepStrictEqual(sent, [
     { op: 'key', u: 0x04, s: 'down' },
     { op: 'key', u: 0xe1, s: 'up' },
@@ -78,10 +79,12 @@ test('text is typed key by key, Shift around capitals; a keyframe only for RESET
   ]);
 });
 
-test('the wheel is a short drag from the pointer, the content following it', async () => {
+test('the wheel is a short drag from the pointer, the content following it', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const { s, sent } = screen();
   s.scroll(375, 667, 750, 1334, 0, 2); // up: the finger moves down
-  await new Promise((r) => setTimeout(r, 300));
+  // Each move schedules the next one relative to the current clock.
+  for (let i = 0; i < 300; i++) t.mock.timers.tick(1);
   assert.strictEqual(sent[0].s, 'down');
   assert.deepStrictEqual({ x: sent[0].x, y: sent[0].y }, { x: 0.5, y: 0.5 });
   const up = sent[sent.length - 1];

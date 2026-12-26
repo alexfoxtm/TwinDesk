@@ -14,7 +14,7 @@ const { EventEmitter } = require('events');
 const { SilenceSync, T } = require('../silence.js');
 const { MacSilence } = require('../../mac/silence-mac.js');
 
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const { test } = require('node:test');
 const ON = 'AAAAAAAA-0000-4000-8000-000000000001';
 const OFF = 'AAAAAAAA-0000-4000-8000-000000000002';
 const PROBE = 'AAAAAAAA-0000-4000-8000-000000000003';
@@ -62,7 +62,7 @@ function session(mac, opts) {
   };
 }
 
-(async () => {
+test('Mac Focus preserves an unverified or unrelated Focus', async (t) => {
   // Setup uses the same recovery record as normal use, even before the pair is proven.
   {
     const m = fakeMac();
@@ -85,6 +85,15 @@ function session(mac, opts) {
     await next.close();
     assert.strictEqual(m.focus, '', 'next process releases only the Focus identified by the check');
     assert.strictEqual(m.settings.held, null);
+  }
+
+  // Drain the fake Mac's asynchronous probes between ticks, including the 5 ms retry.
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: Date.now() });
+  async function wait(ms) {
+    for (let elapsed = 0; elapsed < ms; elapsed += 5) {
+      t.mock.timers.tick(5);
+      await new Promise(resolve => setImmediate(resolve));
+    }
   }
 
   // Picked but never checked: neither way is offered, and no shortcut is run.
@@ -206,4 +215,4 @@ function session(mac, opts) {
     mac.watch(false);
   }
   console.log('silence-mac-fail: unchecked, unreadable, the person’s own Focus, a silent probe, a restart and a changed shortcut all leave the person’s Focus alone and run no off blind');
-})().catch((e) => { console.error(e); process.exit(1); });
+});

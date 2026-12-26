@@ -12,7 +12,7 @@ const { EventEmitter } = require('events');
 const { SilenceSync, T } = require('../silence.js');
 const { MacSilence, parseProbe } = require('../../mac/silence-mac.js');
 
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const { test } = require('node:test');
 const ON = 'AAAAAAAA-0000-4000-8000-000000000001';
 const OFF = 'AAAAAAAA-0000-4000-8000-000000000002';
 const PROBE = 'AAAAAAAA-0000-4000-8000-000000000003';
@@ -47,9 +47,18 @@ function session(mac, opts) {
   };
 }
 
-(async () => {
+test('Mac Focus follows the phone and recovers across restart', async (t) => {
   assert.deepStrictEqual(parseProbe('twindesk-focus on Do Not Disturb\n'), { on: true, name: 'Do Not Disturb' });
   assert.deepStrictEqual(parseProbe('twindesk-focus off'), { on: false });
+
+  // Drain the fake Mac's asynchronous probes between ticks, including the 5 ms retry.
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: Date.now() });
+  async function wait(ms) {
+    for (let elapsed = 0; elapsed < ms; elapsed += 5) {
+      t.mock.timers.tick(5);
+      await new Promise(resolve => setImmediate(resolve));
+    }
+  }
 
   const m = fakeMac();
   const mac = m.make();
@@ -127,4 +136,4 @@ function session(mac, opts) {
   assert.strictEqual(m.focus, '', 'quit waits for its own Focus to be released');
   assert.strictEqual(m.settings.held, null);
   console.log('silence-mac: nothing until checked on this Mac, then our own Focus on and off with the phone, the person’s told and never run over, and a Focus left on found and turned off');
-})().catch((e) => { console.error(e); process.exit(1); });
+});

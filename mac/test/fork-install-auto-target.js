@@ -10,7 +10,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { spawnSync } = require('node:child_process');
+const { execFile } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -174,7 +174,7 @@ function makeCheckout() {
 }
 
 function run(ctx, args, extra) {
-  return spawnSync(bash, [ctx.script, ...args], {
+  const options = {
     env: {
       PATH: `${ctx.bin}${path.delimiter}/usr/bin${path.delimiter}/bin`,
       HOME: path.join(ctx.tmp, 'home'),
@@ -192,6 +192,12 @@ function run(ctx, args, extra) {
       ...extra,
     },
     encoding: 'utf8',
+  };
+  return new Promise((resolve, reject) => {
+    execFile(bash, [ctx.script, ...args], options, (error, stdout, stderr) => {
+      if (error && !Number.isInteger(error.code)) return reject(error);
+      resolve({ status: error ? error.code : 0, stdout, stderr });
+    });
   });
 }
 
@@ -207,33 +213,27 @@ function commitApk(ctx) {
   write(path.join(ctx.root, 'android/dist/twindesk-full-3.2.1-aaaaaaaa-full.apk'), 'commit-apk\n');
 }
 
-function withCheckout(fn) {
+async function withCheckout(fn) {
   const ctx = makeCheckout();
   try {
-    fn(ctx);
+    await fn(ctx);
   } finally {
     fs.rmSync(ctx.tmp, { recursive: true, force: true });
   }
 }
 
-function main() {
-  const failures = [];
-  function check(name, fn) {
-    try {
-      withCheckout(fn);
-    } catch (error) {
-      failures.push(`${name}: ${error.message.split('\n')[0]}`);
-    }
-  }
+async function main() {
+  const cases = [];
+  const check = (name, fn) => cases.push({ name, fn });
 
   // No --device: the automatic target must refuse before any Mac copy, open or install.
 
   // 1. adb is missing.
-  check('auto target, adb missing', (ctx) => {
+  check('auto target, adb missing', async (ctx) => {
     commitApk(ctx);
     placeBuiltApp(ctx);
     fs.rmSync(path.join(ctx.bin, 'adb'));
-    const result = run(ctx, ['--skip-android', '--skip-mac'], { FORK_INSTALL_ADB: '' });
+    const result = await run(ctx, ['--skip-android', '--skip-mac'], { FORK_INSTALL_ADB: '' });
     assert.notEqual(result.status, 0, 'expected a refusal');
     assert.match(result.stderr, /adb not found; the automatic phone target cannot be checked/);
     const calls = callsOf(ctx.calls);
@@ -243,12 +243,12 @@ function main() {
   });
 
   // 2. One device, but getprop gives an empty answer.
-  check('auto target, empty answer', (ctx) => {
+  check('auto target, empty answer', async (ctx) => {
     commitApk(ctx);
     placeBuiltApp(ctx);
     write(path.join(ctx.stubDir, 'devices'), 'List of devices attached\n192.0.2.7:5555\tdevice\n');
     write(path.join(ctx.stubDir, 'qemu-192.0.2.7_5555'), '');
-    const result = run(ctx, ['--skip-android', '--skip-mac']);
+    const result = await run(ctx, ['--skip-android', '--skip-mac']);
     assert.notEqual(result.status, 0, 'expected a refusal');
     assert.match(result.stderr, /could not tell whether 192\.0\.2\.7:5555 is an emulator \(ro\.kernel\.qemu=''\)/);
     const calls = callsOf(ctx.calls);
@@ -258,12 +258,12 @@ function main() {
   });
 
   // 3. One device, but getprop gives an explicit unknown answer.
-  check('auto target, unknown answer', (ctx) => {
+  check('auto target, unknown answer', async (ctx) => {
     commitApk(ctx);
     placeBuiltApp(ctx);
     write(path.join(ctx.stubDir, 'devices'), 'List of devices attached\n192.0.2.7:5555\tdevice\n');
     write(path.join(ctx.stubDir, 'qemu-192.0.2.7_5555'), 'unknown\n');
-    const result = run(ctx, ['--skip-android', '--skip-mac']);
+    const result = await run(ctx, ['--skip-android', '--skip-mac']);
     assert.notEqual(result.status, 0, 'expected a refusal');
     assert.match(result.stderr, /could not tell whether 192\.0\.2\.7:5555 is an emulator \(ro\.kernel\.qemu='unknown'\)/);
     const calls = callsOf(ctx.calls);
@@ -273,11 +273,11 @@ function main() {
   });
 
   // 4. The only attached device is an emulator-* serial.
-  check('auto target, emulator-* serial', (ctx) => {
+  check('auto target, emulator-* serial', async (ctx) => {
     commitApk(ctx);
     placeBuiltApp(ctx);
     write(path.join(ctx.stubDir, 'devices'), 'List of devices attached\nemulator-5554\tdevice\n');
-    const result = run(ctx, ['--skip-android', '--skip-mac']);
+    const result = await run(ctx, ['--skip-android', '--skip-mac']);
     assert.notEqual(result.status, 0, 'expected a refusal');
     assert.match(result.stderr, /only an emulator is attached/);
     const calls = callsOf(ctx.calls);
@@ -287,12 +287,12 @@ function main() {
   });
 
   // 5. A TCP serial that answers ro.kernel.qemu=1 is an emulator.
-  check('auto target, TCP emulator serial', (ctx) => {
+  check('auto target, TCP emulator serial', async (ctx) => {
     commitApk(ctx);
     placeBuiltApp(ctx);
     write(path.join(ctx.stubDir, 'devices'), 'List of devices attached\n127.0.0.1:5555\tdevice\n');
     write(path.join(ctx.stubDir, 'qemu-127.0.0.1_5555'), '1\n');
-    const result = run(ctx, ['--skip-android', '--skip-mac']);
+    const result = await run(ctx, ['--skip-android', '--skip-mac']);
     assert.notEqual(result.status, 0, 'expected a refusal');
     assert.match(result.stderr, /127\.0\.0\.1:5555 is an emulator/);
     const calls = callsOf(ctx.calls);
@@ -302,12 +302,12 @@ function main() {
   });
 
   // 6. Two attached devices: the automatic path cannot choose.
-  check('auto target, two devices', (ctx) => {
+  check('auto target, two devices', async (ctx) => {
     commitApk(ctx);
     placeBuiltApp(ctx);
     write(path.join(ctx.stubDir, 'devices'),
       'List of devices attached\n192.0.2.7:5555\tdevice\n192.0.2.8:5555\tdevice\n');
-    const result = run(ctx, ['--skip-android', '--skip-mac']);
+    const result = await run(ctx, ['--skip-android', '--skip-mac']);
     assert.notEqual(result.status, 0, 'expected a refusal');
     assert.match(result.stderr, /more than one device is attached; pass --device/);
     const calls = callsOf(ctx.calls);
@@ -317,11 +317,11 @@ function main() {
   });
 
   // 7. Exactly one physical device: the copy and the install happen once.
-  check('auto target, one physical device', (ctx) => {
+  check('auto target, one physical device', async (ctx) => {
     commitApk(ctx);
     placeBuiltApp(ctx);
     write(path.join(ctx.stubDir, 'devices'), 'List of devices attached\n192.0.2.7:5555\tdevice\n');
-    const result = run(ctx, ['--skip-android', '--skip-mac']);
+    const result = await run(ctx, ['--skip-android', '--skip-mac']);
     assert.equal(result.status, 0, result.stdout + result.stderr);
     const calls = callsOf(ctx.calls);
     assert.equal(called(calls, 'ditto').length, 1, calls.join('\n'));
@@ -330,6 +330,14 @@ function main() {
     assert.deepEqual(install[0].split('\t').slice(2, 5), ['-s', '192.0.2.7:5555', 'install']);
   });
 
+  // Each case owns its entire checkout, including the stub tools and call log.
+  const failures = [];
+  for (let i = 0; i < cases.length; i += 4) {
+    await Promise.all(cases.slice(i, i + 4).map(async ({ name, fn }) => {
+      try { await withCheckout(fn); }
+      catch (error) { failures.push(`${name}: ${error.message.split('\n')[0]}`); }
+    }));
+  }
   if (failures.length) {
     console.error(`${failures.length} failed:\n${failures.join('\n')}`);
     process.exitCode = 1;

@@ -102,8 +102,8 @@ async function close(inst) {
   try { inst.ws.close(); } catch (_) {}
   await new Promise((res) => {
     if (inst.proc.exitCode != null) return res();
-    inst.proc.once('exit', res);
-    setTimeout(() => { try { inst.proc.kill('SIGKILL'); } catch (_) {} res(); }, 3000);
+    const timer = setTimeout(() => { try { inst.proc.kill('SIGKILL'); } catch (_) {} res(); }, 3000);
+    inst.proc.once('exit', () => { clearTimeout(timer); res(); });
   });
   process.removeListener('SIGTERM', inst.onSignal);
   process.removeListener('SIGINT', inst.onSignal);
