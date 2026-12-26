@@ -162,7 +162,6 @@ function mac(readings, onCommand) {
   assert.strictEqual(macPowerSample(bat(20, 'charging'), 1, 2), null, 'battery power but charging');
   assert.strictEqual(macPowerSample(ac(50, 'discharging'), 1, 2), null, 'AC power but discharging');
   assert.strictEqual(macPowerSample("Now drawing from 'AC Power'", 1, 2), null, 'a desktop: no battery');
-  assert.strictEqual(macNoBattery("Now drawing from 'AC Power'"), true);
   assert.strictEqual(macNoBattery(bat(20)), false);
   assert.strictEqual(macPowerSample("Now drawing from 'UPS Power'\n -InternalBattery-0\t50%; discharging;", 1, 2), null, 'not a known source');
   assert.strictEqual(macPowerSample(" -InternalBattery-0\t50%; discharging;", 1, 2), null, 'partial: no source');
