@@ -502,8 +502,14 @@ async function ownerScenario(owner, before, check, extraEnv = {}) {
     fs.mkdirSync(lockdir);
     if (owner !== null) fs.writeFileSync(path.join(lockdir, 'owner'), owner);
     if (before) before(ctx, lockdir);
+    // No competing process in these cases. Record every grace/retry without
+    // waiting for a lock whose contents only this fixture can change.
+    fs.writeFileSync(path.join(ctx.bin, 'sleep'), `#!/bin/bash
+echo "$1" >> "$HOME/waits"
+`, { mode: 0o755 });
     const env = typeof extraEnv === 'function' ? extraEnv(ctx) : extraEnv;
     check(await run(ctx, 'mac', { TWINDESK_NETWORK_LOCK_WAIT: '5', ...env }), lockdir, ctx);
+    if (owner === null) assert.match(fs.readFileSync(path.join(ctx.tmp, 'waits'), 'utf8'), /^2\n/, 'ownerless grace');
   } finally {
     fs.rmSync(ctx.tmp, { recursive: true, force: true });
   }
@@ -912,40 +918,36 @@ async function lateBooking() {
       }
       throw new Error(`timed out waiting for ${what}`);
     };
-    // The first mkdir of the lock creates it and then yields: a process preempted between
-    // booking the lock directory and writing its owner line.
-    fs.writeFileSync(path.join(ctx.tmp, 'delay-once'), '');
+    // Pause the first mkdir until the second build owns the lock and is
+    // about to publish. Keep that owner live until the first has retried.
+    const barrier = (file) => `
+for ((i=0; i<750; i++)); do
+  [ -f "$HOME/${file}" ] && break
+  /bin/sleep 0.02
+done
+[ -f "$HOME/${file}" ] || exit 1`;
     fs.writeFileSync(path.join(ctx.bin, 'mkdir'), `#!/bin/bash
 /bin/mkdir "$@" || exit $?
-if [ "$1" = '${lockdir}' ] && [ -f '${ctx.tmp}/delay-once' ]; then rm -f '${ctx.tmp}/delay-once'; /bin/sleep 8; fi
+if [ "$1" = '${lockdir}' ] && [ "$ROLE" = first ] && [ ! -f "$HOME/publishing" ]; then
+  : > "$HOME/booking"
+  ${barrier('publishing')}
+fi
 `, { mode: 0o755 });
-    // The ownerless grace holds until the test releases it, so the second build books while
-    // the first is still sleeping in mkdir.
     fs.writeFileSync(path.join(ctx.bin, 'sleep'), `#!/bin/bash
-if [ "$1" = 2 ] && [ -f '${ctx.tmp}/block-grace' ]; then
-  rm -f '${ctx.tmp}/block-grace'
-  : > '${ctx.tmp}/grace-blocked'
-  while [ ! -f '${ctx.tmp}/grace-release' ]; do /bin/sleep 0.05; done
+if [ "$ROLE" = second ] && [ "$1" = 2 ]; then
+  : > "$HOME/grace-blocked"
+  ${barrier('grace-release')}
   exit 0
 fi
+if [ "$ROLE" = first ] && [ "$1" = 1 ]; then : > "$HOME/retried"; fi
 exec /bin/sleep "$@"
 `, { mode: 0o755 });
-    // A publish slow enough that the first owner is still booked when the second books.
-    fs.writeFileSync(path.join(ctx.bin, 'ln'), '#!/bin/bash\n/bin/sleep 5\nexec /bin/ln "$@"\n', { mode: 0o755 });
-    // A build slow enough that the first owner is still working when the second books.
-    fs.writeFileSync(path.join(ctx.bin, 'go'), `#!/bin/bash
-if [ "$1" = version ]; then echo 'go version go1.27.5 fixture'; exit 0; fi
-if [ "$1" = env ]; then echo '${ctx.tmp}/goroot'; exit 0; fi
-if [ "$1" = mod ] || [ "$1" = list ]; then exit 0; fi
-if [ "$1" = build ]; then
-  /bin/sleep 5
-  while [ "$#" -gt 0 ]; do
-    if [ "$1" = -o ]; then shift; echo payload > "$1"; break; fi
-    shift
-  done
-  exit 0
+    fs.writeFileSync(path.join(ctx.bin, 'ln'), `#!/bin/bash
+if [ "$ROLE" = second ]; then
+  : > "$HOME/publishing"
+  ${barrier('retried')}
 fi
-exit 0
+exec /bin/ln "$@"
 `, { mode: 0o755 });
     const env = {
       PATH: `${ctx.bin}${path.delimiter}${process.env.PATH}`,
@@ -953,19 +955,17 @@ exit 0
       TWINDESK_NETWORK_CACHE: ctx.cache,
       TWINDESK_NETWORK_LOCK_WAIT: '30',
     };
-    const spawnBuild = () => {
-      const child = spawn('bash', [path.join(ctx.root, 'network', 'build.sh'), 'mac', 'arm64', ctx.out], { env });
+    const spawnBuild = (role) => {
+      const child = spawn('bash', [path.join(ctx.root, 'network', 'build.sh'), 'mac', 'arm64', ctx.out], { env: { ...env, ROLE: role } });
       child.text = '';
       child.stdout.on('data', (d) => { child.text += d; });
       child.stderr.on('data', (d) => { child.text += d; });
       return child;
     };
-    const first = spawnBuild();
-    await waitFor(() => fs.existsSync(lockdir) && !fs.existsSync(path.join(lockdir, 'owner')), 'the delayed booking');
-    fs.writeFileSync(path.join(ctx.tmp, 'block-grace'), '');
-    const second = spawnBuild();
+    const first = spawnBuild('first');
+    await waitFor(() => fs.existsSync(path.join(ctx.tmp, 'booking')) && fs.existsSync(lockdir) && !fs.existsSync(path.join(lockdir, 'owner')), 'the delayed booking');
+    const second = spawnBuild('second');
     await waitFor(() => fs.existsSync(path.join(ctx.tmp, 'grace-blocked')), 'the second build in the grace sleep');
-    fs.writeFileSync(path.join(ctx.tmp, 'grace-release'), '');
     const exits = Promise.all([first, second].map((child) => new Promise((resolve) => child.on('exit', (code, signal) => resolve({ child, code, signal })))));
     // An owner line replaced while its process was alive and had not published is a steal.
     const stolen = [];
@@ -983,8 +983,10 @@ exit 0
       }
       last = cur;
     }, 1);
+    fs.writeFileSync(path.join(ctx.tmp, 'grace-release'), '');
     const results = await exits;
     clearInterval(timer);
+    assert.ok(fs.existsSync(path.join(ctx.tmp, 'retried')), 'late booker waited for the live owner');
     assert.deepEqual(stolen, [], `a live owner's line was replaced: ${stolen.join(', ')}`);
     for (const { child, code, signal } of results) {
       assert.equal(code, 0, `exit ${code} ${signal}: ${child.text}`);

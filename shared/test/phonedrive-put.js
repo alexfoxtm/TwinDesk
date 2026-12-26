@@ -7,6 +7,7 @@
 'use strict';
 
 const assert = require('assert');
+const { mock } = require('node:test');
 const fs = require('fs');
 const http = require('http');
 const os = require('os');
@@ -52,9 +53,20 @@ const adb = {
   assert.strictEqual(await put('', { 'Content-Length': 0 }), 201, 'an empty file');
   assert.strictEqual(await put('', { 'Transfer-Encoding': 'chunked' }), 201, 'an empty file with no length given');
 
+  // Only the size poll is virtual. Keep the HTTP exchange and adb process real.
+  const timeout = global.setTimeout;
+  let elapsed = 0;
+  mock.method(global, 'setTimeout', (fn, ms, ...args) => {
+    if (ms !== 100) return timeout(fn, ms, ...args);
+    elapsed += ms;
+    return setImmediate(fn, ...args);
+  });
   limit(1000);
   const short = await put(body, { 'Content-Length': body.length });
   assert.ok(short >= 400, `a file cut short on the phone is not reported as copied (got ${short})`);
+
+  assert.strictEqual(elapsed, 3000);
+  elapsed = 0;
 
   // Slow, but still growing: the wait goes on past the 3 s it gives a size that stands still.
   limit(body.length);
@@ -62,6 +74,7 @@ const adb = {
   let asked = 0;
   adb.run = async () => ({ code: 0, out: String(++asked >= 40 ? body.length : asked) });
   assert.strictEqual(await put(body, { 'Content-Length': body.length }), 201, 'a phone still writing is waited for');
+  assert.strictEqual(elapsed, 3900);
   adb.run = run;
 
   drive.server.close();
@@ -69,4 +82,4 @@ const adb = {
 })().catch((e) => {
   console.error(e);
   process.exitCode = 1;
-}).finally(() => { fs.rmSync(dir, { recursive: true, force: true }); setImmediate(() => process.exit()); });
+}).finally(() => { mock.restoreAll(); fs.rmSync(dir, { recursive: true, force: true }); setImmediate(() => process.exit()); });

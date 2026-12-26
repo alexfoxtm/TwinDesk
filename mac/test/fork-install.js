@@ -49,8 +49,17 @@ function called(calls, name) {
 
 function makeStubs(bin, stubDir) {
   const log = path.join(stubDir, 'calls.log');
+  // Polls and call timestamps share a per-checkout clock, even across subprocesses.
+  write(path.join(bin, 'date'), `#!/bin/bash
+if [ "$1" != +%s ]; then exec /bin/date "$@"; fi
+echo "$(<"$STUB_DIR/clock")"
+`, 0o755);
+  write(path.join(bin, 'sleep'), `#!/bin/bash
+now=$(<"$STUB_DIR/clock")
+echo "$((now + $1))" > "$STUB_DIR/clock"
+`, 0o755);
   const header = `#!/bin/bash
-printf '%s\\t%s' "$(date +%s)" "$(basename "$0")" >> ${shellQuote(log)}
+printf '%s\\t%s' "$(<"$STUB_DIR/clock")" "\${0##*/}" >> ${shellQuote(log)}
 for arg in "$@"; do printf '\\t%s' "$arg" >> ${shellQuote(log)}; done
 printf '\\n' >> ${shellQuote(log)}
 `;
@@ -264,7 +273,7 @@ function makeCheckout() {
   write(path.join(root, 'mac/scripts/apk-badging.sh'), fs.readFileSync(repoBadging));
   write(path.join(root, 'shared/applog.js'), "const file = (i) => path.join(folder, i ? `TwinDesk.${i}.log` : 'TwinDesk.log');\n");
   write(path.join(root, 'android/gradlew'), `#!/bin/bash
-printf '%s\\t%s' "$(date +%s)" "gradlew" >> ${shellQuote(calls)}
+printf '%s\\t%s' "$(<"$STUB_DIR/clock")" "gradlew" >> ${shellQuote(calls)}
 for arg in "$@"; do printf '\\t%s' "$arg" >> ${shellQuote(calls)}; done
 printf '\\n' >> ${shellQuote(calls)}
 mkdir -p app/build/outputs/apk/full/release
@@ -280,6 +289,7 @@ printf 'new-apk-bytes\\n' > app/build/outputs/apk/full/release/app-full-release.
 }
 
 function run(ctx, args, extra) {
+  write(path.join(ctx.stubDir, 'clock'), String(Math.floor(Date.now() / 1000)));
   const result = spawnSync(bash, [path.join(ctx.root, 'mac/fork-install.sh'), ...args], {
     env: {
       PATH: `${ctx.bin}${path.delimiter}/usr/bin${path.delimiter}/bin`,

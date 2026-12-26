@@ -329,7 +329,22 @@ async function main() {
   // More or fewer bytes than were offered: refused, and nothing is kept.
   assert.strictEqual((await up(b.port, sid, 'e1', tok.e1, Buffer.from('evil+'))).status, 400);
   assert.strictEqual((await up(b.port, sid, 'e1', tok.e1, Buffer.from('ev'), { 'Transfer-Encoding': 'chunked' })).status, 400);
+  // A rejected chunked body can leave the TLS connection idle until IO_MS.
+  // Let the real pipeline finish rejecting it before delivering that idle event.
+  const upload = b._upload;
+  const oversized = b._sessions.get(sid).files.get('e1');
+  let uploading = false;
+  b._upload = async function (req, res, ...args) {
+    const socket = req.socket;
+    const pending = upload.call(this, req, res, ...args);
+    uploading = oversized.state === 'uploading';
+    await pending;
+    if (!res.headersSent && !socket.destroyed && socket.timeout > 0) socket.emit('timeout');
+  };
   const over = await up(b.port, sid, 'e1', tok.e1, Buffer.alloc(4096, 1), { 'Transfer-Encoding': 'chunked' });
+  delete b._upload;
+  assert.ok(uploading, 'the oversized body reached the upload pipeline');
+  assert.strictEqual(oversized.state, 'waiting', 'oversize was rejected before retry');
   assert.ok(over.status === 400 || over.error, `oversize: ${over.status}`);
   assert.strictEqual(b.seen.get(`in-${sid}`).done, 0, 'bytes of a refused body are not counted as received');
   // Bytes that aren't what the hash promised: 422, and the file may be sent again.

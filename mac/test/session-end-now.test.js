@@ -43,6 +43,22 @@ const PHONE = 'b'.repeat(32);
 const TOKEN = 'ab'.repeat(32);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// Hold just the server's one-second close deadline while real socket I/O
+// settles. Run its actual callback once the pre-close checks are complete.
+function endWithDeadline(t, end, n) {
+  const timeout = global.setTimeout;
+  let expire;
+  const timer = t.mock.method(global, 'setTimeout', (fn, ms, ...args) => {
+    if (ms !== 1000) return timeout(fn, ms, ...args);
+    assert.equal(expire, undefined, 'one close deadline');
+    expire = () => fn(...args);
+    return { unref() {} };
+  });
+  try { end(n); } finally { timer.mock.restore(); }
+  assert.equal(typeof expire, 'function', 'scheduled a one-second close deadline');
+  return expire;
+}
+
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'twindesk-session-end-'));
 store.init(profile);
 test.after(() => fs.rmSync(profile, { recursive: true, force: true }));
@@ -161,10 +177,11 @@ for (const [why, end] of [
     c.send({ t: P.T.FILE_END, id: 'f', sha256: P.sha256Hex('halfhalf') });
     await waitFor(() => n.peer.fx.arriving.get('f').held, 'its end');
     c.ws.pause(); // it never answers the close
-    end(n);
+    const expire = endWithDeadline(t, end, n);
     up.req.end('half');
     await waitFor(() => up.done, 'the upload to be over');
     assert.equal(up.done, 'cut');
+    expire();
     await waitFor(() => !n.server.current, 'its socket to be cut off', 2000);
     await waitFor(() => !fs.readdirSync(dir).length, 'nothing in the Files folder', 1000);
     assert.equal(drop.active.size, 0);
@@ -225,7 +242,7 @@ for (const [why, code, end] of [
     let late = 0;
     ctx.ws.on('message', () => late++);
     c.ws.pause(); // it never reads the close frame, so it never answers it
-    end(n);
+    const expire = endWithDeadline(t, end, n);
     assert.deepEqual(engine, [], 'the files engine takes its token no more');
     key(2);
     c.send({ t: P.T.PING, ts: 1 });
@@ -234,6 +251,7 @@ for (const [why, code, end] of [
     await sleep(100);
     assert.deepEqual({ keys, status }, { keys: [], status: 403 }, 'no key after it, and its token is refused');
 
+    expire();
     await waitFor(() => ctx.ws.readyState === 3, 'its socket to be cut off', 2000);
     await waitFor(() => closed.length, 'closed');
     assert.deepEqual(closed, [ctx], 'once');

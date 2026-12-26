@@ -163,7 +163,16 @@ for (const [type, extra, ev] of inputCases) {
 // papp.launch, answered by the helper only when the test says: what changes meanwhile decides.
 const APP = 'com.example.app';
 const OFF = 'This Mac doesn’t let you open its apps (its Apps tab)';
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const { mock } = require('node:test');
+mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() });
+// The poll schedules its next timer only after the async helper replies.
+async function wait(ms) {
+  await new Promise((resolve) => setImmediate(resolve));
+  for (let i = 0; i < ms; i++) {
+    mock.timers.tick(1);
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+}
 function launching() {
   const server = new StubServer();
   const helper = new StubHelper();
@@ -326,7 +335,7 @@ const takeOver = (f) => { f.server.current = f.other; f.server.emit('client', f.
       const r = answer(name, args);
       if (name !== 'appWindows') return r;
       f.most = Math.max(f.most, ++f.now);
-      await wait(LOOKUP_MS);
+      await new Promise((resolve) => setTimeout(resolve, LOOKUP_MS));
       f.now--;
       if (f.fail) throw new Error('no answer');
       const { windows } = await r;
@@ -401,5 +410,6 @@ const takeOver = (f) => { f.server.current = f.other; f.server.emit('client', f.
     assert.deepStrictEqual(f.server.sent, expected, `list, ${how}`);
     f.end();
   }
+  mock.timers.reset();
   console.log('appsend replaced socket: ok');
 })().catch((e) => { console.error(e); process.exit(1); });

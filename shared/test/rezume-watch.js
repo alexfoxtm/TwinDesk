@@ -8,7 +8,13 @@ const assert = require('assert');
 const { EventEmitter } = require('events');
 const { ReZume, normalize } = require('../rezume.js');
 
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const { mock } = require('node:test');
+// Keep the real interval handles for the cadence checks. Drain async watch/detect
+// callbacks between pokes so each schedules its next timeout at the right time.
+const wait = async (ms) => {
+  mock.timers.tick(ms);
+  await new Promise((resolve) => setImmediate(resolve));
+};
 
 function side(watchOk) {
   const bus = new EventEmitter();
@@ -36,6 +42,7 @@ function side(watchOk) {
 }
 
 (async () => {
+  mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() });
   {
     const s = side(true);
     s.bus.emit('welcome');
@@ -63,6 +70,7 @@ function side(watchOk) {
     assert.strictEqual(s.h.timer._idleTimeout, 1500);
     s.bus.emit('closed');
   }
+  mock.timers.reset();
   {
     // Date.now() moves between the schedule decision and setTimeout. The delay stays >= 0.
     const s = side(true);

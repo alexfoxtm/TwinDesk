@@ -40,7 +40,7 @@ function called(calls, name) {
 function makeStubs(bin, stubDir) {
   const log = path.join(stubDir, 'calls.log');
   const header = `#!/bin/bash
-printf '%s\\t%s' "$(date +%s)" "$(basename "$0")" >> ${shellQuote(log)}
+printf '%s\\t%s' "$STUB_NOW" "\${0##*/}" >> ${shellQuote(log)}
 for arg in "$@"; do printf '\\t%s' "$arg" >> ${shellQuote(log)}; done
 printf '\\n' >> ${shellQuote(log)}
 `;
@@ -181,6 +181,8 @@ function run(ctx, args, extra) {
       PATH: `${ctx.bin}${path.delimiter}/usr/bin${path.delimiter}/bin`,
       HOME: path.join(ctx.tmp, 'home'),
       TMPDIR: os.tmpdir(),
+      // No polling here. Stamp the fixture calls with the run's start time.
+      STUB_NOW: String(Math.floor(Date.now() / 1000)),
       STUB_ROOT: ctx.root,
       STUB_DIR: ctx.stubDir,
       FORK_INSTALL_APPLICATIONS: ctx.applications,
