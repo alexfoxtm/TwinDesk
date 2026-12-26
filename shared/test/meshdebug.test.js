@@ -6,6 +6,7 @@
 'use strict';
 
 const assert = require('assert');
+const { mock } = require('node:test');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -73,7 +74,21 @@ function world(names, links, opts = {}) {
 }
 
 const code = (p) => p.then(() => 'ok', (e) => e.code);
-setInterval(() => {}, 1000); // meshdebug's timers are unref'd (as in the app): this keeps the test alive while it waits
+// Keep unref'd requests alive, and fail if a promise never completes.
+setTimeout(() => assert.fail('meshdebug did not finish'), 30000);
+
+// Give each queued hop (including the acknowledgement) its turn before moving
+// the clock. A dropped request must stay pending until the actual deadline.
+async function advance(w, ms) {
+  let sent;
+  do {
+    sent = w.sent.length;
+    await new Promise(resolve => setImmediate(resolve));
+  } while (sent !== w.sent.length);
+  mock.timers.tick(ms - 1);
+  assert.strictEqual(w.nodes.A.d.pending.size, 1, 'still waiting just before the deadline');
+  mock.timers.tick(1);
+}
 
 (async () => {
   // Direct: hello always answers (and says whether we're let in); the rest only when let in.
@@ -106,15 +121,20 @@ setInterval(() => {}, 1000); // meshdebug's timers are unref'd (as in the app): 
   // that answered before and then says nothing gets 'timeout', and isn't shut out of the next request.
   {
     const w = world(['A', 'B'], ['AB'], { allow: { B: ['A'] } });
+    mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
     w.nodes.B.d.local.diag = (a) => new Promise((r) => setTimeout(() => r({ name: a.name, out: 'slow' }), NO_ANSWER_MS + 1000));
     const t0 = Date.now();
     const slow = w.nodes.A.d.ask('B', 'diag', { name: 'processes' });
+    await advance(w, NO_ANSWER_MS + 1000);
     assert.strictEqual((await slow).data.out, 'slow');
     assert.ok(Date.now() - t0 > NO_ANSWER_MS, 'it took longer than NO_ANSWER_MS');
 
     w.nodes.B.d._serve = async () => {}; // B stops answering (its link in trouble)
-    assert.strictEqual(await code(w.nodes.A.d.ask('B', 'status')), 'timeout');
+    const timeout = code(w.nodes.A.d.ask('B', 'status'));
+    await advance(w, NO_ANSWER_MS);
+    assert.strictEqual(await timeout, 'timeout');
     assert.strictEqual(w.nodes.A.d.answers('B'), true, 'not shut out for RETRY_MS');
+    mock.timers.reset();
   }
 
   // A relay can't speak for another device: C lets A in but not B, so A's request through B is refused.
@@ -143,11 +163,14 @@ setInterval(() => {}, 1000); // meshdebug's timers are unref'd (as in the app): 
     const w = world(names, links, { via, allow: { F: ['A', 'B', 'C', 'D', 'E'], G: names } });
     assert.strictEqual(MAX_HOPS, 4);
     assert.deepStrictEqual((await w.nodes.A.d.ask('F', 'status')).data.me, 'F');
+    mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
     const t0 = Date.now();
     const p = code(w.nodes.A.d.ask('G', 'status'));
     // Nothing comes back from a dropped request: it's 'no answer', not a hang.
+    await advance(w, NO_ANSWER_MS);
     assert.strictEqual(await p, 'no answer');
     assert.ok(Date.now() - t0 >= NO_ANSWER_MS - 50);
+    mock.timers.reset();
   }
 
   // A request seen already (a loop, a second path) is done once.
@@ -228,11 +251,15 @@ setInterval(() => {}, 1000); // meshdebug's timers are unref'd (as in the app): 
   // (but for hello) until RETRY_MS.
   {
     const w = world(['A', 'B'], ['AB'], { silent: ['B'] });
-    assert.strictEqual(await code(w.nodes.A.d.ask('B', 'hello')), 'no answer');
+    mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
+    const hello = code(w.nodes.A.d.ask('B', 'hello'));
+    await advance(w, NO_ANSWER_MS);
+    assert.strictEqual(await hello, 'no answer');
     assert.strictEqual(w.nodes.A.d.answers('B'), false);
     const before = w.sent.length;
     assert.strictEqual(await code(w.nodes.A.d.ask('B', 'status')), 'no answer');
     assert.strictEqual(w.sent.length, before, 'not even sent');
+    mock.timers.reset();
   }
 
   // What's asked is capped: long strings cut, odd values dropped.

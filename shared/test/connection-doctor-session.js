@@ -7,6 +7,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { EventEmitter } = require('node:events');
+const { mock } = require('node:test');
 const { mount } = require('./connection-doctor.js');
 
 const root = path.resolve(__dirname, '../..');
@@ -147,12 +148,20 @@ async function main() {
   current.hold = false;
   assert.equal((await click(apis[0], 'rtt', peer.id)).route, 'lan');
   current.hold = true;
-  const started = Date.now();
-  const stopped = await click(apis[0], 'sample', peer.id, 60000);
-  const took = Date.now() - started;
-  assert.equal(stopped.timeout, true);
-  assert.ok(took >= 7000 && took < 9500, `sample stop took ${took} ms`);
-  assert.equal(current.listenerCount('message'), 0);
+  mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
+  try {
+    const started = Date.now();
+    const sample = click(apis[0], 'sample', peer.id, 60000);
+    mock.timers.tick(7999);
+    assert.equal(current.listenerCount('message'), 1, 'still waiting just before the cap');
+    mock.timers.tick(1);
+    const stopped = await Promise.race([sample, flush()]);
+    assert.ok(stopped, 'sample stopped at the cap');
+    const took = Date.now() - started;
+    assert.equal(stopped.timeout, true);
+    assert.ok(took >= 7000 && took < 9500, `sample stop took ${took} ms`);
+    assert.equal(current.listenerCount('message'), 0);
+  } finally { mock.timers.reset(); }
 }
 
 main().then(() => console.log('connection-doctor-session: ok'), (err) => {

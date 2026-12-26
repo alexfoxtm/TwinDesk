@@ -52,6 +52,9 @@ async function fixture(t) {
     const client = await rawConnect(raw.https.address().port);
     clients.push(client);
     client.send({ t: T.HELLO, v: P.PROTOCOL_VERSION, id, token, os: P.OS.ANDROID, pa: 1 });
+    // Wait for real socket traffic even when the inventory clock is paused.
+    const signal = AbortSignal.timeout(8000);
+    while (!client.count(T.WELCOME)) await once(client.ws, 'message', { signal });
     assert.equal((await client.until(m => m.t === T.WELCOME)).pa, 1);
     return client;
   } };
@@ -83,16 +86,29 @@ test('a late one-to-one close preserves the replacement inventory and rejects st
 
 test('a stalled viewer cannot postpone inventory beyond the authenticated session deadline', { timeout: 18_000 }, async t => {
   const f = await fixture(t);
-  const start = performance.now();
+  const start = Date.now();
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: start });
+  const transportStart = performance.now();
   const client = await f.dial();
-  client.send({ t: T.SCREEN_POLICY, accept: true });
-  await waitFor(() => f.phone.appsSession?.waitingForFrame, 'viewer admission');
-  await sleep(7500);
-  client.send({ t: T.SCREEN_POLICY, accept: false });
-  client.send({ t: T.SCREEN_POLICY, accept: true });
+  async function policy(accept) {
+    const received = once(f.peer, `t:${T.SCREEN_POLICY}`);
+    client.send({ t: T.SCREEN_POLICY, accept });
+    await received;
+    assert.equal(f.phone.appsSession?.waitingForFrame, accept);
+  }
+  await policy(true);
+  t.mock.timers.tick(7500);
+  await policy(false);
+  await policy(true);
   assert.equal(client.count(T.PHONE_APPS_LIST), 0);
+  t.mock.timers.tick(6499);
+  assert.equal(f.phone.appsSession.requested, false);
+  t.mock.timers.tick(1);
+  assert.equal(f.phone.appsSession.requested, true, 'deadline is 14 s from authentication');
+  const advanced = Date.now() - start;
+  t.mock.timers.reset();
   await client.until(m => m.t === T.PHONE_APPS_LIST, 8500);
-  const elapsed = performance.now() - start;
+  const elapsed = advanced + (performance.now() - transportStart);
   assert.ok(elapsed >= 13_750 && elapsed < 15_750, `session deadline elapsed ${elapsed} ms`);
   client.send({ t: T.PHONE_APPS_READY });
   await sleep(60);

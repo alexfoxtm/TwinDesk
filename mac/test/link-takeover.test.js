@@ -101,6 +101,25 @@ const failed = (link) => waitFor(() => !link.ws && link.lastError, 'the dial to 
 const answered = (link, hellos, n = 1) => waitFor(() => hellos.length >= n && (link.authed || !link.ws), 'the host to answer', 4000);
 const retry = (link) => link._scheduleReconnect(0); // the automatic one, without its backoff
 
+// Only for address selection cases. Keep real automatic retries and loopback
+// handshakes. Tests of retry pacing and races with other dials use the real delays.
+function fastRetries(t) {
+  t.mock.property(P, 'RECONNECT_MS', P.RECONNECT_MS.map(ms => ms / 100));
+}
+
+// A cancelled invite must not even start a dial. Check that synchronously too,
+// so a late socket open cannot hide behind the end of the observation window.
+function cancelledInvite(t, link) {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const connect = t.mock.method(link, 'connect');
+  return async () => {
+    await new Promise(resolve => setImmediate(resolve));
+    t.mock.timers.tick(1700);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(connect.mock.callCount(), 0, 'no follow-up dial');
+  };
+}
+
 test('Direct: Connect to a host that is off never takes over another saved one', async (t) => {
   const time = clock(t);
   const b = await busyHost(t, B);
@@ -138,6 +157,7 @@ test('Direct: when the first host dialled gives no answer, one in sight is asked
 });
 
 test('Direct: a free host in sight is reached when the pressed one is off, and the pressed one is dialled first', async (t) => {
+  fastRetries(t);
   const b = await busyHost(t, B);
   b.server.release();
   await waitFor(() => !b.user(), 'the phone to be gone');
@@ -241,6 +261,7 @@ for (const [name, make] of [
   });
 
   test(`${name}: a given address where nothing answers gives way to the known one`, async (t) => {
+    fastRetries(t);
     const a = await busyHost(t, A);
     const { link, hellos } = make(t, a.port);
     const at = { address: '127.0.0.1', port: await freePort() };
@@ -341,6 +362,7 @@ test('Direct: a given address where something else answers is not saved, and the
 
 for (const inSight of [true, false]) {
   test(`Direct: something else at the pressed host's own address ${inSight ? 'does not hold back a host in sight, which is only asked' : 'is reported when no other host is in sight'}`, async (t) => {
+    fastRetries(t);
     const b = await busyHost(t, B);
     const wrong = await stranger(t);
     const { link, hellos } = direct(t, [entry(A, wrong), entry(B, b.port)], { resolve: (id) => (inSight && id === B ? { address: '127.0.0.1', port: b.port } : null) });
@@ -353,6 +375,7 @@ for (const inSight of [true, false]) {
 }
 
 test('Direct: a dial under way that meets something else leaves the given address to be tried', async (t) => {
+  fastRetries(t);
   const a = await busyHost(t, A);
   const wrong = await stranger(t);
   const { link, hellos } = direct(t, [entry(A, await freePort())]);
@@ -618,6 +641,7 @@ for (const [name, make] of [
   ['Multi-device', (t, port, dead) => mesh(t, entry(A, port), { resolveAddress: (id) => (id === A ? { address: '127.0.0.1', port: dead } : null) })],
 ]) {
   test(`${name}: a stale discovery address where nothing answers falls back to the stored address while discovery still caches it`, async (t) => {
+    fastRetries(t);
     const a = await busyHost(t, A);
     const dead = await freePort();
     const { link, hellos } = make(t, a.port, dead);
@@ -680,21 +704,23 @@ test('ipc.js: two-way Direct Connect follows up an ignored invite with an authen
     Module._load = load;
   }
 
+  const checkCancelled = cancelledInvite(t, link);
   // Case 1: Disconnect cancels the pending follow-up dial.
   server.disconnect = () => {};
   actions.pairWith(B);
   assert.deepEqual(invitedAddrs, ['127.0.0.1']);
   assert.deepEqual(expected, [B]);
   actions.disconnect();
-  await sleep(1700);
+  await checkCancelled();
   assert.deepEqual(hellos, [], 'disconnect cancelled the follow-up dial');
 
   // Case 2: Incoming client (welcome from B, or another device C connecting) cancels the follow-up dial.
   actions.pairWith(B);
   server.emit('client', { deviceId: B });
-  await sleep(1700);
+  await checkCancelled();
   assert.deepEqual(hellos, [], 'client event cancelled the follow-up dial');
 
+  t.mock.timers.reset();
   // Case 3: Invite is ignored (e.g. peer hosts a phone): follow-up dials with takeover and connects.
   actions.pairWith(B);
   await waitFor(() => link.authed, 'authenticated follow-up dial to connect', 4000);
@@ -749,6 +775,7 @@ test('ipc.js: follow-up and 800 ms release delay cancel when superseded, when an
   link.canConnect = () => true;
   link.inbound = () => null;
 
+  const checkCancelled = cancelledInvite(t, link);
   // Newly connected device C while idle: follow-up does not release C.
   server.server = { current: null, release() { released++; this.current = null; } };
   released = 0;
@@ -756,7 +783,7 @@ test('ipc.js: follow-up and 800 ms release delay cancel when superseded, when an
   const newPeer = { deviceId: A };
   server.server.current = newPeer;
   server.emit('client', newPeer);
-  await sleep(1700);
+  await checkCancelled();
   assert.equal(released, 0, 'newly connected device is never released');
   assert.deepEqual(hellos, []);
 
@@ -765,7 +792,7 @@ test('ipc.js: follow-up and 800 ms release delay cancel when superseded, when an
   server.server.current = null;
   actions.pairWith(B);
   time.pass(LATER);
-  await sleep(1700);
+  await checkCancelled();
   assert.deepEqual(hellos, [], 'expired follow-up does not dial with a fresh takeover window');
 });
 
@@ -804,6 +831,7 @@ test('Direct Peer: disconnecting a two-way inbound Mac stops our guest link so c
 });
 
 test('Multi-device: stale discovery + failing Tailscale address still falls back to stored LAN address', async (t) => {
+  fastRetries(t);
   const Tailnet = require('../../shared/tailnet.js');
   const a = await busyHost(t, A);
   const deadSeen = await freePort();
@@ -1092,9 +1120,10 @@ test('Multi-device ipc.js: sleep past PRESS_MS during dialAfterInvite expires in
   } finally {
     Module._load = load;
   }
+  const checkCancelled = cancelledInvite(t, link);
   actions.pairWith(B);
   time.pass(LATER);
-  await sleep(1700);
+  await checkCancelled();
   assert.deepEqual(hellos, [], 'expired Mesh follow-up must not dial with takeover');
   assert.equal(link.authed, false);
 });
@@ -1305,13 +1334,14 @@ for (const how of ['disconnect', 'forgetHost', 'forgetPeer', 'forget']) test(`Mu
     Module._load = load;
   }
 
+  const checkCancelled = cancelledInvite(t, link);
   const p = actions.connectAddress('127.0.0.1');
   assert.equal(connectState.busy, true);
   actions[how](B);
   assert.equal(connectState.busy, false, `${how} cleared lookup busy state`);
   resolveAsk({ id: B, name: 'b', os: P.OS.MAC, address: '127.0.0.1', port: b.port });
   await p;
-  await sleep(1700);
+  await checkCancelled();
   assert.deepEqual(hellos, [], 'cancelled Mesh connectAddress never triggered follow-up takeover');
   assert.deepEqual(pairings, [], 'nor a new pairing');
 });
