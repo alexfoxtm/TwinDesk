@@ -735,6 +735,7 @@ class Kvm extends EventEmitter {
     if (m.portal && !portalAccepted) return this._onPortalTake(m, refuse);
     const first = this.mode !== 'driven';
     if (!first) {
+      this._endPinch();
       this.helper.send('releaseAll');
       this.presetInput.reset();
       this.lockKey.reset();
@@ -872,17 +873,9 @@ class Kvm extends EventEmitter {
         this.helper.send('gesture', { kind: 'zoom', v: 0, phase: 'begin' });
       }
       if (m.phase !== 'begin') this.helper.send('gesture', { kind: 'zoom', v: num(m.v), phase: 'change' });
-      if (m.phase !== 'end' && this.pinchTimer) {
-        this.pinchTimer.refresh();
-        return;
-      }
-      const end = () => {
-        this.pinchTimer = null;
-        this.pinching = false;
-        this.helper.send('gesture', { kind: 'zoom', v: 0, phase: 'end' });
-      };
-      if (m.phase === 'end') { clearTimeout(this.pinchTimer); end(); }
-      else this.pinchTimer = setTimeout(end, 250);
+      if (m.phase === 'end') { this._endPinch(); return; }
+      if (this.pinchTimer) { this.pinchTimer.refresh(); return; }
+      this.pinchTimer = setTimeout(() => this._endPinch(), 250);
       return;
     }
     if (m.g === 'dock') { // keys mode: only the meaning, at the end
@@ -949,10 +942,18 @@ class Kvm extends EventEmitter {
     if (h && this.mode === 'driven') this._injectEv({ t: P.T.K_MOVE, dx: h.dx, dy: h.dy });
   }
 
+  _endPinch() {
+    if (this.pinchTimer) { clearTimeout(this.pinchTimer); this.pinchTimer = null; }
+    if (!this.pinching) return;
+    this.pinching = false;
+    this.helper.send('gesture', { kind: 'zoom', v: 0, phase: 'end' });
+  }
+
   // Rows 8b / 9b: stop being driven. clip false: no crossing back (another device took the session over).
   _drivenHome(message, clip = true) {
     if (this.mode !== 'driven') return;
     this.heldMove = null;
+    this._endPinch();
     this.drop.cancelDrag();
     this.drop.dragIn.cancel(); // before releaseAll: the held button must not drop the files
     this.helper.send('releaseAll');

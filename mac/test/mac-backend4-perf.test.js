@@ -84,3 +84,63 @@ test('driven moves accumulate through drag arming and zoom reuses its timeout un
   assert.deepEqual(sent, ['begin', 'change', 'change', 'end', 'begin', 'change', 'end']
     .map(phase => ['gesture', { kind: 'zoom', phase, v: phase === 'change' ? 1 : 0 }]));
 });
+
+test('_drivenHome and route takeover end an active pinch and clear its timer without post-teardown fire', async t => {
+  const keys = process.env.MACSHARE_GESTURE_KEYS;
+  delete process.env.MACSHARE_GESTURE_KEYS;
+  t.after(() => { if (keys !== undefined) process.env.MACSHARE_GESTURE_KEYS = keys; });
+
+  const sent = [];
+  const kvm = Object.assign(Object.create(Kvm.prototype), {
+    mode: 'driven',
+    peerRoute: 1,
+    getSettings: () => ({ kvm: { beDriven: true, gestures: true } }),
+    drop: { cancelDrag() {}, armDrag() {}, dragIn: { cancel() {}, onDriven() {}, arming: false } },
+    helper: { send: (cmd, data) => sent.push([cmd, data]) },
+    server: { sendToClient() {} },
+    presetInput: { reset() {} },
+    lockKey: { reset() {} },
+    keys: { reset() {} },
+    laneIn: { take() {}, hold() {} },
+    clipboard: { sendIfChanged() {} },
+    _returnCfg: () => ({}),
+    _setMode(m) { this.mode = m; },
+  });
+
+  // Active pinch followed by _drivenHome must end the pinch before releaseAll and clear the timer.
+  kvm._onGesture({ g: 'zoom', phase: 'change', v: 0.5 });
+  assert.equal(kvm.pinching, true);
+  assert.ok(kvm.pinchTimer);
+  kvm._drivenHome('stopped', false);
+  assert.equal(kvm.pinching, false);
+  assert.equal(kvm.pinchTimer, null);
+  assert.deepEqual(sent, [
+    ['gesture', { kind: 'zoom', v: 0, phase: 'begin' }],
+    ['gesture', { kind: 'zoom', v: 0.5, phase: 'change' }],
+    ['gesture', { kind: 'zoom', v: 0, phase: 'end' }],
+    ['releaseAll', undefined],
+    ['armReturn', { on: false }],
+  ]);
+
+  // Wait past the 250ms timeout: no stale post-teardown gesture end should fire.
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.equal(sent.length, 5);
+
+  // Re-entering driven mode and sending a phaseless zoom must begin cleanly, and a route takeover (!first) must also end + clear.
+  sent.length = 0;
+  kvm.mode = 'driven';
+  kvm._onGesture({ g: 'zoom', phase: 'change', v: 0.25 });
+  assert.equal(kvm.pinching, true);
+  assert.ok(kvm.pinchTimer);
+  kvm._onTake({ route: 2, mouse: false });
+  assert.equal(kvm.pinching, false);
+  assert.equal(kvm.pinchTimer, null);
+  const gestureEvents = sent.filter(([cmd]) => cmd === 'gesture');
+  assert.deepEqual(gestureEvents, [
+    ['gesture', { kind: 'zoom', v: 0, phase: 'begin' }],
+    ['gesture', { kind: 'zoom', v: 0.25, phase: 'change' }],
+    ['gesture', { kind: 'zoom', v: 0, phase: 'end' }],
+  ]);
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.equal(sent.filter(([cmd]) => cmd === 'gesture').length, 3);
+});
