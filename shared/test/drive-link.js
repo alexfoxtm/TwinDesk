@@ -35,7 +35,7 @@ const write = (d, rel, text) => {
 const read = (d, rel) => { try { return fs.readFileSync(path.join(d.dir, rel), 'utf8'); } catch { return null; } };
 const wait = async (fn, ms = 8000) => {
   const end = Date.now() + ms;
-  while (Date.now() < end) { if (await fn()) return true; await new Promise((r) => setTimeout(r, 50)); }
+  while (Date.now() < end) { if (await fn()) return true; await new Promise((r) => setTimeout(r, 5)); }
   return false;
 };
 
@@ -83,9 +83,11 @@ const wait = async (fn, ms = 8000) => {
 
   // A host whose certificate isn't the paired one gets nothing (the guest never sends its token).
   guestFp = 'ab'.repeat(32);
+  const previousRetry = guest.retryTimer;
   write(H, 'secret.txt', 'not for impostors');
   await H.scan();
-  await new Promise((r) => setTimeout(r, 800));
+  assert.ok(await wait(() => guest.broken && guest.retryTimer !== previousRetry && !guest.active),
+    'the guest finished the failed transfer and scheduled a retry');
   assert.strictEqual(read(G, 'secret.txt'), null);
   guestFp = fp;
   guest.kick();

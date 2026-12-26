@@ -12,7 +12,7 @@
 // skipped run proves nothing.
 'use strict';
 
-const { spawnSync } = require('child_process');
+const { execFile } = require('child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -51,12 +51,39 @@ const fresh = [];
 const known = [];
 const notRun = [];
 
-for (const file of CASES) {
-  const left = TOTAL_MS - (Date.now() - started);
-  if (left <= 0) { notRun.push(file); complete = false; continue; }
-  const r = spawnSync(process.execPath, [path.join(__dirname, 'deck-browser', file)], {
-    env: { ...process.env, TWINDESK: root, TMPDIR: scratch, TMP: scratch, TEMP: scratch }, encoding: 'utf8', timeout: Math.min(CASE_MS, left),
-  });
+// Each case owns a page directory, Chrome profile and ephemeral debugging port.
+// Bound concurrent browsers while retaining both timeouts and ordered reports.
+const running = new Set();
+const results = new Map();
+const queue = [...CASES];
+async function worker() {
+  while (queue.length) {
+    const file = queue.shift();
+    const left = TOTAL_MS - (Date.now() - started);
+    if (left <= 0) return;
+    const result = await new Promise((resolve) => {
+      const child = execFile(process.execPath, [path.join(__dirname, 'deck-browser', file)], {
+        env: { ...process.env, TWINDESK: root, TMPDIR: scratch, TMP: scratch, TEMP: scratch },
+        encoding: 'utf8', timeout: Math.min(CASE_MS, left),
+      }, (error, stdout, stderr) => {
+        running.delete(child);
+        // A normal nonzero exit may report known faults. Launch errors and timeouts never do.
+        resolve({ stdout, stderr, status: child.exitCode, signal: child.signalCode,
+          error: error && (error.killed || typeof error.code !== 'number') ? error : null });
+      });
+      running.add(child);
+    });
+    results.set(file, result);
+  }
+}
+for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => {
+  queue.length = 0;
+  for (const child of running) child.kill(signal);
+  process.exitCode = 1;
+});
+
+function report(file, r) {
+  if (!r) { notRun.push(file); complete = false; return; }
   const out = r.stdout || '';
   process.stdout.write(out);
   if (r.stderr) process.stderr.write(r.stderr);
@@ -78,8 +105,8 @@ for (const file of CASES) {
   total += seen;
   fresh.push(...caseFresh);
   known.push(...caseKnown);
-  if (r.error) { complete = false; fresh.push(`${file}: ${r.error.message}`); continue; }
-  if (r.signal) { complete = false; fresh.push(`${file}: killed by ${r.signal}`); continue; }
+  if (r.error) { complete = false; fresh.push(`${file}: ${r.error.message}`); return; }
+  if (r.signal) { complete = false; fresh.push(`${file}: killed by ${r.signal}`); return; }
   // A nonzero exit is fine only when every failure it reported is a known one.
   if (r.status !== 0 && (caseFresh.length || !caseKnown.length)) { complete = false; fresh.push(`${file}: exited ${r.status}`); }
   if (!reported) { complete = false; fresh.push(`${file}: no report`); }
@@ -87,13 +114,15 @@ for (const file of CASES) {
   else if (ok !== seen && !caseFresh.length) { complete = false; fresh.push(`${file}: ${seen - ok} failed check(s) with no FAIL line`); }
 }
 
-// A known fault that no longer fails is good news, not a failure: say so by name.
-if (complete) for (const name of KNOWN) if (!known.includes(name) && !fresh.includes(name)) console.log(`deck-browser-focus: known fault now passes: ${name}`);
-if (notRun.length) console.error(`deck-browser-focus: not run in the ${TOTAL_MS / 1000} s budget: ${notRun.join('; ')}`);
-console.log(`deck-browser-focus: ${passed}/${total} checks passed, ${known.length} known fault(s)${known.length ? ` (${known.join('; ')})` : ''}, ${((Date.now() - started) / 1000).toFixed(1)} s`);
-if (fresh.length) {
-  console.error(`deck-browser-focus: failure(s): ${fresh.join('; ')}`);
-  process.exit(1);
-}
-if (notRun.length) process.exit(1);
-process.exit(0);
+Promise.all(Array.from({ length: 4 }, worker)).then(() => {
+  for (const file of CASES) report(file, results.get(file));
+  // A known fault that no longer fails is good news, not a failure: say so by name.
+  if (complete) for (const name of KNOWN) if (!known.includes(name) && !fresh.includes(name)) console.log(`deck-browser-focus: known fault now passes: ${name}`);
+  if (notRun.length) console.error(`deck-browser-focus: not run in the ${TOTAL_MS / 1000} s budget: ${notRun.join('; ')}`);
+  console.log(`deck-browser-focus: ${passed}/${total} checks passed, ${known.length} known fault(s)${known.length ? ` (${known.join('; ')})` : ''}, ${((Date.now() - started) / 1000).toFixed(1)} s`);
+  if (fresh.length) {
+    console.error(`deck-browser-focus: failure(s): ${fresh.join('; ')}`);
+    process.exitCode = 1;
+  }
+  if (notRun.length) process.exitCode = 1;
+});

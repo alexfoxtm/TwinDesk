@@ -4,6 +4,7 @@
 'use strict';
 
 const assert = require('assert');
+const { mock } = require('node:test');
 const fs = require('fs');
 const path = require('path');
 const { EventEmitter } = require('events');
@@ -159,6 +160,11 @@ async function main() {
     assert.strictEqual(tcpRuns(mac.bridge.calls).length, 0, 'missing mode cannot enable wireless ADB');
 
     mac.bridge.mode = 'twindesk-cable-unrestricted';
+    // The fake adb restarts on the next turn. Check the requested delay, too.
+    const restart = mock.method(global, 'setTimeout', (fn, ms) => {
+      assert.strictEqual(ms, 1500);
+      return setImmediate(fn);
+    });
     await mac.w._tcpip('R58M123');
     assert.strictEqual(tcpRuns(mac.bridge.calls).length, 1, 'explicit unrestricted mode retains desktop ADB setup');
     mac.bridge.calls.length = 0;
@@ -166,6 +172,8 @@ async function main() {
     await mac.w._tcpip('R58M123');
     assert.deepStrictEqual(mac.bridge.calls, [], 'an opted-in USB serial skips tcpip');
     await mac.w._tcpip('OTHERUSB');
+    restart.mock.restore();
+    assert.strictEqual(restart.mock.callCount(), 2, 'one restart per tcpip call');
     assert.strictEqual(tcpRuns(mac.bridge.calls).length, 1, 'another serial is not skipped');
 
     mac.w.plugged.set('FREE', { nonce: 'free', at: Date.now(), linked: false });

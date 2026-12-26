@@ -5,6 +5,7 @@
 'use strict';
 
 const assert = require('assert');
+const { mock } = require('node:test');
 const { EventEmitter } = require('events');
 const { PhoneRemote, padBytes } = require('../phone-remote.js');
 
@@ -57,9 +58,11 @@ assert.ok(padBytes({ lx: 'x' }).equals(Buffer.alloc(12)));
   assert.strictEqual(sent.pop().pad, true);
   assert.deepStrictEqual(r.view.pad, { on: true, supported: true, live: true, busy: '', message: '', name: 'Xbox 360 controller', kind: 'xbox', kinds: ['xbox', 'ds4'] });
   // A PlayStation controller instead (#266): plugged in again as one.
+  mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
   r.setPadKind('ds4');
   assert.strictEqual(settings.remote.padKind, 'ds4');
-  await new Promise((res) => setTimeout(res, 350)); await tick(); await tick(); await tick();
+  mock.timers.tick(350);
+  await tick();
   assert.deepStrictEqual(feeds, ['xbox', 'ds4']);
   assert.strictEqual(r.view.pad.name, 'DualShock 4');
   assert.ok(r.padProc, 'feeding again');
@@ -104,5 +107,8 @@ assert.ok(padBytes({ lx: 'x' }).equals(Buffer.alloc(12)));
   const mac = new PhoneRemote({ server, helper: { send: () => {} }, getSettings: () => ({}), atHome: () => true, padNote: 'not on a Mac' });
   assert.deepStrictEqual([mac.view.pad.supported, mac.view.pad.message], [false, 'not on a Mac']);
 
+  // Let the feed kill guards and the in-use indicator expire.
+  mock.timers.tick(3100);
+  mock.timers.reset();
   console.log('phone-remote-pad: passed');
 })().catch((e) => { console.error(e); process.exit(1); });

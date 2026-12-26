@@ -101,7 +101,7 @@ const keepAlive = setInterval(() => {}, 1000);
   console.log = (...m) => { if (!/^\[(lane|kvm)\]/.test(String(m[0]))) quiet(...m); };
 
   // ---- both with the lane, 30% loss on it ----
-  for (let run = 0; run < 3; run++) {
+  async function lossy(run) {
     process.env.TWINDESK_LANE_LOSS = '0.3';
     const { a, b } = pair(true, true);
     delete process.env.TWINDESK_LANE_LOSS;
@@ -141,7 +141,7 @@ const keepAlive = setInterval(() => {}, 1000);
   }
 
   // ---- lane down (the other side went quiet): moves and events on WSS, with totals ----
-  {
+  async function laneDown() {
     const { a, b } = pair(true, true);
     await a.link.il.bind();
     await b.link.il.bind();
@@ -167,7 +167,7 @@ const keepAlive = setInterval(() => {}, 1000);
   }
 
   // ---- an app without the lane (an older one): today's messages both ways ----
-  for (const [aLane, bLane] of [[true, false], [false, true], [false, false]]) {
+  async function older(aLane, bLane) {
     const { a, b } = pair(aLane, bLane);
     a.kvm._take({ mouse: true, where: { side: 'left', offset: 0.5 } });
     await until(() => b.kvm.mode === 'driven');
@@ -185,7 +185,7 @@ const keepAlive = setInterval(() => {}, 1000);
   }
 
   // ---- a lane started on one side only (the other's accept failed): the new fields are ignored ----
-  {
+  async function oneSided() {
     const { a, b } = pair(true, false);
     await a.link.il.bind();
     a.link.il.offer({ v: 1, port: 9 }, '127.0.0.1'); // nobody answers there
@@ -199,6 +199,12 @@ const keepAlive = setInterval(() => {}, 1000);
     a.link.il.close();
   }
 
+  // Each pair has its own helpers, WSS queue and ephemeral UDP ports. Loss is
+  // captured synchronously at construction, before the first await in lossy.
+  await Promise.all([
+    lossy(0), lossy(1), lossy(2), laneDown(),
+    older(true, false), older(false, true), older(false, false), oneSided(),
+  ]);
   console.log = quiet;
   clearInterval(keepAlive);
   console.log('inputlane-kvm: ok');

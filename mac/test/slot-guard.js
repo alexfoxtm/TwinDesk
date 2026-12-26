@@ -96,7 +96,7 @@ test('Apps › Open on a virtual display does not take slot 0 from a phone', asy
   } finally { cleanup(displays); }
 });
 
-test('Move windows parks past the edge while a phone shows slot 0', async () => {
+test('Move windows parks past the edge while a phone shows slot 0', async (t) => {
   const { displays, settings } = await withSlot0();
   try {
     settings.apps.moveWindows = true;
@@ -111,15 +111,27 @@ test('Move windows parks past the edge while a phone shows slot 0', async () => 
         return {};
       } },
     };
+    // The display is ready immediately. Advance the grab delay without leaving the
+    // losing four-second display timeout from Promise.race on the real clock.
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const move = async () => {
+      const pending = movewin.moveOut(as, 7, 70);
+      await new Promise((resolve) => setImmediate(resolve));
+      t.mock.timers.tick(60);
+      return pending;
+    };
     displays.phoneView('phone', () => 5);
-    assert.equal(await movewin.moveOut(as, 7, 70), true);
+    assert.equal(await move(), true);
     assert.deepEqual(placed.at(-1), { wid: 7, x: 9040, y: 140 }, 'past the edge, not on the phone\'s picture');
     displays.phoneView('phone', null);
     as.moved.clear();
-    assert.equal(await movewin.moveOut(as, 7, 70), true);
+    assert.equal(await move(), true);
     const vb = displays.virtualBounds();
     assert.deepEqual(placed.at(-1), { wid: 7, x: vb.x + 40, y: vb.y + 60 }, 'on slot 0 when no phone shows it');
-  } finally { cleanup(displays); }
+  } finally {
+    t.mock.timers.reset(); // cleanup clears real timers armed by withSlot0
+    cleanup(displays);
+  }
 });
 
 // A PC's Mac app (Apps tab, or ReZume) in global Extend: its windows are moved onto the PC's picture a

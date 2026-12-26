@@ -11,6 +11,7 @@
 'use strict';
 
 const assert = require('assert');
+const { mock } = require('node:test');
 const { EventEmitter } = require('events');
 const P = require('../../shared/protocol.js');
 const { Apps } = require('../apps.js');
@@ -157,6 +158,8 @@ const REQUESTS = [
   }
   // An app still launching when opening apps goes off, or another device takes the session over: it is
   // not followed, so none of its windows is listed or closed.
+  // Launch schedules three delayed moves even though this fixture stubs _moveOnto.
+  mock.timers.enable({ apis: ['setTimeout'] });
   const launching = (setup = () => {}) => {
     const f = harness();
     const screen = { id: 1, pixelWidth: 100, pixelHeight: 100, bounds: { x: 0, y: 0, width: 100, height: 100 } };
@@ -323,6 +326,8 @@ const REQUESTS = [
     assert.strictEqual(f.apps.launched.size, 0);
     f.apps._stopPolling();
   }
+  mock.timers.tick(2500);
+  mock.timers.reset();
   // The list, still being made when opening apps goes off or another device takes the session.
   for (const fails of [false, true]) {
     for (const [how, change, expected] of [
