@@ -63,24 +63,22 @@ function makeCheckout() {
   write(path.join(mac, 'scripts/fetch-adb.sh'), fs.readFileSync(path.join(__dirname, '..', 'scripts', 'fetch-adb.sh')), 0o755);
   write(path.join(mac, 'vendor/adb/adb'), '#!/bin/bash\nexit 0\n', 0o755);
 
-  // Every native/mobile helper the staging step copies, as plain files.
+  // Each stub owns its outputs. Use a real executable for the network signing check.
   write(path.join(root, 'mac-helper/build.sh'), `#!/bin/bash
 set -e
 cd "$(dirname "$0")"
-mkdir -p .build/release .build/embedded-network
+mkdir -p .build/release
 for f in macshare-helper macshare-helper-multi macshare-dockstub macshare-calls macshare-iosusb \\
-  libtwindesk-nowplaying.dylib twindesk-gmessages twindesk-gmessages-transport twindesk-network \\
+  libtwindesk-nowplaying.dylib twindesk-gmessages twindesk-gmessages-transport \\
   twindesk-vcam twindesk-camera macshare-share; do
   printf 'helper %s\\n' "$f" > ".build/release/$f"
 done
-printf 'network\\n' > .build/embedded-network/twindesk-network
-printf 'notices\\n' > .build/embedded-network/TwinDeskNetworkNotices.txt
 `, 0o755);
-  write(path.join(root, 'mac/gmessages/build.sh'), '#!/bin/bash\nexit 0\n', 0o755);
+  write(path.join(root, 'mac/gmessages/build.sh'), '#!/bin/sh\nexit "$MESSAGES_STATUS"\n', 0o755);
   write(path.join(root, 'network/build.sh'), `#!/bin/bash
 set -e
 mkdir -p "$3"
-printf 'network\\n' > "$3/twindesk-network"
+cp /usr/bin/true "$3/twindesk-network"
 printf 'notices\\n' > "$3/TwinDeskNetworkNotices.txt"
 `, 0o755);
   // The real optional helper builds: without cargo they succeed without producing anything.
@@ -99,6 +97,9 @@ echo "go stub: $*" >&2
 exit 1
 `, 0o755);
   write(path.join(bin, 'codesign'), `#!/bin/bash
+case "\${!#}" in
+  */twindesk-network|*/Fixture*) echo "signed \${!#}" ;;
+esac
 if [ "$1" = -dr ]; then
   echo 'designated => identifier "io.github.alexfoxtm.twindesk" and anchor apple generic' >&2
   exit 0
@@ -125,6 +126,8 @@ app="$out/$name-darwin-$arch/$name.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/app"
 cp -R "$src"/. "$app/Contents/Resources/app/"
 cp /usr/bin/true "$app/Contents/MacOS/TwinDesk"
+cp /usr/bin/true "$app/Contents/Resources/Fixture A"
+cp /usr/bin/true "$app/Contents/Resources/Fixture Z"
 cat > "$app/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -151,13 +154,14 @@ done
   return { tmp, root, bin, mac };
 }
 
-function run(ctx) {
+function run(ctx, messagesStatus = 0) {
   return spawnSync(bash, [path.join(ctx.mac, 'build-app.sh'), arch], {
     env: {
       PATH: `${ctx.bin}${path.delimiter}${path.dirname(process.execPath)}${path.delimiter}/usr/bin${path.delimiter}/bin`,
       HOME: path.join(ctx.tmp, 'home'),
       TMPDIR: os.tmpdir(),
       MAC_IDENTITY: 'Fixture Identity',
+      MESSAGES_STATUS: String(messagesStatus),
     },
     encoding: 'utf8',
   });
@@ -166,8 +170,14 @@ function run(ctx) {
 function main() {
   const ctx = makeCheckout();
   try {
+    const failed = run(ctx, 47);
+    assert.equal(failed.status, 47, failed.stdout + failed.stderr);
+    assert.ok(!fs.existsSync(path.join(ctx.mac, 'dist/TwinDesk Fork.app')));
     const result = run(ctx);
     assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.deepEqual(result.stdout.split('\n').filter(line => line.startsWith('signed '))
+      .map(line => path.basename(line)), ['twindesk-network', 'Fixture Z', 'Fixture A'],
+      'sign Mach-O files deepest first, then in reverse path order at equal depth');
     const app = path.join(ctx.mac, 'dist/TwinDesk Fork.app');
     assert.ok(fs.existsSync(path.join(app, 'Contents/MacOS/TwinDesk')), 'the app was built');
     // Exactly the helpers this build staged, and nothing else. build-app.sh copies this fixed

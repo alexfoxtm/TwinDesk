@@ -32,7 +32,8 @@ mkdir -p dist
 WORK=$(mktemp -d dist/.build.XXXXXX)
 STAGE="$WORK/stage"
 WORK_ABS="$(pwd)/$WORK"
-trap 'rm -rf "$WORK"' EXIT
+# On interruption, let any helpers writing into WORK finish before cleanup.
+trap 'wait; rm -rf "$WORK"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
@@ -42,23 +43,43 @@ if [ -z "${MAC_IDENTITY:-}" ] && [ "${MAC_ADHOC:-0}" != 1 ]; then
   LOCAL_IDENTITY=$(node scripts/local-signing-identity.js)
 fi
 
-../mac-helper/build.sh "$ARCH"
-./gmessages/build.sh "$ARCH"
-"$ROOT"/network/build.sh mac "$ARCH" "$ROOT/mac-helper/.build/embedded-network"
-cp "$ROOT/mac-helper/.build/embedded-network/twindesk-network" "$ROOT/mac-helper/.build/release/"
+# Install the shared Rust target before any of the three Cargo builds starts.
+if [ -z "$TWINDESK_NO_TDFAST" ] && command -v cargo >/dev/null 2>&1; then
+  rust_arch=aarch64
+  [ "$ARCH" != x64 ] || rust_arch=x86_64
+  rustup target add "$rust_arch-apple-darwin" >/dev/null 2>&1 || true
+fi
+TWINDESK_RUST_TARGET_READY=1 ../mac-helper/build.sh "$ARCH" &
+helper_pid=$!
+./gmessages/build.sh "$ARCH" &
+messages_pid=$!
+"$ROOT"/network/build.sh mac "$ARCH" "$ROOT/mac-helper/.build/embedded-network" &
+network_pid=$!
 # iPhone app signing's helper (ios-signer/, shared/iossign.js). Optional: without cargo, or its target,
 # the app leaves that page's work out.
-if ! TWINDESK_SIGNER_ANY_IPA=1 TWINDESK_HELPER_OUTPUT="$WORK_ABS/signer" ../ios-signer/build.sh "$ARCH"; then
+TWINDESK_SIGNER_ANY_IPA=1 TWINDESK_HELPER_OUTPUT="$WORK_ABS/signer" ../ios-signer/build.sh "$ARCH" &
+signer_pid=$!
+# A cabled iPhone's input (ios-control/, iosusb.js). Optional too: without it its screen shows, untouchable.
+TWINDESK_HELPER_OUTPUT="$WORK_ABS/control" ../ios-control/build.sh "$ARCH" &
+control_pid=$!
+
+# Reap every writer, even on failure. A bare wait would lose the individual statuses.
+build_status=0
+for pid in "$helper_pid" "$messages_pid" "$network_pid"; do
+  wait "$pid" || build_status=$?
+done
+if ! wait "$signer_pid"; then
   rm -f "$WORK/signer/twindesk-ios-signer"
   echo "note: iOS signing helper failed" >&2
-  [ "${TWINDESK_RELEASE_BUILD:-0}" != 1 ] || exit 1
+  [ "${TWINDESK_RELEASE_BUILD:-0}" != 1 ] || build_status=1
 fi
-# A cabled iPhone's input (ios-control/, iosusb.js). Optional too: without it its screen shows, untouchable.
-if ! TWINDESK_HELPER_OUTPUT="$WORK_ABS/control" ../ios-control/build.sh "$ARCH"; then
+if ! wait "$control_pid"; then
   rm -f "$WORK/control/twindesk-ios-control"
   echo "note: iOS control helper failed" >&2
-  [ "${TWINDESK_RELEASE_BUILD:-0}" != 1 ] || exit 1
+  [ "${TWINDESK_RELEASE_BUILD:-0}" != 1 ] || build_status=1
 fi
+[ "$build_status" = 0 ] || exit "$build_status"
+cp "$ROOT/mac-helper/.build/embedded-network/twindesk-network" "$ROOT/mac-helper/.build/release/"
 if [ "${TWINDESK_RELEASE_BUILD:-0}" = 1 ]; then
   [ -x "$WORK/signer/twindesk-ios-signer" ] && [ -x "$WORK/control/twindesk-ios-control" ] ||
     { echo "iOS helpers missing from the current build" >&2; exit 1; }
@@ -337,14 +358,29 @@ if [ -n "$MAC_IDENTITY" ] || [ -n "$LOCAL_IDENTITY" ]; then
   # location only to code that has them (the helpers too). --deep would sign the nested code with
   # none. Each Mach-O file first (deepest first: adb, the helpers, Electron's libraries), then
   # the frameworks and helper apps as bundles, the share extension, the app.
-  find "$APP/Contents" -type f ! -path "$APP/Contents/MacOS/*" ! -path "$APPEX/*" ! -path "$SYSEXT/*" | while IFS= read -r f; do
-    file -b "$f" | grep -q 'Mach-O' && printf '%s\t%s\n' "$(printf '%s' "$f" | tr -cd / | wc -c)" "$f"
-  done | sort -rn | cut -f2- | while IFS= read -r f; do
+  # file -00 gives NUL-separated path/description pairs, even for multi-line universal
+  # binaries. Keep each step under set -e and the signing flag after the path for sort ties.
+  find "$APP/Contents" -type f ! -path "$APP/Contents/MacOS/*" ! -path "$APPEX/*" ! -path "$SYSEXT/*" -print0 > "$WORK/files"
+  xargs -0 file -E -N -00 < "$WORK/files" > "$WORK/types"
+  perl -0ne '
+    chomp;
+    my $type = <STDIN> // die "Missing file description for $_\n";
+    next unless $type =~ /Mach-O/;
+    die "Unexpected newline in binary path\n" if /\n/;
+    my $depth = tr{/}{};
+    my $kind = $type =~ /shared library|Mach-O .* bundle/ ? "library" : "executable";
+    print "$depth\t$_\t$kind\n";
+  ' < "$WORK/types" > "$WORK/macho"
+  sort -rn "$WORK/macho" > "$WORK/sign-order"
+  tab=$(printf '\t')
+  while IFS= read -r entry; do
+    f=${entry#*"$tab"}
+    f=${f%"$tab"*}
     # A library gets none: entitlements belong to executables (a dylib's are meaningless, and
     # notarization can flag them); executables (adb, the helpers) keep them.
-    if file -b "$f" | grep -Eq 'shared library|Mach-O .* bundle'; then codesign --force $OPTIONS $SIGN "$ID" "$f"
+    if [ "${entry##*"$tab"}" = library ]; then codesign --force $OPTIONS $SIGN "$ID" "$f"
     else codesign --force $OPTIONS $SIGN "$ID" --entitlements "$ENTITLEMENTS" "$f"; fi
-  done
+  done < "$WORK/sign-order"
   for b in "$APP"/Contents/Frameworks/*.framework "$APP"/Contents/Frameworks/*.app; do
     [ -e "$b" ] && codesign --force $OPTIONS $SIGN "$ID" --entitlements "$ENTITLEMENTS" "$b"
   done
