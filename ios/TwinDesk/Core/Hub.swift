@@ -28,6 +28,7 @@ final class Hub: Feature, PHPhotoLibraryChangeObserver {
 
     // Photos' ids on the wire are short numbers (the computer takes [a-z]?digits): ours, per session.
     private var ids: [String: String] = [:] // wire id -> PHAsset.localIdentifier
+    private var wireByLocal: [String: String] = [:] // main queue, shared by albums, pages and backup
     private var nextId = 1
     private var want: [String] = [] // thumbnails still to send, the computer's order
     private var pumping = false
@@ -58,6 +59,7 @@ final class Hub: Feature, PHPhotoLibraryChangeObserver {
         watchLibrary()
         lastState = ""
         ids.removeAll()
+        wireByLocal.removeAll()
         listedRoute = nil
         listedIds.removeAll()
         want.removeAll()
@@ -266,11 +268,13 @@ final class Hub: Feature, PHPhotoLibraryChangeObserver {
     }
 
     private func wireId(_ a: PHAsset) -> String {
+        let local = a.localIdentifier
+        if let hit = wireByLocal[local] { return hit }
         let pre = a.mediaType == .video ? "v" : "i"
-        if let hit = ids.first(where: { $0.value == a.localIdentifier }) { return hit.key }
         let id = pre + String(nextId)
         nextId += 1
-        ids[id] = a.localIdentifier
+        ids[id] = local
+        wireByLocal[local] = id
         return id
     }
 

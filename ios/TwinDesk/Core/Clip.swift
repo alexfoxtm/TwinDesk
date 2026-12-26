@@ -145,13 +145,13 @@ final class Clip: Feature {
 
     private func part(_ m: JSON) {
         guard var c = pic, m.str("id", max: 128) == c.id else { return }
+        pic = nil // Give c sole ownership of the reserved buffer before appending.
         guard m.int("i", -1) == c.got, Date().timeIntervalSince(c.at) < 60,
-              let d = Data(base64Encoded: m.str("data", max: Proto.clipImagePartBytes * 2)) else { pic = nil; return }
+              let d = Data(base64Encoded: m.str("data", max: Proto.clipImagePartBytes * 2)) else { return }
         c.data.append(d)
         c.got += 1
-        if c.data.count > c.bytes { pic = nil; return }
+        if c.data.count > c.bytes { return }
         if c.got < c.parts { pic = c; return }
-        pic = nil
         if c.data.count == c.bytes { receivePicture(c.data, c.w, c.h) }
     }
 
