@@ -47,6 +47,7 @@ class PcApps extends EventEmitter {
     server.on('client', () => {
       this.rz = false;
       this.apps = [];
+      this.appsById = null;
       this.launch = {};
       this._policy();
       if (this.takes) this.list();
@@ -65,6 +66,7 @@ class PcApps extends EventEmitter {
       const str = (v, n) => String(v == null ? '' : v).slice(0, n);
       this.apps = (Array.isArray(m.apps) ? m.apps : []).filter((a) => a && a.id != null)
         .map((a) => ({ id: str(a.id, 1024), name: str(a.name, 200), icon: /^data:image\/png;base64,/.test(a.icon) ? a.icon : '' }));
+      this.appsById = null;
       this.emit('change');
     });
     server.on(`t:${T.PAPP_LAUNCHED}`, (m, ctx, ws) => {
@@ -94,7 +96,11 @@ class PcApps extends EventEmitter {
       this._toWin(w, { t: 'stop', why: '' });
     });
 
-    const mine = (e) => [...this.wins.values()].find((w) => !w.win.isDestroyed() && w.win.webContents === e.sender);
+    const mine = (e) => {
+      const w = this.bySender?.get(e.sender);
+      // A closing window can still send IPC after its wid has been reused.
+      if (w && this.wins.get(w.info.wid) === w && !w.win.isDestroyed() && w.win.webContents === e.sender) return w;
+    };
     ipcMain.on('pcview:out', (e, m) => {
       const w = mine(e);
       if (!w || !m || !this.server.current) return;
@@ -183,9 +189,23 @@ class PcApps extends EventEmitter {
     this.emit('change');
   }
 
+  _app(id) {
+    if (!this.appsById) {
+      this.appsById = new Map();
+      // Preserve the first match even when two ids coincide after truncation.
+      for (const a of this.apps) if (!this.appsById.has(a.id)) this.appsById.set(a.id, a);
+    }
+    return this.appsById.get(id);
+  }
+
   _appName(id) {
-    const a = this.apps.find((x) => x.id === id);
-    return a ? a.name : '';
+    return this._app(id)?.name || '';
+  }
+
+  _register(w) {
+    this.wins.set(w.info.wid, w);
+    if (!this.bySender) this.bySender = new WeakMap();
+    this.bySender.set(w.win.webContents, w);
   }
 
   // Pop-up bounds in Mac points: owner's content origin + offset / scale.
@@ -232,7 +252,7 @@ class PcApps extends EventEmitter {
       if (this.wins.get(w.info.wid) === w) this.wins.delete(w.info.wid);
       this.emit('change');
     });
-    this.wins.set(info.wid, w);
+    this._register(w);
     win.loadFile(path.join(__dirname, 'pcview.html'), { query: { language: this._i18n().locale, ...this._playerTitle(info) } });
   }
 
@@ -301,7 +321,7 @@ class PcApps extends EventEmitter {
       this._stubs();
       this.emit('change');
     });
-    this.wins.set(info.wid, w);
+    this._register(w);
     win.loadFile(path.join(__dirname, 'pcview.html'), { query: { language: this._i18n().locale, ...this._playerTitle(info) } });
   }
 
@@ -386,7 +406,7 @@ class PcApps extends EventEmitter {
     for (const [id, ws] of byApp) {
       let stub = this.stubs.get(id);
       if (!stub) {
-        const a = this.apps.find((x) => x.id === id) || { id, name: this._appName(id) || ws[0].info.title, icon: '' };
+        const a = this._app(id) || { id, name: ws[0].info.title, icon: '' };
         stub = new DockStub(a, (ev, i) => this._onStub(id, ev, i));
         this.stubs.set(id, stub);
       }
@@ -418,7 +438,7 @@ class PcApps extends EventEmitter {
 
   // Apps tab: put a PC app in the Dock (and in ~/Applications/MacShare Apps for Launchpad).
   async keepInDock(id) {
-    const a = this.apps.find((x) => x.id === id);
+    const a = this._app(id);
     if (!a) return;
     const ok = await addToDock(a);
     this.emit('popup', ok ? 'home' : 'driven', { key: ok ? '{app} is in the Dock' : 'Couldn’t add {app} to the Dock', vars: { app: a.name } });
