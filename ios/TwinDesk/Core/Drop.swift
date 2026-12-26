@@ -288,7 +288,8 @@ final class Drop: Feature {
         var batch: [JSON] = [], size = 0
         for x in lack {
             guard let w = wire(x) else { continue }
-            let n = ((w["file"] as? JSON)?["data"] as? String)?.count ?? (200 + x.text.count)
+            // Base64 is ASCII. Only message text needs a character count.
+            let n = ((w["file"] as? JSON)?["data"] as? String)?.utf8.count ?? (200 + x.text.count)
             if !batch.isEmpty && size + n > Self.batch { _ = sendOnRoute(msg(Self.MSGS, ["items": batch]), captured); batch = []; size = 0 }
             batch.append(w); size += n
         }
@@ -357,7 +358,7 @@ final class Drop: Feature {
             guard let size = f["size"] as? NSNumber, CFGetTypeID(size) != CFBooleanGetTypeID(),
                   size.doubleValue.isFinite, size.doubleValue.rounded(.towardZero) == size.doubleValue,
                   size.int64Value >= 0, size.int64Value <= Int64(Self.maxFile),
-                  let encoded = f["data"] as? String, encoded.count <= (Self.maxFile + 2) / 3 * 4,
+                  let encoded = f["data"] as? String, encoded.utf8.count <= (Self.maxFile + 2) / 3 * 4,
                   let bytes = Data(base64Encoded: encoded), Int64(bytes.count) == size.int64Value else { return false }
             data = bytes
             info = FileInfo(name: safeName(f.str("name", max: 200)), size: size.int64Value, mime: f.str("mime", max: 100))
