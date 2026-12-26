@@ -274,9 +274,6 @@ What still ran on the facade and only served (or heard) the selected device:
   “Let {name} open a terminal”.
 - **Apps** (another computer's apps here): on Monitor 2's link (`screenLink`), the device whose windows it
   draws, not the facade; its list goes when that link moves.
-- **Send to** (`*/sendto.js`): one entry per paired computer (`--send-to=<id>`), written only when the
-  computers change; the files go to that device. One entry for the selected device was rewritten on every
-  crossing and sent to whichever device was selected when it ran.
 - **Overview's controls** (`shared/devctl-mesh.js`): a DevCtl per device, one DevLocal. Another device's
   Overview can ring, lock or read this computer whichever device is selected here; a ring stops when the
   device that rang goes, not on a crossing. Overview shows the selected device's.
