@@ -89,6 +89,7 @@ class Core private constructor(val ctx: Context) : Link.Events {
             if (started && !cableOnly) timers.execute { retryRouteReturn() }
         }
         discovery.onNetworkChange = {
+            embeddedNetwork.wakePoll()
             link.wake()
             if (started && !cableOnly) {
                 fastAdvertisingUntil = android.os.SystemClock.elapsedRealtime() + 15_000L
@@ -332,6 +333,11 @@ class Core private constructor(val ctx: Context) : Link.Events {
                 else -> null
             }
         }
+        registerScreenReceiver()
+        requestTimers()
+    }
+
+    private fun registerScreenReceiver() {
         // The screen came on or the phone was unlocked: look at the session now (a dead one is found
         // within seconds instead of at the next quiet ping).
         runCatching {
@@ -344,6 +350,7 @@ class Core private constructor(val ctx: Context) : Link.Events {
                             localSend.onScreen(false)
                         }
                         android.content.Intent.ACTION_SCREEN_ON, android.content.Intent.ACTION_USER_PRESENT -> {
+                            if (i.action == android.content.Intent.ACTION_SCREEN_ON) embeddedNetwork.wakePoll()
                             link.wake()
                             timers.execute { retryReturnNow() }
                             rezume.onScreen(true)
@@ -354,7 +361,6 @@ class Core private constructor(val ctx: Context) : Link.Events {
                 }
             }, android.content.IntentFilter().apply { addAction(android.content.Intent.ACTION_SCREEN_ON); addAction(android.content.Intent.ACTION_SCREEN_OFF); addAction(android.content.Intent.ACTION_USER_PRESENT); addAction(android.bluetooth.BluetoothAdapter.ACTION_STATE_CHANGED) })
         }
-        requestTimers()
     }
 
     private fun registerRebuildableCaches() {
@@ -473,7 +479,9 @@ class Core private constructor(val ctx: Context) : Link.Events {
     // MainActivity on screen: a session put off by Reconnect in the background, and a look at the
     // current one.
     fun foreground(reconnect: Boolean = true) {
-        if (!cableOnly) embeddedNetwork.restore()
+        if (!cableOnly) {
+            if (embeddedNetwork.enabled) embeddedNetwork.wakePoll() else embeddedNetwork.restore()
+        }
         requestTimers()
         bank.opened() // Banking apps: Restore when TwinDesk opens
         link.wake()

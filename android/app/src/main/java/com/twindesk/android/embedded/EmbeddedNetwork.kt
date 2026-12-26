@@ -3,9 +3,12 @@ package com.twindesk.android.embedded
 
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.system.Os
 import android.util.Log
 import com.twindesk.android.Store
@@ -41,6 +44,25 @@ internal class EmbeddedNetwork(context: Context, private val store: Store, priva
     @Volatile private var loginAttempt = 0L
     private var ticker: ScheduledFuture<*>? = null
     private var restoreAttempted = false
+    private var routeWatch: ConnectivityManager.NetworkCallback? = null
+
+    // Discovery reports LAN changes, but not loss of a cellular or VPN default route.
+    private fun watchRoute() {
+        if (routeWatch != null) return
+        val manager = ctx.getSystemService(ConnectivityManager::class.java) ?: return
+        val watch = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) = wakePoll()
+            override fun onLost(network: Network) = wakePoll()
+        }
+        // Android can reject registration. Keep the scheduled status checks in that case.
+        runCatching { manager.registerDefaultNetworkCallback(watch) }.onSuccess { routeWatch = watch }
+    }
+
+    private fun stopInterfaces() {
+        routeWatch?.let { runCatching { ctx.getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(it) } }
+        routeWatch = null
+        interfaces.stop()
+    }
 
     @Synchronized
     fun restore() {
@@ -73,7 +95,7 @@ internal class EmbeddedNetwork(context: Context, private val store: Store, priva
                     check(interfaces.start())
                 }.isSuccess
                 if (!ready || call("start", "dir" to dir.path, "role" to "android", "displayName" to store.deviceName) == null) {
-                    interfaces.stop()
+                    stopInterfaces()
                     publish(current, Status("error"))
                     return@execute
                 }
@@ -83,20 +105,45 @@ internal class EmbeddedNetwork(context: Context, private val store: Store, priva
                 call("stop")
                 started = call("start", "dir" to dir.path, "role" to "android", "displayName" to store.deviceName) != null
                 if (!started) {
-                    interfaces.stop()
+                    stopInterfaces()
                     publish(current, Status("error"))
                     return@execute
                 }
             }
-            if (ticker == null) {
-                ticker = worker.scheduleWithFixedDelay({ if (desired && started) poll(generation) }, 2, 2, TimeUnit.SECONDS)
-            }
+            watchRoute()
             if (signIn && current(current)) {
                 loginAttempt++
                 loginRequested = call("login") != null
             }
-            poll(current)
+            if (current(current)) schedulePoll(current, 0)
         }
+    }
+
+    // Replace the deadline on the same serial worker that owns start, stop and status.
+    // A wake during a native call runs immediately after it, never concurrently.
+    fun wakePoll() {
+        if (!desired) return
+        val ticket = generation
+        worker.execute {
+            if (current(ticket) && started) schedulePoll(ticket, 0)
+        }
+    }
+
+    private fun schedulePoll(ticket: Long, delaySeconds: Long) {
+        ticker?.cancel(false)
+        ticker = worker.schedule({
+            ticker = null
+            if (!current(ticket) || !started) return@schedule
+            poll(ticket)
+            if (current(ticket)) {
+                val delay = when {
+                    status.state != "running" || !status.selfPresent -> 2L
+                    ctx.getSystemService(PowerManager::class.java)?.isInteractive == false -> 60L
+                    else -> 15L
+                }
+                schedulePoll(ticket, delay)
+            }
+        }, delaySeconds, TimeUnit.SECONDS)
     }
 
     @Synchronized
@@ -115,7 +162,7 @@ internal class EmbeddedNetwork(context: Context, private val store: Store, priva
             // to drain its BYE before stopping the native node that carries it.
             runCatching { goodbye?.get(1, TimeUnit.SECONDS) }
             val reply = if (signOut) call("logout", "dir" to dir.path, "role" to "android") else call("stop")
-            interfaces.stop()
+            stopInterfaces()
             started = false
             synchronized(this) {
                 if (current == generation) update(
@@ -137,14 +184,18 @@ internal class EmbeddedNetwork(context: Context, private val store: Store, priva
 
     fun dial(node: String): EmbeddedBridge? {
         val current = generation
-        if (!online(node)) return null
-        val reply = call("dial", "peer" to node) ?: return null
+        fun failed(): EmbeddedBridge? {
+            if (current(current)) wakePoll()
+            return null
+        }
+        if (!online(node)) return failed()
+        val reply = call("dial", "peer" to node) ?: return failed()
         val handle = reply.optString("handle")
         val port = reply.optInt("port")
         val token = reply.optString("token")
         if (!current(current) || port !in 1..65535 || handle.isEmpty() || !proofFormat.matches(token)) {
             if (handle.isNotEmpty()) call("close", "handle" to handle)
-            return null
+            return failed()
         }
         val proof = ByteArray(32) { token.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
         return EmbeddedBridge(port, handle, proof)

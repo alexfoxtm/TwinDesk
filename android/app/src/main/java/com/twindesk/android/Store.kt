@@ -2,7 +2,9 @@
 // What the phone remembers: its identity, the computers it paired with (hosts) and its settings.
 package com.twindesk.android
 
+import android.content.ContentResolver
 import android.content.Context
+import android.database.ContentObserver
 import android.os.Build
 import android.provider.Settings
 import com.twindesk.android.embedded.EmbeddedNetwork
@@ -80,43 +82,83 @@ class Store(private val ctx: Context) {
     // The phone's own name as people know it (Settings › About › Device name). Some phones (MIUI)
     // leave that as the model number ("M2010J19CG") and keep the real one ("POCO M3") as the
     // Bluetooth name and the marketing name.
+    private val resolver by lazy { ctx.applicationContext.contentResolver }
     val deviceName: String
         get() = prefs.getString("deviceName", null)?.takeIf { it.isNotBlank() }
-            ?: Settings.Global.getString(ctx.contentResolver, Settings.Global.DEVICE_NAME)?.takeIf { it.isNotBlank() && it != Build.MODEL }
-            ?: runCatching { Settings.Secure.getString(ctx.contentResolver, "bluetooth_name") }.getOrNull()?.takeIf { it.isNotBlank() }
-            ?: marketName()
-            ?: Build.MODEL
+            ?: SystemName.get(resolver)
 
-    private fun marketName(): String? = runCatching {
-        val sp = Class.forName("android.os.SystemProperties")
-        val get = sp.getMethod("get", String::class.java)
-        listOf("ro.product.marketname", "ro.product.vendor.marketname", "ro.config.marketing_name")
-            .map { get.invoke(null, it) as String }.firstOrNull { it.isNotBlank() }
-    }.getOrNull()
+    // One observer for the application, including short-lived widget stores.
+    private object SystemName : ContentObserver(null) {
+        private var observed: ContentResolver? = null
+        private var cached: String? = null
+
+        @Synchronized override fun onChange(selfChange: Boolean) { cached = null }
+
+        @Synchronized fun get(resolver: ContentResolver): String {
+            if (observed === resolver) cached?.let { return it }
+            else {
+                try {
+                    resolver.registerContentObserver(Settings.Global.getUriFor(Settings.Global.DEVICE_NAME), false, this)
+                    resolver.registerContentObserver(Settings.Secure.getUriFor("bluetooth_name"), false, this)
+                    observed = resolver
+                } catch (_: SecurityException) {
+                    resolver.unregisterContentObserver(this)
+                    return read(resolver)
+                }
+            }
+            return read(resolver).also { cached = it }
+        }
+
+        private fun read(resolver: ContentResolver) =
+            Settings.Global.getString(resolver, Settings.Global.DEVICE_NAME)?.takeIf { it.isNotBlank() && it != Build.MODEL }
+                ?: runCatching { Settings.Secure.getString(resolver, "bluetooth_name") }.getOrNull()?.takeIf { it.isNotBlank() }
+                ?: marketName()
+                ?: Build.MODEL
+
+        private fun marketName(): String? = runCatching {
+            val sp = Class.forName("android.os.SystemProperties")
+            val get = sp.getMethod("get", String::class.java)
+            listOf("ro.product.marketname", "ro.product.vendor.marketname", "ro.config.marketing_name")
+                .map { get.invoke(null, it) as String }.firstOrNull { it.isNotBlank() }
+        }.getOrNull()
+    }
 
     fun setDeviceName(name: String) = prefs.edit().putString("deviceName", name.trim().take(64)).apply()
 
-    // key: "hosts" (computers), or "peerHosts" (phones this one connects to, Peer.kt).
-    // A record saved by an older version has no lifetime id: it gets one here, saved before it is
-    // used, so the same pairing keeps the same id on every read.
-    fun hosts(key: String = "hosts"): List<Host> = try {
-        val a = JSONArray(prefs.getString(key, "[]"))
-        val list = (0 until a.length()).map { Host.from(a.getJSONObject(it)) }
-        if (list.none { it.pairLifetime.isEmpty() }) list
-        else synchronized(this) {
-            // Re-read under the lock: another reader may have saved them meanwhile, and one record
-            // must not get two lifetimes.
-            val b = JSONArray(prefs.getString(key, "[]"))
-            var made = false
-            val saved = (0 until b.length()).map {
-                val h = Host.from(b.getJSONObject(it))
-                if (h.pairLifetime.isEmpty()) { h.pairLifetime = Proto.randomHex(16); made = true }
-                h
-            }
-            // Committed, not applied: the id must be on disk before an entry is converted to it.
-            if (made) prefs.edit().putString(key, jsonArray(saved.map { it.json() }).toString()).commit()
-            saved
+    // Most callers need only the first match. Copy each host once per returned list,
+    // so edits survive a second traversal of that list but never reach the cache.
+    private class HostSnapshot(private val source: List<Host>) : AbstractList<Host>() {
+        private val copies = arrayOfNulls<Host>(source.size)
+        override val size get() = copies.size
+        override fun get(index: Int): Host = synchronized(copies) {
+            copies[index] ?: source[index].copy().also { copies[index] = it }
         }
+    }
+
+    // Key by the stored JSON too: other stores and direct edits can replace or clear either list.
+    private val cachedHosts = mutableMapOf<String, Pair<String, List<Host>>>()
+
+    @Synchronized
+    fun hosts(key: String = "hosts"): List<Host> = try {
+        val raw = prefs.getString(key, "[]") ?: "[]"
+        val hosts = cachedHosts[key]?.takeIf { it.first == raw }?.second ?: run {
+            val a = JSONArray(raw)
+            val list = (0 until a.length()).map {
+                Host.from(a.getJSONObject(it)).apply {
+                    if (tail.isNotEmpty()) tail = java.util.Collections.unmodifiableList(tail)
+                }
+            }
+            // Backfill released records under the store lock, before handing out any lifetime.
+            var encoded = raw
+            if (list.any { it.pairLifetime.isEmpty() }) {
+                for (h in list) if (h.pairLifetime.isEmpty()) h.pairLifetime = Proto.randomHex(16)
+                encoded = jsonArray(list.map { it.json() }).toString()
+                prefs.edit().putString(key, encoded).commit()
+            }
+            cachedHosts[key] = encoded to list
+            list
+        }
+        HostSnapshot(hosts)
     } catch (e: Exception) {
         emptyList()
     }
@@ -152,6 +194,7 @@ class Store(private val ctx: Context) {
                         }) edit.remove(widgetPairKey(h.id))
                 }
             }
+            cachedHosts.remove(key)
             edit.apply()
         }
     }
