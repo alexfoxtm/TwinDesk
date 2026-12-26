@@ -133,12 +133,13 @@ class ShellNavigationTest {
         withCore { core ->
             SetupCheck.skip(core.ctx, core)
             withShell(core, windowClass(1000, 900)) { shell ->
-                val search = shell.nodes().first { n ->
+                val nodes = shell.nodes()
+                val search = nodes.first { n ->
                     n.config.contains(SemanticsActions.OnClick) &&
                         n.config.getOrNull(SemanticsProperties.Text)?.any { it.text == "Search settings and features" } == true
                 }
                 // The page's scrollport (the sidebar scrolls too; the page is the wide one).
-                val page = shell.nodes().filter { it.config.contains(SemanticsActions.ScrollBy) }
+                val page = nodes.filter { it.config.contains(SemanticsActions.ScrollBy) }
                     .maxBy { it.boundsInRoot.width }
                 assertTrue("the page ends at ${page.boundsInRoot.bottom}, under the search bar at ${search.boundsInRoot.top}",
                     page.boundsInRoot.bottom <= search.boundsInRoot.top)
@@ -155,7 +156,10 @@ class ShellNavigationTest {
         fun frame() = frameNow()
         fun nodes() = allNodes()
 
-        fun texts(): List<String> = nodes().flatMap { textsIn(it) }
+        // nodes() already includes every descendant. Read each label once.
+        fun texts(): List<String> = nodes().flatMap { node ->
+            node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text }
+        }
 
         fun textsIn(node: SemanticsNode): List<String> {
             val out = mutableListOf<String>()

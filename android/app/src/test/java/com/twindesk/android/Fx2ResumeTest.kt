@@ -12,8 +12,12 @@ import java.security.MessageDigest
 // them. Ignoring a proposal would answer 0, and writing the receive from 0 would ask for the
 // ranges it already has: both fail here.
 class Fx2ResumeTest {
-    private val size = 12L * 1024 * 1024 // 4 ranges of 3 MB
-    private val data = ByteArray(size.toInt()) { ((it * 31 + 7) % 251).toByte() }
+    private companion object {
+        const val size = 12L * 1024 * 1024 // 4 ranges of 3 MB
+        // Only the damaged transfer mutates bytes, on its own copy.
+        val data = ByteArray(size.toInt()) { ((it * 31 + 7) % 251).toByte() }
+    }
+
     private val plan = Fx2.plan(size)
 
     private fun hashesOf(src: ByteArray, at: Long = size, count: Int): List<String> =

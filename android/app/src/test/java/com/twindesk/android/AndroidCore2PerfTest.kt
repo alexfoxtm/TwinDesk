@@ -9,6 +9,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.experimental.LazyApplication
 import org.robolectric.annotation.GraphicsMode
 import java.io.ByteArrayOutputStream
 import java.lang.management.ManagementFactory
@@ -16,6 +17,7 @@ import java.util.Random
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], manifest = Config.NONE)
+@LazyApplication(LazyApplication.LazyLoad.ON)
 class AndroidCore2PerfTest {
     @Test fun iconBudgetMatchesTheSerializerDownToTheLastByte() {
         fun serialized(s: String) = JSONObject().put("icon", s).toString().toByteArray().size - 1

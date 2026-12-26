@@ -215,9 +215,14 @@ class MirrorDragTest {
         assertTrue(sent.all { !it.has("name") && !it.has("data") })
     }
 
-    private fun dragBody(name: String, bytes: ByteArray): Int =
-        msg(Proto.T.PHONE_DRAG_FILE, "name" to name, "data" to Base64.encodeToString(bytes, Base64.NO_WRAP))
-            .toString().toByteArray(Charsets.UTF_8).size
+    private companion object {
+        // Both queue cases use the same zero-filled file. Share only its serialized size.
+        val zeroBody by lazy { dragBody("at-cap.bin", ByteArray(MirrorDrag.MAX_DATA)) }
+
+        fun dragBody(name: String, bytes: ByteArray): Int =
+            msg(Proto.T.PHONE_DRAG_FILE, "name" to name, "data" to Base64.encodeToString(bytes, Base64.NO_WRAP))
+                .toString().toByteArray(Charsets.UTF_8).size
+    }
 
     private fun dragFrames(frames: List<String>): List<JSONObject> =
         frames.map(::JSONObject).filter { it.optString("t") == Proto.T.PHONE_DRAG_FILE }
@@ -226,9 +231,8 @@ class MirrorDragTest {
         // 1 MiB is what Files.kt keeps queued during a phone -> computer file send.
         val socket = QueuedSocket(1024L * 1024)
         connect(core, socket)
-        val zeros = ByteArray(MirrorDrag.MAX_DATA)
-        val atCap = provider.add("at-cap.bin", zeros)
-        val body = dragBody("at-cap.bin", zeros)
+        val atCap = provider.add("at-cap.bin", ByteArray(MirrorDrag.MAX_DATA))
+        val body = zeroBody
         // Alone it fits, so a message-only check would send it; behind the queued send it does not.
         assertTrue("$body alone must fit", body < Proto.MAX_PAYLOAD)
         assertTrue("$body behind 1 MiB must not", body + 1024L * 1024 > Proto.MAX_PAYLOAD)
@@ -262,9 +266,8 @@ class MirrorDragTest {
     }
 
     @Test fun theDragMessageIsJudgedAgainstTheQueueAtTheBoundary() = withCore { core, provider ->
-        val zeros = ByteArray(MirrorDrag.MAX_DATA)
-        val atCap = provider.add("at-cap.bin", zeros)
-        val body = dragBody("at-cap.bin", zeros)
+        val atCap = provider.add("at-cap.bin", ByteArray(MirrorDrag.MAX_DATA))
+        val body = zeroBody
         val edge = Proto.MAX_PAYLOAD - MirrorDrag.QUEUE_ROOM - body
         assertTrue(MirrorDrag.fitsSocket(body, edge.toLong()))
         assertFalse(MirrorDrag.fitsSocket(body, edge + 1L))

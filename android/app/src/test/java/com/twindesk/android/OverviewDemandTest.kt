@@ -171,16 +171,19 @@ class OverviewDemandTest {
         @Suppress("UNCHECKED_CAST") val layout = core.deck.read("layout\$delegate") as MutableState<JSONObject?>
         layout.value = JSONObject("""{"spaces":[{"id":"s","kind":"tiles","pages":[{"id":"x","name":"Work"}]}]}""")
         withOverview({ TilesCard(core) }) { activity ->
-            fun nodes(): List<SemanticsNode> {
-                val compose = activity.get().findViewById<ViewGroup>(android.R.id.content).getChildAt(0) as ViewGroup
-                val out = mutableListOf<SemanticsNode>()
-                fun collect(n: SemanticsNode) { out += n; n.children.forEach(::collect) }
-                collect((compose.getChildAt(0) as ViewRootForTest).semanticsOwner.rootSemanticsNode)
-                return out
+            val compose = activity.get().findViewById<ViewGroup>(android.R.id.content).getChildAt(0) as ViewGroup
+            val owner = (compose.getChildAt(0) as ViewRootForTest).semanticsOwner
+            fun find(text: String, clickable: Boolean = false): SemanticsNode? {
+                fun visit(node: SemanticsNode): SemanticsNode? {
+                    if (node.prop(SemanticsProperties.Text)?.any { it.text == text } == true &&
+                        (!clickable || node.prop(SemanticsActions.OnClick) != null)) return node
+                    return node.children.firstNotNullOfOrNull(::visit)
+                }
+                return visit(owner.rootSemanticsNode)
             }
-            fun shows(text: String) = nodes().any { n -> n.prop(SemanticsProperties.Text)?.any { it.text == text } == true }
+            fun shows(text: String) = find(text) != null
             fun tap(text: String) {
-                val node = nodes().first { n -> n.prop(SemanticsProperties.Text)?.any { it.text == text } == true && n.prop(SemanticsActions.OnClick) != null }
+                val node = checkNotNull(find(text, clickable = true)) { "Missing action: $text" }
                 node.config[SemanticsActions.OnClick].action!!.invoke()
                 settle(100)
             }

@@ -7,11 +7,13 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.experimental.LazyApplication
 
 // Updates.pickApk picks the phone APK for this flavor from a GitHub release, by the names
 // .github/workflows/build-android.yml publishes. The TV APK and any other .apk are never picked.
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], manifest = Config.NONE)
+@LazyApplication(LazyApplication.LazyLoad.ON)
 class ApkPickTest {
     private val tag = "v3.3.4"
     private val tv = "TwinDesk-TV-3.3.4.apk"
