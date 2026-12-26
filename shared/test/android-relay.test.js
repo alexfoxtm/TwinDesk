@@ -162,7 +162,8 @@ test('a viewer of ours: its own scrcpy session, the window\'s input in the pictu
   assert.strictEqual(p.holds, 1);
 });
 
-test('a phone whose adb isn\'t up yet: held up, its session once it is; input before that goes nowhere', async () => {
+test('a phone whose adb isn\'t up yet: held up, its session once it is; input before that goes nowhere', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   FakeSession.made.length = 0;
   const h = hub();
   const p = phoneOf(PIXEL, 'Pixel', '');
@@ -172,7 +173,7 @@ test('a phone whose adb isn\'t up yet: held up, its session once it is; input be
   assert.strictEqual(FakeSession.made.length, 0, 'no session before adb is up');
   h.fire(T.IOS_INPUT, { key: KEY, op: 'button', b: 3 }, 'ryzen'); // nowhere to go yet: no throw
   p.serial = 'S9';
-  await new Promise((r) => setTimeout(r, 700));
+  t.mock.timers.tick(700);
   assert.strictEqual(FakeSession.made.length, 1);
   assert.strictEqual(FakeSession.made[0].serial, 'S9');
   // The session ends (the phone went away): adb let go.

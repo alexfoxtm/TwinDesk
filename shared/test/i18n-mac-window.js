@@ -59,10 +59,11 @@ async function testMode(mode) {
   win.webContents.on('preload-error', (_e, _p, e) => errors.push(String(e)));
   const push = () => win.webContents.send('state', state);
   const source = fs.readFileSync(path.join(dir, 'main.js'), 'utf8');
-  const reloadCode = source.slice(source.indexOf('function changeLanguage()'), source.indexOf('function createWindow()'));
+  const reloadCode = source.match(/^function changeLanguage\(\) \{[^]*?^\}/m)[0];
   // A new language restarts TwinDesk: the real handler relaunches and quits; the "restarted" app
-  // opens the settings window in the saved language, as startup does.
-  const reload = vm.createContext({ app: { relaunch() {}, quit: () => win.loadFile(path.join(dir, 'control.html'), { query: { language: settings.ui.language } }) } });
+  // opens the control window in the saved language, as startup does.
+  const loadSettings = language => win.loadFile(path.join(ROOT, 'mac/settings.html'), { query: { language, pane: 'general' } });
+  const reload = vm.createContext({ app: { relaunch() {}, quit: () => loadFile(settings.ui.language) } });
   const channels = [];
   const connectCalls = [];
   let stateGate;
@@ -114,11 +115,16 @@ async function testMode(mode) {
     const captured = await Promise.race([win.webContents.capturePage(), delay(5000).then(() => { throw new Error('Screenshot timed out: ' + name); })]);
     fs.writeFileSync(path.join(screenshots, mode.replace('/', '-') + '-' + name + '.png'), captured.toPNG());
   };
+  const go = async (id) => {
+    await read('window.didGo = new Promise(resolve => { window.resolveGo = resolve; }); void 0');
+    win.webContents.send('go', id);
+    assert.strictEqual(await read('window.didGo'), id);
+  };
   const inspect = async (kind) => {
     const ids = await read('UI.tabs.filter(d => !d.hidden || !d.hidden(UI.state)).map(d => d.id)');
     for (const id of ids) {
       if (process.env.TWINDESK_I18N_DEBUG) console.log(mode, kind, id);
-      win.webContents.send('go', id); await delay(45);
+      await go(id);
       const selector = '#page-' + id;
       if (!await read(`document.querySelector(${JSON.stringify(selector)}) && !document.querySelector(${JSON.stringify(selector)}).hidden`)) continue;
       seen.add(id);
@@ -234,21 +240,25 @@ async function testMode(mode) {
     state.peers = [];
     state.phone = initialPhone;
     state.net = initialNet;
-    await load('zh-CN');
+    // Both modes use mac/settings.html with their own control preload (#238).
+    await loadSettings('zh-CN');
     assert.strictEqual(await read('document.documentElement.lang'), 'zh-CN');
-    assert.ok(await read('document.querySelector("#page-general").textContent.includes("屏幕录制")'));
+    await read('document.querySelector("#tab-permissions").click()');
+    assert.ok(await read('document.querySelector("#pane-permissions:not([hidden])").textContent.includes("屏幕录制")'));
+    await read('document.querySelector("#tab-general").click()');
     for (const locale of ['en', 'zh-CN']) {
       const loaded = new Promise((r) => win.webContents.once('did-finish-load', r));
       // The first select on General is the font picker: the language one is the select with language values.
       await read(`(() => {
-        const el = [...document.querySelectorAll('#page-general select')].find((s) => [...s.options].some((o) => o.value === 'zh-CN'));
+        const el = [...document.querySelectorAll('#pane-general:not([hidden]) select')].find((s) => [...s.options].some((o) => o.value === 'zh-CN'));
         if (!el) throw new Error('language select not found');
         el.value = ${JSON.stringify(locale)}; el.dispatchEvent(new Event('change'));
       })()`);
-      await loaded; await delay(100);
+      await loaded; await waitForState();
       assert.strictEqual(await read('document.documentElement.lang'), locale);
       assert.strictEqual(store.loadSettings().ui.language, locale);
       assert.strictEqual(settings.ui.tab, 'general');
+      if (locale === 'en') await loadSettings(locale);
     }
     state.ui.setupDone = false;
     state.permissions = { screen: 'denied', accessibility: false, inputMonitoring: false };
@@ -285,6 +295,8 @@ async function testMode(mode) {
       assert.ok(!/The pointer|Keeps the pointer/.test(hint), 'cursor lock does not fall back to English');
     }
     assert.ok((await read('UI.peer(UI.state).thereScreen')).endsWith('的屏幕'), 'remote screen name has a translated suffix');
+    // Register after the shell, so each acknowledgement follows its navigation handler.
+    await read('UI.api.onGo(id => window.resolveGo(id)); void 0');
     await inspect('computer');
     assert.ok(await read('document.querySelector("#page-about").textContent.includes("TwinDesk for Mac")'));
     assert.ok(await read('!document.querySelector("#page-about").textContent.includes("TwinDesk Professional")'));
@@ -294,7 +306,7 @@ async function testMode(mode) {
     if (mode === 'mac') {
       assert.ok(await read('document.querySelector("#page-rezume").textContent.includes("{name}.pdf isn’t there any more")'), 'ReZume preserves literal filenames in diagnostics');
       state.rezume.message = 'ReZume is off on {name}';
-      push(); win.webContents.send('go', 'rezume'); await delay(50);
+      push(); await go('rezume');
       const hint = I18n.create('zh-CN').t(state.rezume.message, { name: state.client.name });
       assert.ok(await read(`document.querySelector('#page-rezume').textContent.includes(${JSON.stringify(hint)})`), 'known ReZume templates still interpolate once');
     }

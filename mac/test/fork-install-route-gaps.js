@@ -9,7 +9,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { spawnSync } = require('node:child_process');
+const { execFile } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -176,7 +176,7 @@ function makeCheckout() {
 }
 
 function run(ctx, args, extra) {
-  return spawnSync(bash, [ctx.script, ...args], {
+  const options = {
     env: {
       PATH: `${ctx.bin}${path.delimiter}/usr/bin${path.delimiter}/bin`,
       HOME: path.join(ctx.tmp, 'home'),
@@ -195,6 +195,12 @@ function run(ctx, args, extra) {
       ...extra,
     },
     encoding: 'utf8',
+  };
+  return new Promise((resolve, reject) => {
+    execFile(bash, [ctx.script, ...args], options, (error, stdout, stderr) => {
+      if (error && !Number.isInteger(error.code)) return reject(error);
+      resolve({ status: error ? error.code : 0, stdout, stderr });
+    });
   });
 }
 
@@ -216,10 +222,10 @@ function commitApk(ctx, bytes) {
   write(path.join(ctx.root, 'android/dist/twindesk-full-3.2.1-aaaaaaaa-full.apk'), bytes || 'commit-apk\n');
 }
 
-function withCheckout(fn) {
+async function withCheckout(fn) {
   const ctx = makeCheckout();
   try {
-    fn(ctx);
+    await fn(ctx);
   } finally {
     fs.rmSync(ctx.tmp, { recursive: true, force: true });
   }
@@ -229,21 +235,15 @@ function installs(calls) {
   return called(calls, 'adb').filter((line) => line.split('\t').includes('install'));
 }
 
-function main() {
-  const failures = [];
-  function check(name, fn) {
-    try {
-      withCheckout(fn);
-    } catch (error) {
-      failures.push(`${name}: ${error.message.split('\n')[0]}`);
-    }
-  }
+async function main() {
+  const cases = [];
+  const check = (name, fn) => cases.push({ name, fn });
 
   // 1. An APK of another app with matching versionCode/versionName is refused.
-  check('wrong-id APK', (ctx) => {
+  check('wrong-id APK', async (ctx) => {
     commitApk(ctx);
     placeBuiltApp(ctx);
-    const result = run(ctx, ['--skip-android', '--skip-mac'], { STUB_APK_PACKAGE: 'com.example.other' });
+    const result = await run(ctx, ['--skip-android', '--skip-mac'], { STUB_APK_PACKAGE: 'com.example.other' });
     assert.notEqual(result.status, 0, 'expected a refusal');
     assert.match(result.stderr, /APK package 'com\.example\.other' is not 'io\.github\.alexfoxtm\.twindesk\.android'/);
     const calls = callsOf(ctx.calls);
@@ -253,58 +253,58 @@ function main() {
   });
 
   // 2. The Mac app must carry this bundle id, a real signature, and the expected team.
-  check('wrong-id Mac app', (ctx) => {
+  check('wrong-id Mac app', async (ctx) => {
     commitApk(ctx);
     placeBuiltApp(ctx, { bundleId: 'com.example.other' });
-    const result = run(ctx, ['--skip-android', '--skip-mac']);
+    const result = await run(ctx, ['--skip-android', '--skip-mac']);
     assert.notEqual(result.status, 0, 'expected a refusal');
     assert.match(result.stderr, /Mac bundle identifier 'com\.example\.other' is not 'io\.github\.alexfoxtm\.twindesk'/);
     assert.equal(called(callsOf(ctx.calls), 'ditto').length, 0);
   });
 
-  check('other-team Mac app', (ctx) => {
+  check('other-team Mac app', async (ctx) => {
     commitApk(ctx);
     placeBuiltApp(ctx);
-    const result = run(ctx, ['--skip-android', '--skip-mac'], { STUB_CODESIGN_TEAM: 'OTHERTEAM1' });
+    const result = await run(ctx, ['--skip-android', '--skip-mac'], { STUB_CODESIGN_TEAM: 'OTHERTEAM1' });
     assert.notEqual(result.status, 0, 'expected a refusal');
     assert.match(result.stderr, /signed by team OTHERTEAM1, not 5H4D7574Z4/);
     assert.equal(called(callsOf(ctx.calls), 'ditto').length, 0);
   });
 
-  check('wrong-id Mac signature', (ctx) => {
+  check('wrong-id Mac signature', async (ctx) => {
     commitApk(ctx);
     placeBuiltApp(ctx);
-    const result = run(ctx, ['--skip-android', '--skip-mac'], { STUB_CODESIGN_ID: 'com.example.other' });
+    const result = await run(ctx, ['--skip-android', '--skip-mac'], { STUB_CODESIGN_ID: 'com.example.other' });
     assert.notEqual(result.status, 0, 'expected a refusal');
     assert.match(result.stderr, /signature identifier 'com\.example\.other' is not 'io\.github\.alexfoxtm\.twindesk'/);
     assert.equal(called(callsOf(ctx.calls), 'ditto').length, 0);
   });
 
-  check('Mac app without a signing team', (ctx) => {
+  check('Mac app without a signing team', async (ctx) => {
     commitApk(ctx);
     placeBuiltApp(ctx);
-    const result = run(ctx, ['--skip-android', '--skip-mac'], { STUB_CODESIGN_NO_TEAM: '1' });
+    const result = await run(ctx, ['--skip-android', '--skip-mac'], { STUB_CODESIGN_NO_TEAM: '1' });
     assert.notEqual(result.status, 0, 'expected a refusal');
     assert.match(result.stderr, /no signing team/);
     assert.equal(called(callsOf(ctx.calls), 'ditto').length, 0);
   });
 
-  check('ad-hoc Mac app', (ctx) => {
+  check('ad-hoc Mac app', async (ctx) => {
     commitApk(ctx);
     placeBuiltApp(ctx);
-    const result = run(ctx, ['--skip-android', '--skip-mac'], { STUB_CODESIGN_ADHOC: '1' });
+    const result = await run(ctx, ['--skip-android', '--skip-mac'], { STUB_CODESIGN_ADHOC: '1' });
     assert.notEqual(result.status, 0, 'expected a refusal');
     assert.match(result.stderr, /ad-hoc signed/);
     assert.equal(called(callsOf(ctx.calls), 'ditto').length, 0);
   });
 
   // 3. A TCP serial that is an emulator is refused before any copy or install.
-  check('TCP emulator serial', (ctx) => {
+  check('TCP emulator serial', async (ctx) => {
     commitApk(ctx);
     placeBuiltApp(ctx);
     write(path.join(ctx.stubDir, 'devices'), 'List of devices attached\n127.0.0.1:5555\tdevice\n');
     write(path.join(ctx.stubDir, 'qemu-127.0.0.1_5555'), '1\n');
-    const result = run(ctx, ['--skip-android', '--skip-mac']);
+    const result = await run(ctx, ['--skip-android', '--skip-mac']);
     assert.notEqual(result.status, 0, 'expected a refusal');
     assert.match(result.stderr, /127\.0\.0\.1:5555 is an emulator; attach one physical device or pass --device/);
     const calls = callsOf(ctx.calls);
@@ -314,11 +314,11 @@ function main() {
   });
 
   // A real phone over TCP (ro.kernel.qemu empty) is still installed on.
-  check('TCP physical serial', (ctx) => {
+  check('TCP physical serial', async (ctx) => {
     commitApk(ctx);
     placeBuiltApp(ctx);
     write(path.join(ctx.stubDir, 'devices'), 'List of devices attached\n192.0.2.7:5555\tdevice\n');
-    const result = run(ctx, ['--skip-android', '--skip-mac']);
+    const result = await run(ctx, ['--skip-android', '--skip-mac']);
     assert.equal(result.status, 0, result.stdout + result.stderr);
     const install = installs(callsOf(ctx.calls));
     assert.equal(install.length, 1, callsOf(ctx.calls).join('\n'));
@@ -326,23 +326,23 @@ function main() {
   });
 
   // 4. The move is not announced before the main-process check and the mv.
-  check('move line order', (ctx) => {
+  check('move line order', async (ctx) => {
     commitApk(ctx);
     placeBuiltApp(ctx);
     placeInstalled(ctx);
     write(path.join(ctx.stubDir, 'ps.mode'), 'before-move-aside');
-    const result = run(ctx, ['--skip-android', '--skip-mac']);
+    const result = await run(ctx, ['--skip-android', '--skip-mac']);
     assert.notEqual(result.status, 0, 'expected a refusal');
     assert.match(result.stderr, /main process is running \(pid 7777\)/);
     assert.doesNotMatch(result.stdout, /moving installed app|moved installed app/);
   });
 
   // 5. The phone step does not claim the Mac was unchanged after it changed.
-  check('phone step, adb missing', (ctx) => {
+  check('phone step, adb missing', async (ctx) => {
     commitApk(ctx);
     placeBuiltApp(ctx);
     fs.rmSync(path.join(ctx.bin, 'adb'));
-    const result = run(ctx, ['--skip-android', '--skip-mac', '--device', '192.0.2.1:5555'], { FORK_INSTALL_ADB: '' });
+    const result = await run(ctx, ['--skip-android', '--skip-mac', '--device', '192.0.2.1:5555'], { FORK_INSTALL_ADB: '' });
     assert.notEqual(result.status, 0, 'expected a refusal');
     assert.doesNotMatch(result.stdout, /Mac install was not changed/);
     const calls = callsOf(ctx.calls);
@@ -359,11 +359,11 @@ function main() {
   });
 
   // The APK disappears after the Mac install: same claim, no apk branch.
-  check('phone step, apk missing', (ctx) => {
+  check('phone step, apk missing', async (ctx) => {
     commitApk(ctx);
     placeBuiltApp(ctx);
     write(path.join(ctx.stubDir, 'delete-apk-after-open'), '1');
-    const result = run(ctx, ['--skip-android', '--skip-mac', '--device', '192.0.2.1:5555']);
+    const result = await run(ctx, ['--skip-android', '--skip-mac', '--device', '192.0.2.1:5555']);
     assert.notEqual(result.status, 0, 'expected a refusal');
     assert.doesNotMatch(result.stdout, /Mac install was not changed/);
     assert.match(result.stdout, /phone: install failed \(no apk to install\)\. The Mac app was already installed\./);
@@ -372,6 +372,14 @@ function main() {
     assert.equal(called(calls, 'open').length, 1, calls.join('\n'));
   });
 
+  // Each case owns its entire checkout, including the stub tools and call log.
+  const failures = [];
+  for (let i = 0; i < cases.length; i += 4) {
+    await Promise.all(cases.slice(i, i + 4).map(async ({ name, fn }) => {
+      try { await withCheckout(fn); }
+      catch (error) { failures.push(`${name}: ${error.message.split('\n')[0]}`); }
+    }));
+  }
   if (failures.length) {
     console.error(`${failures.length} failed:\n${failures.join('\n')}`);
     process.exitCode = 1;

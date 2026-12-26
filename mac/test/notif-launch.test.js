@@ -69,7 +69,7 @@ Module._load = function (id, parent, ...a) {
 };
 
 // The 60 s deadline and the 2 s older-app fallback would hold the process open. They are recorded
-// instead (with unref, cleared on drop); every other timeout is real.
+// instead (with unref, cleared on drop). The fake display needs only an async turn to wake.
 const realSetTimeout = global.setTimeout;
 const realClearTimeout = global.clearTimeout;
 const longTimers = [];
@@ -79,7 +79,7 @@ global.setTimeout = (fn, ms, ...rest) => {
     longTimers.push(t);
     return t;
   }
-  return realSetTimeout(fn, ms, ...rest);
+  return realSetTimeout(fn, ms === 300 ? 0 : ms, ...rest);
 };
 global.clearTimeout = (t) => {
   if (t && typeof t === 'object' && longTimers.includes(t)) { t.cleared = true; return; }

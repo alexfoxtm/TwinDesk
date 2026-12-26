@@ -720,9 +720,10 @@ test('ipc.js: two-way Direct Connect follows up an ignored invite with an authen
   await checkCancelled();
   assert.deepEqual(hellos, [], 'client event cancelled the follow-up dial');
 
-  t.mock.timers.reset();
   // Case 3: Invite is ignored (e.g. peer hosts a phone): follow-up dials with takeover and connects.
   actions.pairWith(B);
+  t.mock.timers.tick(1500); // expire only the invite, then use real timers for TLS
+  t.mock.timers.reset();
   await waitFor(() => link.authed, 'authenticated follow-up dial to connect', 4000);
   assert.deepEqual(hellos, [[B, true]]);
   await waitFor(() => b.user() === ME, 'B to be ours');
@@ -764,13 +765,18 @@ test('ipc.js: follow-up and 800 ms release delay cancel when superseded, when an
     release() { this.current.released = true; },
   };
   link.inbound = () => server.server.current;
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   actions.pairWith(B);
-  await waitFor(() => server.server.current.released, 'follow-up to release current session', 3000);
+  t.mock.timers.tick(1500);
+  assert.ok(server.server.current.released, 'follow-up to release current session');
+  const dial = t.mock.method(link, '_connect');
   actions.disconnect(); // cancels while phone socket is still closing
   holdPhone = false;
   server.server.current = null;
   link.poke();
-  await sleep(450);
+  t.mock.timers.tick(450); // past the 300 ms poke, before discarding any pending timers
+  t.mock.timers.reset();
+  assert.equal(dial.mock.callCount(), 0, 'disconnect prevented even starting a dial');
   assert.deepEqual(hellos, [], 'superseded switch never fired after disconnect');
   link.canConnect = () => true;
   link.inbound = () => null;

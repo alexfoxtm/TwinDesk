@@ -311,11 +311,12 @@ cacheTest('a kill during a build never leaves a dangling published entry', async
 });
 
 cacheTest('two builds recovering one stale lock never take a lock the other booked', async () => {
-  // Each set of rounds has its own cache. The two competitors in a round still share it.
-  await eachScenario(['dead owner', 'no owner', 'live owner'], raceBuilds);
+  // Isolate rounds by checkout. The two rivals still share a cache, a lock and the real grace period.
+  const rounds = [0, 1, 2].flatMap(round => ['dead owner', 'no owner'].map(kind => ({ kind, round })));
+  await Promise.all([eachScenario(rounds, raceBuilds), raceBuilds({ kind: 'live owner' })]);
 }, { timeout: 600000 });
 
-async function raceBuilds(kind) {
+async function raceBuilds({ kind, round }) {
   const ctx = checkout();
   try {
     let r = await run(ctx);
@@ -354,39 +355,37 @@ async function raceBuilds(kind) {
     };
 
     if (kind !== 'live owner') {
-      for (let round = 0; round < 3; round++) {
-        fs.rmSync(lockdir, { recursive: true, force: true });
-        dangling();
-        fs.mkdirSync(lockdir);
-        if (kind === 'dead owner') fs.writeFileSync(path.join(lockdir, 'owner'), `${await deadPid()} token\n`);
-        const first = spawnBuild();
-        await new Promise((resolve) => setTimeout(resolve, 150)); // it is in the recovery branch by now
-        const second = spawnBuild();
-        const exits = Promise.all([first, second].map((child) => new Promise((resolve) => child.on('exit', (code, signal) => resolve({ code, signal })))));
+      fs.rmSync(lockdir, { recursive: true, force: true });
+      dangling();
+      fs.mkdirSync(lockdir);
+      if (kind === 'dead owner') fs.writeFileSync(path.join(lockdir, 'owner'), `${await deadPid()} token\n`);
+      const first = spawnBuild();
+      await new Promise((resolve) => setTimeout(resolve, 150)); // it is in the recovery branch by now
+      const second = spawnBuild();
+      const exits = Promise.all([first, second].map((child) => new Promise((resolve) => child.on('exit', (code, signal) => resolve({ code, signal })))));
 
-        // Sample the lock while both run: a lock booked by a live process must not be removed
-        // or re-booked under it before that process has published.
-        const stolen = [];
-        let last = null;
-        const timer = setInterval(() => {
-          let cur = null;
-          try { cur = fs.readFileSync(path.join(lockdir, 'owner'), 'utf8').trim() || null; } catch { cur = null; }
-          if (last && last !== cur) {
-            let alive = false;
-            try { process.kill(parseInt(last, 10), 0); alive = true; } catch {}
-            if (alive && !resolves()) stolen.push(`${last} -> ${cur || 'removed'}`);
-          }
-          last = cur;
-        }, 1);
-        const [a, b] = await exits;
-        clearInterval(timer);
+      // Sample the lock while both run: a lock booked by a live process must not be removed
+      // or re-booked under it before that process has published.
+      const stolen = [];
+      let last = null;
+      const timer = setInterval(() => {
+        let cur = null;
+        try { cur = fs.readFileSync(path.join(lockdir, 'owner'), 'utf8').trim() || null; } catch { cur = null; }
+        if (last && last !== cur) {
+          let alive = false;
+          try { process.kill(parseInt(last, 10), 0); alive = true; } catch {}
+          if (alive && !resolves()) stolen.push(`${last} -> ${cur || 'removed'}`);
+        }
+        last = cur;
+      }, 1);
+      const [a, b] = await exits;
+      clearInterval(timer);
 
-        assert.deepEqual(stolen, [], `${kind} round ${round}: a live lock was taken: ${stolen.join(', ')}`);
-        assert.equal(a.code, 0, `${kind} round ${round}: first build exit ${a.code} ${a.signal}`);
-        assert.equal(b.code, 0, `${kind} round ${round}: second build exit ${b.code} ${b.signal}`);
-        assert.ok(resolves(), `${kind} round ${round}: the published entry resolves to a payload`);
-        assert.ok(!fs.existsSync(lockdir), `${kind} round ${round}: no lock left behind`);
-      }
+      assert.deepEqual(stolen, [], `${kind} round ${round}: a live lock was taken: ${stolen.join(', ')}`);
+      assert.equal(a.code, 0, `${kind} round ${round}: first build exit ${a.code} ${a.signal}`);
+      assert.equal(b.code, 0, `${kind} round ${round}: second build exit ${b.code} ${b.signal}`);
+      assert.ok(resolves(), `${kind} round ${round}: the published entry resolves to a payload`);
+      assert.ok(!fs.existsSync(lockdir), `${kind} round ${round}: no lock left behind`);
       return;
     }
 

@@ -112,7 +112,8 @@ function direct(t, hosts, opts) {
   return link;
 }
 
-test('Forgetting the only host ends its retries', async (t) => {
+test('Forgetting the only host ends its retries', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const link = direct(t, [HOST]);
   const dialled = [];
   link._connect = (mode, host) => dialled.push(host.id);
@@ -120,13 +121,14 @@ test('Forgetting the only host ends its retries', async (t) => {
   link._scheduleReconnect(20);
   link.forget(HOST.id);
   assert.equal(link.status.state, 'idle');
-  await new Promise((r) => setTimeout(r, 80)); // the old timer dialled `undefined` and threw here
+  t.mock.timers.tick(80); // the old timer dialled `undefined` and threw here
   assert.deepEqual(dialled, []);
   assert.deepEqual(link.hosts, []);
   assert.equal(link.status.state, 'idle');
 });
 
-test('Forgetting the connected host tries the others, and a refused token keeps its message', async (t) => {
+test('Forgetting the connected host tries the others, and a refused token keeps its message', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const other = { ...HOST, id: 'host-2', name: 'Other Mac' };
   const link = direct(t, [HOST, other]);
   const dialled = [];
@@ -137,7 +139,7 @@ test('Forgetting the connected host tries the others, and a refused token keeps 
   assert.deepEqual(link.hosts.map((h) => h.id), ['host-2']);
   assert.ok(link.timers.reconnect, 'the other host is tried');
   link._scheduleReconnect(0);
-  await new Promise((r) => setTimeout(r, 30));
+  t.mock.timers.tick(30);
   assert.deepEqual(dialled, ['host-2']);
 
   link.stopped = { why: 'local', message: '' };
@@ -200,7 +202,8 @@ for (const said of [
   { code: P.E.REPLACED, message: 'Another device took over' },
   { code: P.E.BUSY, message: 'In use by Phone' },
 ]) {
-  test(`Forgetting a host that said ${said.code} tries the others`, async (t) => {
+  test(`Forgetting a host that said ${said.code} tries the others`, (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
     const { link, dialled } = answered(t, said);
     link.forget(HOST.id);
     assert.equal(link.asleep, false);
@@ -210,27 +213,29 @@ for (const said of [
     assert.equal(link.takeover, false, 'Take over was meant for the forgotten host');
     assert.notEqual(link.status.state, 'stopped', 'its status goes too');
     link._scheduleReconnect(0);
-    await new Promise((r) => setTimeout(r, 30));
+    t.mock.timers.tick(30);
     assert.deepEqual(dialled, ['host-2']);
   });
 }
 
-test('Forgetting another host leaves the sleeping one alone', async (t) => {
+test('Forgetting another host leaves the sleeping one alone', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const { link, dialled } = answered(t, { code: P.E.ASLEEP, message: 'Asleep' });
   link.forget(OTHER.id);
   assert.equal(link.asleep, true);
   assert.equal(link.status.message, 'Computer asleep');
   link._scheduleReconnect(0);
-  await new Promise((r) => setTimeout(r, 30));
+  t.mock.timers.tick(30);
   assert.deepEqual(dialled, [], 'it still wakes us itself');
 });
 
-test('Forgetting the current host after a Disconnect dials nobody', async (t) => {
+test('Forgetting the current host after a Disconnect dials nobody', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const { link, dialled } = answered(t, { code: P.E.ASLEEP, message: 'Asleep' });
   link.disconnect();
   link.forget(HOST.id);
   link._scheduleReconnect(0);
-  await new Promise((r) => setTimeout(r, 30));
+  t.mock.timers.tick(30);
   assert.deepEqual(dialled, []);
   assert.deepEqual(link.stopped, { why: 'local', message: '' });
   assert.equal(link.status.state, 'stopped');
@@ -258,35 +263,38 @@ test('Standing by drops Take over: the automatic dial after it evicts nobody', (
 });
 
 // Connect pressed while this Mac cannot dial (canConnect), then the dial after it is free again.
-async function pressedWhileHeld(t, held) {
+function pressedWhileHeld(t, held) {
   const state = { held };
   const link = direct(t, [HOST], { canConnect: () => !state.held, inbound: () => state.held });
   const takeovers = [];
   link._connect = () => takeovers.push(link.takeover);
   link.connect(true);
-  await new Promise((r) => setTimeout(r, 30));
+  t.mock.timers.tick(30);
   assert.equal(link.status.state, 'standby');
   assert.deepEqual(takeovers, []);
   state.held = null;
   link.poke(); // that session ended (mac/peer.js)
-  await new Promise((r) => setTimeout(r, 350));
+  t.mock.timers.tick(350);
   return { link, takeovers };
 }
 
-test('Connect that finds this Mac in use drops Take over: the dial hours later evicts nobody', async (t) => {
-  const { link, takeovers } = await pressedWhileHeld(t, { deviceId: 'phone', released: false });
+test('Connect that finds this Mac in use drops Take over: the dial hours later evicts nobody', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { link, takeovers } = pressedWhileHeld(t, { deviceId: 'phone', released: false });
   assert.deepEqual(takeovers, [false]);
   link.connect(true); // pressed again: this one does take over
-  await new Promise((r) => setTimeout(r, 30));
+  t.mock.timers.tick(30);
   assert.deepEqual(takeovers, [false, true]);
 });
 
-test('Connect that let a slow phone go still takes over once its socket closed', async (t) => {
-  const { takeovers } = await pressedWhileHeld(t, { deviceId: 'phone', released: true });
+test('Connect that let a slow phone go still takes over once its socket closed', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { takeovers } = pressedWhileHeld(t, { deviceId: 'phone', released: true });
   assert.deepEqual(takeovers, [true]);
 });
 
-test('Forgetting the sleeping host after a pairing attempt tries the others', async (t) => {
+test('Forgetting the sleeping host after a pairing attempt tries the others', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   for (const said of [{ code: P.E.ASLEEP }, { code: P.E.BUSY }, { code: P.E.RELEASED }]) {
     const { link, dialled } = answered(t, said);
     dialled.length = 0;
@@ -301,12 +309,13 @@ test('Forgetting the sleeping host after a pairing attempt tries the others', as
     assert.equal(link.view().status.busy, '');
     assert.equal(link.stopped, null);
     link._scheduleReconnect(0);
-    await new Promise((r) => setTimeout(r, 30));
+    t.mock.timers.tick(30);
     assert.equal(dialled.at(-1), 'host-2', said.code);
   }
 });
 
-test('Forgetting the sleeping host after a pairing attempt keeps a Disconnect', async (t) => {
+test('Forgetting the sleeping host after a pairing attempt keeps a Disconnect', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const { link, dialled } = answered(t, { code: P.E.ASLEEP });
   link.disconnect();
   link.startPairing({ address: '127.0.0.1', port: 9, name: 'Third Mac' });
@@ -315,7 +324,7 @@ test('Forgetting the sleeping host after a pairing attempt keeps a Disconnect', 
   dialled.length = 0;
   link.forget(HOST.id);
   link._scheduleReconnect(0);
-  await new Promise((r) => setTimeout(r, 30));
+  t.mock.timers.tick(30);
   assert.deepEqual(dialled, []);
   assert.deepEqual(link.stopped, { why: 'local', message: '' });
 });

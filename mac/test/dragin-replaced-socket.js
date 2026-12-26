@@ -76,12 +76,16 @@ function replaced() {
 
 // The live session still starts and cancels, including on its promoted socket.
 {
+  const { mock } = require('node:test');
+  mock.timers.enable({ apis: ['setTimeout'] });
   const { server, dragIn, B } = replaced();
   B.alt = socket(); // the session moved to its other path: same session, another socket
   post(server, start('two'), B, B.alt);
   assert.equal(dragIn.cur.id, 'two', 'the live session starts a drag on its promoted socket');
   post(server, cancel('two'), B, B.ws);
   assert.equal(dragIn.cur, null, 'the live session cancels its own drag');
+  mock.timers.tick(1000); // run both delayed scratch-directory removals
+  mock.timers.reset();
   assert.deepEqual(server.sent.map((m) => [m.drag, m.result]), [['one', 'cancelled'], ['two', 'cancelled']]);
 }
 

@@ -9,7 +9,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { spawnSync } = require('node:child_process');
+const { execFile } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -177,7 +177,7 @@ function makeCheckout() {
 }
 
 function run(ctx, args, extra) {
-  return spawnSync(bash, [ctx.script, ...args], {
+  const options = {
     env: {
       PATH: `${ctx.bin}${path.delimiter}/usr/bin${path.delimiter}/bin`,
       HOME: path.join(ctx.tmp, 'home'),
@@ -194,6 +194,12 @@ function run(ctx, args, extra) {
       ...extra,
     },
     encoding: 'utf8',
+  };
+  return new Promise((resolve, reject) => {
+    execFile(bash, [ctx.script, ...args], options, (error, stdout, stderr) => {
+      if (error && !Number.isInteger(error.code)) return reject(error);
+      resolve({ status: error ? error.code : 0, stdout, stderr });
+    });
   });
 }
 
@@ -209,49 +215,43 @@ function commitApk(ctx) {
   write(path.join(ctx.root, 'android/dist/twindesk-full-3.2.1-aaaaaaaa-full.apk'), 'commit-apk\n');
 }
 
-function withCheckout(fn) {
+async function withCheckout(fn) {
   const ctx = makeCheckout();
   try {
-    fn(ctx);
+    await fn(ctx);
   } finally {
     fs.rmSync(ctx.tmp, { recursive: true, force: true });
   }
 }
 
-function main() {
-  const failures = [];
-  function check(name, fn) {
-    try {
-      withCheckout(fn);
-    } catch (error) {
-      failures.push(`${name}: ${error.message.split('\n')[0]}`);
-    }
-  }
+async function main() {
+  const cases = [];
+  const check = (name, fn) => cases.push({ name, fn });
 
   // 1. Another team's Mac app is refused with no environment variable set.
-  check('other-team Mac app refused by default', (ctx) => {
+  check('other-team Mac app refused by default', async (ctx) => {
     commitApk(ctx);
     placeBuiltApp(ctx);
-    const result = run(ctx, ['--skip-android', '--skip-mac'], { STUB_CODESIGN_TEAM: 'OTHERTEAM1' });
+    const result = await run(ctx, ['--skip-android', '--skip-mac'], { STUB_CODESIGN_TEAM: 'OTHERTEAM1' });
     assert.notEqual(result.status, 0, 'expected a refusal');
     assert.match(result.stderr, /signed by team OTHERTEAM1, not 5H4D7574Z4/);
     assert.equal(called(callsOf(ctx.calls), 'ditto').length, 0, callsOf(ctx.calls).join('\n'));
   });
 
   // 2. The pinned team passes and the Mac install goes ahead.
-  check('pinned team passes', (ctx) => {
+  check('pinned team passes', async (ctx) => {
     commitApk(ctx);
     placeBuiltApp(ctx);
-    const result = run(ctx, ['--skip-android', '--skip-mac'], { STUB_CODESIGN_TEAM: pinnedTeam });
+    const result = await run(ctx, ['--skip-android', '--skip-mac'], { STUB_CODESIGN_TEAM: pinnedTeam });
     assert.equal(result.status, 0, result.stdout + result.stderr);
     assert.equal(called(callsOf(ctx.calls), 'ditto').length, 1, callsOf(ctx.calls).join('\n'));
   });
 
   // 3. An explicit --device naming an emulator-* serial is refused.
-  check('explicit emulator-* serial refused', (ctx) => {
+  check('explicit emulator-* serial refused', async (ctx) => {
     commitApk(ctx);
     placeBuiltApp(ctx);
-    const result = run(ctx, ['--skip-android', '--skip-mac', '--device', 'emulator-5554'],
+    const result = await run(ctx, ['--skip-android', '--skip-mac', '--device', 'emulator-5554'],
       { STUB_CODESIGN_TEAM: pinnedTeam });
     assert.notEqual(result.status, 0, 'expected a refusal');
     assert.match(result.stderr, /emulator-5554 is an emulator; --device must name a physical device/);
@@ -261,11 +261,11 @@ function main() {
   });
 
   // 4. A TCP serial that is an emulator is refused even when given explicitly.
-  check('explicit TCP emulator serial refused', (ctx) => {
+  check('explicit TCP emulator serial refused', async (ctx) => {
     commitApk(ctx);
     placeBuiltApp(ctx);
     write(path.join(ctx.stubDir, 'qemu-127.0.0.1_5555'), '1\n');
-    const result = run(ctx, ['--skip-android', '--skip-mac', '--device', '127.0.0.1:5555'],
+    const result = await run(ctx, ['--skip-android', '--skip-mac', '--device', '127.0.0.1:5555'],
       { STUB_CODESIGN_TEAM: pinnedTeam });
     assert.notEqual(result.status, 0, 'expected a refusal');
     assert.match(result.stderr, /127\.0\.0\.1:5555 is an emulator; --device must name a physical device/);
@@ -275,10 +275,10 @@ function main() {
   });
 
   // 5. An explicit --device naming a physical phone reaches the install step.
-  check('explicit physical serial installs', (ctx) => {
+  check('explicit physical serial installs', async (ctx) => {
     commitApk(ctx);
     placeBuiltApp(ctx);
-    const result = run(ctx, ['--skip-android', '--skip-mac', '--device', '192.0.2.7:5555'],
+    const result = await run(ctx, ['--skip-android', '--skip-mac', '--device', '192.0.2.7:5555'],
       { STUB_CODESIGN_TEAM: pinnedTeam });
     assert.equal(result.status, 0, result.stdout + result.stderr);
     const install = installs(callsOf(ctx.calls));
@@ -286,6 +286,14 @@ function main() {
     assert.deepEqual(install[0].split('\t').slice(2, 5), ['-s', '192.0.2.7:5555', 'install']);
   });
 
+  // Each case owns its entire checkout, including the stub tools and call log.
+  const failures = [];
+  for (let i = 0; i < cases.length; i += 4) {
+    await Promise.all(cases.slice(i, i + 4).map(async ({ name, fn }) => {
+      try { await withCheckout(fn); }
+      catch (error) { failures.push(`${name}: ${error.message.split('\n')[0]}`); }
+    }));
+  }
   if (failures.length) {
     console.error(`${failures.length} failed:\n${failures.join('\n')}`);
     process.exitCode = 1;

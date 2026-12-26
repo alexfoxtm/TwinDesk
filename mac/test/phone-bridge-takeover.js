@@ -44,7 +44,14 @@ const { AppPanel } = require('../app-panel.js');
 const P = require('../../shared/protocol.js');
 process.on('exit', () => fs.rmSync(userData, { recursive: true, force: true }));
 
-const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+// Let the bridge finish each async lookup before advancing the next timer.
+async function advance(t, ms) {
+  await new Promise(resolve => setImmediate(resolve));
+  for (let elapsed = 0; elapsed < ms; elapsed += 10) {
+    t.mock.timers.tick(10);
+    await new Promise(resolve => setImmediate(resolve));
+  }
+}
 
 function phone(id, address) {
   return { deviceId: id, name: id, os: 'android', transport: 'ip', address };
@@ -230,7 +237,8 @@ test('the adb poll and the phone clipboard poll wait until a phone can use them'
   }
 });
 
-test('a second Android phone releases the first and looks that phone up', async () => {
+test('a second Android phone releases the first and looks that phone up', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   for (const input of ['adb', 'phone']) {
   const h = harness(input);
   try {
@@ -264,7 +272,7 @@ test('a second Android phone releases the first and looks that phone up', async 
     assert.equal(h.calls.views, 1);
     assert.equal(h.calls.mouse, input === 'adb' ? 1 : 0);
     h.phoneHub.adb = { wifi: true, address: '10.1.1.8', port: 38000, devOptions: true, canEnable: true, full: true, net: true };
-    await wait(200);
+    await advance(t, 200);
     assert.ok(h.calls.devices > 0);
     assert.equal(h.bridge.serial, null);
     assert.equal(h.bridge.control, null);
@@ -283,7 +291,8 @@ test('a second Android phone releases the first and looks that phone up', async 
   }
 });
 
-test('a device lookup that fails after another phone is selected is not that phone’s failure', async () => {
+test('a device lookup that fails after another phone is selected is not that phone’s failure', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const h = harness();
   try {
     let rejectLookup;
@@ -293,14 +302,14 @@ test('a device lookup that fails after another phone is selected is not that pho
     h.server.current = a;
     h.phoneHub.adb = { wifi: true, address: '10.0.0.2', port: 37000, devOptions: true, canEnable: true, full: true, net: true };
     h.server.emit('client', a);
-    await wait(80);
+    await advance(t, 80);
     assert.equal(h.calls.devices, 1);
     assert.equal(typeof rejectLookup, 'function');
     h.server.current = b;
     h.server.emit('client', b);
     h.server.emit('closed', a);
     rejectLookup(new Error('lookup failed'));
-    await wait(250);
+    await advance(t, 250);
     assert.equal(h.bridge.state, 'connecting');
     assert.equal(h.bridge.message, 'Waiting for the phone…');
     assert.equal(h.bridge.serial, null);
@@ -481,7 +490,8 @@ test('Mesh phone input and adb pairing accept a fresh view of the current phone'
   }
 });
 
-test('Mesh queued phone input keeps the owner it was scheduled for', async () => {
+test('Mesh queued phone input keeps the owner it was scheduled for', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const h = harness('phone', MeshBridge);
   try {
     const a = phone('phone-a', '10.0.0.2');
@@ -496,7 +506,7 @@ test('Mesh queued phone input keeps the owner it was scheduled for', async () =>
     h.server.emit(`t:${P.T.PHONE_INPUT}`, { on: false }, b); // B's message clears the owner
     assert.equal(h.bridge._inputId, null);
 
-    await wait(90); // past SCROLL_MS (60)
+    await advance(t, 90); // past SCROLL_MS (60)
     assert.equal(h.sent.filter(({ msg }) => msg.t === P.T.PHONE_IN && msg.a === 's').length, 0,
       'A’s queued scroll reached B after the owner was cleared');
   } finally {
