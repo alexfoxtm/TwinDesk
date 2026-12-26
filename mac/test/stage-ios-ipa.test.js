@@ -5,7 +5,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { execFileSync, spawnSync } = require('node:child_process');
+const { execFile, execFileSync, spawnSync } = require('node:child_process');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -41,7 +41,7 @@ rm -rf "$W"
 function git(repo, ...args) { return execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim(); }
 const sha = (file) => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 
-test('staging builds once per ios/ tree, validates, replaces atomically and keeps the cache on failure', { skip: process.platform !== 'darwin' }, (t) => {
+test('staging builds once per ios/ tree, validates, replaces atomically and keeps the cache on failure', { skip: process.platform !== 'darwin' }, async (t) => {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'stage-ios-test-'));
   t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
   const repo = path.join(temp, 'repo');
@@ -61,13 +61,34 @@ test('staging builds once per ios/ tree, validates, replaces atomically and keep
 
   const ipa = path.join(out, 'TwinDesk.ipa');
   const stamp = path.join(out, 'TwinDesk.ipa.stamp');
-  const builds = () => (fs.existsSync(count) ? fs.readFileSync(count, 'utf8').trim().split('\n').length : 0);
-  const run = (env = {}) => spawnSync('bash', [SCRIPT, '--repo', repo, '--out', out], {
-    encoding: 'utf8', env: { ...process.env, NODE: process.execPath, TMPDIR: temp, TWINDESK_STAGE_IOS_BUILD: build,
-      STAGE_COUNT: count, STAGE_VERSION: '3.2.1', ...env } });
-  const fields = () => Object.fromEntries(fs.readFileSync(stamp, 'utf8').trim().split('\n').map((l) => l.split('=')));
+  const builds = (file = count) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim().split('\n').length : 0);
+  const run = (env = {}, dest = out, log = count) => new Promise((resolve, reject) => {
+    execFile('bash', [SCRIPT, '--repo', repo, '--out', dest], {
+      encoding: 'utf8', env: { ...process.env, NODE: process.execPath, TMPDIR: temp, TWINDESK_STAGE_IOS_BUILD: build,
+        STAGE_COUNT: log, STAGE_VERSION: '3.2.1', ...env },
+    }, (error, stdout, stderr) => {
+      if (error && !Number.isInteger(error.code)) return reject(error);
+      resolve({ status: error ? error.code : 0, stdout, stderr });
+    });
+  });
+  const fields = (file = stamp) => Object.fromEntries(fs.readFileSync(file, 'utf8').trim().split('\n').map((l) => l.split('=')));
 
-  let r = run();
+  // Snapshot a known-good cache per variant. The repo stays at the same HEAD
+  // until all children exit. Each has its own output, lock and build count.
+  async function variants(cases, check) {
+    for (let i = 0; i < cases.length; i += 4) {
+      const results = await Promise.allSettled(cases.slice(i, i + 4).map(async variant => {
+        const dir = fs.mkdtempSync(path.join(temp, 'variant-'));
+        const dest = path.join(dir, 'cache');
+        const log = path.join(dir, 'count');
+        fs.cpSync(out, dest, { recursive: true });
+        await check(variant, dest, path.join(dest, 'TwinDesk.ipa'), path.join(dest, 'TwinDesk.ipa.stamp'), log);
+      }));
+      for (const result of results) if (result.status === 'rejected') throw result.reason;
+    }
+  }
+
+  let r = await run();
   assert.equal(r.status, 0, r.stderr);
   assert.equal(builds(), 1);
   const tree = git(repo, 'rev-parse', 'HEAD:ios');
@@ -76,7 +97,7 @@ test('staging builds once per ios/ tree, validates, replaces atomically and keep
   assert.ok(!fs.readFileSync(count, 'utf8').includes(repo), 'built from an export of HEAD, not the working tree');
   assert.deepEqual(fs.readdirSync(out).sort(), ['TwinDesk.ipa', 'TwinDesk.ipa.stamp'], 'no temporary or lock files left');
 
-  r = run();
+  r = await run();
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /up to date/);
   assert.equal(builds(), 1, 'same HEAD:ios: no rebuild');
@@ -85,7 +106,7 @@ test('staging builds once per ios/ tree, validates, replaces atomically and keep
   fs.writeFileSync(path.join(repo, 'network', 'go.mod'), 'module test.local');
   git(repo, 'add', 'network');
   git(repo, '-c', 'user.name=t', '-c', 'user.email=t@example.test', 'commit', '-qm', 'network');
-  r = run({ STAGE_REQUIRE_NETWORK: '1' });
+  r = await run({ STAGE_REQUIRE_NETWORK: '1' });
   assert.equal(r.status, 0, r.stderr);
   assert.equal(builds(), 2, 'a change to the embedded engine rebuilds the IPA');
   assert.equal(fields().ios, tree);
@@ -95,41 +116,41 @@ test('staging builds once per ios/ tree, validates, replaces atomically and keep
   fs.writeFileSync(path.join(repo, 'ios', 'project.yml'), 'name: TwinDesk\n# 2\n');
   git(repo, '-c', 'user.name=t', '-c', 'user.email=t@example.test', 'commit', '-qam', 'two');
   const before = [fs.readFileSync(ipa), fs.readFileSync(stamp, 'utf8')];
-  for (const mode of ['fail', 'invalid', 'original', 'wrong-build']) {
-    r = run({ STAGE_MODE: mode, STAGE_VERSION: '3.2.2' });
+  await variants(['fail', 'invalid', 'original', 'wrong-build'], async (mode, dest, ipa, stamp, log) => {
+    const r = await run({ STAGE_MODE: mode, STAGE_VERSION: '3.2.2' }, dest, log);
     assert.equal(r.status, 1, mode);
     assert.match(r.stderr, /keeping the cached IPA \(3\.2\.1\)/, mode);
     assert.deepEqual([fs.readFileSync(ipa), fs.readFileSync(stamp, 'utf8')], before, mode);
-    assert.deepEqual(fs.readdirSync(out).sort(), ['TwinDesk.ipa', 'TwinDesk.ipa.stamp']);
-  }
+    assert.deepEqual(fs.readdirSync(dest).sort(), ['TwinDesk.ipa', 'TwinDesk.ipa.stamp']);
+  });
   const n = builds();
-  r = run({ STAGE_VERSION: '3.2.2' });
+  r = await run({ STAGE_VERSION: '3.2.2' });
   assert.equal(r.status, 0, r.stderr);
   assert.equal(builds(), n + 1, 'a new HEAD:ios rebuilds');
   assert.equal(fields().ios, git(repo, 'rev-parse', 'HEAD:ios'));
   assert.equal(fields().version, '3.2.2');
 
   // Missing, mismatched or corrupt staged files rebuild; the stamp always names the IPA beside it.
-  for (const breakIt of [() => fs.rmSync(stamp), () => fs.rmSync(ipa), () => fs.appendFileSync(ipa, 'x'),
-    () => fs.writeFileSync(stamp, fs.readFileSync(stamp, 'utf8').replace(/version=.*/, 'version=9.9.9')),
-    () => fs.writeFileSync(ipa, 'not a zip')]) {
-    breakIt();
-    const m = builds();
-    r = run({ STAGE_VERSION: '3.2.2' });
+  await variants([(ipa, stamp) => fs.rmSync(stamp), ipa => fs.rmSync(ipa), ipa => fs.appendFileSync(ipa, 'x'),
+    (ipa, stamp) => fs.writeFileSync(stamp, fs.readFileSync(stamp, 'utf8').replace(/version=.*/, 'version=9.9.9')),
+    ipa => fs.writeFileSync(ipa, 'not a zip')], async (breakIt, dest, ipa, stamp, log) => {
+    breakIt(ipa, stamp);
+    const m = builds(log);
+    const r = await run({ STAGE_VERSION: '3.2.2' }, dest, log);
     assert.equal(r.status, 0, r.stderr);
-    assert.equal(builds(), m + 1);
-    assert.equal(fields().sha256, sha(ipa));
-  }
+    assert.equal(builds(log), m + 1);
+    assert.equal(fields(stamp).sha256, sha(ipa));
+  });
   // Nothing valid cached and the build fails: no stamp or IPA is invented.
   fs.rmSync(out, { recursive: true });
-  r = run({ STAGE_MODE: 'fail' });
+  r = await run({ STAGE_MODE: 'fail' });
   assert.equal(r.status, 1);
   assert.doesNotMatch(r.stderr, /keeping/);
   assert.deepEqual(fs.readdirSync(out), []);
   // A live lock from another run is respected; relative output is refused.
   fs.mkdirSync(path.join(out, '.stage.lock'));
   fs.writeFileSync(path.join(out, '.stage.lock', 'pid'), String(process.pid));
-  r = run();
+  r = await run();
   assert.equal(r.status, 1);
   assert.match(r.stderr, /another staging run/);
   fs.rmSync(path.join(out, '.stage.lock'), { recursive: true });

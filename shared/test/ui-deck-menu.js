@@ -294,14 +294,17 @@ test('a disabled item is skipped by the walk', () => {
   assert.equal(d.document.activeElement, items[0], 'End is the last enabled item, not the disabled one');
 });
 
-test('an item still adds its space and closes the menu', async () => {
+test('an item still adds its space and closes the menu', async (t) => {
+  // Mount after installing the clock so the VM receives the test's timers.
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const d = mount(deckLayout());
   const before = d.layout.spaces.length;
   open(d);
   d.items()[0].onclick();
   assert.equal(d.menu().classList.contains('open'), false, 'the menu closes after the action');
   assert.equal(d.trigger().getAttribute('aria-expanded'), 'false', 'the redrawn trigger is collapsed');
-  await new Promise((r) => setTimeout(r, 350)); // the page saves a moment after the edit
+  t.mock.timers.tick(350);
+  await new Promise(resolve => setImmediate(resolve));
   assert.equal(d.saved.length, 1, 'the new space was saved');
   assert.equal(d.saved[0].spaces.length, before + 1, 'Tile space added one space');
 });

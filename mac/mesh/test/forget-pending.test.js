@@ -14,7 +14,7 @@ const https = require('node:https');
 const Module = require('node:module');
 const os = require('node:os');
 const path = require('node:path');
-const { test, after } = require('node:test');
+const { test, after, describe } = require('node:test');
 const { startClock } = require('./lib/run.js');
 const { InputLane } = require('../../../shared/inputlane');
 const { attachServer } = require('../../../shared/meshfx');
@@ -208,6 +208,10 @@ function put(port, token, id) {
   });
 }
 
+// Each socket case creates a private server, storage and temporary files.
+const socketCases = [];
+const socketTest = (name, fn) => socketCases.push([name, fn]);
+
 // A device that ignores the close frame keeps its socket open, and can still send: there, on its input
 // lane (UDP, beside the socket) and with its fast-files token (HTTPS).
 for (const [why, end, os, code] of [
@@ -215,7 +219,7 @@ for (const [why, end, os, code] of [
   ['disconnected', (n, id) => n.server.release(n.server.clients.get(id)), P.OS.WIN, P.E.RELEASED],
   ['disconnected phone', (n) => n.server.releasePhone(), P.OS.ANDROID, P.E.RELEASED],
 ]) {
-  test(`a ${why} device's lane and token end at once, and its socket within a second or so`, async (t) => {
+  socketTest(`a ${why} device's lane and token end at once, and its socket within a second or so`, async (t) => {
     const { node, close, rawConnect, waitFor } = require('./lib/mesh.js');
     const storage = memoryStorage();
     storage.write('paired.json', [{ id: ID, name: 'PC', os, tokenHash: P.sha256Hex(TOKEN) }]);
@@ -322,7 +326,7 @@ for (const [why, end] of [
   ['forgotten', (n) => n.hub.forgetPeer(ID)],
   ['disconnected', (n) => n.server.release(n.server.clients.get(ID))],
 ]) {
-  test(`a ${why} device's files on their way are cut at once, another device's go on`, async (t) => {
+  socketTest(`a ${why} device's files on their way are cut at once, another device's go on`, async (t) => {
     const { n, waitFor, a, b } = await two(t);
     for (const d of [a, b]) {
       d.client.send({ t: P.T.FILE_OFFER, id: 'f', name: 'late.txt', size: 8 });
@@ -356,7 +360,7 @@ for (const [what, away, saved] of [
   ['is replaced by its own new connection', () => {}, false],
   ['stays', null, true],
 ]) {
-  test(`a device that ${what} while Finder answers ${saved ? 'has its file taken' : 'leaves nothing in Receiving'}`, async (t) => {
+  socketTest(`a device that ${what} while Finder answers ${saved ? 'has its file taken' : 'leaves nothing in Receiving'}`, async (t) => {
     const { n, waitFor, a } = await two(t);
     let found;
     a.drop._destination = () => new Promise((r) => { found = () => r(a.dir); }); // Finder is slow to answer
@@ -379,3 +383,7 @@ for (const [what, away, saved] of [
     assert.equal(fs.readdirSync(a.dir).length, saved ? 1 : 0);
   });
 }
+
+describe('Ending Mesh sessions', { concurrency: 3 }, () => {
+  for (const [name, fn] of socketCases) test(name, fn);
+});

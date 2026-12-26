@@ -21,9 +21,13 @@ const store = require('../store.js');
 const P = require('../../shared/protocol.js');
 const { loadTestCert, waitFor } = require('../mesh/test/lib/mesh.js');
 
+const { startClock } = require('../mesh/test/lib/run.js');
+
 const HEX64 = /^[0-9a-f]{64}$/;
 
 test('Direct mode pairing', async (t) => {
+  // Run the real reconnect backoff on the same clock as the loopback fixture.
+  const stopClock = startClock();
   // A fresh temporary profile per run (mkdtemp is unique per process), never a real profile.
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), `twindesk-direct-pairing-${process.pid}-`));
   const realProfile = process.env.MACSHARE_PROFILE || path.join(os.homedir(), 'Library', 'Application Support', 'io.github.alexfoxtm.twindesk');
@@ -42,6 +46,7 @@ test('Direct mode pairing', async (t) => {
     await waitFor(() => server.sockets.size === 0, 'the host sockets to close', 5000);
     fs.rmSync(profile, { recursive: true, force: true });
   });
+  t.after(stopClock);
   server.https.listen(0, '127.0.0.1');
   await once(server.https, 'listening');
   const port = server.https.address().port;
