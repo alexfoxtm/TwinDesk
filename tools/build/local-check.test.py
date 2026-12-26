@@ -696,7 +696,8 @@ class Gate(unittest.TestCase):
             self.assertEqual(holder.stdout.readline().strip(), 'held')
             code, out = self.gate()
             self.assertEqual(code, 2, out)
-            self.assertIn('lock busy', open(self.receipt()['log']).read())
+            with open(self.receipt()['log']) as log:
+                self.assertIn('lock busy', log.read())
         finally:
             self.assertEqual(LC.end_group(holder), [])
             holder.stdout.close()
@@ -928,10 +929,68 @@ class Text(unittest.TestCase):
 
 
 class Locks(unittest.TestCase):
+    def setUp(self):
+        self.work = tempfile.mkdtemp(prefix='lcl-')
+        self.addCleanup(shutil.rmtree, self.work, True)
+        self.lock = LC.FileLock(os.path.join(self.work, 'some.lock'))
+        self.addCleanup(self.lock.release)
+
+    def test_a_blocking_wait_gets_a_turn_between_contenders(self):
+        # Each contender gives the other time to wake, then queues again during its turn.
+        code = """import fcntl, sys, time
+with open(sys.argv[1], 'a') as f:
+    for i in range(200):
+        fcntl.flock(f, fcntl.LOCK_EX)
+        if not i: print('held', flush=True)
+        time.sleep(0.03)
+        fcntl.flock(f, fcntl.LOCK_UN)
+        time.sleep(0.002)
+"""
+        for _ in range(2):
+            child = subprocess.Popen([sys.executable, '-IS', '-c', code, self.lock.path],
+                                     stdout=subprocess.PIPE)
+            self.addCleanup(child.stdout.close)
+            self.addCleanup(end_own, child)
+            self.assertEqual(child.stdout.readline(), b'held\n')
+        with mock.patch.object(fcntl, 'flock', wraps=fcntl.flock) as flock:
+            self.assertTrue(self.lock.acquire(time.monotonic() + 2))
+            self.assertEqual(flock.call_count, 1, 'retried a nonblocking probe')
+        with open(self.lock.path, 'a') as other, self.assertRaises(BlockingIOError):
+            fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def test_wait_timeout_and_interrupt_leave_no_lock_or_descriptor(self):
+        wanted = [('xcode', self.lock)]
+        with open(self.lock.path, 'a') as holder:
+            fcntl.flock(holder, fcntl.LOCK_EX)
+            before = set(os.listdir('/dev/fd'))
+            start = time.monotonic()
+            self.assertEqual(LC.acquire_all(wanted, start + 0.25), 'xcode')
+            self.assertTrue(0.25 <= time.monotonic() - start < 0.75)
+            self.assertIsNone(self.lock.fd)
+            self.assertEqual(set(os.listdir('/dev/fd')), before)
+            with mock.patch.object(self.lock, '_wait', side_effect=AssertionError):
+                self.assertEqual(LC.acquire_all(wanted, time.monotonic() + 5, {'xcode'}), 'xcode')
+
+            original = signal.signal(signal.SIGINT, lambda sig, frame: LC.SIGNALS.append(sig))
+            try:
+                with mock.patch.object(LC, 'SIGNALS', []):
+                    timer = threading.Timer(0.15, signal.raise_signal, [signal.SIGINT])
+                    start = time.monotonic()
+                    timer.start()
+                    try:
+                        with self.assertRaises(LC.Interrupted):
+                            LC.acquire_all(wanted, start + 5)
+                    finally:
+                        timer.join()
+                    self.assertLess(time.monotonic() - start, 1)
+            finally:
+                signal.signal(signal.SIGINT, original)
+            self.assertIsNone(self.lock.fd)
+            self.assertEqual(set(os.listdir('/dev/fd')), before)
+        self.assertTrue(self.lock.try_acquire())
+
     def test_a_replaced_lock_file_is_locked_again(self):
-        work = os.path.realpath(tempfile.mkdtemp(prefix='lcl-'))
-        self.addCleanup(shutil.rmtree, work, True)
-        path = os.path.join(work, 'some.lock')
+        path = self.lock.path
         real, calls = fcntl.flock, []
 
         def flock(fd, how):
@@ -941,11 +1000,29 @@ class Locks(unittest.TestCase):
             calls.append(fd)
             return real(fd, how)
 
-        lock = LC.FileLock(path)
         with mock.patch.object(LC.fcntl, 'flock', flock):
-            self.assertTrue(lock.acquire(time.monotonic() + 5))
-        self.addCleanup(lock.release)
-        self.assertEqual(os.fstat(lock.fd).st_ino, os.stat(path).st_ino)
+            self.assertTrue(self.lock.acquire(time.monotonic() + 5))
+        self.assertEqual(os.fstat(self.lock.fd).st_ino, os.stat(path).st_ino)
+        self.lock.release()
+
+        first = LC.FileLock(os.path.join(self.work, 'first.lock'))
+        self.addCleanup(first.release)
+        wanted = [('xcode', first), ('gradle', self.lock)]
+        wait = self.lock._wait
+
+        def replace(deadline):
+            with open(first.path, 'a') as probe:
+                fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            os.unlink(path)
+            open(path, 'w').close()
+            fcntl.flock(holder, fcntl.LOCK_UN)
+            return wait(deadline)
+
+        with open(path, 'a') as holder, mock.patch.object(self.lock, '_wait', replace):
+            fcntl.flock(holder, fcntl.LOCK_EX)
+            self.assertIsNone(LC.acquire_all(wanted, time.monotonic() + 5))
+        self.assertEqual(os.fstat(first.fd).st_ino, os.stat(first.path).st_ino)
+        self.assertEqual(os.fstat(self.lock.fd).st_ino, os.stat(path).st_ino)
 
 
 @unittest.skipUnless(SANDBOX, 'needs macOS sandbox-exec')
