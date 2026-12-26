@@ -86,7 +86,6 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
         core.changed()
     }
     val hostOn get() = store.flag("peer.host", false)
-    fun setHostOn(v: Boolean) { store.setFlag("peer.host", v); hosting(reset = true); core.changed() }
     val clipOn get() = store.flag("peer.clip", true)
     fun setClipOn(v: Boolean) { store.setFlag("peer.clip", v); core.changed() }
     val notifsOn get() = store.flag("peer.notifs", true)

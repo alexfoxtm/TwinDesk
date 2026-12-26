@@ -1105,12 +1105,6 @@ class Kvm extends EventEmitter {
     this.drop.dragIn.onDriven(); // after 'place': the native drag starts where the pointer came in
   }
 
-  // The sides of this Mac that have a device behind them: while we are driven the helper watches them
-  // (the way back to the driver, and every edge that leads on to another device).
-  _returnSides() {
-    return this.layoutSync.edgeConfig().sides;
-  }
-
   // The driver's portals to this Mac (kvm.take portal.returns), checked against our displays: the ways back.
   // From an older driver, only the one it came through, with no keys.
   _portalReturns(value, target) {

@@ -40,8 +40,6 @@ class Notifs(core: Core) : Feature(core) {
         }.sortedBy { it.second.lowercase() }
     }
 
-    fun isMuted(pkg: String) = pkg in muted
-
     fun setMuted(pkg: String, on: Boolean) {
         core.store.setPrefsSet("notifs.muted", if (on) muted + pkg else muted - pkg)
         messagePrefsChanged()
@@ -53,7 +51,6 @@ class Notifs(core: Core) : Feature(core) {
     val allowMode: Boolean get() = core.store.prefsString("notifs.filter", "block") == "allow"
     fun setAllowMode(on: Boolean) { core.store.setPrefsString("notifs.filter", if (on) "allow" else "block"); messagePrefsChanged(); core.changed() }
     private val allowed get() = core.store.prefsSet("notifs.allowed")
-    fun isAllowed(pkg: String) = pkg in allowed
     fun setAllowed(pkg: String, on: Boolean) {
         core.store.setPrefsSet("notifs.allowed", if (on) allowed + pkg else allowed - pkg)
         messagePrefsChanged()

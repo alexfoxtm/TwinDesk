@@ -488,10 +488,6 @@ final class Capture {
     retBy.removeAll()
   }
 
-  func firstHeldPortalChord(_ chords: [(id: String, modifiers: [String], key: UInt16?)]) -> String? {
-    physicalKeys.firstHeld(chords)
-  }
-
   func portalChordHeldReply(_ msg: [String: Any]) -> [String: Any] {
     portalChordHeldReplyFields(msg: msg, physical: physicalKeys)
   }

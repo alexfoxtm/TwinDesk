@@ -187,8 +187,6 @@ class Remote(core: Core) : Feature(core) {
             for (f in 1..12) add("F$f" to "F$f")
             addAll(listOf("Insert" to "Insert", "Delete" to "Delete", "Home" to "Home", "End" to "End", "PageUp" to "Page Up", "PageDown" to "Page Down"))
         }
-
-        fun keyName(code: String): String = KEYS.firstOrNull { it.first == code }?.second ?: code
     }
 }
 

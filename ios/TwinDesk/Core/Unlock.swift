@@ -67,7 +67,6 @@ final class Unlock: Feature {
     var state: State? { states[hostId] }
     var settingsAvailable: Bool { on || state != nil }
     var connected: Bool { !hostId.isEmpty && core.connected } // and no state from it: not TwinDesk Professional there
-    func stateOf(_ id: String) -> State? { states[id] }
 
     // The saved key is kept under the computer's id alone, which a new pairing reuses, so Store
     // clears it too whenever a computer is forgotten.
@@ -406,6 +405,4 @@ final class Unlock: Feature {
         c.sound = .default
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "unlock", content: c, trigger: nil))
     }
-
-    func clearNote() { note = ""; core.changed() }
 }
