@@ -367,6 +367,8 @@ final class ShareViewController: UIViewController {
         check()
     }
 
+    private static let newline = Data([10])
+
     private func readLine(timeout: TimeInterval, _ done: @escaping ([String: Any]?) -> Void) {
         var answered = false
         let answer = { [weak self] (o: [String: Any]?) in
@@ -376,22 +378,22 @@ final class ShareViewController: UIViewController {
             if self.session.isOpen { done(o) }
         }
         q.asyncAfter(deadline: .now() + timeout) { answer(nil) }
-        func more() {
+        func more(from start: Int, ended: Bool) {
             if answered { return } // the timeout already answered: stop consuming lines
-            if let i = rx.firstIndex(of: 10) {
-                let l = rx[rx.startIndex..<i]
-                rx = Data(rx[(i + 1)...])
+            // Search each byte once, including a final line delivered with EOF.
+            if let separator = rx.range(of: Self.newline, in: start..<rx.endIndex) {
+                let l = rx[..<separator.lowerBound]
+                rx = Data(rx[separator.upperBound...])
                 return answer((try? JSONSerialization.jsonObject(with: l)) as? [String: Any])
             }
-            guard !answered, session.isOpen else { return answer(nil) } // ended: consume no more lines
+            guard !ended, session.isOpen else { return answer(nil) }
+            let next = rx.endIndex
             conn?.receive(minimumIncompleteLength: 1, maximumLength: 4096) { [weak self] d, _, end, err in
                 guard let self = self else { return }
                 if let d = d { self.rx.append(d) }
-                if self.rx.contains(10) { return more() }
-                if end || err != nil { return answer(nil) }
-                more()
+                more(from: next, ended: end || err != nil)
             }
         }
-        more()
+        more(from: rx.startIndex, ended: false)
     }
 }

@@ -58,7 +58,13 @@ final class SampleHandler: RPBroadcastSampleHandler {
     private var rotator: VTPixelRotationSession?
     private var scaledPool: CVPixelBufferPool?
     private var turnedPool: CVPixelBufferPool?
-    private var poolKey = ""
+    private struct PoolKey: Equatable {
+        let width: Int
+        let height: Int
+        let format: OSType
+        let rotation: CFString
+    }
+    private var poolKey: PoolKey?
 
     override func broadcastStarted(withSetupInfo setupInfo: [String: NSObject]?) {
         let c = NWConnection(host: "127.0.0.1", port: 47832, using: .tcp)
@@ -203,7 +209,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
         let w = Int(Double(sw) * k) & ~1, h = Int(Double(sh) * k) & ~1
         let fmt = CVPixelBufferGetPixelFormatType(px)
         let quarter = rotation != kVTRotation_180
-        let key = "\(w)x\(h)/\(fmt)/\(rotation)"
+        let key = PoolKey(width: w, height: h, format: fmt, rotation: rotation)
         if key != poolKey {
             poolKey = key
             scaledPool = Self.pool(w, h, fmt)
