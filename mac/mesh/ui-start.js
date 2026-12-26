@@ -377,10 +377,6 @@
   // Every known device above the sections: paired phones (wallpaper, name, link) and computers (OS icon,
   // name, ping/transport), devices only another one reaches with a "via" line (not clickable).
   let phonesKey = '';
-  // A phone clicked to connect becomes the selected device once it's connected (#317), as a second
-  // click did: { id, until }, given up after a minute.
-  let connectWant = null;
-  let assetsSeen = -1;
   // Offline devices fold away behind Show more (shared/sidebar-model.js fold), remembered in this window.
   let foldOpen = false;
   let lastPhones = null;

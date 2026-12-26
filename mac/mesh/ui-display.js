@@ -163,7 +163,6 @@ UI.tab({
       }
     };
     // Multi-device: the sharing map (shared/ui-sharemap.js), drag a screen onto a device.
-    const sizeIndex = (v) => { const i = PRESETS.findIndex((p) => p.width === v.width && p.height === v.height && p.hiDPI === !!v.hiDPI); return i < 0 ? 1 : i; };
     let startChoice = null;
     const shareMap = window.ShareMap ? ShareMap.create({
       assign: (id, c) => {

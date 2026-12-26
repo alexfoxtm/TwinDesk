@@ -30,7 +30,6 @@ const STATE = (layout) => ({ deck: { layout, can: [], caps: {}, platform: 'mac',
     };
     await mount(LAYOUT());
     const cell = '.deck-cell[data-cell="p:2,2"]';
-    const cellExists = () => evalIn(h, `!!document.querySelector(${JSON.stringify(cell)})`);
 
     // --- Tab and Shift+Tab stay inside ---
     await clickSel(h, cell);

@@ -97,7 +97,6 @@ const MIME = {
 
 const sha = (s) => crypto.createHash('sha256').update(String(s)).digest('hex');
 const str = (v, n = 200) => (typeof v === 'string' ? v.slice(0, n) : '');
-const ALERT_KINDS = ['clip', 'drop', 'files', 'notifs'];
 // What this computer lets one device do (its pages in the window); new devices get settings.web's.
 //   screen: view this screen · sound: hear it · control: mouse, keyboard, Remote · extend: a screen of its own
 //   clipOut: this clipboard to it · clipIn: its clipboard here · notifs: this computer's notifications there

@@ -345,7 +345,6 @@ UI.tab({
       return out;
     }
     let activeRowName = ''; // the row that holds the list's one tab stop
-    const focusableOf = (r) => r && (r.querySelector('input') || r.querySelector('button'));
     function moveRow(from, key) {
       const all = rowNodes();
       const i = all.indexOf(from);
