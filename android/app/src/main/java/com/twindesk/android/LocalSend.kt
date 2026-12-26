@@ -348,11 +348,9 @@ class LocalSend(private val core: Core) : LsEvents {
     }
 
     private fun sources(uris: List<Uri>): List<LsSource> {
-        val seen = HashSet<String>()
+        val names = LsSourceNames()
         return core.files.describe(uris).map { item ->
-            var name = item.name
-            var i = 2
-            while (!seen.add(name)) name = item.name.substringBeforeLast('.') + " ${i++}" + item.name.substringAfterLast('.', "").let { e -> if (e.isEmpty()) "" else ".$e" }
+            val name = names.next(item.name)
             LsSource(name, item.size, Files.mimeOf(name)) { ctx.contentResolver.openInputStream(item.uri) ?: throw java.io.IOException("can't open") }
         }
     }
