@@ -377,17 +377,28 @@ class Phone extends EventEmitter {
 
   // Paired phones that discovery sees right now, plus the connected one.
   nearby() {
-    const paired = new Map(this.pairing.list().filter((p) => P.isPhoneOs(p.os)).map((p) => [p.id, p]));
+    // Consume each pairing once, in connected, cable, then discovery order.
+    const paired = new Map();
+    for (const p of this.pairing.list()) if (P.isPhoneOs(p.os)) paired.set(p.id, p);
     const out = [];
     const c = this.server.current;
-    if (isPhone(c)) out.push({ id: c.deviceId, name: c.name, os: c.os, connected: true, usb: !!c.ice });
+    if (isPhone(c)) {
+      out.push({ id: c.deviceId, name: c.name, os: c.os, connected: true, usb: !!c.ice });
+      paired.delete(c.deviceId);
+    }
     // On the cable (it connected through it before): no Wi-Fi needed to show it.
     for (const id of this.wired ? this.wired.byDevice.keys() : []) {
-      if (paired.has(id) && !out.some((x) => x.id === id)) out.push({ id, name: paired.get(id).name, os: paired.get(id).os, connected: false, usb: true });
+      const p = paired.get(id);
+      if (!p) continue;
+      out.push({ id, name: p.name, os: p.os, connected: false, usb: true });
+      paired.delete(id);
     }
     for (const d of this.discovery.list()) {
-      if (!P.isPhoneOs(d.os) || !paired.has(d.id) || out.some((x) => x.id === d.id)) continue;
-      out.push({ id: d.id, name: d.name || paired.get(d.id).name, os: d.os, address: d.address, connected: false, tv: !!d.tv });
+      if (!P.isPhoneOs(d.os)) continue;
+      const p = paired.get(d.id);
+      if (!p) continue;
+      out.push({ id: d.id, name: d.name || p.name, os: d.os, address: d.address, connected: false, tv: !!d.tv });
+      paired.delete(d.id);
     }
     return out;
   }

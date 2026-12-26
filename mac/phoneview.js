@@ -54,6 +54,18 @@ let quitting = false; // a camera's window hides on close, but not on quit
 app.on('before-quit', () => { quitting = true; });
 installIPadQuitDrain(app);
 
+function audioPackets(packets, limit) {
+  const out = [];
+  if (Array.isArray(packets)) {
+    for (const packet of packets) {
+      if (typeof packet !== 'string') continue;
+      out.push(packet);
+      if (out.length === limit) break;
+    }
+  }
+  return out;
+}
+
 class PhoneViews extends EventEmitter {
   constructor({ bridge, phone, getSettings, server, fileSend, pairLive = null, profileWindows = false }) {
     super();
@@ -190,7 +202,13 @@ class PhoneViews extends EventEmitter {
     });
     server.on('closed', () => this.mirrorDrag.clear());
     this._ipcIn = (e, m) => {
-      const v = [...this.views.values()].find((x) => x.win && !x.win.isDestroyed() && x.win.webContents === e.sender);
+      let v;
+      for (const x of this.views.values()) {
+        if (x.win && !x.win.isDestroyed() && x.win.webContents === e.sender) {
+          v = x;
+          break;
+        }
+      }
       if (!v || (v.ipadOwner && (v.ending || e.senderFrame !== e.sender.mainFrame))) return;
       // After shutdown a closing window may still send its recording's last parts, which the saver
       // writes before the window's closed event ends the file. Touches, keys and drags are dropped.
@@ -257,12 +275,12 @@ class PhoneViews extends EventEmitter {
   }
 
   netMicAudio(m) {
-    const p = { codec: 'pcm', p: Array.isArray(m.p) ? m.p.filter((x) => typeof x === 'string').slice(0, 20) : [] };
+    const p = { codec: 'pcm', p: audioPackets(m.p, 20) };
     for (const v of this.views.values()) if (v.kind === 'mic' && v.net) this._send(v, 'phoneview:netaudio', p);
   }
 
   netAudio(m) {
-    const p = { codec: m.codec === 'pcm' ? 'pcm' : 'opus', p: Array.isArray(m.p) ? m.p.filter((x) => typeof x === 'string').slice(0, 10) : [] };
+    const p = { codec: m.codec === 'pcm' ? 'pcm' : 'opus', p: audioPackets(m.p, 10) };
     for (const v of this.views.values()) if (v.kind === 'netsound' || (v.native && v.session && v.session.opts.audio)) this._send(v, 'phoneview:netaudio', p);
   }
 
