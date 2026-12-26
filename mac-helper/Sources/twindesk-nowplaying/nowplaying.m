@@ -203,7 +203,7 @@ static void commands(void) {
             dispatch_async(q, ^{ guardedCommand(parts[0], parts[1].integerValue); });
             continue;
         }
-        if (n && sendCommand) sendCommand(n.intValue, nil);
+        if (sendCommand) sendCommand(n.intValue, nil);
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 400 * NSEC_PER_MSEC), q, ^{ read_(); });
     }
     exit(0); // stdin closed: TwinDesk is gone

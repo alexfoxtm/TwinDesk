@@ -31,7 +31,7 @@ These captures use demonstration data from this fork’s Mac renderer and iPhone
 - Share a screen or receive a remote display, with the permissions and input controls exposed by each device.
 - Transfer files, browse phone storage, and share folders.
 - Share clipboard contents and notifications between the devices you authorize.
-- Access Android phone screens and individual apps from a computer. Screen and app control require Android’s debugging authorization.
+- Access Android phone screens and individual apps from a computer. Limited mirroring works without Wireless debugging.
 - Connect an iPhone or iPad with the native app, or use TwinDesk Web where available.
 - Connect several devices through Multi-device mode. See the [Mesh guide](docs/multi-device.md).
 
@@ -54,7 +54,7 @@ The original project distributes [TwinDesk 3.3.4](https://github.com/InukaAsith/
 3. Enable the feature you want and grant the operating-system permissions it requests. Each device controls what it shares and receives.
 4. For connections through the embedded network, sign in to **TwinDesk Network** on both devices with the same Tailscale account and approve pairing. Follow the [network setup](network/README.md).
 
-On macOS, screen sharing needs Screen Recording access. Remote pointer and keyboard features need Accessibility and may need Input Monitoring. Android screen and app access needs the phone’s own Wireless debugging approval. Files, clipboard, and notification access use their feature-specific permissions.
+On macOS, screen sharing needs Screen Recording access. Remote pointer and keyboard features need Accessibility and may need Input Monitoring. On Android, approve screen capture for Limited mirroring. Full (ADB) mirroring and individual app windows require debugging authorization. Files, clipboard, and notification access use their feature-specific permissions.
 
 For the broader setup instructions, start with the [user guide](docs/guide/README.md). If a connection fails, use [troubleshooting](docs/guide/troubleshooting.md).
 
@@ -116,6 +116,7 @@ The output is `ios/dist/TwinDesk.ipa`. Sign it for the target device through you
 Use a clean dedicated checkout of the exact commit. Run
 `tools/build/local-build.sh ios <full-commit> --check` for a quick preflight,
 or omit `--check` to build. Platforms are `mac`, `android`, `tv`, and `ios`.
+The internal `mac-only` target builds the Mac app without an Android APK.
 Prepare macOS dependencies with `npm ci` first. This entrypoint never
 installs, pushes, or publishes; the Mac candidate uses the existing local
 build signing policy, and the iOS/iPadOS IPA remains unsigned. Android

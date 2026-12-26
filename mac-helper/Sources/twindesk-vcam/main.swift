@@ -67,8 +67,8 @@ func install(_ activate: Bool) -> Never {
 
 // ---- the camera, through CoreMediaIO ----
 
-func property<T>(_ object: CMIOObjectID, _ selector: Int, scope: Int = kCMIOObjectPropertyScopeGlobal, _ empty: T) -> [T] {
-  var addr = CMIOObjectPropertyAddress(mSelector: CMIOObjectPropertySelector(selector), mScope: CMIOObjectPropertyScope(scope), mElement: CMIOObjectPropertyElement(kCMIOObjectPropertyElementMain))
+func property<T>(_ object: CMIOObjectID, _ selector: Int, _ empty: T) -> [T] {
+  var addr = CMIOObjectPropertyAddress(mSelector: CMIOObjectPropertySelector(selector), mScope: CMIOObjectPropertyScope(kCMIOObjectPropertyScopeGlobal), mElement: CMIOObjectPropertyElement(kCMIOObjectPropertyElementMain))
   var size: UInt32 = 0
   guard CMIOObjectGetPropertyDataSize(object, &addr, 0, nil, &size) == noErr, size > 0 else { return [] }
   var items = [T](repeating: empty, count: Int(size) / MemoryLayout<T>.stride)

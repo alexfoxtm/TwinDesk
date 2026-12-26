@@ -22,6 +22,6 @@ those in `../android` only.
 | `FileResume.kt` | an interrupted file goes on: the range plan, the ranges a receiver proposes, the sender's check |
 | `InputService.kt` | the computer's cursor and keyboard (Accessibility) |
 | `MainActivity.kt`, `ViewerActivity.kt` | the screens, for the remote's D-pad |
-| `TvService.kt` | keeps the session while connected, and only then |
+| `TvService.kt` | keeps the foreground service running for a connected phone or a computer link that is connected or connecting |
 | `Phones.kt` | a phone's trackpad: the TV hosts it with the phone's own `PeerServer.kt` (copied in like `Proto.kt`), pairing by code, `tv.*` messages |
-| `../com/twindesk/android/ShareKey.kt` | the TV's TLS key for that host, in Android's keystore |
+| `app/src/main/java/com/twindesk/android/ShareKey.kt` | the TV's TLS key for that host, in Android's keystore |
