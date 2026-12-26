@@ -142,7 +142,8 @@ try {
   let dom = null;
   try {
     dom = execFileSync(browser, [
-      '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
+      '--headless=new', '--use-mock-keychain', '--password-store=basic',
+      '--disable-gpu', '--no-first-run', '--no-default-browser-check',
       `--user-data-dir=${profile}`, '--dump-dom', page,
     ], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 60000 });
   } catch (e) {

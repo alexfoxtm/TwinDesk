@@ -114,7 +114,8 @@ function read(mode, width, language) {
   const file = path.join(profile, `${mode}-${language}-${width}.html`);
   fs.writeFileSync(file, html);
   const run = spawnSync(chrome, [
-    '--headless=new', '--disable-gpu', '--hide-scrollbars', '--allow-file-access-from-files',
+    '--headless=new', '--use-mock-keychain', '--password-store=basic',
+    '--disable-gpu', '--hide-scrollbars', '--allow-file-access-from-files',
     '--no-first-run', '--no-default-browser-check', '--disable-extensions',
     // One profile per run: the Files page remembers its open tab in localStorage, and a shared
     // profile would start the next width or language on the tab the previous run left open.

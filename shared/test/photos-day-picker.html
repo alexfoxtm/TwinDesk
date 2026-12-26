@@ -11,7 +11,8 @@
     Run it:
       open shared/test/photos-day-picker.html
     or headless, reading the verdict from the #summary line of the dumped DOM:
-      "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --disable-gpu \
+      "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --use-mock-keychain --password-store=basic \
+        --disable-gpu \
         --virtual-time-budget=5000 --dump-dom \
         "file://$PWD/shared/test/photos-day-picker.html"
     The #summary line reads PASS only when every check passed; the receipt has the exact
@@ -23,7 +24,8 @@
     removals), or ?probe=rebuild to pin the base picker that rebuilt the list each page
     (3300 attachments, 2700 removals of the kept options). Without a probe parameter the
     ordinary checks are unchanged; an empty (?probe=) or unknown value fails:
-      "...Chrome" --headless=new --disable-gpu --virtual-time-budget=5000 --dump-dom \
+      "...Chrome" --headless=new --use-mock-keychain --password-store=basic \
+        --disable-gpu --virtual-time-budget=5000 --dump-dom \
         "file://$PWD/shared/test/photos-day-picker.html?probe=append"
     To probe another implementation, never edit shared/ui-media.js in place. Copy this page
     and that ui-media.js into a throwaway tree that keeps shared/test/ beside shared/:

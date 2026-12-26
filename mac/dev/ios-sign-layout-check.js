@@ -42,7 +42,8 @@ const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'twindesk-layout-check.'))
 const read = (mode) => {
   const url = `file://${fixture}?mode=${mode}&check=1`;
   const run = spawnSync(chrome, [
-    '--headless=new', '--disable-gpu', '--hide-scrollbars', '--allow-file-access-from-files',
+    '--headless=new', '--use-mock-keychain', '--password-store=basic',
+    '--disable-gpu', '--hide-scrollbars', '--allow-file-access-from-files',
     '--no-first-run', '--no-default-browser-check', '--disable-extensions',
     `--user-data-dir=${profile}`, '--window-size=1500,1400', '--dump-dom', url,
   ], { encoding: 'utf8', timeout: 120000 });

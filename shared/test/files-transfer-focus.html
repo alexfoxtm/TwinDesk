@@ -12,7 +12,8 @@
     Run it in a browser:
       open shared/test/files-transfer-focus.html
     or headless, reading the verdict from the #summary line of the dumped DOM:
-      "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --disable-gpu \
+      "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --use-mock-keychain --password-store=basic \
+        --disable-gpu \
         --allow-file-access-from-files --no-first-run --no-default-browser-check \
         --user-data-dir="$(mktemp -d)" --dump-dom \
         "file://$PWD/shared/test/files-transfer-focus.html"
