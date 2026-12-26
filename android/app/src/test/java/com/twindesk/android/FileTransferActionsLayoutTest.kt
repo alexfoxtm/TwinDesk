@@ -25,6 +25,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -40,6 +41,11 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [35], manifest = Config.NONE, qualifiers = "w360dp-h800dp-mdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE) // real text widths, as on the device
 class FileTransferActionsLayoutTest {
+    // Reuse the window within one test, with a fresh composition for each measurement.
+    private val controller by lazy { Robolectric.buildActivity(ComponentActivity::class.java).setup() }
+
+    @After fun closeWindow() = controller.close()
+
     // The Files page: 16 dp each side (MainActivity Page), then MacRow's own 16 dp each side in a
     // card. The Fold cover is 360 dp wide and the largest font scale is 2.
     private val longName = "Vacation photos and videos from the whole trip, final final copy (1).zip"
@@ -174,18 +180,15 @@ class FileTransferActionsLayoutTest {
         content: @Composable () -> Unit,
         check: (List<SemanticsNode>, Int) -> Unit,
     ) {
-        Robolectric.buildActivity(ComponentActivity::class.java).setup().use { controller ->
-            val activity = controller.get()
-            val compose = ComposeView(activity).apply {
-                setContent {
-                    CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
-                        Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) { content() }
-                    }
+        val activity = controller.get()
+        val compose = ComposeView(activity)
+        try {
+            compose.setContent {
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+                    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) { content() }
                 }
             }
             activity.setContentView(compose)
-            controller.visible()
-            compose.createComposition()
             shadowOf(Looper.getMainLooper()).idle()
             compose.measure(
                 View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
@@ -202,6 +205,8 @@ class FileTransferActionsLayoutTest {
             }
             collect(root)
             check(nodes, width)
+        } finally {
+            compose.disposeComposition()
         }
     }
 }

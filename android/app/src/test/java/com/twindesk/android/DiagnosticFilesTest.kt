@@ -30,7 +30,9 @@ import org.robolectric.shadows.ShadowNetworkCapabilities
 import org.robolectric.annotation.Config
 import java.lang.reflect.Proxy
 import java.net.InetAddress
+import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
@@ -83,8 +85,21 @@ class DiagnosticFilesTest {
             Link::class.java.declaredMethods.single { it.name == "setWs" }.apply { isAccessible = true }.invoke(link, w)
         }
         fun incoming(w: WebSocket, m: JSONObject) = core.onMessage(m, link.currentTrustedRoute(), w)
+        // onRequest queues its answer on bg. Rendezvous all workers so a slow reply
+        // cannot slip past a negative assertion, or leave the next request seeing busy.
+        fun drainRequests() {
+            val workers = (core.bg as ScheduledThreadPoolExecutor).corePoolSize
+            val barrier = CyclicBarrier(workers)
+            List(workers) { core.bg.submit { barrier.await(5, TimeUnit.SECONDS) } }
+                .forEach { it.get(10, TimeUnit.SECONDS) }
+        }
+        fun assertNoMessage() {
+            drainRequests()
+            assertNull(messages.poll())
+        }
         fun take(type: String): JSONObject {
             val m = checkNotNull(messages.poll(5, TimeUnit.SECONDS))
+            if (type == Proto.T.PHONE_DBG_RES) drainRequests()
             assertEquals(type, m.getString("t"))
             return m
         }
@@ -148,7 +163,7 @@ class DiagnosticFilesTest {
             val renewed = take(Proto.T.PHONE_DBG_GRANT).getString("grant")
             assertNotEquals(lanGrant, renewed)
             read(lanSocket, lanGrant)
-            assertNull(messages.poll(200, TimeUnit.MILLISECONDS))
+            assertNoMessage()
             read(lanSocket, renewed)
             assertEquals(renewed, take(Proto.T.PHONE_DBG_RES).getString("grant"))
 
@@ -161,7 +176,7 @@ class DiagnosticFilesTest {
                 assertFalse(link.acceptsDiagnostic(link.currentTrustedRoute()))
                 // Even with the earlier grant and the same socket tenure, the read is refused.
                 read(lanSocket, renewed)
-                assertNull(messages.poll(200, TimeUnit.MILLISECONDS))
+                assertNoMessage()
                 core.debugLog.routeChanged()
                 assertTrue(take(Proto.T.PHONE_DBG_GRANT).isNull("grant"))
 
@@ -169,7 +184,7 @@ class DiagnosticFilesTest {
                 networks[unsupportedSocket] = network
                 activate(unsupportedSocket, false, unsupported)
                 core.debugLog.routeChanged()
-                assertNull(messages.poll(200, TimeUnit.MILLISECONDS))
+                assertNoMessage()
 
                 core.store.putHost(host)
                 activate(lanSocket, false)
@@ -186,7 +201,7 @@ class DiagnosticFilesTest {
             assertTrue(link.connected && link.wired)
             assertFalse(link.acceptsDiagnostic(link.currentTrustedRoute()))
             read(usbSocket, renewed)
-            assertNull(messages.poll(200, TimeUnit.MILLISECONDS))
+            assertNoMessage()
         } finally {
             core.bg.shutdownNow()
             core.timers.shutdownNow()
