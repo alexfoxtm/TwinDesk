@@ -20,6 +20,7 @@ import android.net.Uri
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.util.Base64
+import android.util.LruCache
 import androidx.core.content.FileProvider
 import org.json.JSONArray
 import org.json.JSONObject
@@ -95,6 +96,25 @@ class Drop(core: Core) : Feature(core) {
         private const val NOTE_ID = 22
         private val ID = Regex("^[A-Za-z0-9_.:-]{1,64}$")
         private val ITEM_ID = Regex("^[A-Za-z0-9_-]{8,64}$")
+        private val BASE64 = BooleanArray(128).apply {
+            for (c in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/") this[c.code] = true
+        }
+
+        // Android accepts unpadded final groups of two or three characters. If padding
+        // is present it must complete the group. Base64.DEFAULT alone skips junk.
+        internal fun isValidBase64(encoded: String): Boolean {
+            var end = encoded.length
+            if (end > ((MAX_FILE + 2) / 3) * 4 || end % 4 == 1) return false
+            if (end > 0 && encoded[end - 1] == '=') {
+                if (end % 4 != 0) return false
+                end -= if (encoded[end - 2] == '=') 2 else 1
+            }
+            for (i in 0 until end) {
+                val c = encoded[i].code
+                if (c >= BASE64.size || !BASE64[c]) return false
+            }
+            return true
+        }
     }
 
     class FileInfo(val name: String, val size: Long, val mime: String) {
@@ -116,7 +136,10 @@ class Drop(core: Core) : Feature(core) {
     private val blocked = LinkedHashMap<String, String>()
     @Volatile var members: List<Member> = emptyList(); private set
     @Volatile var note: String = ""; private set
-    private val thumbs = HashMap<String, Bitmap?>()
+    private val thumbs = object : LruCache<Item, Bitmap>(20 * 1024 * 1024) {
+        override fun sizeOf(key: Item, value: Bitmap) = value.allocationByteCount
+    }
+    private val brokenThumbs = LruCache<Item, Boolean>(32)
     private val me get() = core.store.deviceId
     private data class Owner(val route: Link.TrustedRoute, val generation: Long)
     @Volatile private var route: Link.TrustedRoute? = null
@@ -181,11 +204,18 @@ class Drop(core: Core) : Feature(core) {
     @Synchronized private fun save() {
         if (saving) return
         saving = true
-        core.bg.schedule({ flush() }, 300, java.util.concurrent.TimeUnit.MILLISECONDS)
+        core.bg.schedule({
+            synchronized(this) {
+                // An immediate receipt flush may already have saved these changes.
+                if (saving) {
+                    saving = false
+                    flush()
+                }
+            }
+        }, 300, java.util.concurrent.TimeUnit.MILLISECONDS)
     }
 
     @Synchronized private fun flush(): Boolean {
-        saving = false
         val a = JSONArray()
         for (x in items) a.put(JSONObject().put("id", x.id).put("from", x.from).put("name", x.name).put("os", x.os).put("at", x.at).put("to", x.to).put("k", x.k).apply {
             if (x.text.isNotEmpty()) put("text", x.text)
@@ -203,6 +233,7 @@ class Drop(core: Core) : Feature(core) {
                 output.fd.sync()
             }
             if (!tmp.renameTo(roomFile)) throw IOException("Could not save Drop history")
+            saving = false
             true
         }.getOrDefault(false)
     }
@@ -236,7 +267,8 @@ class Drop(core: Core) : Feature(core) {
 
     private fun dropFile(x: Item) {
         runCatching { itemDir(x.id)?.let { safeDelete(it.toFile(), it.parent) } }
-        synchronized(thumbs) { thumbs.remove(x.id) }
+        thumbs.remove(x)
+        brokenThumbs.remove(x)
     }
 
     private fun insert(it: Item) {
@@ -346,10 +378,16 @@ class Drop(core: Core) : Feature(core) {
             MSGS -> core.bg.execute {
                 val a = m.optJSONArray("items") ?: return@execute
                 if (a.length() > 150) return@execute
+                val pending = ArrayList<Item>(a.length())
                 var any = false
-                for (i in 0 until a.length()) {
-                    if (!current(owner)) return@execute
-                    a.optJSONObject(i)?.let { any = take(it, owner) || any }
+                try {
+                    for (i in 0 until a.length()) {
+                        if (!current(owner)) break
+                        a.optJSONObject(i)?.let { any = take(it, owner, pending) || any }
+                    }
+                } finally {
+                    // Keep the accepted prefix even if this route closed mid-batch.
+                    if (pending.isNotEmpty()) acknowledge(pending, owner, persistBatch = true)
                 }
                 if (any) core.changed()
             }
@@ -410,21 +448,25 @@ class Drop(core: Core) : Feature(core) {
         .trim().replace(LEADING_DOTS, "_").ifEmpty { "file" }.let(::cutName)
 
     // A receipt means the complete valid item is saved here. Reading it is independent.
-    @Synchronized private fun acknowledge(items: List<Item>, owner: Owner) {
-        if (!current(owner)) return
+    @Synchronized private fun acknowledge(items: List<Item>, owner: Owner, persistBatch: Boolean = false) {
+        if (!current(owner) && !persistBatch) return
         val retained = items.filter { item ->
             val file = item.file
             item.to == me && item.from != me && byId[item.id] === item && shown(item) &&
                 (file == null || fileOf(item)?.let { it.isFile && it.length() == file.size } == true)
         }
-        if (retained.isEmpty() || !flush()) return
+        if (retained.isEmpty() && !persistBatch) return
+        if (!flush()) {
+            if (persistBatch) save()
+            return
+        }
         for (item in retained) {
             if (!send(owner, JSONObject().put("t", ACK).put("id", item.id).put("to", item.from).put("by", me))) return
         }
     }
 
     // An item from the computer: kept the first time, when this phone may see it. True when the room changed.
-    private fun take(j: JSONObject, owner: Owner): Boolean {
+    private fun take(j: JSONObject, owner: Owner, batch: MutableList<Item>? = null): Boolean {
         val id = j.opt("id") as? String ?: return false
         val from = j.opt("from") as? String ?: return false
         val at = j.optLong("at")
@@ -444,8 +486,7 @@ class Drop(core: Core) : Feature(core) {
                 val size = f.optLong("size", -1)
                 if (size < 0 || size > MAX_FILE) return false
                 val encoded = f.opt("data") as? String ?: return false
-                if (encoded.length > ((MAX_FILE + 2) / 3) * 4 ||
-                    !encoded.matches(Regex("[A-Za-z0-9+/]*={0,2}"))) return false
+                if (!isValidBase64(encoded)) return false
                 data = runCatching { Base64.decode(encoded, Base64.DEFAULT) }.getOrNull() ?: return false
                 if (data!!.size.toLong() != size) return false
                 info = FileInfo(safeName(name.take(200)), size, f.str("mime", 100))
@@ -461,11 +502,13 @@ class Drop(core: Core) : Feature(core) {
                         f != null && f.name == info!!.name && f.size == info!!.size && f.mime == info!!.mime &&
                             runCatching { fileOf(old)?.readBytes()?.contentEquals(data!!) == true }.getOrDefault(false)
                     }
-                    if (old.text == text && sameFile) acknowledge(listOf(old), owner)
+                    if (old.text == text && sameFile) {
+                        if (batch != null) batch.add(old) else acknowledge(listOf(old), owner)
+                    }
                     return false
                 }
                 dropFile(old); old.text = ""; old.file = null; old.gone = true
-                save()
+                if (batch != null) batch.add(old) else save()
                 return true
             }
             if (from == me && !gone) return false // ours, gone from here: not back
@@ -476,8 +519,10 @@ class Drop(core: Core) : Feature(core) {
                 file.outputStream().use { output -> output.write(data!!); output.fd.sync() }
             }.onFailure { return false }
             insert(fresh)
-            save()
-            acknowledge(listOf(fresh), owner)
+            if (batch != null) batch.add(fresh) else {
+                save()
+                acknowledge(listOf(fresh), owner)
+            }
         }
         if (current(owner) && shown(fresh) && fresh.from != me) announce(fresh)
         return true
@@ -646,10 +691,16 @@ class Drop(core: Core) : Feature(core) {
 
     fun note(text: String) { note = text; core.changed() }
 
-    // A picture, made small for the page (decoded once).
+    // LruCache.get is thread-safe. The page can hit memory without waiting for room I/O.
+    fun cachedThumb(x: Item): Bitmap? = thumbs.get(x)
+
     fun thumb(x: Item): Bitmap? {
-        synchronized(thumbs) { if (thumbs.containsKey(x.id)) return thumbs[x.id] }
-        val f = fileOf(x) ?: return null
+        cachedThumb(x)?.let { return it }
+        if (brokenThumbs.get(x) == true) return null
+        val f = synchronized(this) {
+            if (byId[x.id] !== x) return null
+            fileOf(x) ?: return null
+        }
         val b = runCatching {
             val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeFile(f.path, o)
@@ -657,7 +708,11 @@ class Drop(core: Core) : Feature(core) {
             while (o.outWidth / s > 900 || o.outHeight / s > 900) s *= 2
             BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = s })
         }.getOrNull()
-        synchronized(thumbs) { thumbs[x.id] = b }
+        synchronized(this) {
+            // An eviction, delete or clear may have raced the decode.
+            if (byId[x.id] !== x || x.file == null) return null
+            if (b == null) brokenThumbs.put(x, true) else thumbs.put(x, b)
+        }
         return b
     }
 
