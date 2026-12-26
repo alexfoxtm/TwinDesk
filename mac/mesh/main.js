@@ -421,7 +421,8 @@ function pushRtt(ctx) {
   if (!controlWatch.watching(win)) return rttSend.reset();
   const id = (ctx && ctx.deviceId) || (peer && peer.current && peer.current.deviceId) || '';
   const rtt = ctx && ctx.rttMs != null ? ctx.rttMs : peer && peer.current ? peer.current.rttMs : null;
-  const ph = svc && svc.phone && svc.phone.view.connected;
+  // PhoneSet.view also scans nearby devices and checks for the Android installer.
+  const ph = phonesLink.current;
   const lane = hub && hub.facade.session ? hub.facade.session.lane() : null;
   rttSend.push(rtt, ph ? ph.rttMs : null, id, lane && typeof lane.rttMs === 'number' ? Math.round(lane.rttMs) : null);
 }
