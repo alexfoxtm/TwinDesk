@@ -11,7 +11,7 @@ const https = require('https');
 const crypto = require('crypto');
 const P = require('../../../shared/protocol.js');
 const { plan } = require('../../../shared/fx2-engine.js');
-const { runTests } = require('./lib/run.js');
+const { describe, test: run, after } = require('node:test');
 const { node, close, waitFor, pair, linked } = require('./lib/mesh.js');
 const { fxOf } = require('../peer.js');
 
@@ -196,4 +196,8 @@ test('resumed transfers both ways send only remaining ranges and fire rangeRecv;
   }
 });
 
-runTests(tests, 'fastfiles2');
+// Distinct loopback servers and transfer IDs keep these files independent.
+after(() => fs.rmSync(dir, { recursive: true, force: true }));
+describe('Mesh fast files', { concurrency: 3 }, () => {
+  for (const [name, fn] of tests) run(name, fn);
+});

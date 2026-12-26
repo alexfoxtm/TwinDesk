@@ -249,7 +249,9 @@ test('the tiles and the grid layout are unchanged', () => {
   }
 });
 
-test('a drop on a covered cell still moves the tile', async () => {
+test('a drop on a covered cell still moves the tile', async (t) => {
+  // Mount after installing the clock so the VM receives the test's timers.
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const { cellsAt, saved } = mount({
     spaces: [{ id: 's', kind: 'tiles', pages: [{ id: 'p', cols: 4, rows: 3, tiles: [
       { id: 'a', x: 0, y: 0, action: { k: 'none' } },
@@ -258,7 +260,8 @@ test('a drop on a covered cell still moves the tile', async () => {
   });
   const cell = cellsAt.get('1,0'); // under tile b
   cell.ondrop({ preventDefault() {}, dataTransfer: { getData: () => 'a' } });
-  await new Promise((r) => setTimeout(r, 400)); // the page saves a moment after the edit
+  t.mock.timers.tick(400);
+  await new Promise(resolve => setImmediate(resolve));
   assert.equal(saved.length, 1, 'the move was saved');
   assert.deepEqual([M.find(saved[0], 'a').x, M.find(saved[0], 'a').y], [1, 0]);
   assert.deepEqual([M.find(saved[0], 'b').x, M.find(saved[0], 'b').y], [0, 0], 'same size: they swap');

@@ -94,9 +94,12 @@ async function main() {
   const inst = await cdp.launch({ profile: path.join(os.tmpdir(), 'twindesk-row-controls') });
   const found = [];
   try {
-    for (const file of ['mac/control.html', 'mac/mesh/control.html']) {
-      for (const lang of ['en', 'de']) {
-        const page = await cdp.newPage(inst.conn, 'about:blank');
+    // A page per shell and locale. Only the two sizes of a page share state.
+    const cases = ['mac/control.html', 'mac/mesh/control.html'].flatMap(file =>
+      ['en', 'de'].map(lang => ({ file, lang })));
+    const results = await Promise.allSettled(cases.map(async ({ file, lang }) => {
+      const page = await cdp.newPage(inst.conn, 'about:blank');
+      try {
         const sid = page.sessionId;
         await inst.conn.send('Page.addScriptToEvaluateOnNewDocument', { source: BRIDGE }, sid);
         const loaded = cdp.waitEvent(inst.conn, 'Page.loadEventFired', sid, 15000);
@@ -104,17 +107,27 @@ async function main() {
         await loaded;
         for (const size of [{ width: 960, height: 650 }, MIN]) {
           await inst.conn.send('Emulation.setDeviceMetricsOverride', { ...size, deviceScaleFactor: 1, mobile: false }, sid);
-          let r = { rows: 0, out: [] };
-          for (let i = 0; i < 50 && !r.rows; i++) {
-            await new Promise((done) => setTimeout(done, 100));
-            r = await cdp.evaluate(inst.conn, sid, MEASURE);
-          }
+          // Force layout at the new width and wait for the actual fonts before measuring.
+          const r = await cdp.evaluate(inst.conn, sid, `(async () => {
+            const deadline = performance.now() + 5000;
+            do {
+              if (window.UI && innerWidth === ${size.width}) {
+                dispatchEvent(new CustomEvent('macshare-go', { detail: 'cursor' }));
+                if (document.querySelector('#page-cursor .row .controls > .seg')?.checkVisibility()) break;
+              }
+              await new Promise(resolve => setTimeout(resolve, 50));
+            } while (performance.now() < deadline);
+            await document.fonts.ready;
+            return ${MEASURE};
+          })()`);
           assert.ok(r.rows, `${file} ${lang}: the phone's control row is on the Mouse page`);
           found.push(...r.out.map((x) => `${file} ${lang} ${size.width}: ${x}`));
         }
+      } finally {
         await inst.conn.send('Target.closeTarget', { targetId: page.targetId }).catch(() => {});
       }
-    }
+    }));
+    for (const result of results) if (result.status === 'rejected') throw result.reason;
   } finally {
     await cdp.close(inst);
   }

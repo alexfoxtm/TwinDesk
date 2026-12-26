@@ -301,4 +301,4 @@ test('a phone driven through another computer: the relay is found among the sess
 });
 
 const { runTests } = require('./lib/run.js');
-runTests(tests);
+runTests(tests, { virtualTime: true });

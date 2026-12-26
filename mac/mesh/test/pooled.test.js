@@ -4,7 +4,7 @@
 
 const assert = require('assert');
 const P = require('../../../shared/protocol.js');
-const { runTests } = require('./lib/run.js');
+const { describe, test: run } = require('node:test');
 const { node, close, waitFor, pair, linked } = require('./lib/mesh.js');
 const { pooled } = require('./lib/pooled.js');
 
@@ -173,4 +173,7 @@ test('a Mac that is a guest speaks its native role: stream.stop out, rtc2.stop i
   }
 });
 
-runTests(tests);
+// Each case owns its servers, storage and clients.
+describe('Pooled clipboard and notifications', { concurrency: 3 }, () => {
+  for (const [name, fn] of tests) run(name, fn);
+});
