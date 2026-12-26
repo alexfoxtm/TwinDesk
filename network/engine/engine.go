@@ -578,7 +578,13 @@ func (n *node) status() reply {
 
 	ctx, cancel := context.WithTimeout(n.ctx, apiTimeout)
 	defer cancel()
-	st, err := n.local.Status(ctx)
+	// Only mobile callers list Macs. The peerless snapshot still includes
+	// the local user's profile, tailnet, login URL and backend state.
+	status := n.local.Status
+	if n.spec.role == "mac" {
+		status = n.local.StatusWithoutPeers
+	}
+	st, err := status(ctx)
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if n.closing {

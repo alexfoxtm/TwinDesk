@@ -93,6 +93,10 @@ func (t *tunnel) close() {
 	t.conns = nil
 }
 
+type relayBuffer [32 * 1024]byte
+
+var relayBuffers = sync.Pool{New: func() any { return new(relayBuffer) }}
+
 func copyTraffic(t *tunnel, a, b net.Conn) {
 	var copying sync.WaitGroup
 	defer copying.Wait()
@@ -100,7 +104,13 @@ func copyTraffic(t *tunnel, a, b net.Conn) {
 
 	done := make(chan bool, 2)
 	copyDirection := func(dst, src net.Conn) {
-		_, err := io.Copy(dst, src)
+		// One end is userspace TCP, so the loopback TCPConn's WriteTo
+		// and ReadFrom fall back to allocating their own copy buffer.
+		// Expose only Read and Write so CopyBuffer uses ours.
+		buf := relayBuffers.Get().(*relayBuffer)
+		_, err := io.CopyBuffer(struct{ io.Writer }{dst}, struct{ io.Reader }{src}, buf[:])
+		clear(buf[:])
+		relayBuffers.Put(buf)
 		writer, canHalfClose := dst.(interface{ CloseWrite() error })
 		done <- err == nil && canHalfClose && writer.CloseWrite() == nil
 	}
