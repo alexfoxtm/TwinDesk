@@ -14,11 +14,41 @@ import android.system.OsConstants
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
+import java.nio.file.DirectoryIteratorException
 import java.nio.file.Files.isDirectory
-import java.nio.file.Files.isRegularFile
 import java.nio.file.Files.isSymbolicLink
+import java.nio.file.Files.newDirectoryStream
+import java.nio.file.Files.readAttributes
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
+import java.nio.file.attribute.BasicFileAttributes
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.Future
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+
+// Shared across phone and DAV listings. Bound both workers and backlog, run overflow
+// on the requesting thread, and release all workers when browsing stops.
+internal const val BROWSE_THREADS = 6
+internal val browseWorkers = ThreadPoolExecutor(BROWSE_THREADS, BROWSE_THREADS, 5, TimeUnit.SECONDS, ArrayBlockingQueue(32),
+    { task -> Thread(task, "td-browse").apply { isDaemon = true } }, ThreadPoolExecutor.CallerRunsPolicy()
+).apply { allowCoreThreadTimeOut(true) }
+
+// Only for a direct child of a checked directory. One no-follow read supplies both the
+// link check and metadata. A vanished or inaccessible entry is skipped.
+internal fun Path.childAttributes(): BasicFileAttributes? = try {
+    readAttributes(this, BasicFileAttributes::class.java, NOFOLLOW_LINKS).takeUnless { it.isSymbolicLink }
+} catch (_: IOException) {
+    null
+}
+
+// NOFOLLOW_LINKS covers the last segment. Discard results if a directory was
+// replaced during its scan, including while waiting for a worker.
+internal fun File.sameDirectory(before: BasicFileAttributes): Boolean {
+    val now = toPath().childAttributes() ?: return false
+    return now.isDirectory && now.fileKey() == before.fileKey()
+}
 
 class FsBrowse(private val core: Core) {
     private val root: File = Environment.getExternalStorageDirectory()
@@ -36,18 +66,41 @@ class FsBrowse(private val core: Core) {
         val path = m.str("path", 1000)
         val out = msg(Proto.T.FS_LIST, "path" to path)
         if (!allowed()) return out.put("error", "All files access is off for TwinDesk on this phone")
-        val dir = at(path)
-        if (dir == null || !dir.isDirectory) return out.put("error", "That folder isn’t there any more").put("items", JSONArray())
+        val dir = at(root.canonicalFile, path)
+        val before = dir?.toPath()?.childAttributes()
+        if (dir == null || before?.isDirectory != true) return out.put("error", "That folder isn’t there any more").put("items", JSONArray())
         val hidden = m.optBoolean("hidden")
         val items = JSONArray()
-        val base = root.canonicalFile.toPath()
-        fun visible(f: File) = (hidden || !f.name.startsWith(".")) && !isSymbolicLink(f.toPath())
-        (dir.listFiles() ?: emptyArray()).asSequence().filter { visible(it) && insideRoot(it, base) }.take(5000).forEach { f ->
-            val d = f.isDirectory
-            val o = JSONObject().put("name", f.name).put("dir", d).put("at", f.lastModified())
-            if (d) o.put("n", f.listFiles()?.count(::visible) ?: 0) else o.put("size", f.length())
-            items.put(o)
+        fun count(folder: File, attrs: BasicFileAttributes): Int {
+            if (!folder.sameDirectory(attrs)) return 0
+            return try {
+                newDirectoryStream(folder.toPath()).use { children ->
+                    children.count { (hidden || !it.fileName.toString().startsWith(".")) && it.childAttributes() != null }
+                }
+            } catch (_: IOException) {
+                0
+            } catch (_: DirectoryIteratorException) {
+                0
+            }
         }
+        // at() has checked every segment and the canonical directory against storage.
+        val children = dir.listFiles() ?: emptyArray()
+        val counts = ArrayList<Pair<JSONObject, Future<Int>>>()
+        for (f in children) {
+            if (!hidden && f.name.startsWith(".")) continue
+            val attrs = f.toPath().childAttributes() ?: continue
+            val o = JSONObject().put("name", f.name).put("dir", attrs.isDirectory).put("at", attrs.lastModifiedTime().toMillis())
+            when {
+                !attrs.isDirectory -> o.put("size", attrs.size())
+                children.size < 4 -> o.put("n", count(f, attrs))
+                else -> counts.add(o to browseWorkers.submit<Int> { count(f, attrs) })
+            }
+            items.put(o)
+            if (items.length() == 5000) break
+        }
+        // Only the caller writes JSON, in listing order.
+        for ((o, count) in counts) o.put("n", count.get())
+        if (!dir.sameDirectory(before)) return out.put("error", "That folder isn’t there any more").put("items", JSONArray())
         runCatching { StatFs(root.path).let { out.put("free", it.availableBytes).put("total", it.totalBytes) } }
         return out.put("items", items)
     }
@@ -115,21 +168,25 @@ class FsBrowse(private val core: Core) {
     internal fun saveItems(paths: JSONArray?): List<Files.Item> {
         val items = ArrayList<Files.Item>()
         val top = root.canonicalFile.toPath()
-        fun collect(f: File, base: File) {
-            if (isSymbolicLink(f.toPath()) || !insideRoot(f, top)) return
-            if (isDirectory(f.toPath(), NOFOLLOW_LINKS)) {
-                for (child in f.listFiles() ?: return) {
+        fun collect(f: File, rel: String, parent: File) {
+            val attrs = f.toPath().childAttributes() ?: return
+            if (attrs.isDirectory) {
+                val dir = runCatching { f.canonicalFile }.getOrNull() ?: return
+                if (!dir.toPath().startsWith(top) || dir.toPath() == top) return
+                val start = items.size
+                for (child in dir.listFiles() ?: return) {
                     if (items.size >= 10000) break
-                    collect(child, base)
+                    collect(child, "$rel/${child.name}", parent)
                 }
-            } else if (isRegularFile(f.toPath(), NOFOLLOW_LINKS)) {
-                items += Files.Item(Uri.fromFile(f), f.name, f.length(), f.relativeTo(base).invariantSeparatorsPath)
+                if (!f.sameDirectory(attrs)) items.subList(start, items.size).clear()
+            } else if (attrs.isRegularFile) {
+                items += Files.Item(Uri.fromFile(File(parent, rel)), f.name, attrs.size(), rel)
             }
         }
         for (i in 0 until (paths?.length() ?: 0)) {
             val f = at(paths!!.optString(i)) ?: continue
             if (f == root) continue
-            collect(f, f.parentFile ?: root)
+            collect(f, f.name, f.parentFile ?: root)
             if (items.size >= 10000) break
         }
         return items

@@ -32,10 +32,10 @@ import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.BasicFileAttributes
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.Instant
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 import java.util.Locale
-import java.util.TimeZone
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import javax.net.ssl.SSLContext
@@ -191,8 +191,8 @@ class Dav(private val root: File, private val secret: String, private val volume
 
     private class Entry(val name: String, val dir: Boolean, val size: Long, val mtime: Long)
 
-    private fun httpDate(t: Long) = SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss 'GMT'", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date(t))
-    private fun isoDate(t: Long) = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date(t))
+    private val httpDate = DateTimeFormatter.ofPattern("EEE, dd MMM yyyy HH:mm:ss 'GMT'", Locale.US).withZone(ZoneOffset.UTC)
+    private val isoDate = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).withZone(ZoneOffset.UTC)
     private fun xml(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&apos;")
 
     // The URL's path, decoded, in segments.
@@ -301,34 +301,69 @@ class Dav(private val root: File, private val secret: String, private val volume
         return Entry(if (rel.isEmpty()) volume else f.name, f.isDirectory, if (f.isDirectory) 0 else f.length(), f.lastModified())
     }
 
-    private fun list(rel: String, dir: File): List<Entry> {
-        val out = ArrayList<Entry>()
-        val base = runCatching { rootCanon() }.getOrNull() ?: return out
-        dir.listFiles()?.forEach { f ->
-            if (!isSymbolicLink(f.toPath()) && insideRoot(f, base) && !hide.matches(f.name) && !sidecar.matches(f.name))
-                out += Entry(f.name, f.isDirectory, if (f.isDirectory) 0 else f.length(), f.lastModified())
+    private fun list(rel: String, dir: File, prefix: String): List<ByteArray> {
+        fun child(entries: StringBuilder, e: Entry) {
+            entries.entryXml(prefix + Uri.encode(e.name) + if (e.dir) "/" else "", e)
         }
-        for ((k, v) in sidecars) if (parentOf(k) == rel) out += Entry(base(k), false, v.first.size.toLong(), v.second)
-        return out
+        // safeFile() checked the canonical directory and every segment below root.
+        val real = runCatching { dir.canonicalFile.toPath() }.getOrNull() ?: return emptyList()
+        if (!real.startsWith(rootCanon())) return emptyList()
+        val before = real.childAttributes() ?: return emptyList()
+        val files = real.toFile().list()?.asList().orEmpty()
+        // Encode independent parts in enumeration order to avoid copying the whole response.
+        fun encode(chunk: List<String>) = buildString(minOf(512, chunk.size) * 512) {
+            for (name in chunk) {
+                if (hide.matches(name) || sidecar.matches(name)) continue
+                val attrs = real.resolve(name).childAttributes() ?: continue
+                child(this, Entry(name, attrs.isDirectory, if (attrs.isDirectory) 0 else attrs.size(), attrs.lastModifiedTime().toMillis()))
+            }
+        }.toByteArray()
+        val parts = ArrayList<ByteArray>()
+        if (files.size < 512) {
+            parts.add(encode(files))
+        } else {
+            val batches = files.chunked((files.size + BROWSE_THREADS - 1) / BROWSE_THREADS).map { chunk ->
+                browseWorkers.submit<ByteArray> { encode(chunk) }
+            }
+            for (b in batches) parts.add(b.get())
+        }
+        if (sidecars.isNotEmpty()) parts.add(buildString {
+            for ((k, v) in sidecars) if (parentOf(k) == rel) child(this, Entry(base(k), false, v.first.size.toLong(), v.second))
+        }.toByteArray())
+        return if (real.toFile().sameDirectory(before)) parts else emptyList()
     }
 
-    private fun entryXml(href: String, e: Entry, quota: Boolean = false): String {
-        val sb = StringBuilder("<D:response><D:href>${xml(href)}</D:href><D:propstat><D:prop>")
-        sb.append("<D:displayname>${xml(e.name)}</D:displayname>")
-        sb.append("<D:resourcetype>${if (e.dir) "<D:collection/>" else ""}</D:resourcetype>")
-        if (!e.dir) sb.append("<D:getcontentlength>${e.size}</D:getcontentlength><D:getcontenttype>${xml(mime(e.name))}</D:getcontenttype>")
-        sb.append("<D:getlastmodified>${httpDate(e.mtime)}</D:getlastmodified><D:creationdate>${isoDate(e.mtime)}</D:creationdate>")
-        sb.append("<D:getetag>\"${e.size.toString(16)}-${(e.mtime / 1000).toString(16)}\"</D:getetag>")
-        if (quota) sb.append("<D:quota-available-bytes>${root.usableSpace}</D:quota-available-bytes><D:quota-used-bytes>${(root.totalSpace - root.usableSpace).coerceAtLeast(0)}</D:quota-used-bytes>")
-        return sb.append("</D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>").toString()
+    private fun StringBuilder.entryXml(href: String, e: Entry, quota: Boolean = false) {
+        append("<D:response><D:href>").append(xml(href)).append("</D:href><D:propstat><D:prop>")
+        append("<D:displayname>").append(xml(e.name)).append("</D:displayname>")
+        if (e.dir) {
+            append("<D:resourcetype><D:collection/></D:resourcetype>")
+        } else {
+            append("<D:resourcetype></D:resourcetype><D:getcontentlength>").append(e.size)
+            append("</D:getcontentlength><D:getcontenttype>").append(xml(mime(e.name))).append("</D:getcontenttype>")
+        }
+        val modified = Instant.ofEpochMilli(e.mtime).atOffset(ZoneOffset.UTC)
+        append("<D:getlastmodified>")
+        httpDate.formatTo(modified, this)
+        append("</D:getlastmodified><D:creationdate>")
+        isoDate.formatTo(modified, this)
+        append("</D:creationdate>")
+        append("<D:getetag>\"${e.size.toString(16)}-${(e.mtime / 1000).toString(16)}\"</D:getetag>")
+        if (quota) append("<D:quota-available-bytes>${root.usableSpace}</D:quota-available-bytes><D:quota-used-bytes>${(root.totalSpace - root.usableSpace).coerceAtLeast(0)}</D:quota-used-bytes>")
+        append("</D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>")
     }
 
     private fun mime(name: String) = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase()) ?: "application/octet-stream"
 
-    private fun multistatus(out: OutputStream, body: String) = respond(
-        out, 207, mapOf("Content-Type" to "application/xml; charset=utf-8"),
-        "<?xml version=\"1.0\" encoding=\"utf-8\"?><D:multistatus xmlns:D=\"DAV:\">$body</D:multistatus>".toByteArray(),
-    )
+    private fun multistatus(out: OutputStream, body: String, children: List<ByteArray> = emptyList()) {
+        val start = """<?xml version="1.0" encoding="utf-8"?><D:multistatus xmlns:D="DAV:">$body""".toByteArray()
+        val end = "</D:multistatus>".toByteArray()
+        val length = start.size + children.sumOf { it.size.toLong() } + end.size
+        head(out, 207, mapOf("Content-Type" to "application/xml; charset=utf-8"), length)
+        out.write(start)
+        for (part in children) out.write(part)
+        out.write(end)
+    }
 
     private fun handle(method: String, target: String, h: Map<String, String>, body: Body, out: OutputStream) {
         if (method == "OPTIONS") return respond(out, 200, mapOf("DAV" to "1, 2", "MS-Author-Via" to "DAV", "Allow" to "OPTIONS, GET, HEAD, PUT, DELETE, PROPFIND, PROPPATCH, MKCOL, COPY, MOVE, LOCK, UNLOCK"))
@@ -337,7 +372,7 @@ class Dav(private val root: File, private val secret: String, private val volume
         if (segs.isEmpty() || (segs.size == 1 && segs[0] == secret)) {
             if (method != "PROPFIND") return respond(out, if (method == "GET" || method == "HEAD") 200 else 405)
             val href = "/" + segs.joinToString("/") { Uri.encode(it) } + (if (segs.isEmpty()) "" else "/")
-            return multistatus(out, entryXml(href, Entry(segs.lastOrNull() ?: "/", true, 0, System.currentTimeMillis())))
+            return multistatus(out, buildString { entryXml(href, Entry(segs.lastOrNull() ?: "/", true, 0, System.currentTimeMillis())) })
         }
         val rel = rel(segs) ?: return respond(out, 404)
         val f = safeFile(rel) ?: return respond(out, 403)
@@ -345,9 +380,10 @@ class Dav(private val root: File, private val secret: String, private val volume
         when (method) {
             "PROPFIND" -> {
                 val e = stat(rel, f) ?: return respond(out, 404)
-                val sb = StringBuilder(entryXml(href(rel, e.dir), e, rel.isEmpty()))
-                if (e.dir && h["depth"] != "0") for (c in list(rel, f)) sb.append(entryXml(href(if (rel.isEmpty()) c.name else "$rel/${c.name}", c.dir), c))
-                multistatus(out, sb.toString())
+                val path = href(rel, e.dir)
+                val self = buildString { entryXml(path, e, rel.isEmpty()) }
+                val children = if (e.dir && h["depth"] != "0") list(rel, f, path) else emptyList()
+                multistatus(out, self, children)
             }
             "PROPPATCH" -> multistatus(out, "<D:response><D:href>${xml(href(rel, false))}</D:href><D:propstat><D:prop/><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>")
             "LOCK" -> {
@@ -376,7 +412,7 @@ class Dav(private val root: File, private val secret: String, private val volume
                     if (start > end) return respond(out, 416, mapOf("Content-Range" to "bytes */$size"))
                 }
                 val len = if (size > 0) end - start + 1 else 0
-                val headers = linkedMapOf("Content-Type" to mime(name), "Last-Modified" to httpDate(e.mtime), "Accept-Ranges" to "bytes")
+                val headers = linkedMapOf("Content-Type" to mime(name), "Last-Modified" to httpDate.format(Instant.ofEpochMilli(e.mtime)), "Accept-Ranges" to "bytes")
                 if (partial) headers["Content-Range"] = "bytes $start-$end/$size"
                 head(out, if (partial) 206 else 200, headers, len)
                 if (method == "HEAD" || len == 0L) return
