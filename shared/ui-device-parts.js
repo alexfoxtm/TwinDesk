@@ -17,6 +17,12 @@
   const setText = (n, v) => { v = String(v == null ? '' : v); if (n.textContent !== v) n.textContent = v; };
   const setHidden = (n, v) => { v = !!v; if (n.hidden !== v) n.hidden = v; };
   const setDisabled = (n, v) => { v = !!v; if (n.disabled !== v) n.disabled = v; };
+  // The inline value can be a large data URL. Avoid reparsing it on unrelated state pushes.
+  const setWall = (pic, wall) => {
+    if (pic.style.getPropertyValue('--phone-wall') === wall) return;
+    if (wall) pic.style.setProperty('--phone-wall', wall);
+    else pic.style.removeProperty('--phone-wall');
+  };
   const t = (text, vars) => window.I18n ? window.I18n.t(text, vars)
     : text.replace(/\{(\w+)\}/g, (m, k) => vars && Object.prototype.hasOwnProperty.call(vars, k) ? String(vars[k]) : m);
   const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -159,11 +165,12 @@
 
     // A phone's picture: its wallpaper, else its colours.
     phonePic(pic, info, iosPreview) {
-      pic.className = 'device big phone';
+      const frame = iosPreview === undefined ? '' : iosPreview?.data ? ' ios-frame has-preview' : ' ios-frame';
+      if (pic.className !== 'device big phone' + frame) pic.className = 'device big phone';
       if (iosPreview !== undefined) return P.iosPic(pic, info, iosPreview);
-      if (UI.phoneWall) pic.style.setProperty('--phone-wall', UI.phoneWall);
-      else if (info.colors && info.colors.length) pic.style.setProperty('--phone-wall', `linear-gradient(160deg, ${info.colors.join(', ')}${info.colors.length === 1 ? `, ${info.colors[0]}` : ''})`);
-      else pic.style.removeProperty('--phone-wall');
+      if (UI.phoneWall) setWall(pic, UI.phoneWall);
+      else if (info.colors && info.colors.length) setWall(pic, `linear-gradient(160deg, ${info.colors.join(', ')}${info.colors.length === 1 ? `, ${info.colors[0]}` : ''})`);
+      else setWall(pic, '');
     },
 
     iosPreview(phone, id) {
@@ -181,14 +188,13 @@
       const platform = info.platform || preview?.platform;
       const iphone = platform !== 'ipados' && (platform === 'ios' || /^iPhone/i.test(info.model || ''));
       const ratio = reliable ? w / h : iphone ? 9 / 19.5 : 3 / 4;
-      pic.classList.add('ios-frame');
+      pic.classList.toggle('ios-frame', true);
       const iosW = Math.round(longSide * Math.min(1, ratio)) + 'px';
       if (pic.style.getPropertyValue('--ios-width') !== iosW) pic.style.setProperty('--ios-width', iosW);
       const iosH = Math.round(longSide * Math.min(1, 1 / ratio)) + 'px';
       if (pic.style.getPropertyValue('--ios-height') !== iosH) pic.style.setProperty('--ios-height', iosH);
       const jpeg = preview?.data;
-      if (jpeg) pic.style.setProperty('--phone-wall', `url("${jpeg}")`);
-      else pic.style.removeProperty('--phone-wall');
+      setWall(pic, jpeg ? `url("${jpeg}")` : '');
       pic.classList.toggle('has-preview', !!jpeg);
     },
 

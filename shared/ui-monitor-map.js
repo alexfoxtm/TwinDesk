@@ -24,16 +24,31 @@
     let view = null; // { scale, ox, oy, world }
     let drag = null;
     let lastArgs = null;
+    let pickKey = '';
 
     const toScreen = (x, y) => ({ x: (x - view.ox) * view.scale, y: (y - view.oy) * view.scale });
 
     function draw(map, people, selfId) {
       lastArgs = [map, people, selfId];
       if (drag) return; // after the drop
-      if (!map || !Array.isArray(map.monitors)) return void stage.replaceChildren();
+      if (!map || !Array.isArray(map.monitors) || !map.monitors.length) {
+        pickKey = '';
+        return void stage.replaceChildren();
+      }
       const width = el.clientWidth || 520;
       const mons = map.monitors;
-      if (!mons.length) return void stage.replaceChildren();
+      // Jump to a device repaints on every state push. Its badges and selection can
+      // change independently of the layout. The draggable map also has transient transforms.
+      let badges, key = '';
+      if (opts.pick && !opts.move) {
+        badges = new Map();
+        for (const m of mons) {
+          if (!badges.has(m.dev)) badges.set(m.dev, opts.badge ? opts.badge(m.dev) : '');
+        }
+        key = JSON.stringify([width, I18n.locale, selfId, opts.picked, opts.selected, [...badges],
+          [...people], mons, map.world, map.online, map.edges, map.blocked]);
+        if (key === pickKey) return;
+      }
       let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
       for (const m of mons) {
         x0 = Math.min(x0, m.x); y0 = Math.min(y0, m.y);
@@ -87,7 +102,7 @@
         name.textContent = info.name;
         label.append(name);
         // Pick mode (opts.pick, no move): a badge per device, e.g. its jump shortcut.
-        const badge = opts.badge ? opts.badge(dev) : '';
+        const badge = badges ? badges.get(dev) : opts.badge ? opts.badge(dev) : '';
         if (badge) { const b = document.createElement('span'); b.className = 'mm-badge'; b.textContent = badge; label.append(b); }
         if ((opts.pick && opts.picked === dev) || (opts.select && opts.selected === dev)) g.classList.add('picked');
         g.append(label);
@@ -121,6 +136,7 @@
       }
       const focused = stage.contains(document.activeElement) ? document.activeElement.dataset.dev : null;
       stage.replaceChildren(...nodes);
+      pickKey = key;
       if (focused) { const f = nodes.find((n) => n.dataset && n.dataset.dev === focused); if (f) f.focus({ preventScroll: true }); } // arrow keys go on
     }
 
