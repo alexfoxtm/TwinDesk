@@ -76,7 +76,6 @@ class Unlock(core: Core) : Feature(core) {
     val state: State? get() = states[hostId]
     val settingsAvailable: Boolean get() = on || state != null
     val connected: Boolean get() = hostId.isNotEmpty() && core.link.connected
-    fun stateOf(id: String): State? = states[id]
 
     var on: Boolean
         get() = core.store.flag("unlock", false)
@@ -492,8 +491,6 @@ class Unlock(core: Core) : Feature(core) {
         if (wantOnOpen && state?.locked == true && pending == null) want()
         wantOnOpen = false
     }
-
-    fun clearNote() { note = ""; core.changed() }
 }
 
 // One pairing lifetime as a generation. The computer's id alone is not a pairing: after Forget and

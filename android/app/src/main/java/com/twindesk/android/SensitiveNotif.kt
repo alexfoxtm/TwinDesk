@@ -45,9 +45,6 @@ object SensitiveNotif {
     fun release(featureSupported: Boolean, approvedForThisHost: Boolean): Boolean =
         !featureSupported || approvedForThisHost
 
-    // A Mac's consent is not a phone's consent. macConsent is release() for the live Mac session.
-    fun releaseTo(recipientMac: Boolean, macConsent: Boolean): Boolean = recipientMac && macConsent
-
     // The live recipient is the approved Mac. Phones, other computers, a dead session, an unbound
     // listener, and a cleared approval are all false.
     fun consent(

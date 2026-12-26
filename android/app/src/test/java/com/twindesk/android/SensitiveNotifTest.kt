@@ -17,10 +17,6 @@ class SensitiveNotifTest {
 
     @Test
     fun aPhoneDoesNotInheritAMacApprovalAndRevocationIsImmediate() {
-        assertFalse(SensitiveNotif.releaseTo(recipientMac = false, macConsent = true))
-        assertFalse(SensitiveNotif.releaseTo(recipientMac = true, macConsent = false))
-        assertTrue(SensitiveNotif.releaseTo(recipientMac = true, macConsent = true))
-
         assertTrue(consent(recipientMac = true, recipientId = "mac-a", recipientFingerprint = "fp-a", sessionLive = true, listenerBound = true, approvedId = "mac-a", approvedFingerprint = "fp-a"))
         assertFalse(consent(recipientMac = false, recipientId = "mac-a", recipientFingerprint = "fp-a", sessionLive = true, listenerBound = true, approvedId = "mac-a", approvedFingerprint = "fp-a"))
         assertFalse(consent(recipientMac = true, recipientId = "mac-b", recipientFingerprint = "fp-b", sessionLive = true, listenerBound = true, approvedId = "mac-a", approvedFingerprint = "fp-a"))
@@ -98,20 +94,9 @@ class SensitiveNotifTest {
         assertFalse(bare.pictures)
         assertTrue(bare.redacted)
 
-        val phone = SensitiveNotif.forward(
-            release = SensitiveNotif.releaseTo(recipientMac = false, macConsent = true),
-            listenerMaySeeSensitive = true,
-            title = "Code AB7K-Q2PM",
-            subtitle = "",
-            body = "PIN 2024",
-            actions = listOf("2024"),
-            pictures = true,
-        )
-        assertTrue(phone.redacted)
-        assertEquals("", phone.body)
-        assertFalse(phone.pictures)
-
-        val allowed = SensitiveNotif.forward(true, true, "Bank", "codes", "Your code is AB7K-Q2PM", listOf("Copy AB7K-Q2PM"), pictures = true)
+        val mac = recipient(Any(), "mac-a", "fp-a", mac = true)
+        val plan = macPlan(mac, approved = true, privileged = true)
+        val allowed = SensitiveNotif.forward(plan.includeSensitive, plan.privileged, "Bank", "codes", "Your code is AB7K-Q2PM", listOf("Copy AB7K-Q2PM"), pictures = true)
         assertEquals("Your code is AB7K-Q2PM", allowed.body)
         assertEquals(listOf("Copy AB7K-Q2PM"), allowed.actions)
         assertTrue(allowed.pictures)
@@ -253,6 +238,18 @@ class SensitiveNotifTest {
         )
         assertFalse(toPhone.includeSensitive)
         assertFalse(toPhone.consented)
+        val phone = SensitiveNotif.forward(
+            release = toPhone.includeSensitive,
+            listenerMaySeeSensitive = toPhone.privileged,
+            title = "Code AB7K-Q2PM",
+            subtitle = "",
+            body = "PIN 2024",
+            actions = listOf("2024"),
+            pictures = true,
+        )
+        assertTrue(phone.redacted)
+        assertEquals("", phone.body)
+        assertFalse(phone.pictures)
         assertTrue(SensitiveNotif.deliver(toPhone, phoneA, toPhone.copy(recipient = phoneA)))
         val other = toPhone.copy(recipient = phoneB)
         assertFalse(SensitiveNotif.deliver(toPhone, phoneB, other))

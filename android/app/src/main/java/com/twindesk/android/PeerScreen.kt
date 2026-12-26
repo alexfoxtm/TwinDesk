@@ -91,7 +91,6 @@ object PeerScreen {
     // arrive after that session ended or after another pairing took the same id; the grant below
     // is checked again at every commit, never just at the request.
     @Volatile private var grant: CaptureGrant? = null
-    internal fun currentGrant(peer: Peer) = captureGrantCurrent(grant, peer.connected, peer.peerId, peer.pairingProof())
     internal fun grantNow(): CaptureGrant? = grant
     // The consent activity carries the request it was opened for, so a restored activity or a
     // notification tap cannot adopt a newer pairing's grant.
@@ -261,14 +260,6 @@ object PeerScreen {
             tellSoundState(peer)
         }
         peer.core.changed()
-    }
-
-    fun startCapture(ctx: Context) {
-        startStandaloneSound(Core.get(ctx).peer, ctx)
-    }
-
-    fun stopCapture() {
-        capture?.let { stopStandaloneSound(Core.get(it).peer) }
     }
 
     // ---- the phone being looked at ----
