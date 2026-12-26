@@ -307,6 +307,7 @@ class Notifs extends EventEmitter {
     const app = str(ev.app, 200);
     this.apps.set(app, { app, appName: str(ev.appName, 100) || app, at: Date.now() });
     if (this.apps.size > 200) this.apps.delete(this.apps.keys().next().value); // the view shows 40; the rest is a peer-fed list
+    this._recentApps = null;
     if (this.webWant && !(this.cfg.muted || []).includes(app)) {
       this.emit('notif', { id: str(ev.id, 64), app, appName: str(ev.appName, 100), title: str(ev.title), subtitle: str(ev.subtitle), body: this.cfg.hideText ? '' : str(ev.body), at: Number(ev.at) || Date.now() });
     }
@@ -543,6 +544,8 @@ class Notifs extends EventEmitter {
   }
 
   get view() {
+    // Only a local post changes the list. Keep the returned array private to each view.
+    this._recentApps ??= [...this.apps.values()].sort((a, b) => b.at - a.at).slice(0, 40);
     return {
       access: this.access,
       nativeAccess: this.nativePermission.view,
@@ -551,7 +554,7 @@ class Notifs extends EventEmitter {
       sent: this.sent,
       shown: this.shown,
       paused: isPaused(), // session only (shared/notifrules.js): never in settings
-      apps: [...this.apps.values()].sort((a, b) => b.at - a.at).slice(0, 40),
+      apps: this._recentApps.slice(),
       history: replyHistory(this),
       otp: this.otp.view,
       otpShortcutRegistered: !!this.otpShortcut.held,
