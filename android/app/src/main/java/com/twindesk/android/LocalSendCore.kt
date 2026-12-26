@@ -166,6 +166,26 @@ class LsOptions(
     var log: (String) -> Unit = {}, // what went wrong, for the app's log: never file contents or tokens
 )
 
+// Shared with Files. Count whole code points up to the byte budget, using the platform
+// encoder's replacement width for an isolated surrogate.
+internal fun utf8Prefix(s: String, max: Int, end: Int = s.length): String {
+    var left = max
+    var i = 0
+    while (i < end) {
+        val cp = s.codePointAt(i)
+        left -= when {
+            cp < 0x80 -> 1
+            cp < 0x800 -> 2
+            cp in 0xd800..0xdfff -> s.substring(i, i + 1).toByteArray().size
+            cp < 0x10000 -> 3
+            else -> 4
+        }
+        if (left < 0) break
+        i += Character.charCount(cp)
+    }
+    return s.substring(0, i)
+}
+
 object Ls {
     const val PORT = 53317
     const val GROUP = "224.0.0.167"
@@ -206,7 +226,7 @@ object Ls {
     private val RESERVED = Regex("^(CON|PRN|AUX|NUL|COM[0-9¹²³]|LPT[0-9¹²³])$")
     private val FP = Regex("^[0-9a-fA-F]{64}$")
 
-    fun hex(b: ByteArray): String = b.joinToString("") { "%02x".format(it) }
+    fun hex(b: ByteArray): String = b.toHexString()
     fun unhex(s: String): ByteArray = ByteArray(s.length / 2) { s.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
     fun sha256(b: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").digest(b)
     fun fingerprintOf(der: ByteArray): String = hex(sha256(der))
@@ -235,15 +255,7 @@ object Ls {
             val dot = name.lastIndexOf('.')
             val end = if (dot > 0 && name.length - dot <= 16) dot else name.length
             val extension = name.substring(end)
-            var remaining = MAX_NAME_BYTES - utf8(extension)
-            var index = 0
-            while (index < end) {
-                val next = index + Character.charCount(name.codePointAt(index))
-                remaining -= utf8(name.substring(index, next))
-                if (remaining < 0) break
-                index = next
-            }
-            name = (name.substring(0, index) + extension).trimEnd('.', ' ')
+            name = (utf8Prefix(name, MAX_NAME_BYTES - utf8(extension), end) + extension).trimEnd('.', ' ')
             if (name.isEmpty()) name = "file" // the part that fit was only dots and spaces
         }
         val stem = name.substringBefore('.').trimEnd().uppercase(Locale.ROOT)
@@ -979,7 +991,8 @@ class LocalSendCore(
         val list = dto.optJSONObject("files")
         val infoDto = dto.optJSONObject("info")
         if (list == null || infoDto == null || list.length() == 0 || list.length() > Ls.MAX_FILES) return bad()
-        val files = ArrayList<InFile>()
+        // Join each path once for the stable sort. Drop the keys before waiting for approval.
+        val files = ArrayList<Pair<String, InFile>>(list.length())
         val ids = HashSet<String>()
         var total = 0L
         for (key in list.keys()) {
@@ -992,13 +1005,14 @@ class LocalSendCore(
             total += size
             val type = Ls.clip(Ls.str(f, "fileType"), 128)
             val sha = Ls.str(f, "sha256")
-            files.add(InFile(id, folder, name, size, type, if (Ls.isFp(sha)) sha.lowercase(Locale.ROOT) else "",
+            val path = if (folder.isEmpty()) name else (folder + name).joinToString("/")
+            files.add(path to InFile(id, folder, name, size, type, if (Ls.isFp(sha)) sha.lowercase(Locale.ROOT) else "",
                 if (type.startsWith("text/")) Ls.clip(Ls.str(f, "preview"), 2000) else "")) // a message: shown with the question
         }
-        files.sortBy { (it.folder + it.name).joinToString("/") }
+        files.sortBy { it.first }
         val free = runCatching { sink.free() }.getOrDefault(-1)
         if (free in 0 until total + Ls.SPACE_MARGIN) { out.reply(507, msg("Not enough space")); return null }
-        return Offered(infoDto, files, total)
+        return Offered(infoDto, files.map { it.second }, total)
     }
 
     // (lock held) Why this address isn't asked about now (the status to answer with), or 0.
