@@ -201,12 +201,16 @@ func sanitizeDeviceLabel(raw string) string {
 	return label
 }
 
-func deviceLabel(name string) string {
-	parts := hostName.FindStringSubmatch(name)
-	if parts == nil {
+// profileIdentity and eligibleMac already checked the hostname. Keep all
+// internal hyphens in the optional label between the role and node suffix.
+func validatedDeviceLabel(name string) string {
+	_, rest, _ := strings.Cut(name, "-")
+	_, rest, _ = strings.Cut(rest, "-")
+	end := strings.LastIndexByte(rest, '-')
+	if end < 0 {
 		return ""
 	}
-	return parts[2]
+	return rest[:end]
 }
 
 func (i installation) profileIdentity(root *os.Root, create bool, label string) (string, error) {

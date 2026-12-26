@@ -112,12 +112,23 @@ func newEngine(controlURL string) *engine {
 }
 
 func (e *engine) call(raw string) string {
-	var req request
-	if len(raw) > maxRequest || json.Unmarshal([]byte(raw), &req) != nil {
+	req, ok := decodeRequest(raw)
+	if !ok {
 		return `{"ok":false,"error":"bad-request"}`
 	}
 	data, _ := json.Marshal(e.dispatch(req))
 	return string(data)
+}
+
+func decodeRequest(raw string) (request, bool) {
+	// Only the exact, parameterless poll skips JSON decoding. Dispatch still
+	// reads the current node and applies the usual lifecycle checks.
+	if raw == `{"op":"status"}` {
+		return request{Op: "status"}, true
+	}
+	var req request
+	ok := len(raw) <= maxRequest && json.Unmarshal([]byte(raw), &req) == nil
+	return req, ok
 }
 
 func (e *engine) dispatch(req request) reply {
@@ -558,7 +569,7 @@ func (n *node) shutdown(signOut func(*profile) (bool, error)) {
 }
 
 func statusReply(state, name string) reply {
-	return reply{OK: true, State: state, Name: name, DisplayName: deviceLabel(name), Peers: []peerLabel{}}
+	return reply{OK: true, State: state, Name: name, DisplayName: validatedDeviceLabel(name), Peers: []peerLabel{}}
 }
 
 func (n *node) status() reply {
@@ -683,7 +694,7 @@ func macPeers(st *ipnstate.Status) []peerLabel {
 		if !eligibleMac(p) || !p.Online || !sameOwner(st, p.UserID) || p.ID == "" || st.Self.ID == p.ID {
 			continue
 		}
-		peers = append(peers, peerLabel{ID: string(p.ID), Name: p.HostName, DisplayName: deviceLabel(p.HostName), Online: true})
+		peers = append(peers, peerLabel{ID: string(p.ID), Name: p.HostName, DisplayName: validatedDeviceLabel(p.HostName), Online: true})
 	}
 	slices.SortFunc(peers, func(a, b peerLabel) int {
 		if order := strings.Compare(a.Name, b.Name); order != 0 {
