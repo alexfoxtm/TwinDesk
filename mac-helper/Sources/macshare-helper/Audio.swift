@@ -22,8 +22,16 @@ final class AudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     }
   }
 
-  private func putScratch() {
-    scratch.withUnsafeBytes { put($0.baseAddress!, $0.count) }
+  // The audio queue owns scratch. Borrow it once per packet, including mono (same source twice).
+  private func putStereo(_ left: UnsafePointer<Float>, _ right: UnsafePointer<Float>, frames: Int) {
+    if scratch.count != frames * 2 { scratch = [Float](repeating: 0, count: frames * 2) }
+    scratch.withUnsafeMutableBufferPointer { out in
+      for i in 0..<frames {
+        out[2 * i] = left[i]
+        out[2 * i + 1] = right[i]
+      }
+      put(out.baseAddress!, out.count * MemoryLayout<Float>.stride)
+    }
   }
 
   func set(on: Bool, done: @escaping (String?) -> Void) {
@@ -88,48 +96,29 @@ final class AudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     guard type == .audio, sb.isValid else { return }
     let frames = CMSampleBufferGetNumSamples(sb)
     guard frames > 0 else { return }
-    var blockBuffer: CMBlockBuffer?
-    var abl = AudioBufferList()
-    let st = CMSampleBufferGetAudioBufferListWithRetainedBlockBuffer(
-      sb, bufferListSizeNeededOut: nil, bufferListOut: &abl, bufferListSize: MemoryLayout<AudioBufferList>.size,
-      blockBufferAllocator: nil, blockBufferMemoryAllocator: nil, flags: 0, blockBufferOut: &blockBuffer)
-    // Stereo arrives non-interleaved (one buffer per channel), which needs a bigger list.
-    if st == kCMSampleBufferError_ArrayTooSmall || abl.mNumberBuffers > 1 || st != noErr {
-      writePlanar(sb, frames: frames)
-      return
-    }
-    // One buffer: already interleaved (or mono).
-    let b = abl.mBuffers
-    guard let p = b.mData else { return }
-    if b.mNumberChannels == 2 {
-      put(p, Int(b.mDataByteSize))
-    } else {
-      let mono = p.assumingMemoryBound(to: Float.self)
-      scratch = (0..<frames).flatMap { [mono[$0], mono[$0]] }
-      putScratch()
-    }
-  }
-
-  private func writePlanar(_ sb: CMSampleBuffer, frames: Int) {
+    // Ask for the exact list size once, avoiding a failed single-buffer read on every planar packet.
     var size = 0
-    CMSampleBufferGetAudioBufferListWithRetainedBlockBuffer(sb, bufferListSizeNeededOut: &size, bufferListOut: nil,
-                                                            bufferListSize: 0, blockBufferAllocator: nil,
-                                                            blockBufferMemoryAllocator: nil, flags: 0, blockBufferOut: nil)
-    let mem = UnsafeMutableRawPointer.allocate(byteCount: size, alignment: 16)
-    defer { mem.deallocate() }
-    let list = mem.bindMemory(to: AudioBufferList.self, capacity: 1)
-    var block: CMBlockBuffer?
     guard CMSampleBufferGetAudioBufferListWithRetainedBlockBuffer(
-      sb, bufferListSizeNeededOut: nil, bufferListOut: list, bufferListSize: size,
-      blockBufferAllocator: nil, blockBufferMemoryAllocator: nil, flags: 0, blockBufferOut: &block) == noErr else { return }
-    let bufs = UnsafeMutableAudioBufferListPointer(list)
-    guard let l = bufs.first?.mData?.assumingMemoryBound(to: Float.self) else { return }
-    let r = (bufs.count > 1 ? bufs[1].mData : bufs[0].mData)!.assumingMemoryBound(to: Float.self)
-    if scratch.count != frames * 2 { scratch = [Float](repeating: 0, count: frames * 2) }
-    for i in 0..<frames {
-      scratch[2 * i] = l[i]
-      scratch[2 * i + 1] = r[i]
+      sb, bufferListSizeNeededOut: &size, bufferListOut: nil, bufferListSize: 0,
+      blockBufferAllocator: nil, blockBufferMemoryAllocator: nil, flags: 0, blockBufferOut: nil) == noErr,
+      size >= MemoryLayout<AudioBufferList>.size else { return }
+    withUnsafeTemporaryAllocation(byteCount: size, alignment: 16) { storage in
+      var block: CMBlockBuffer?
+      let list = storage.baseAddress!.bindMemory(to: AudioBufferList.self, capacity: 1)
+      guard CMSampleBufferGetAudioBufferListWithRetainedBlockBuffer(
+        sb, bufferListSizeNeededOut: nil, bufferListOut: list, bufferListSize: size,
+        blockBufferAllocator: nil, blockBufferMemoryAllocator: nil, flags: 0, blockBufferOut: &block) == noErr else { return }
+      defer { withExtendedLifetime(block) {} }
+      let bufs = UnsafeMutableAudioBufferListPointer(list)
+      guard let first = bufs.first, let p = first.mData else { return }
+      if bufs.count == 1 && first.mNumberChannels == 2 {
+        put(p, Int(first.mDataByteSize))
+      } else {
+        let second = bufs.count > 1 ? bufs[1] : first
+        guard let q = second.mData,
+              frames <= Int(min(first.mDataByteSize, second.mDataByteSize)) / MemoryLayout<Float>.stride else { return }
+        putStereo(p.assumingMemoryBound(to: Float.self), q.assumingMemoryBound(to: Float.self), frames: frames)
+      }
     }
-    putScratch()
   }
 }

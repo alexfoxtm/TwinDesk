@@ -34,7 +34,7 @@ final class BlePeripheral: NSObject, CBPeripheralManagerDelegate {
   private var down: CBMutableCharacteristic?
   private var centrals = [UUID: CBCentral]()
   // Per central, in order: what's waiting to go out (ctrl or down, so a ctrl after data stays after it).
-  private var out = [UUID: [(CBMutableCharacteristic, Data)]]()
+  private var out = [UUID: ArraySlice<(CBMutableCharacteristic, Data)>]()
   private var lastState = ""
   private var added = false // the service is up (didAdd)
   private var holding = false // bleHold: quiet, links kept
@@ -201,7 +201,10 @@ final class BlePeripheral: NSObject, CBPeripheralManagerDelegate {
   private func enqueue(dev: String, chr: CBMutableCharacteristic?, data: Data) {
     guard let chr = chr, let id = UUID(uuidString: dev), let c = centrals[id] else { return }
     let max = Swift.max(20, c.maximumUpdateValueLength)
-    var q = out[id] ?? []
+    // Take sole ownership while appending. A slice advances without shifting the backlog
+    // on every send. Reclaim consumed storage on refill even if the pipe never drains.
+    var q = out.removeValue(forKey: id) ?? []
+    if q.startIndex > 0 && q.startIndex >= q.count { q = Array(q)[...] }
     var i = 0
     while i < data.count {
       let n = Swift.min(max, data.count - i)
