@@ -50,8 +50,19 @@ class Tv private constructor(val ctx: Context) : Link.Events {
     fun watch(w: () -> Unit) { watchers.add(w) }
     fun unwatch(w: () -> Unit) { watchers.remove(w) }
 
+    // Watchers read current state. Fold bursts from the session and file workers into one
+    // pending redraw, clearing the flag before callbacks so changes during a redraw still post.
+    private var redrawPending = false
     fun changed() {
-        main.post { for (w in watchers.toList()) w() }
+        synchronized(watchers) {
+            if (!redrawPending) {
+                redrawPending = true
+                main.post {
+                    synchronized(watchers) { redrawPending = false }
+                    for (w in watchers.toList()) w()
+                }
+            }
+        }
         link.nudge()
     }
 
@@ -194,7 +205,7 @@ class Tv private constructor(val ctx: Context) : Link.Events {
             screen.onClosed()
             sound.stop()
             files.onClosed()
-            InputService.running?.hidePointer()
+            InputService.running?.let { it.cancelTouch(); it.hidePointer() }
             val again = code !in setOf("local", Proto.E.BAD_TOKEN, Proto.E.RELEASED, Proto.E.REPLACED, Proto.E.ASLEEP) && System.currentTimeMillis() < retryUntil
             if (again) main.postDelayed({ if (link.state == "idle" && link.pair == null && System.currentTimeMillis() < retryUntil) link.connect(host) }, RETRY_MS)
             else {
