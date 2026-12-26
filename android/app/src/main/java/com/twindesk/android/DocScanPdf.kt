@@ -113,18 +113,27 @@ object DocScanPdf {
         return turned
     }
 
+    // One buffer per document. The decoder consumes only the current page before the next reset.
+    internal class PageJpeg : ByteArrayOutputStream() {
+        fun encode(page: Bitmap): Boolean {
+            reset()
+            return page.compress(Bitmap.CompressFormat.JPEG, JPEG_Q, this)
+        }
+
+        fun decode(): Bitmap? = BitmapFactory.decodeByteArray(buf, 0, count)
+    }
+
     fun write(pages: List<ScanPage>, out: OutputStream) {
         val pdf = PdfDocument()
+        val jpeg = PageJpeg()
         var written = 0
         try {
             for (page in pages) {
                 val raw = decode(page.path, page.deg, MAX_PX) ?: continue
-                val jpeg = ByteArrayOutputStream()
-                val ok = raw.compress(Bitmap.CompressFormat.JPEG, JPEG_Q, jpeg)
+                val ok = jpeg.encode(raw)
                 raw.recycle()
                 if (!ok) continue
-                val bytes = jpeg.toByteArray()
-                val jpg = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: continue
+                val jpg = jpeg.decode() ?: continue
                 try {
                     written += 1
                     val pg = pdf.startPage(PdfDocument.PageInfo.Builder(PAGE_W, PAGE_H, written).create())
