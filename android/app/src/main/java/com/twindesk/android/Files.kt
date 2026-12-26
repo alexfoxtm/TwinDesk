@@ -164,7 +164,7 @@ class Files(core: Core) : Feature(core) {
     private val expected = ConcurrentHashMap<String, Target>() // batch (fclip id) -> where a paste we asked for goes
     // Only accepted files need a place in the pump's FIFO. Keep offered, sending and
     // ended files indexed until their own terminal event. No I/O while holding this lock.
-    internal class OutgoingQueue {
+    internal class OutgoingQueue(private val drain: QueueDrain? = null) {
         private val outgoingById = ConcurrentHashMap<String, Outgoing>()
         private val ready = LinkedHashSet<Outgoing>()
 
@@ -189,11 +189,12 @@ class Files(core: Core) : Feature(core) {
         @Synchronized fun remove(file: Outgoing): Boolean {
             if (!outgoingById.remove(file.id, file)) return false
             ready.remove(file)
+            if (file.state == "sending") drain?.signal()
             return true
         }
     }
 
-    private val outgoing = OutgoingQueue()
+    private val outgoing = OutgoingQueue(core.link.drain)
     private val outBatches = ConcurrentHashMap<String, OutBatch>()
     private val photoOut = Any() // the photo's offer, bytes, replies and cancellation are ordered on its socket
     private val syncLock = Any() // a folder-sync file's cancel and its file.end are ordered on this
@@ -1542,14 +1543,17 @@ class Files(core: Core) : Feature(core) {
                     }
                     val buf = ByteArray(Proto.FILE_CHUNK_BYTES)
                     while (true) {
-                        if (!outgoing.contains(f) || !core.link.connected || (f.route != null && !core.link.accepts(f.route))) {
+                        val room = core.link.drain.await(1024 * 1024L) {
+                            when {
+                                !outgoing.contains(f) -> -1L
+                                f.photoSocket != null -> if (core.link.photoRoute(f.photoSocket)) core.link.queuedFor(f.photoSocket) else -1L
+                                else -> core.link.fileQueued(f.route)
+                            }
+                        }
+                        if (!room) {
+                            if (Thread.currentThread().isInterrupted) throw InterruptedException()
                             if (f.photoSocket == null && f.route == null) return
                             throw IOException("cancelled")
-                        }
-                        while ((f.photoSocket?.queueSize() ?: f.route?.let { core.link.queuedFor(it.marker) } ?: core.link.queued()) > 1024 * 1024) {
-                            if (!outgoing.contains(f) || (f.photoSocket != null && !core.link.photoRoute(f.photoSocket)) ||
-                                (f.route != null && !core.link.accepts(f.route))) throw IOException("cancelled")
-                            Thread.sleep(5)
                         }
                         val n = s.readNBytesCompat(buf)
                         if (n <= 0) break
@@ -1572,6 +1576,7 @@ class Files(core: Core) : Feature(core) {
                 }
             }
             if (f.photoSocket == null) sentEnd(f)
+            if (Thread.currentThread().isInterrupted) return
         }
     }
 

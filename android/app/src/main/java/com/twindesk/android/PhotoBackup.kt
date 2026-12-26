@@ -579,20 +579,20 @@ class PhotoBackup(core: Core) : Feature(core) {
         val timeout = if (f.credit == null) Proto.TIMEOUT_MS.toLong() else PB_STALL_MS
         val timer = PbIdle(System.nanoTime(), timeout)
         var previous = Long.MAX_VALUE
-        while (true) {
-            if (!still(f)) return false
-            val queued = core.link.queuedFor(f.owner.socket)
-            if (queued < 0L) return false
+        return core.link.drain.await(QUEUE_MAX, maxPauseMs = 256L, budget = { delay ->
             val now = System.nanoTime()
-            if (f.credit != null && queued < previous) timer.progress(now)
-            previous = queued
-            if (queued <= QUEUE_MAX) return true
-            if (timer.expired(now)) return false
-            try {
-                Thread.sleep(20)
-            } catch (_: InterruptedException) {
-                return false
+            when {
+                timer.expired(now) -> 0L
+                // Keep the original deadline precision even after a long silent stall.
+                timer.expired(now + delay * 1_000_000) -> minOf(delay, 20L)
+                else -> delay
             }
+        }) {
+            if (!still(f)) return@await -1L
+            val queued = core.link.queuedFor(f.owner.socket)
+            if (f.credit != null && queued < previous) timer.progress(System.nanoTime())
+            previous = queued
+            queued
         }
     }
 
@@ -890,6 +890,7 @@ class PhotoBackup(core: Core) : Feature(core) {
         val f = flight
         flight = null
         lock.notifyAll()
+        core.link.drain.signal()
         clearAckLocked()
         if (f != null) rememberDead(f.req)
         if (sendStop && f != null && core.link.backupSessionCurrent(f.owner.socket)) {

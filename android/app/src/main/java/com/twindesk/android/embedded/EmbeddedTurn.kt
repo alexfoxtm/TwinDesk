@@ -1,6 +1,7 @@
 // TwinDesk — GPL-3.0, see LICENSE.
 package com.twindesk.android.embedded
 
+import com.twindesk.android.QueueDrain
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
@@ -120,6 +121,7 @@ internal class EmbeddedTurn(
     private inner class Stream(private val local: Socket, private val adbAdmission: AdbAdmission?) :
         WebSocketListener(), Closeable {
         private val opened = CountDownLatch(1)
+        private val drain = QueueDrain()
         @Volatile private var remote: WebSocket? = null
 
         private fun allowed() = !local.isClosed && active()
@@ -136,11 +138,15 @@ internal class EmbeddedTurn(
                 fun waitForQueue(queueLimit: Long) {
                     // File bytes must arrive intact. Pause this worker's local reads so
                     // backpressure reaches WebDAV, while keeping the TURN policy bounded.
-                    while (allowed() && child.socket.queueSize() > queueLimit) {
-                        if (!waitForDrain) throw IOException("TURN WebSocket queue full")
-                        adbAdmission?.readTimeoutMillis()
-                        Thread.sleep(10)
+                    if (!waitForDrain) {
+                        if (child.socket.queueSize() > queueLimit) throw IOException("TURN WebSocket queue full")
+                        return
                     }
+                    val room = drain.await(queueLimit, maxPauseMs = 128L, budget = { delay ->
+                        val left = adbAdmission?.readTimeoutMillis() ?: 0
+                        if (left == 0) delay else minOf(delay, left.toLong())
+                    }) { if (allowed()) child.socket.queueSize() else -1L }
+                    if (!room) throw IOException("TURN stream closed")
                 }
                 fun forward(bytes: ByteArray, offset: Int, size: Int) {
                     waitForQueue(MAX_QUEUE - size)
@@ -176,6 +182,7 @@ internal class EmbeddedTurn(
         }
 
         override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+            drain.observe(webSocket)
             // The socket's send buffer provides backpressure on this WebSocket's reader.
             if (!allowed() || bytes.size !in 1..MAX_FRAME ||
                 runCatching {
@@ -193,11 +200,14 @@ internal class EmbeddedTurn(
 
         override fun onClosing(webSocket: WebSocket, code: Int, reason: String) = close()
 
+        override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = close()
+
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = close()
 
         override fun close() {
             runCatching { local.close() }
             opened.countDown()
+            drain.signal()
             remote?.cancel()
         }
     }
