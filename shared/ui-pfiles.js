@@ -203,6 +203,8 @@ UI.tab({
     function retireOwner() {
       ownerKey = deviceKey();
       items = [];
+      rows = [];
+      tabStop = null;
       listEpoch++;
       clearSelection();
       editorDraft = null;
@@ -298,7 +300,7 @@ UI.tab({
         if (anchor === name) anchor = null;
       }
       confirmDelete = false;
-      paintChosen();
+      paintChosen(name);
     }
 
     function toggleChoice(name) {
@@ -338,37 +340,33 @@ UI.tab({
     });
 
     // ---- the list as a table ----
-    // The rows drawn now, in order (a browser's children is an HTMLCollection: iterate it).
-    function rowNodes() {
-      const out = [];
-      for (const c of list.children) if (c && c._fsName != null) out.push(c);
-      return out;
-    }
+    // Keep the array built by paint until the list is replaced or its owner retires.
+    let rows = [];
+    let tabStop = null;
     let activeRowName = ''; // the row that holds the list's one tab stop
+    function moveTabStop(r) {
+      if (r === tabStop || !list.contains(r)) return;
+      if (tabStop) tabStop.tabIndex = -1;
+      tabStop = r;
+      tabStop.tabIndex = 0;
+      activeRowName = r._fsName;
+    }
     function moveRow(from, key) {
-      const all = rowNodes();
-      const i = all.indexOf(from);
+      const i = rows.indexOf(from);
       if (i < 0) return;
-      const to = key === 'Home' ? 0 : key === 'End' ? all.length - 1
-        : Math.min(all.length - 1, Math.max(0, i + (key === 'ArrowDown' ? 1 : -1)));
-      all[to].focus();
-      setRoving();
+      const to = key === 'Home' ? 0 : key === 'End' ? rows.length - 1
+        : Math.min(rows.length - 1, Math.max(0, i + (key === 'ArrowDown' ? 1 : -1)));
+      const target = rows[to];
+      target.focus();
+      if (document.activeElement === target) moveTabStop(target);
     }
     // One tab stop for the table: the row the keyboard is on, else the last one it was on,
     // else the first. Called after every rebuild, which replaces the row nodes.
     function setRoving() {
-      const all = rowNodes();
-      let at = all.findIndex((r) => r.contains(document.activeElement));
-      if (at < 0) at = all.findIndex((r) => r._fsName === activeRowName);
-      if (at < 0 && all.length) at = 0;
-      all.forEach((r, i) => {
-        // The row is the table's tab stop; its checkbox (and an editor's field) is a control
-        // inside it, reached from the row, not a second stop on its own.
-        r.tabIndex = i === at ? 0 : -1;
-        const c = r.querySelector('.hub-fs-check');
-        if (c) c.tabIndex = -1;
-      });
-      if (all[at]) activeRowName = all[at]._fsName;
+      const focused = document.activeElement;
+      tabStop = rows.find((r) => r.contains(focused)) || rows.find((r) => r._fsName === activeRowName) || rows[0];
+      for (const r of rows) r.tabIndex = r === tabStop ? 0 : -1;
+      if (tabStop) activeRowName = tabStop._fsName;
     }
     // ⌘C copies what is chosen, else the row under the keyboard: its name, one per line.
     // api.copyText is the window's clipboard; the browser's is the fallback.
@@ -502,7 +500,8 @@ UI.tab({
       // The checkbox and the kind icon share the row's first cell; display: contents keeps
       // the row's own layout. The name and hint are the second, the controls the third.
       r.prepend(el('span', { class: 'hub-fs-lead', attrs: { role: 'cell' } }, [check, UI.icon(it.dir ? 'folder' : 'doc', `hub-fs-ico${it.dir ? ' dir' : ''}`)]));
-      check.addEventListener('focus', () => { activeRowName = it.name; setRoving(); });
+      check.tabIndex = -1; // the row is the tab stop, not a second stop on its checkbox
+      check.addEventListener('focus', () => moveTabStop(r));
       r.addEventListener('keydown', rowKeys(r, it, check));
       r._fsName = it.name; // identity for an in-place selection update, independent of the label
       // What focus may follow across a rebuild: the same device, folder, row and kind.
@@ -569,7 +568,9 @@ UI.tab({
         ? { id: focusedRow._fsId, row: focused === focusedRow } : null;
       const editorIsNew = !!editing && paintedEditing !== editing;
       const takeEditorFocus = !!editing && (editorIsNew || !!(focused && focused._editor === editing));
-      list.replaceChildren(listHead, ...items.map((it) => row(it, draft)));
+      rows = items.map((it) => row(it, draft));
+      tabStop = null;
+      list.replaceChildren(listHead, ...rows);
       const loading = !!asking && asking.pending && asking.path === cwd;
       if (!items.length) list.append(el('div', { class: 'hub-empty', text: loading ? tr('Loading…') : tr('This folder is empty') }));
       if (keepOn && keepOn.id.epoch === listEpoch
@@ -611,13 +612,14 @@ UI.tab({
     // focus (a rebuild would detach it), and a 5000-entry folder is not redrawn for one click.
     // A full paint still runs whenever a row's own shape changes, i.e. an inline Rename or Move
     // editor opens or closes.
-    function paintChosen() {
+    function paintChosen(changedName) {
       if (syncOwner()) return paint(); // a selection from before the reconnect is not repainted
       if (editing || paintedEditing) return paint();
       renameBtn.hidden = chosen.size !== 1;
       moveBtn.hidden = renameBtn.hidden || UI.deviceKind(UI.state) !== 'android';
-      for (const r of list.children) {
-        if (r._fsName == null) continue;
+      for (const r of rows) {
+        // A plain toggle affects only that name. Range and bulk actions still sync every row.
+        if (changedName != null && r._fsName !== changedName) continue;
         const on = chosen.has(r._fsName);
         r.classList.toggle('chosen', on);
         r.setAttribute('aria-selected', String(on));
