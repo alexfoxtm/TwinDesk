@@ -68,6 +68,8 @@ const wait = async (fn, ms = 8000) => {
   guest.start();
   assert.ok(await wait(() => read(G, 'from-host.txt') === 'host bytes'), 'the guest GETs from the host');
   assert.ok(await wait(() => read(H, 'docs/from-guest.txt') === 'guest bytes'), 'the host gets the guest\'s by PUT');
+  assert.strictEqual(fs.statSync(path.join(G.dir, 'from-host.txt')).mode & 0o777, 0o600);
+  assert.strictEqual(fs.statSync(path.join(H.dir, 'docs/from-guest.txt')).mode & 0o777, 0o600);
   assert.ok(await wait(() => read(H, 'big.bin') === read(G, 'big.bin')), 'a big file');
 
   // A change while connected goes across as an update.
@@ -180,6 +182,16 @@ const wait = async (fn, ms = 8000) => {
     fake.open = open;
     assert.deepStrictEqual(unhandled, [], 'no unhandled rejection');
     assert.strictEqual(host.live.size, 0, 'no cut left behind');
+
+    const occupied = path.join(base, 'occupied');
+    fs.writeFileSync(occupied, 'keep');
+    fake.tempPath = () => occupied;
+    await index(1);
+    const collision = go('PUT', 'u?id=' + wants[0]);
+    collision.req.end('halfhalf');
+    assert.ok(await wait(() => collision.done && host.wants.size === 0), 'a failed open ends the PUT');
+    assert.strictEqual(fs.readFileSync(occupied, 'utf8'), 'keep');
+    assert.strictEqual(adopted.length, 1);
     host.destroy();
     host = real;
   }
@@ -211,6 +223,20 @@ const wait = async (fn, ms = 8000) => {
     assert.ok(await wait(() => sent.destroyed, 3000), 'the host is not listened to any longer');
     await new Promise((r) => setTimeout(r, 200)); // a temp file still being created when it was cut
     assert.deepStrictEqual(temps.filter((f) => fs.existsSync(f)), [], 'its temp file goes');
+
+    fetch((res) => res.write('half'));
+    assert.ok(await wait(() => sent && fs.statSync(temps.at(-1), { throwIfNoEntry: false })?.size === 4));
+    sent.destroy();
+    assert.ok(await wait(() => released.length === 2 && !fs.existsSync(temps.at(-1))), 'an interrupted GET leaves no part');
+
+    const target = path.join(base, 'target'), link = path.join(base, 'link');
+    fs.writeFileSync(target, 'keep');
+    fs.symlinkSync(target, link);
+    fake.tempPath = () => link;
+    fetch((res) => res.end('halfhalf'));
+    assert.ok(await wait(() => released.length === 3), 'a failed open releases the GET');
+    assert.ok(fs.lstatSync(link).isSymbolicLink());
+    assert.strictEqual(fs.readFileSync(target, 'utf8'), 'keep');
     assert.strictEqual(adopted.length, 1);
     g.destroy();
     srv.closeAllConnections();
