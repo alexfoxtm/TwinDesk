@@ -34,7 +34,8 @@ Receipt, shared with AppShare and WayPair (schema 1). It is written beside the l
 "areas", "status_posted" and "note" are extra. "seconds" is the step running; "wait_seconds" is
 the time it queued for its locks before that, and is not part of "seconds".
 
-Locks. A step runs without a shared lock only when it cannot have built anything: an in-process
+Locks. One gate runs per canonical worktree unless TWINDESK_CHECK_LOCK names a common lock.
+A step runs without a shared lock only when it cannot have built anything: an in-process
 check, `node --check` (which only parses), or a run that passed inside a macOS sandbox. In the
 sandbox the kernel allows no program but the interpreter and failing compiler shims, no write
 outside the step's own temporary directory, no read of shared build output, no mach lookup and no
@@ -58,6 +59,7 @@ import argparse
 from collections import namedtuple
 from concurrent.futures import ThreadPoolExecutor
 import fcntl
+import hashlib
 import itertools
 import json
 import os
@@ -82,11 +84,12 @@ def env_path(name, default):
     return os.path.abspath(os.environ.get(name) or os.path.join(HOME, 'orca/tmp', default))
 
 
-def lock_paths():
+def lock_paths(root):
+    key = hashlib.sha256(os.fsencode(root)).hexdigest()[:24]
     return {
         'xcode': env_path('TWINDESK_XCODE_LOCK', 'appshare-xcode.lock'),
         'gradle': env_path('TWINDESK_GRADLE_LOCK', 'appshare-gradle.lock'),
-        'gate': env_path('TWINDESK_CHECK_LOCK', 'twindesk-local-check.lock'),
+        'gate': env_path('TWINDESK_CHECK_LOCK', 'twindesk-local-check-%s.lock' % key),
         'slot': env_path('TWINDESK_COMPILE_SLOT', 'twindesk-compile-slot'),
     }
 
@@ -402,8 +405,27 @@ def node_step(root, rel):
     return Step(rel, [runner], locks_for(text), timeout=SLOW.get(rel, 180), node=True, isolate=True)
 
 
+# One supervised process group for the whole step. Its children inherit that group, so spawn()
+# enforces one deadline and verifies cleanup once. -I keeps worktree imports out of the driver.
+SYNTAX_DRIVER = r'''
+import json, subprocess, sys
+from concurrent.futures import ThreadPoolExecutor
+
+def check(path):
+    return subprocess.run(['node', '--check', '--', path], stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT)
+
+with open(sys.argv[1]) as manifest, ThreadPoolExecutor(max_workers=8) as pool:
+    code = 0
+    for result in pool.map(check, json.load(manifest)):
+        sys.stdout.buffer.write(result.stdout)
+        code = code or result.returncode
+sys.exit(code)
+'''
+
+
 def syntax_step(name, files):
-    return Step(name, [['node', '--check', f] for f in files], node=True, timeout=600,
+    return Step(name, [['node', '--check', f] for f in sorted(files)], node=True, timeout=600,
                 show='node --check ' + (files[0] if len(files) == 1 else '<%d files>' % len(files)))
 
 
@@ -1094,7 +1116,13 @@ def run_step(step, context, attempt=None):
         offset = log.tell()
         step_deadline = min(deadline, started + step.timeout)
         code, reason = 0, None
-        for argv in step.commands:
+        commands = step.commands
+        if step.name == 'syntax':
+            manifest = os.path.join(scratch, 'syntax.json')
+            with open(manifest, 'w') as handle:
+                json.dump([c[2] for c in commands], handle)
+            commands = [[sys.executable, '-I', '-c', SYNTAX_DRIVER, manifest]]
+        for argv in commands:
             argv = [a.replace('{scratch}', scratch) for a in argv]
             left = step_deadline - time.monotonic()
             code, reason = (None, None) if left <= 0 else \
@@ -1353,7 +1381,7 @@ def execute(args, started):
     run = Run(args, root)
     code = ENVIRONMENT
     try:
-        code = check(run, started + args.timeout_total, lock_paths())
+        code = check(run, started + args.timeout_total, lock_paths(root))
     except Refused as error:
         run.say('refused: %s' % error)
         run.receipt['note'] = str(error)
