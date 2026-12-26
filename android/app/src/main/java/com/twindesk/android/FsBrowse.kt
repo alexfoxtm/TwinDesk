@@ -14,6 +14,11 @@ import android.system.OsConstants
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.nio.file.Files.isDirectory
+import java.nio.file.Files.isRegularFile
+import java.nio.file.Files.isSymbolicLink
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.nio.file.Path
 
 class FsBrowse(private val core: Core) {
     private val root: File = Environment.getExternalStorageDirectory()
@@ -35,10 +40,12 @@ class FsBrowse(private val core: Core) {
         if (dir == null || !dir.isDirectory) return out.put("error", "That folder isn’t there any more").put("items", JSONArray())
         val hidden = m.optBoolean("hidden")
         val items = JSONArray()
-        (dir.listFiles() ?: emptyArray()).filter { hidden || !it.name.startsWith(".") }.take(5000).forEach { f ->
+        val base = root.canonicalFile.toPath()
+        fun visible(f: File) = (hidden || !f.name.startsWith(".")) && !isSymbolicLink(f.toPath())
+        (dir.listFiles() ?: emptyArray()).asSequence().filter { visible(it) && insideRoot(it, base) }.take(5000).forEach { f ->
             val d = f.isDirectory
             val o = JSONObject().put("name", f.name).put("dir", d).put("at", f.lastModified())
-            if (d) o.put("n", f.list()?.count { hidden || !it.startsWith(".") } ?: 0) else o.put("size", f.length())
+            if (d) o.put("n", f.listFiles()?.count(::visible) ?: 0) else o.put("size", f.length())
             items.put(o)
         }
         runCatching { StatFs(root.path).let { out.put("free", it.availableBytes).put("total", it.totalBytes) } }
@@ -59,12 +66,14 @@ class FsBrowse(private val core: Core) {
             "mkdir" -> {
                 if (name == null) return done(false, "That name won’t do", path)
                 val d = File(f, name)
-                if (d.exists()) done(false, "$name is already there", path) else done(d.mkdirs(), if (d.isDirectory) "" else "Couldn’t make $name", path)
+                if (occupied(d)) done(false, "$name is already there", path) else done(d.mkdirs(), if (d.isDirectory) "" else "Couldn’t make $name", path)
             }
             "rename" -> {
                 val parent = rel(f.parentFile ?: root)
                 if (name == null || f == root) return done(false, "That name won’t do", parent)
-                val error = renameError(f, File(f.parentFile, name), "Couldn’t rename ${f.name}")
+                val target = File(f.parentFile, name)
+                if (occupied(target)) return done(false, "$name is already there", parent)
+                val error = renameError(f, target, "Couldn’t rename ${f.name}")
                 done(error.isEmpty(), error, parent)
             }
             "move" -> {
@@ -76,8 +85,11 @@ class FsBrowse(private val core: Core) {
             }
             "delete" -> {
                 val paths = m.optJSONArray("paths") ?: JSONArray()
-                val gone = (0 until paths.length()).mapNotNull { at(paths.optString(it)) }.filter { it != root }
-                val failed = gone.count { !it.deleteRecursively() }
+                val base = root.canonicalFile.toPath()
+                val failed = (0 until paths.length()).count {
+                    val item = at(root, paths.optString(it), unlinkLeaf = true)
+                    item == null || item == root || !safeDelete(item, base)
+                }
                 done(failed == 0, if (failed == 0) "" else "Couldn’t delete ${Files.plural(failed, "item")}", path)
             }
             else -> done(false, "", path)
@@ -96,13 +108,22 @@ class FsBrowse(private val core: Core) {
     fun save(paths: JSONArray?) {
         if (!allowed()) return
         val items = ArrayList<Files.Item>()
+        val top = root.canonicalFile.toPath()
+        fun collect(f: File, base: File) {
+            if (isSymbolicLink(f.toPath()) || !insideRoot(f, top)) return
+            if (isDirectory(f.toPath(), NOFOLLOW_LINKS)) {
+                for (child in f.listFiles() ?: return) {
+                    if (items.size >= 10000) break
+                    collect(child, base)
+                }
+            } else if (isRegularFile(f.toPath(), NOFOLLOW_LINKS)) {
+                items += Files.Item(Uri.fromFile(f), f.name, f.length(), f.relativeTo(base).invariantSeparatorsPath)
+            }
+        }
         for (i in 0 until (paths?.length() ?: 0)) {
             val f = at(paths!!.optString(i)) ?: continue
             if (f == root) continue
-            val base = f.parentFile ?: root
-            f.walkTopDown().filter { it.isFile }.take(10000 - items.size).forEach { x ->
-                items += Files.Item(Uri.fromFile(x), x.name, x.length(), x.relativeTo(base).invariantSeparatorsPath)
-            }
+            collect(f, f.parentFile ?: root)
             if (items.size >= 10000) break
         }
         if (items.isNotEmpty()) core.files.send(items, "send")
@@ -118,14 +139,37 @@ class FsBrowse(private val core: Core) {
     }
 
     companion object {
-        // The file at a path from the computer, inside the storage, or null.
-        private fun at(root: File, path: String): File? {
+        private fun occupied(f: File) = isSymbolicLink(f.toPath()) || f.exists()
+
+        private fun insideRoot(f: File, base: Path) = runCatching {
+            f.canonicalFile.toPath().startsWith(base)
+        }.getOrDefault(false)
+
+        // Storage itself may be reached through a link. Below it only Delete may name a link,
+        // and only as the last segment, to unlink it without resolving its target.
+        private fun at(root: File, path: String, unlinkLeaf: Boolean = false): File? {
             val parts = path.split('/').filter { it.isNotEmpty() && it != "." }
             if (parts.any { it == ".." || it.any { c -> c < ' ' } }) return null
-            val f = File(root, parts.joinToString("/"))
-            val top = root.canonicalPath
-            val real = runCatching { f.canonicalPath }.getOrNull() ?: return null
-            return if (real == top || real.startsWith("$top/")) f else null
+            var f = root
+            for ((i, part) in parts.withIndex()) {
+                f = File(f, part)
+                if (isSymbolicLink(f.toPath())) return if (unlinkLeaf && i == parts.lastIndex) f else null
+            }
+            return f.takeIf { insideRoot(it, root.canonicalFile.toPath()) }
+        }
+
+        private fun safeDelete(f: File, base: Path): Boolean {
+            if (isSymbolicLink(f.toPath())) {
+                val parent = f.parentFile ?: return false
+                return insideRoot(parent, base) && f.delete()
+            }
+            val real = runCatching { f.canonicalFile.toPath() }.getOrNull() ?: return false
+            if (real == base || !real.startsWith(base)) return false
+            if (isDirectory(f.toPath(), NOFOLLOW_LINKS)) {
+                val children = f.listFiles() ?: return false
+                if (!children.all { safeDelete(it, base) }) return false
+            }
+            return f.delete() || !occupied(f)
         }
 
         internal fun move(root: File, source: File, path: String, rename: (File, File) -> String): String {
@@ -135,7 +179,7 @@ class FsBrowse(private val core: Core) {
             val dest = runCatching { folder.canonicalFile.toPath() }.getOrNull() ?: return "Couldn’t move ${source.name}"
             if (from == root.canonicalFile.toPath() || dest.startsWith(from)) return "Couldn’t move ${source.name}"
             val target = File(folder, source.name)
-            if (target.exists()) return "${target.name} is already there"
+            if (occupied(target)) return "${target.name} is already there"
             return rename(source, target)
         }
 
