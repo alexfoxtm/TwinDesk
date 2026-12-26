@@ -24,6 +24,8 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.intl.LocaleList
+import androidx.compose.ui.text.style.Hyphens
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -33,6 +35,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
@@ -122,6 +125,40 @@ class LargeTextRowsTest {
                 for (name in names) assertTrue("$name is cut at $width", !t(name).cut)
             }
         } finally {
+            core.bg.shutdownNow()
+            core.timers.shutdownNow()
+            (core.link.read("exec") as java.util.concurrent.ExecutorService).shutdownNow()
+        }
+    }
+
+    @Test
+    fun germanVoiceTypingShortcutHyphenatesCleanlyWithoutClipping() {
+        val app = RuntimeEnvironment.getApplication()
+        val store = Store(app)
+        val core = core()
+        try {
+            store.setPrefsString("language", "de")
+            I18n.init(app, store)
+            assertEquals("de", I18n.lang)
+            val label = tr("Voice typing")
+            assertEquals("Spracheingabe", label)
+            core.link.write("host", Host("mac-a", "Mac-Studio", "mac", "192.0.2.1", 47800, "pin", "token", 0))
+            core.link.write("state", "connected")
+            for (width in listOf(312, 360)) texts(1f, { Theme { TilesCard(core) } }, width) { t ->
+                val line = t(label)
+                assertEquals("$label uses Hyphens.Auto at $width", Hyphens.Auto, line.layout.layoutInput.style.hyphens)
+                assertEquals("$label uses German locale at $width", LocaleList("de"), line.layout.layoutInput.style.localeList)
+                assertTrue("$label is cut or ellipsized at $width", !line.cut)
+                assertEquals("$label wraps onto 2 lines at $width", 2, line.layout.lineCount)
+                for (i in 0 until line.layout.lineCount) {
+                    assertTrue("$label line $i overflows horizontally at $width",
+                        line.layout.getLineLeft(i) >= -0.5f && line.layout.getLineRight(i) <= line.layout.size.width + 0.5f)
+                }
+                assertTrue("$label overflows page bounds at $width: ${line.box}", line.box.left >= 0f && line.box.right <= width * 2f + 0.5f)
+            }
+        } finally {
+            store.setPrefsString("language", "en")
+            I18n.init(app, store)
             core.bg.shutdownNow()
             core.timers.shutdownNow()
             (core.link.read("exec") as java.util.concurrent.ExecutorService).shutdownNow()

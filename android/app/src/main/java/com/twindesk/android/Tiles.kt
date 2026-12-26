@@ -37,6 +37,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -61,6 +62,8 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.invisibleToUser
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.intl.LocaleList
+import androidx.compose.ui.text.style.Hyphens
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -360,7 +363,8 @@ private fun TileView(d: Def, p: Tiles.Placed, cell: Dp, tall: Dp, gap: Dp, editi
                     Badge(d, on, if (cell < 84.dp) 32 else 40, alpha)
                     Spacer(Modifier.height(Space.s4))
                     Text(d.label, color = fg.copy(alpha = alpha), fontSize = TypeSize.s11, lineHeight = TILE_LINE, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center, fontWeight = FontWeight.Medium)
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center, fontWeight = FontWeight.Medium,
+                        style = LocalTextStyle.current.copy(hyphens = Hyphens.Auto, localeList = LocaleList(I18n.lang)))
                 }
                 p.h == 1 -> Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s12)) {
                     Badge(d, on, 40, alpha)

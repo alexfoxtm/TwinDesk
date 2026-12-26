@@ -101,11 +101,11 @@ class MainActivity : Activity() {
             isFocusable = false
             descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
             setBackgroundResource(R.drawable.page_focus)
-            setPadding(px(Space.s12), px(Space.s12), 0, 0)
+            setPadding(px(Space.s12), px(Space.s12), px(Space.s12), px(Space.s12))
         }
         val frame = FrameLayout(this).apply {
             clipChildren = false
-            addView(scroller, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT).apply { setMargins(-px(Space.s12), -px(Space.s12), 0, 0) })
+            addView(scroller, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT).apply { setMargins(-px(Space.s12), -px(Space.s12), -px(Space.s12), -px(Space.s12)) })
         }
         page.clipChildren = false
         page.clipToPadding = false
