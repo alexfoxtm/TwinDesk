@@ -127,7 +127,7 @@ class Files(private val tv: Tv) {
     // ---- in ----
 
     private fun clean(s: String): String {
-        var n = s.replace(Regex("[\\u0000-\\u001f/:\\\\]"), "_").trim()
+        var n = s.replace(UNSAFE_NAME, "_").trim()
         if (n.isEmpty() || n == "." || n == "..") n = "file"
         return n.take(200)
     }
@@ -210,6 +210,7 @@ class Files(private val tv: Tv) {
         MediaSink(tv.ctx.contentResolver.openFileDescriptor(uri, "rw") ?: throw IOException("no file"))
 
     companion object {
+        private val UNSAFE_NAME = Regex("[\\u0000-\\u001f/:\\\\]")
         private const val NAMES_MAX = 10_000
         // FileTime when available, milliseconds on Android 7.
         private data class Hint(val next: Int, val modified: Any)
