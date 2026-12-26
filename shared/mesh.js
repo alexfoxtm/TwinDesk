@@ -123,12 +123,16 @@ class Pool {
     const relayed = [];
     const hops = (m.h || 0) + 1;
     if (hops <= this.maxHops) {
-      const relay = relayItem(m);
-      const out = Object.assign({}, relay, { h: hops });
+      // In a fully linked mesh nobody needs a relay copy.
+      let relay, out;
       for (const p of this._peers()) {
         if (p.id === fromId || p.id === m.o || p.id === this.selfId) continue;
         if (p.pool === false) continue;
         if (m.d && m.d.includes(p.id)) continue;
+        if (!relay) {
+          relay = relayItem(m);
+          out = Object.assign({}, relay, { h: hops });
+        }
         const ok = p.send(p.mesh ? out : plain(relay));
         if (ok) {
           relayed.push(p.id);
