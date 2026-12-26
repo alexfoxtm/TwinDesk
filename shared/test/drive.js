@@ -131,6 +131,35 @@ async function untouched(a, b, files = ['sub/alpha.txt', 'top.txt']) {
 }
 
 const scenarios = {
+  async 'nested scan keeps listing order across batches and protects only unreadable ancestors'() {
+    const d = peer('batches');
+    const files = Array.from({ length: 1024 }, (_, i) => `tree/d${i % 32}/child/${i}.txt`);
+    for (const p of files) write(d, p, p);
+    const listed = [];
+    let active = 0, peak = 0;
+    await withReaddir(async (real, p, o) => {
+      if (!p.endsWith('.txt')) return real(p, o);
+      listed.push(path.relative(d.dir, p).split(path.sep).join('/'));
+      peak = Math.max(peak, ++active);
+      const st = await real(p, o);
+      if (p.endsWith('/0.txt')) await new Promise((resolve) => setImmediate(resolve));
+      active--;
+      return st;
+    }, () => d.start(), 'stat');
+    assert.ok(peak > 1 && peak <= 16, 'bounded concurrent file reads');
+    assert.deepStrictEqual(d.sent.map((e) => e.p), listed);
+    const n = d.cursor().n;
+    assert.strictEqual(n, files.length);
+    assert.deepStrictEqual(d.entriesSince(n), []);
+    fs.unlinkSync(file(d, files[1]));
+    fs.unlinkSync(file(d, files[10]));
+    await withReaddir((real, p, o) => p === file(d, 'tree/d1') ? Promise.reject(eio()) : real(p, o), () => d.scan());
+    assert.deepStrictEqual(tombstones(d), [files[10]], 'd1/ does not cover d10/');
+    assert.deepStrictEqual(d.entriesSince(n).map((e) => e.p), [files[10]]);
+    await d.scan();
+    assert.deepStrictEqual(tombstones(d), [files[1], files[10]].sort());
+  },
+
   async 'folder renamed while running, then back'() {
     const [a, b] = await pair('run', undefined, { watch: true });
     assert.ok(a.watcher);

@@ -16,6 +16,7 @@ const P = require('../protocol.js');
 const { FastFiles, receiverHook } = require('../fastfile.js');
 const { Fx2 } = require('../fx2.js');
 const { Engine, plan, PATH, HEADER } = require('../fx2-engine.js');
+const { verify } = require('../file-resume.js');
 const Module = require('module');
 // mac/drop.js under node, as shared/test/drop-async.js loads it: its _resume and _restart are what #84 checks.
 const loadModule = Module._load;
@@ -518,12 +519,14 @@ async function arrived(to, id, p) {
     const rplan = plan(rsrc.length);
     assert.strictEqual(rplan.length, 4, 'queued-resume fixture has 4 ranges');
     const rhashes = rplan.map((r) => crypto.createHash('sha256').update(rsrc.subarray(r.off, r.off + r.len)).digest('hex'));
+    const rangeRequest = (id, r) => https.request({
+      host: '127.0.0.1', port: engine.port, method: 'PUT', agent: false, rejectUnauthorized: false,
+      path: `${PATH}${id}?i=${r.i}&off=${r.off}&len=${r.len}&total=${rsrc.length}`,
+      headers: { [HEADER]: token, 'content-length': r.len },
+    });
     const putRange = (id, r) => new Promise((resolve, reject) => {
-      const req = https.request({
-        host: '127.0.0.1', port: engine.port, method: 'PUT', agent: false, rejectUnauthorized: false,
-        path: `${PATH}${id}?i=${r.i}&off=${r.off}&len=${r.len}&total=${rsrc.length}`,
-        headers: { [HEADER]: token, 'content-length': r.len },
-      }, (res) => {
+      const req = rangeRequest(id, r);
+      req.on('response', (res) => {
         res.resume();
         res.on('end', () => resolve(res.statusCode));
       });
@@ -532,11 +535,27 @@ async function arrived(to, id, p) {
     });
     const qTarget = path.join(dir, 'q0.bin');
     fs.writeFileSync(qTarget, rsrc.subarray(0, rplan[1].off));
+    // A slow sender stalls mid-range, then disconnects. Only the checked prefix survives the retry.
+    const source = path.join(dir, 'retry-source.bin');
+    fs.writeFileSync(source, rsrc);
+    const kept = await verify(source, rsrc.length, [rhashes[0]]);
+    assert.strictEqual(kept.off, rplan[1].off);
+    const interrupted = rangeRequest('interrupted', rplan[1]);
+    interrupted.on('error', () => {});
+    interrupted.write(rsrc.subarray(kept.off, kept.off + 1024 * 1024));
+    await until(() => posts.some((m) => m.ev === 'want' && m.id === 'interrupted'), 'resumed PUT starts');
+    engine.handle({ op: 'target', id: 'interrupted', path: qTarget, have: kept.have });
+    await until(() => posts.some((m) => m.ev === 'bytes' && m.id === 'interrupted'), 'progress before disconnect');
+    interrupted.destroy();
+    await until(() => posts.some((m) => m.ev === 'failed' && m.id === 'interrupted' && !m.early), 'partial PUT fails');
+    assert.ok(!engine.incoming.has('interrupted'));
+    assert.ok(!posts.some((m) => m.id === 'interrupted' && (m.ev === 'range' || m.ev === 'done')));
+    assert.ok(fs.readFileSync(qTarget).subarray(0, kept.off).equals(rsrc.subarray(0, kept.off)));
     posts.length = 0;
     const p0 = putRange('q0', rplan[0]);
     await until(() => posts.some((m) => m.ev === 'want' && m.id === 'q0'), 'want posted for q0');
     assert.strictEqual(engine.incoming.get('q0').queue.length, 1, 'range 0 queued before target');
-    engine.handle({ op: 'target', id: 'q0', path: qTarget, have: [rhashes[0]] });
+    engine.handle({ op: 'target', id: 'q0', path: qTarget, have: kept.have });
     assert.strictEqual(await p0, 409, 'queued range 0 already satisfied by kept gets 409');
     const qf = engine.incoming.get('q0');
     assert.ok(qf, 'q0 stays active waiting for ranges 1-3');
