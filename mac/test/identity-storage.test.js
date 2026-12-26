@@ -14,6 +14,8 @@ const vm = require('node:vm');
 const P = require('../../shared/protocol.js');
 const store = require('../store');
 
+// Reuse only the immutable PEM strings. Each fixture still migrates its own files.
+let legacyPair;
 function fixture(t, encryptionAvailable = true) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'twindesk-identity-test-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -86,17 +88,22 @@ function fixture(t, encryptionAvailable = true) {
       assert.match(startupEvents[0].message, /Keychain/i);
       assert.equal(startupEvents[1], 'quit');
     },
-    generateLegacy() {
+    generateLegacy({ fresh = false } = {}) {
       fs.mkdirSync(store.filePath('identity'));
-      execFileSync('/usr/bin/openssl', [
-        'req', '-x509', '-newkey', 'rsa:2048', '-nodes',
-        '-keyout', store.filePath('identity/key.pem'), '-out', store.filePath('identity/cert.pem'),
-        '-days', '3650', '-subj', '/CN=MacShare',
-      ], { stdio: 'ignore' });
-      return {
-        keyPem: fs.readFileSync(store.filePath('identity/key.pem'), 'utf8'),
-        certPem: fs.readFileSync(store.filePath('identity/cert.pem'), 'utf8'),
-      };
+      const key = store.filePath('identity/key.pem');
+      const cert = store.filePath('identity/cert.pem');
+      if (!fresh && legacyPair) {
+        fs.writeFileSync(key, legacyPair.keyPem, { mode: 0o600 });
+        fs.writeFileSync(cert, legacyPair.certPem);
+      } else {
+        execFileSync('/usr/bin/openssl', [
+          'req', '-x509', '-newkey', 'rsa:2048', '-nodes',
+          '-keyout', key, '-out', cert, '-days', '3650', '-subj', '/CN=MacShare',
+        ], { stdio: 'ignore' });
+      }
+      const pair = { keyPem: fs.readFileSync(key, 'utf8'), certPem: fs.readFileSync(cert, 'utf8') };
+      legacyPair ??= Object.freeze({ ...pair });
+      return pair;
     },
   };
 }
@@ -233,7 +240,7 @@ test('migration rejects a legacy key that does not match its certificate', (t) =
   const identityDir = store.filePath('identity');
   const legacy = generateLegacy();
   fs.renameSync(identityDir, store.filePath('original'));
-  generateLegacy();
+  generateLegacy({ fresh: true });
   fs.writeFileSync(store.filePath('identity/cert.pem'), legacy.certPem);
   assert.throws(load, /certificate does not match its private key/i);
   assert.equal(fs.existsSync(store.filePath('identity/key.pem')), true);

@@ -20,6 +20,8 @@ const vm = require('node:vm');
 const P = require('../../shared/protocol.js');
 const store = require('../store');
 
+// Reuse only the immutable PEM strings. Each fixture still migrates its own files.
+let legacyPair;
 function fixture(t, { encryptionAvailable = true } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'twindesk-identity-startup-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -67,15 +69,20 @@ function fixture(t, { encryptionAvailable = true } = {}) {
     singleFlight: (...args) => identityModule().singleFlight(...args),
     generateLegacy() {
       fs.mkdirSync(store.filePath('identity'));
-      execFileSync('/usr/bin/openssl', [
-        'req', '-x509', '-newkey', 'rsa:2048', '-nodes',
-        '-keyout', store.filePath('identity/key.pem'), '-out', store.filePath('identity/cert.pem'),
-        '-days', '3650', '-subj', '/CN=MacShare',
-      ], { stdio: 'ignore' });
-      return {
-        keyPem: fs.readFileSync(store.filePath('identity/key.pem'), 'utf8'),
-        certPem: fs.readFileSync(store.filePath('identity/cert.pem'), 'utf8'),
-      };
+      const key = store.filePath('identity/key.pem');
+      const cert = store.filePath('identity/cert.pem');
+      if (legacyPair) {
+        fs.writeFileSync(key, legacyPair.keyPem, { mode: 0o600 });
+        fs.writeFileSync(cert, legacyPair.certPem);
+      } else {
+        execFileSync('/usr/bin/openssl', [
+          'req', '-x509', '-newkey', 'rsa:2048', '-nodes',
+          '-keyout', key, '-out', cert, '-days', '3650', '-subj', '/CN=MacShare',
+        ], { stdio: 'ignore' });
+      }
+      const pair = { keyPem: fs.readFileSync(key, 'utf8'), certPem: fs.readFileSync(cert, 'utf8') };
+      legacyPair ??= Object.freeze({ ...pair });
+      return pair;
     },
   };
 }

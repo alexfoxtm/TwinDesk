@@ -16,13 +16,14 @@ app.commandLine.appendSwitch('disable-gpu');
 app.on('window-all-closed', () => {});
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const name = 'Answer {name} $& <script>raw</script>', number = '+86 {number} $& 123', phone = 'Phone {phone} $&';
-let state;
-ipcMain.handle('callpop:state', () => state);
+const states = new Map();
+ipcMain.handle('callpop:state', ({ sender }) => states.get(sender));
 const watchdog = setTimeout(() => { console.error('Call popup translation test timed out'); app.exit(1); }, 30000);
 
 async function run(language) {
-  state = { call: { name, number, state: 'ringing' }, phone, audio: { state: 'ready', here: true }, muted: false };
+  let state = { call: { name, number, state: 'ringing' }, phone, audio: { state: 'ready', here: true }, muted: false };
   const win = new BrowserWindow({ show: false, frame: false, width: 360, height: 124, webPreferences: { preload: path.join(ROOT, 'shared/preload-callpop.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, offscreen: true, backgroundThrottling: false } });
+  states.set(win.webContents, state);
   const actions = [], errors = [], extras = [];
   const capture = (event, value) => { if (event.sender === win.webContents) actions.push(value); };
   const close = (event) => { if (event.sender === win.webContents) extras.push('close'); };
@@ -31,7 +32,12 @@ async function run(language) {
   win.webContents.on('console-message', (event) => { if (event.level === 'error') errors.push(event.message); });
   const read = (code) => win.webContents.executeJavaScript(code);
   const text = (id) => read(`document.getElementById(${JSON.stringify(id)}).textContent`);
-  const update = async (value) => { state = value; win.webContents.send('callpop:state', state); await delay(25); };
+  const update = async (value) => {
+    state = value;
+    states.set(win.webContents, state);
+    win.webContents.send('callpop:state', state);
+    await delay(25);
+  };
   const click = async (id) => { await read(`document.getElementById(${JSON.stringify(id)}).click()`); await delay(25); };
   // shared/lang/pick.js loads English (the fallback) and the language the popup opened in.
   // English must already be there: it is only checked, never injected. A live switch needs
@@ -126,12 +132,17 @@ async function run(language) {
     assert.deepStrictEqual(errors, [], 'no popup JavaScript errors');
   } finally {
     ipcMain.removeListener('callpop:act', capture); ipcMain.removeListener('callpop:close', close); ipcMain.removeListener('callpop:open', open);
+    states.delete(win.webContents);
     win.destroy();
   }
 }
 
 app.whenReady().then(async () => {
-  for (const language of ['zh-CN', 'en', undefined]) await run(language);
+  const languages = ['zh-CN', 'en', undefined];
+  // Screenshot names are shared across initial languages.
+  if (process.env.TWINDESK_I18N_SCREENSHOTS) {
+    for (const language of languages) await run(language);
+  } else await Promise.all(languages.map(run));
   clearTimeout(watchdog);
   console.log('i18n-callpop-window: sandboxed popup, initial/live EN/ZH, all call states, literal data and unchanged commands passed');
   app.exit(0);
