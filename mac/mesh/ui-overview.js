@@ -144,14 +144,21 @@ UI.tab({
       ] },
     ]));
 
+    // Key the controls and their owners in display order. Live hints can change on
+    // every state push without replacing a focused button or its click handler.
+    const iconOf = (d) => UI.osOf ? UI.osOf(d) : d.os;
+    const foundHint = (d) => d.invited ? tr('{address} · wants to connect', { address: d.address }) : d.address;
     let foundKey = '';
+    let foundAddresses = [];
     let pairedKey = '';
     let pairedAge = []; // writes each row's time and Wake text again
     const setText = (n, v) => { if (n.textContent !== v) n.textContent = v; };
     let devicesKey = '';
+    let deviceHints = [];
     const deviceRows = new Map(); // id -> the row, for the ping-only repaint
+    const directCount = (d) => Array.isArray(d.direct) ? d.direct.length : 0;
     const deviceHint = (dv) => {
-      const direct = Array.isArray(dv.direct) ? dv.direct.length : 0;
+      const direct = directCount(dv);
       const state = dv.state === 'via' ? tr('via {name}', { name: (dv.via || []).join(', ') || tr('another device') }) : dv.connected ? (dv.rtt != null ? `${dv.rtt} ms` : tr('Connected'))
         : dv.state === 'waiting' ? tr('Waiting for it to connect') : dv.state === 'connecting' || dv.state === 'reconnecting' ? tr('Connecting…') : tr('Not connected');
       return [state, dv.connected && direct ? tr(direct === 1 ? '{count} direct link' : '{count} direct links', { count: direct }) : ''].filter(Boolean).join(', ');
@@ -166,25 +173,34 @@ UI.tab({
       const g = s.guest || { status: {}, hosts: [] };
 
       // devices of the mesh
-      const devKey = JSON.stringify(s.peers || []);
-      if (devKey !== devicesKey) {
+      const devs = s.peers || [];
+      const devKey = JSON.stringify(devs.map((d) => [d.id, d.name, iconOf(d), d.selected, d.connected,
+        d.state === 'via' ? (d.via || [])[0] || '' : null]));
+      const hints = devs.map((d) => [d.state, d.rtt, directCount(d), d.state === 'via' && (d.via || []).join(', ')]);
+      if (devKey === devicesKey) {
+        hints.forEach((values, i) => {
+          const prev = deviceHints[i];
+          if (!prev || values.some((v, j) => v !== prev[j])) devicesList.children[i].setHint(deviceHint(devs[i]));
+        });
+      } else {
         devicesKey = devKey;
-        const devs = s.peers || [];
         deviceRows.clear();
         devicesList.replaceChildren(...(devs.length
           ? devs.map((dv) => {
+            const { id } = dv;
             const r = UI.row(dv.name || tr('Device'), deviceHint(dv), [
               dv.selected ? el('span', { class: 'pill good', text: tr('In use') }) : null,
-              dv.connected && !dv.selected ? UI.button(tr('Use'), () => UI.selectMeshPeer(dv.id), 'small') : null,
-              dv.state === 'via' ? el('span', { class: 'pill muted', text: tr('via {name}', { name: (dv.via || [])[0] || tr('device') }) }) : UI.button(tr('Forget'), () => api.forgetPeer(dv.id), 'small'),
+              dv.connected && !dv.selected ? UI.button(tr('Use'), () => UI.selectMeshPeer(id), 'small') : null,
+              dv.state === 'via' ? el('span', { class: 'pill muted', text: tr('via {name}', { name: (dv.via || [])[0] || tr('device') }) }) : UI.button(tr('Forget'), () => api.forgetPeer(id), 'small'),
             ], { literal: true });
-            r.querySelector('.text').prepend(UI.osIcon(UI.osOf ? UI.osOf(dv) : dv.os));
+            r.querySelector('.text').prepend(UI.osIcon(iconOf(dv)));
             r.classList.add('with-ico');
-            deviceRows.set(dv.id, r);
+            deviceRows.set(id, r);
             return r;
           })
           : [UI.row(tr('No devices yet'), tr('Pair with a computer in Nearby.'))]));
       }
+      deviceHints = hints;
 
       // this Mac
       addrVal.textContent = s.addresses.length ? s.addresses[0] : tr('No network');
@@ -210,17 +226,25 @@ UI.tab({
       discRow.setHint(!d.localNetwork ? tr('Allow Local Network for TwinDesk, or connect by address.') : d.error);
       discFix.hidden = d.localNetwork;
       const pairedIds = new Set([...s.paired.map((x) => x.id), ...g.hosts.map((x) => x.id)]);
-      const fk = JSON.stringify([s.found, [...pairedIds], c && c.id, blocked]);
-      if (fk !== foundKey) {
+      const fk = JSON.stringify([blocked, s.found.map((d) => [d.id, d.name, iconOf(d), d.os, d.invited, pairedIds.has(d.id), c && c.id === d.id])]);
+      if (fk === foundKey) {
+        s.found.forEach((d, i) => {
+          if (d.address === foundAddresses[i]) return;
+          foundList.children[i].setHint(foundHint(d));
+          foundAddresses[i] = d.address;
+        });
+      } else {
         foundKey = fk;
+        foundAddresses = s.found.map((d) => d.address);
         const rows = s.found.map((dev) => {
-          const online = c && c.id === dev.id;
-          const known = pairedIds.has(dev.id);
+          const { id } = dev;
+          const online = c && c.id === id;
+          const known = pairedIds.has(id);
           const label = online ? null : known ? tr('Take over') : dev.os === 'mac' ? tr('Pair') : tr('Connect');
-          const btn = label && UI.button(tr(label), () => api.pairWith(dev.id), `small${dev.invited ? ' primary' : ''}`);
-          const r = UI.row(dev.name, dev.invited ? tr('{address} · wants to connect', { address: dev.address }) : dev.address,
+          const btn = label && UI.button(tr(label), () => api.pairWith(id), `small${dev.invited ? ' primary' : ''}`);
+          const r = UI.row(dev.name, foundHint(dev),
             [online ? el('span', { class: 'pill good', text: tr('Connected') }) : known ? el('span', { class: 'pill muted', text: tr('Paired') }) : null, btn], { literal: true });
-          r.querySelector('.text').prepend(UI.osIcon(UI.osOf ? UI.osOf(dev) : dev.os));
+          r.querySelector('.text').prepend(UI.osIcon(iconOf(dev)));
           r.classList.add('with-ico');
           return r;
         });
@@ -246,6 +270,7 @@ UI.tab({
         if (cc) linkText.textContent = `${cc.rttMs != null ? `${cc.rttMs} ms, ` : ''}${UI.via(st)}`;
       });
       UI.rttView?.('overview-devices', (st) => {
+        deviceHints = []; // a full push can restore the values from before this ping
         for (const dv of st.peers || []) {
           const r = deviceRows.get(dv.id);
           if (r) r.setHint(deviceHint(dv));
@@ -290,27 +315,31 @@ UI.tab({
       // paired: guests (they connect to us) and hosts (we connect to them)
       const wk = (s.wake && s.wake.peers) || {};
       const near = new Set(s.found.map((dev) => dev.id));
-      const pk = JSON.stringify([s.paired, g.hosts, c && c.id, Object.keys(wk), s.wake && s.wake.last, [...near]]);
-      // Only time has passed: the rows stay, so a focused button keeps the keyboard.
-      if (pk === pairedKey) { for (const age of pairedAge) age(); return; }
+      const all = s.paired.concat(g.hosts);
+      const pk = JSON.stringify([!!c, all.map((x) => [x.id, x.name, iconOf(x), c && c.id === x.id, !!wk[x.id], near.has(x.id)])]);
+      const last = s.wake && s.wake.last;
+      if (pk === pairedKey) {
+        pairedAge.forEach((age, i) => age(all[i].lastSeen, last));
+        return;
+      }
       pairedKey = pk;
       pairedAge = [];
-      const all = [...s.paired, ...g.hosts.map((h) => ({ ...h, host: true }))];
       pairedList.replaceChildren(...(all.length
         ? all.map((x) => {
-          const online = c && c.id === x.id;
-          const seen = () => (online ? tr('Connected') : tr('Last seen {time}', { time: UI.ago(x.lastSeen) }));
-          const wakeText = () => (s.wake.last && s.wake.last.id === x.id && Date.now() - s.wake.last.at < 20000 ? tr('Waking…') : tr('Wake'));
+          const { id } = x;
+          const online = c && c.id === id;
+          const seen = (at) => (online ? tr('Connected') : tr('Last seen {time}', { time: UI.ago(at) }));
+          const wakeText = (wake) => (wake && wake.id === id && Date.now() - wake.at < 20000 ? tr('Waking…') : tr('Wake'));
           // Wake it over the network (it told us how while connected).
-          const wakeBtn = !online && wk[x.id] ? UI.button(wakeText(), () => api.wakePeer(x.id), 'small') : null;
-          const r = UI.row(x.name, seen(),
+          const wakeBtn = !online && wk[id] ? UI.button(wakeText(last), () => api.wakePeer(id), 'small') : null;
+          const r = UI.row(x.name, seen(x.lastSeen),
             [online ? el('span', { class: 'pill good', text: tr('Online') }) : null,
               wakeBtn,
               // Switch to it (nearby): whatever the session is now, it ends.
-              !online && near.has(x.id) ? UI.button(c ? tr('Switch') : tr('Connect'), () => api.pairWith(x.id), 'small') : null,
-              UI.button(tr('Forget'), () => api.forget(x.id), 'small')], { literal: true });
-          pairedAge.push(() => { setText(r.hint, seen()); if (wakeBtn) setText(wakeBtn, wakeText()); });
-          r.querySelector('.text').prepend(UI.osIcon(UI.osOf ? UI.osOf(x) : x.os));
+              !online && near.has(id) ? UI.button(c ? tr('Switch') : tr('Connect'), () => api.pairWith(id), 'small') : null,
+              UI.button(tr('Forget'), () => api.forget(id), 'small')], { literal: true });
+          pairedAge.push((at, wake) => { setText(r.hint, seen(at)); if (wakeBtn) setText(wakeBtn, wakeText(wake)); });
+          r.querySelector('.text').prepend(UI.osIcon(iconOf(x)));
           r.classList.add('with-ico');
           return r;
         })
