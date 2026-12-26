@@ -637,9 +637,9 @@ class Displays extends EventEmitter {
   }
 
   // The display to share right now (an entry of list()), or null.
-  target() {
+  target(inventory) {
     const settings = this.getSettings();
-    const all = this.list().filter((d) => !d.extra);
+    const all = (inventory ?? this.list()).filter((d) => !d.extra);
     const physical = all.find((d) => d.primary && !d.virtual) || all.find((d) => !d.virtual);
     const virtual = all.find((d) => d.virtual);
     // Apps open on slot 0 always take priority. Picker holds only keep it available
