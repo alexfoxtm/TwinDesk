@@ -230,12 +230,26 @@
     return a;
   };
 
-  UI.clock = (ts) => {
+  const clockOptions = {
+    time: { hour: 'numeric', minute: '2-digit' },
+    weekday: { weekday: 'short' },
+    shortDate: { day: 'numeric', month: 'short' },
+    fullDate: { day: 'numeric', month: 'short', year: 'numeric' },
+  };
+
+  // Lists share formatters for one paint. Single labels keep the one-shot locale methods.
+  UI.clock = (ts, formats) => {
     const d = new Date(ts);
     const now = new Date();
-    if (d.toDateString() === now.toDateString()) return d.toLocaleTimeString(window.I18n ? window.I18n.locale : [], { hour: 'numeric', minute: '2-digit' });
-    if (now - d < 6 * 86400000) return d.toLocaleDateString(window.I18n ? window.I18n.locale : [], { weekday: 'short' });
-    return d.toLocaleDateString(window.I18n ? window.I18n.locale : [], { day: 'numeric', month: 'short', year: d.getFullYear() === now.getFullYear() ? undefined : 'numeric' });
+    const locale = window.I18n?.locale;
+    const key = d.toDateString() === now.toDateString() ? 'time'
+      : now - d < 6 * 86400000 ? 'weekday'
+        : d.getFullYear() === now.getFullYear() ? 'shortDate' : 'fullDate';
+    if (!formats || Number.isNaN(d.getTime())) {
+      return key === 'time' ? d.toLocaleTimeString(locale, clockOptions.time) : d.toLocaleDateString(locale, clockOptions[key]);
+    }
+    formats[key] ??= new Intl.DateTimeFormat(locale, clockOptions[key]);
+    return formats[key].format(d);
   };
 
   UI.duration = (s) => {
