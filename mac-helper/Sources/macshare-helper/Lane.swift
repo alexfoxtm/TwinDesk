@@ -166,11 +166,7 @@ private let drainItem: @convention(block) () -> Void = { drainMoves() }
 
 /// The lane's thread.
 private let laneCallback: td_callback = { ctx, kind, dx, dy, json, len in
-  // ctx: the lane id (Multi-device); nil for lane 0, whose events stay as they always were.
-  let lane = Int(bitPattern: ctx)
-  let tag: [String: Any] = lane > 0 ? ["lane": lane] : [:]
-  switch kind {
-  case Int32(TD_MOVE):
+  if kind == Int32(TD_MOVE) {
     pendLock.lock()
     pendX += dx
     pendY += dy
@@ -178,6 +174,12 @@ private let laneCallback: td_callback = { ctx, kind, dx, dy, json, len in
     pendPosted = true
     pendLock.unlock()
     if post { DispatchQueue.main.async(execute: drainItem) }
+    return
+  }
+  // Only messages to Node need a lane tag. Direct (lane 0) omits it.
+  let lane = Int(bitPattern: ctx)
+  let tag: [String: Any] = lane > 0 ? ["lane": lane] : [:]
+  switch kind {
   case Int32(TD_EVENT):
     guard let json = json,
           let obj = try? JSONSerialization.jsonObject(with: Data(bytes: json, count: len)) as? [String: Any] else { return }
