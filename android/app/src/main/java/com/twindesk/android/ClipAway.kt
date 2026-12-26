@@ -6,7 +6,9 @@ package com.twindesk.android
 
 internal class ClipAway {
     data class Owner(val id: String, val fp: String)
-    data class Item(val text: String, val at: Long)
+    data class Item(val text: String, val at: Long) {
+        val bytes = text.toByteArray().size
+    }
     data class Flush(val epoch: Int, val items: List<Item>)
 
     private val lock = Any()
@@ -49,13 +51,13 @@ internal class ClipAway {
             return false
         }
         if (!queueOn || !outgoing || text.isEmpty()) return false
-        val bytes = text.toByteArray().size
-        if (bytes > maxItemBytes) return false
         if (items.lastOrNull()?.text == text) return false
+        val item = Item(text, at)
+        if (item.bytes > maxItemBytes) return false
         items.removeAll { it.text == text }
-        items.add(Item(text, at))
+        items.add(item)
         while (items.size > maxItems) items.removeAt(0)
-        while (items.size > 1 && items.sumOf { it.text.toByteArray().size } > maxBytes) items.removeAt(0)
+        while (items.size > 1 && items.sumOf { it.bytes } > maxBytes) items.removeAt(0)
         true
     }
 

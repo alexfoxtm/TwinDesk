@@ -325,11 +325,9 @@ class ScreenStreamer(private val ctx: Context, private val projection: MediaProj
             try {
                 if (info.size > 0) {
                     val buf: ByteBuffer = c.getOutputBuffer(i) ?: continue
-                    val data = ByteArray(info.size)
-                    buf.position(info.offset); buf.get(data)
                     val config = info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0
                     val keyFrame = info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0
-                    put(framePacket(info.presentationTimeUs, config, keyFrame, data), config || keyFrame)
+                    put(framePacket(info.presentationTimeUs, config, keyFrame, buf, info.offset, info.size), config || keyFrame)
                 }
             } finally {
                 runCatching { c.releaseOutputBuffer(i, false) }
@@ -400,11 +398,22 @@ class ScreenStreamer(private val ctx: Context, private val projection: MediaProj
         fun sessionPacket(w: Int, h: Int): ByteArray =
             ByteBuffer.allocate(12).put(0, 0x80.toByte()).putInt(4, w).putInt(8, h).array()
 
-        fun framePacket(ptsUs: Long, config: Boolean, key: Boolean, data: ByteArray): ByteArray {
+        fun framePacket(ptsUs: Long, config: Boolean, key: Boolean, data: ByteArray): ByteArray =
+            frameHeader(ptsUs, config, key, data.size).put(data).array()
+
+        // Copy the codec slice straight into the queued packet before releasing the buffer.
+        internal fun framePacket(ptsUs: Long, config: Boolean, key: Boolean, buf: ByteBuffer, offset: Int, size: Int): ByteArray {
+            val packet = frameHeader(ptsUs, config, key, size).array()
+            buf.position(offset)
+            buf.get(packet, 12, size)
+            return packet
+        }
+
+        private fun frameHeader(ptsUs: Long, config: Boolean, key: Boolean, size: Int): ByteBuffer {
             var flags = ptsUs.coerceAtLeast(0) and ((1L shl 61) - 1)
             if (config) flags = flags or (1L shl 62)
             if (key) flags = flags or (1L shl 61)
-            return ByteBuffer.allocate(12 + data.size).putLong(flags).putInt(data.size).put(data).array()
+            return ByteBuffer.allocate(12 + size).putLong(flags).putInt(size)
         }
     }
 }
