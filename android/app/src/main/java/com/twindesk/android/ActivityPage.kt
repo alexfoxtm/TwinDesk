@@ -19,7 +19,12 @@ import java.util.Date
 
 internal data class ActivityEntry(val at: Long, val kind: String, val title: String, val text: String, val dir: String = "", val truncated: Boolean = false) {
     val copyable: Boolean get() = kind == "clip" && !truncated
-    val preview: String get() = text.take(20_000)
+    val preview: String get() {
+        var end = minOf(140, text.length)
+        if (end in 1 until text.length && text[end - 1].isHighSurrogate() && text[end].isLowSurrogate()) end--
+        val line = text.substring(0, end).replace('\n', ' ')
+        return if (end < text.length) "$line…" else line
+    }
 }
 
 @Composable
@@ -63,10 +68,9 @@ internal fun ActivityPage(core: Core, v: Int) {
         val fmt = DateFormat.getTimeInstance(DateFormat.SHORT)
         list.forEachIndexed { i, e ->
             // A row's second line is short by design: the preview keeps two lines, then the time.
-            val preview = e.preview.replace('\n', ' ').let { if (it.length > 140) it.take(140) + "…" else it }
             SettingsRow(
                 e.title,
-                listOf(preview, fmt.format(Date(e.at)) + if (e.copyable) tr(" · tap to copy") else "").filter { it.isNotEmpty() }.joinToString("\n"),
+                listOf(e.preview, fmt.format(Date(e.at)) + if (e.copyable) tr(" · tap to copy") else "").filter { it.isNotEmpty() }.joinToString("\n"),
                 first = i == 0,
                 onClick = if (e.copyable) ({ core.clip.copyAgain(Clip.Item(e.dir, e.text)) }) else null,
             )
