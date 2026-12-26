@@ -4,10 +4,16 @@
 'use strict';
 
 const assert = require('assert');
+const { mock } = require('node:test');
 const { KvmMoves } = require('../kvm-moves.js');
 
 const turn = () => new Promise((r) => setImmediate(r));
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+// Keep real event-loop turns, but advance the backlog and radio timers a millisecond
+// at a time so each retry can schedule its successor inside the window.
+const wait = async (ms) => {
+  await turn();
+  for (let i = 0; i < ms; i++) mock.timers.tick(1);
+};
 
 (async () => {
   // One message per turn, summed.
@@ -39,6 +45,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     assert.strictEqual(out.length, 1, 'dropped');
   }
 
+  mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() });
   // Backed up: summed while it is, then one message once there's room.
   {
     const out = [];
@@ -131,6 +138,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     assert.strictEqual(out.length, 2);
   }
 
+  mock.timers.reset();
   console.log('kvm-moves: ok');
 })().catch((e) => {
   console.error(e);

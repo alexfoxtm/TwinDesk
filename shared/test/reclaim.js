@@ -334,6 +334,8 @@ function resumeAfterForget(dir, tls) {
       assert.strictEqual(moved.sent[0].resumed, true, 'a live session still moves');
       assert.strictEqual(server.current.ws, moved.ws);
 
+      // Run the delayed forced close only after checking the in-flight resume.
+      mock.timers.enable({ apis: ['setTimeout'] });
       end(h);
       assert.strictEqual(server.current, old.ctx, 'its close event has not come yet');
       const late = comeBack(resume);
@@ -342,7 +344,8 @@ function resumeAfterForget(dir, tls) {
       assert.notStrictEqual(old.ctx.ws, late.ws, why);
       server._onSocketClose(moved.ws);
       assert.strictEqual(server.current, null, why);
-    } finally { server.close(); }
+      mock.timers.tick(1000);
+    } finally { mock.timers.reset(); server.close(); }
   }
 }
 

@@ -19,6 +19,7 @@
 'use strict';
 
 const assert = require('assert');
+const { mock } = require('node:test');
 const { EventEmitter } = require('events');
 const fs = require('fs');
 const os = require('os');
@@ -58,7 +59,12 @@ function side(link, over = {}) {
 
 // A look now, after the poll's own one (it may be under way).
 const tick = async (h) => { while (h.busy) await new Promise((r) => setImmediate(r)); await h._tick(); };
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+// Drain the in-memory link and async watch before advancing the requested window.
+const wait = async (ms) => {
+  await new Promise(setImmediate);
+  mock.timers.tick(ms);
+  await new Promise(setImmediate);
+};
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rzg-'));
 const file = path.join(dir, 'report.docx');
@@ -346,8 +352,10 @@ it('RZ_DONE with mismatched or traversal live.file is rejected before mounting',
 (async () => {
   let failed = 0;
   for (const [name, fn] of cases) {
+    mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
     try { await fn(); console.log('ok   ' + name); }
     catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + String((e && e.message) || e).split('\n').join('\n     ')); }
+    finally { mock.timers.reset(); }
   }
   fs.rmSync(dir, { recursive: true, force: true });
   Date.now = realNow;

@@ -13,7 +13,8 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'twindesk-log-'));
 const app = Object.assign(new EventEmitter(), { getPath: () => dir, getVersion: () => '9.9.9' });
 const applog = require('../applog.js');
 const { KvmMoves } = require('../kvm-moves.js');
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+// Log writes are synchronous. Drain the simulated pipe errors queued with nextTick.
+const drain = () => new Promise((resolve) => setImmediate(resolve));
 const read = (f) => { try { return fs.readFileSync(path.join(dir, f), 'utf8'); } catch (_) { return ''; } };
 
 (async () => {
@@ -26,7 +27,6 @@ const read = (f) => { try { return fs.readFileSync(path.join(dir, f), 'utf8'); }
     assert.strictEqual(applog.dir(), dir);
     console.log('hello %s', 'world');
     console.warn('[helper] something');
-    await wait(50);
     let log = read('TwinDesk.log');
     assert.ok(/TwinDesk 9\.9\.9 started/.test(log), 'the start line');
     assert.ok(/Z hello world\n/.test(log), 'console.log, formatted');
@@ -35,7 +35,6 @@ const read = (f) => { try { return fs.readFileSync(path.join(dir, f), 'utf8'); }
     // The same line in a loop (#239: 52 GB): once, then counted at 10, 100, and when another line comes.
     for (let i = 0; i < 150; i++) console.log('[phone] connecting: again');
     console.log('[phone] ready');
-    await wait(50);
     log = read('TwinDesk.log');
     assert.strictEqual((log.match(/\[phone\] connecting: again/g) || []).length, 1, 'written once');
     assert.ok(/the line above 10 more times so far/.test(log) && /the line above 100 more times so far/.test(log), 'counted');
@@ -44,7 +43,6 @@ const read = (f) => { try { return fs.readFileSync(path.join(dir, f), 'utf8'); }
 
     // Past the size: TwinDesk.log -> .1 -> .2, never a fourth.
     for (let i = 0; i < 400; i++) console.log('line %d %s', i, 'x'.repeat(40));
-    await wait(100);
     const files = fs.readdirSync(dir).filter((f) => /^TwinDesk/.test(f)).sort();
     assert.deepStrictEqual(files, ['TwinDesk.1.log', 'TwinDesk.2.log', 'TwinDesk.log'], files.join());
     for (const f of files) assert.ok(fs.statSync(path.join(dir, f)).size <= 4200, `${f} kept small`);
@@ -127,11 +125,11 @@ const read = (f) => { try { return fs.readFileSync(path.join(dir, f), 'utf8'); }
     };
     const crashBefore = read('crash.log');
     console.log('the pipe is dead');
-    await wait(40); // the EPIPE lands here, after the write returned
+    await drain(); // the EPIPE lands here, after the write returned
     assert.ok(/the pipe is dead/.test(read('TwinDesk.log')), 'the line still reaches the file');
     const pipedOnce = piped;
     for (let i = 0; i < 200; i++) console.log('and %d more', i);
-    await wait(60);
+    await drain();
     assert.strictEqual(piped, pipedOnce, 'the dead terminal is written to once, then never again');
     assert.strictEqual(read('crash.log'), crashBefore, 'and none of it crashes anything');
 
