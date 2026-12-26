@@ -7,6 +7,7 @@
 
 use crate::wire::*;
 use std::collections::{HashMap, VecDeque};
+use std::io::Write;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -337,7 +338,9 @@ fn with_es(json: &[u8], es: u32) -> Option<Vec<u8>> {
         return None;
     }
     let rest = &json[1..];
-    let mut v = format!("{{\"es\":{es}").into_bytes();
+    // Reserve the prefix, up to ten decimal digits, the comma and the original tail.
+    let mut v = Vec::with_capacity(6 + 10 + 1 + rest.len());
+    write!(v, "{{\"es\":{es}").expect("writing to a Vec");
     if rest != b"}" {
         v.push(b',');
     }
@@ -410,6 +413,9 @@ fn with_lane<R>(l: &Shared, f: impl FnOnce(&mut Lane, &mut Vec<Out>) -> R) -> R 
     let (r, sink) = {
         let mut g = l.lock().unwrap_or_else(|e| e.into_inner());
         let r = f(&mut g, &mut out);
+        if out.is_empty() {
+            return r;
+        }
         (r, g.sink.clone())
     };
     if let Some(sink) = sink {
@@ -796,6 +802,14 @@ pub fn counts() -> (u64, u64) { counts_lane(0) }
 mod tests {
     use super::*;
     use std::thread::sleep;
+
+    #[test]
+    fn event_sequence_preserves_callback_bytes() {
+        assert_eq!(with_es(b"{}", 0).unwrap(), br#"{"es":0}"#);
+        assert_eq!(with_es(br#"{"t":"k.kd", "code":"KeyA"}"#, u32::MAX).unwrap(),
+            br#"{"es":4294967295,"t":"k.kd", "code":"KeyA"}"#);
+        assert_eq!(with_es(br#"{"t":"k.kd""#, 1), None);
+    }
 
     fn until(mut ready: impl FnMut() -> bool) {
         let start = Instant::now();
