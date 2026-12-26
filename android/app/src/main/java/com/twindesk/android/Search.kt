@@ -55,7 +55,22 @@ object Search {
     val open = mutableStateOf(false)
 
     // One thing to find: an entry (SearchIndex) or a page. en: its English name; title: as shown.
-    class Item(val en: String, val title: String, val k: String, val page: String, val dir: String, val where: String, val isPage: Boolean)
+    class Item(val en: String, val title: String, val k: String, val page: String, val dir: String, val where: String, val isPage: Boolean) {
+        // The screen keeps these immutable items across keystrokes. Index only on the first real query.
+        internal val terms by lazy {
+            val shown = tokens(title)
+            val words = buildList {
+                addAll(shown)
+                if (en != title) addAll(tokens(en))
+                if (k.isNotEmpty()) addAll(tokens(k))
+                if (where.isNotEmpty()) addAll(tokens(where))
+            }
+            val bag = words.map { it.w }
+            Terms(bag, bag + words.map { it.raw }, shown.joinToString(" ") { it.w })
+        }
+    }
+
+    internal class Terms(val bag: List<String>, val all: List<String>, val title: String)
 
     private class Tok(val raw: String, val w: String)
 
@@ -92,12 +107,12 @@ object Search {
     fun match(q: String, items: List<Item>): List<Item> {
         val qt = tokens(q).distinctBy { it.w }
         if (qt.isEmpty()) return emptyList()
-        val qs = qt.map { it.w }
+        val prefix = qt.joinToString(" ") { it.w }
         val dir = direction(q)
         return items.mapIndexedNotNull { i, e ->
-            val tk = tokens(e.en) + tokens(e.k) + tokens(e.title) + tokens(e.where)
-            val bag = tk.map { it.w }.toSet()
-            val all = bag + tk.map { it.raw }
+            val terms = e.terms
+            val bag = terms.bag
+            val all = terms.all
             var s = 0.0
             var most = 0.0
             for (t in qt) {
@@ -108,9 +123,9 @@ object Search {
                 else if (t.w.length >= 4 && all.any { it.length >= 4 && t.w.startsWith(it) }) s += 0.5 * wt
             }
             var score = s / most
-            if (score < (if (qs.size >= 3) 0.6 else 0.5)) return@mapIndexedNotNull null
+            if (score < (if (qt.size >= 3) 0.6 else 0.5)) return@mapIndexedNotNull null
             if (dir.isNotEmpty() && e.dir.isNotEmpty()) score += if (e.dir == dir) 0.3 else -0.3
-            if (tokens(e.title).joinToString(" ") { it.w }.startsWith(qs.joinToString(" "))) score += 0.2
+            if (terms.title.startsWith(prefix)) score += 0.2
             Triple(e, score, i)
         }.sortedWith(compareByDescending<Triple<Item, Double, Int>> { it.second }.thenBy { it.third }).map { it.first }
     }

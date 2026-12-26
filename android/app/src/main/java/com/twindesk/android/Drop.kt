@@ -53,6 +53,16 @@ class Drop(core: Core) : Feature(core) {
         private val TIFF = Regex("^image/tiff?$")
         private val LEADING_DOTS = Regex("^\\.+")
 
+        private val INVISIBLE = Regex("[\\u200b-\\u200f\\u202a-\\u202e\\u2060-\\u2069\\ufeff\\u061c]")
+        private val FORBIDDEN = Regex("[\\\\/:*?\"<>|\\u0000-\\u001f\\u007f-\\u009f]")
+
+        // Bidi overrides and invisible marks are removed first, as shared/drop.js does, so a name cannot
+        // read as a different one ("Report\u202efdp.exe" showing as "Reportexe.pdf"). DEL joins the controls.
+        internal fun safeName(n: String) = wholeChars(n)
+            .replace(INVISIBLE, "")
+            .replace(FORBIDDEN, "_")
+            .trim().replace(LEADING_DOTS, "_").ifEmpty { "file" }.let(::cutName)
+
         // A picture as a JPEG of at most `max` bytes, as the iPhone does (ios/TwinDesk/Core/Drop.swift jpeg()):
         // the long side from 4096 down by a quarter at a time while it is at least 1024, quality 85, until it
         // fits. The camera's rotation is applied and a transparent picture goes on white. null: the platform
@@ -441,13 +451,6 @@ class Drop(core: Core) : Feature(core) {
         }
         return w
     }
-
-    // Bidi overrides and invisible marks are removed first, as shared/drop.js does, so a name cannot
-    // read as a different one ("Report\u202efdp.exe" showing as "Reportexe.pdf"). DEL joins the controls.
-    private fun safeName(n: String) = wholeChars(n)
-        .replace(Regex("[\\u200b-\\u200f\\u202a-\\u202e\\u2060-\\u2069\\ufeff\\u061c]"), "")
-        .replace(Regex("[\\\\/:*?\"<>|\\u0000-\\u001f\\u007f-\\u009f]"), "_")
-        .trim().replace(LEADING_DOTS, "_").ifEmpty { "file" }.let(::cutName)
 
     // A receipt means the complete valid item is saved here. Reading it is independent.
     @Synchronized private fun acknowledge(items: List<Item>, owner: Owner, persistBatch: Boolean = false) {
