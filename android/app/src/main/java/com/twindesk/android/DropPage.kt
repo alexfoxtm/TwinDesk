@@ -48,7 +48,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -65,6 +67,8 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.text.DateFormat
 import java.util.Date
 
@@ -207,8 +211,19 @@ private fun DropThread(core: Core, drop: Drop, items: List<Drop.Item>, modifier:
                         }
                         if (head.isNotEmpty()) Text(head, fontSize = TypeSize.s11, fontWeight = FontWeight.SemiBold, color = fg.copy(alpha = 0.7f))
                         x.file?.let { f ->
-                            if (f.image) drop.thumb(x)?.let { b ->
-                                Image(b.asImageBitmap(), f.name, contentScale = ContentScale.Fit, modifier = Modifier.padding(top = Space.s4).widthIn(max = 260.dp).heightIn(max = 260.dp).clip(MaterialTheme.shapes.medium))
+                            if (f.image) key(x) {
+                                val thumb by produceState(drop.cachedThumb(x), drop, x) {
+                                    if (value == null) {
+                                        value = withContext(Dispatchers.IO) { drop.thumb(x) }
+                                        // Keep the latest message visible as cold thumbnails grow the rows.
+                                        if (value != null && !list.canScrollForward && !list.isScrollInProgress) {
+                                            list.layoutInfo.visibleItemsInfo.lastOrNull()?.let { list.requestScrollToItem(it.index) }
+                                        }
+                                    }
+                                }
+                                thumb?.let { b ->
+                                    Image(b.asImageBitmap(), f.name, contentScale = ContentScale.Fit, modifier = Modifier.padding(top = Space.s4).widthIn(max = 260.dp).heightIn(max = 260.dp).clip(MaterialTheme.shapes.medium))
+                                }
                             }
                             Row(Modifier.padding(top = Space.s4).dragFileOut(core) { drop.uriOf(x) }, verticalAlignment = Alignment.CenterVertically) {
                                 Icon(DropIco.file, null, tint = fg, modifier = Modifier.size(22.dp))

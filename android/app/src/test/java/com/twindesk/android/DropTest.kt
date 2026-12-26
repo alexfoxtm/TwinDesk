@@ -1,6 +1,7 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 package com.twindesk.android
 
+import android.graphics.Bitmap
 import android.net.Uri
 import okhttp3.WebSocket
 import org.json.JSONArray
@@ -11,10 +12,12 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import java.io.File
 import java.nio.file.Files.createSymbolicLink
 import java.nio.file.Files.isSymbolicLink
 import java.util.concurrent.ExecutorService
+import java.util.concurrent.ScheduledThreadPoolExecutor
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], manifest = Config.NONE)
@@ -89,6 +92,70 @@ class DropTest {
         val reopened = Drop(core)
         assertTrue(reopened.view().single { it.id == addressed.id }.delivered)
         reopened.onClosed()
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun batchReceiptsSeeTheFinalRoomAndThumbnailsEvictBySize() = withCore { core ->
+        val socket = RecordingSocket()
+        var firstSnapshot: List<String>? = null
+        connect(core, object : WebSocket by socket {
+            override fun send(text: String): Boolean {
+                if (firstSnapshot == null && JSONObject(text).optString("t") == Drop.ACK)
+                    firstSnapshot = Drop(core).view().map { it.id }
+                return socket.send(text)
+            }
+        })
+        val route = requireNotNull(core.link.currentTrustedRoute())
+        core.drop.setOn(true)
+        val image = Bitmap.createBitmap(900, 900, Bitmap.Config.ARGB_8888)
+        val png = java.io.ByteArrayOutputStream().also { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        val file = JSONObject().put("name", "image.png").put("mime", "image/png").put("size", png.size())
+            .put("data", android.util.Base64.encodeToString(png.toByteArray(), android.util.Base64.NO_WRAP))
+        fun message(n: Int) = JSONObject().put("id", "picture-$n").put("from", "mac-a").put("at", n + 1)
+            .put("to", core.store.deviceId)
+        val batch = JSONArray()
+        repeat(8) { batch.put(message(it).put("file", file)) }
+        batch.put(message(0).put("gone", true))
+        batch.put(message(8).put("to", "*").put("text", "Everyone"))
+        core.drop.onMessage(Drop.MSGS, JSONObject().put("items", batch), route)
+        fun receipts() = socket.frames.map(::JSONObject).filter { it.optString("t") == Drop.ACK }
+        waitUntil { receipts().size >= 7 }
+        val items = core.drop.view()
+        assertEquals((1..8).map { "picture-$it" }, firstSnapshot)
+        assertEquals((1..7).map { "picture-$it" }, receipts().map { it.getString("id") })
+        val pictures = items.filter { it.file != null }
+        for (item in pictures) assertNotNull(core.drop.thumb(item))
+        assertNull(core.drop.cachedThumb(pictures.first()))
+        val last = pictures.last()
+        assertSame(core.drop.thumb(last), core.drop.cachedThumb(last))
+        core.drop.clear()
+        assertNull(core.drop.cachedThumb(last))
+    }
+
+    @Test fun failedBatchFlushSendsNoReceiptsAndInvalidBase64NeverEntersTheRoom() = withCore { core ->
+        val socket = RecordingSocket()
+        connect(core, socket)
+        val route = requireNotNull(core.link.currentTrustedRoute())
+        val tmp = File(core.ctx.filesDir, "drop/room.json.tmp")
+        assertTrue(tmp.mkdirs())
+        core.drop.setOn(true)
+        val batch = JSONArray()
+        for ((index, data) in listOf("A", "A===", "YQ=", "=YQ=", "Y=Q=", "YQ==\n", "Y Q==", "YQ==!", "YĀ", "YQ", "YQ==").withIndex()) {
+            batch.put(JSONObject().put("id", "payload-$index").put("from", "mac-a").put("at", index + 1)
+                .put("to", core.store.deviceId).put("file", JSONObject().put("name", "a.txt").put("size", 1).put("data", data)))
+        }
+        val message = JSONObject().put("items", batch)
+        core.drop.onMessage(Drop.MSGS, message, route)
+        waitUntil { core.drop.view().any { it.id == "payload-10" } && (core.bg as ScheduledThreadPoolExecutor).activeCount == 0 }
+        val expected = listOf("payload-9", "payload-10")
+        assertEquals(expected, core.drop.view().map { it.id })
+        assertTrue(socket.frames.none { JSONObject(it).optString("t") == Drop.ACK })
+        assertTrue(tmp.delete())
+        core.drop.onMessage(Drop.MSGS, message, route)
+        fun receipts() = socket.frames.map(::JSONObject).filter { it.optString("t") == Drop.ACK }
+        waitUntil { receipts().size >= 2 }
+        assertEquals(expected, receipts().map { it.getString("id") })
+        assertEquals(expected, Drop(core).view().map { it.id })
     }
 
     @Test fun unsafeAttachmentPathsAreRejectedOnReceiveAndReload() = withCore { core ->
@@ -310,7 +377,7 @@ class DropTest {
         core.drop.onMessage(Drop.MSG, JSONObject().put("item", incoming), current)
     }
 
-    private fun connect(core: Core, socket: RecordingSocket) {
+    private fun connect(core: Core, socket: WebSocket) {
         val host = Host("mac-a", "Mac", "mac", "192.0.2.1", 4321, "fp-a", "token", 0)
         Link::class.java.getDeclaredField("host").apply { isAccessible = true }.set(core.link, host)
         Link::class.java.getDeclaredMethod("setWs", WebSocket::class.java).apply { isAccessible = true }.invoke(core.link, socket)
