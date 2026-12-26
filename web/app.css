@@ -150,9 +150,6 @@ h1.head { font-size: var(--head-size); line-height: 32px; font-weight: 700; marg
 .note.bad { background: color-mix(in srgb, var(--bad) 12%, transparent); }
 .muted { color: var(--muted); }
 .mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: var(--text-hint); user-select: text; -webkit-user-select: text; overflow-wrap: anywhere; }
-.pill-tag { display: inline-block; padding: 1px var(--space-8); border-radius: var(--r-btn); font-size: 11px; font-weight: 600; background: var(--accent-soft); color: var(--accent); vertical-align: 2px; margin-left: var(--space-8); }
-.pill-tag.good { background: color-mix(in srgb, var(--good) 16%, transparent); color: var(--good); }
-.pill-tag.muted { background: var(--track-off); color: var(--muted); }
 
 .btn {
   appearance: none; border: 0; border-radius: var(--r-btn); height: var(--btn-h); padding: 0 var(--space-16); font-size: var(--text-button); font-weight: 500;
@@ -224,16 +221,6 @@ html.dark .hero { background: color-mix(in srgb, var(--card) 96%, var(--accent))
 .link .txt { color: var(--muted); font-size: var(--text-hint); line-height: 14px; text-align: center; font-variant-numeric: tabular-nums; }
 .hero-msg { color: var(--muted); font-size: var(--text-hint); line-height: 17px; text-align: center; padding: 0 var(--space-20) var(--space-16); }
 .hero-btns { display: grid; gap: var(--space-8); padding: 0 var(--space-16) var(--space-16); }
-.hero-btns .pair2 { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-8); }
-
-.devctl { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: var(--space-8); padding: var(--space-16); }
-.devctl button { appearance: none; border: 0; background: var(--chip); border-radius: var(--r-row); padding: var(--space-12) var(--space-4) var(--space-8); display: grid; justify-items: center; gap: var(--space-4); font-size: var(--text-label); font-weight: 500; cursor: pointer; color: var(--text); }
-.devctl button.on { background: var(--accent); color: #fff; }
-.devctl button:active { transform: scale(0.97); }
-.devctl button:disabled { opacity: 0.4; }
-.tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--space-8); margin-bottom: var(--space-24); }
-.qtile { appearance: none; border: var(--border); background: var(--card); border-radius: var(--r-card); padding: var(--space-16) var(--space-4) var(--space-12); display: grid; justify-items: center; gap: var(--space-8); font-size: var(--text-label); font-weight: 500; color: var(--text); box-shadow: var(--shadow); cursor: pointer; position: relative; }
-.qtile .dot { position: absolute; top: 10px; right: 10px; background: var(--good); }
 
 /* ---- not paired: what TwinDesk is ---- */
 .promo { text-align: center; padding: var(--space-24) var(--space-16); }
@@ -366,8 +353,6 @@ html.wide .composer { padding: var(--space-12) var(--space-24) var(--space-16); 
 .copybox .mono { flex: 1; min-width: 0; }
 /* A list of commands: each label is closer to its own command than to the one before. */
 .pad16 > .copybox + .muted { margin-top: var(--space-12); }
-.recipe-head { display: flex; align-items: center; gap: var(--space-12); padding: var(--space-16) var(--space-16) 0; }
-.recipe-head b { font-size: var(--base); }
 .more-row .tile { margin-right: var(--space-2); }
 
 .toast {
@@ -392,8 +377,6 @@ html.wide .toast { bottom: 28px; }
   .promo-grid .aside-gap { display: none; }
   .promo-grid .promo-main > :not(.promo) { order: 2; }
 }
-@media (min-width: 560px) { .tiles { grid-template-columns: repeat(6, 1fr); } }
-
 
 /* ---- Overview: the computer, as TwinDesk's own Overview draws a device ---- */
 .dv-hero { display: flex; align-items: center; gap: var(--space-24); padding: var(--space-24); border-radius: var(--r-hero); background: color-mix(in srgb, var(--card) 95%, var(--accent)); box-shadow: var(--shadow); margin-bottom: var(--space-24); }
@@ -541,7 +524,6 @@ html[dir="rtl"] .promo-grid .promo { text-align: right; }
 @media (max-width: 900px) { html[dir="rtl"] .promo-grid .promo { text-align: center; } }
 html[dir="rtl"] .row .value { text-align: left; }
 html[dir="rtl"] .row .chev { display: inline-block; transform: scaleX(-1); }
-html[dir="rtl"] .pill-tag { margin-left: 0; margin-right: var(--space-8); }
 html[dir="rtl"] .sw::after { left: auto; right: 3px; }
 html[dir="rtl"] .sw:checked::after { transform: translateX(calc(var(--sw-h) - var(--sw-w))); }
 html[dir="rtl"] .msg.me .bubble { border-bottom-right-radius: var(--r-tile); border-bottom-left-radius: var(--r-bar); }
@@ -550,7 +532,6 @@ html[dir="rtl"] .steps { padding: var(--space-16) var(--space-40) var(--space-16
 html[dir="rtl"] .copybox { padding: var(--space-8) var(--space-12) var(--space-8) var(--space-8); }
 html[dir="rtl"] .copy-bar { padding: var(--space-8) var(--space-16) var(--space-8) var(--space-8); }
 html[dir="rtl"] .more-row .tile { margin-right: 0; margin-left: var(--space-2); }
-html[dir="rtl"] .qtile .dot { right: auto; left: 10px; }
 html[dir="rtl"] .nav .pill .dot { right: auto; left: 12px; }
 html[dir="rtl"] .nav .pill .count { right: auto; left: 6px; }
 html[dir="rtl"] .peers-title { text-transform: none; letter-spacing: normal; }

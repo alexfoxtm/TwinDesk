@@ -42,7 +42,6 @@ final class DragIn {
   var active = false
   func swallowLocalDrag(at p: CGPoint) {}
   func cancel() {}
-  func expectHome() {}
 }
 
 final class Injector {
