@@ -9,9 +9,10 @@ import org.json.JSONArray
 
 object Tailnet {
     private const val MAX = 2
+    private val V4 = Regex("^100\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})$")
 
     fun isTailnet(a: String): Boolean {
-        val m = Regex("^100\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})$").find(a)
+        val m = V4.find(a)
         if (m != null) {
             val (b, c, d) = m.destructured
             return b.toInt() in 64..127 && c.toInt() <= 255 && d.toInt() <= 255
