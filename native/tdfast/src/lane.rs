@@ -7,7 +7,6 @@
 
 use crate::wire::*;
 use std::collections::HashMap;
-use std::io::Write;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -333,15 +332,28 @@ impl Lane {
 }
 
 // {"es":N, …the event's fields} (the JSON lane copy, as inputlane.js's decodeEvents gives it).
-fn with_es(json: &[u8], es: u32) -> Option<Vec<u8>> {
+pub(crate) fn with_es(json: &[u8], es: u32) -> Option<Vec<u8>> {
     if json.len() < 2 || json[0] != b'{' || json[json.len() - 1] != b'}' {
         return None;
     }
     let rest = &json[1..];
-    // Reserve the prefix, up to ten decimal digits, the comma and the original tail.
-    let mut v = Vec::with_capacity(6 + 10 + 1 + rest.len());
-    write!(v, "{{\"es\":{es}").expect("writing to a Vec");
-    if rest != b"}" {
+    let mut digits = [0u8; 10];
+    let mut n = es;
+    let mut i = 10;
+    loop {
+        i -= 1;
+        digits[i] = b'0' + (n % 10) as u8;
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    let digits = &digits[i..];
+    let comma = rest != b"}";
+    let mut v = Vec::with_capacity(6 + digits.len() + usize::from(comma) + rest.len());
+    v.extend_from_slice(b"{\"es\":");
+    v.extend_from_slice(digits);
+    if comma {
         v.push(b',');
     }
     v.extend_from_slice(rest);
@@ -923,6 +935,52 @@ mod tests {
             assert_eq!(l.received, 1);
             l.packet(&mut pkt.clone(), from, out);
             assert_eq!(l.received, 1);
+        });
+        close_lane(id);
+    }
+
+    #[test]
+    fn event_prefix_digits_match_decimal_insertion() {
+        for es in [0, 1, 9, 10, 11, 99, 100, 999, 1000, 1_000_000, u32::MAX / 2, u32::MAX] {
+            assert_eq!(with_es(br#"{"t":"k.wh"}"#, es).unwrap(), format!("{{\"es\":{es},\"t\":\"k.wh\"}}").into_bytes());
+            assert_eq!(with_es(b"{}", es).unwrap(), format!("{{\"es\":{es}}}").into_bytes());
+        }
+        assert!(with_es(b"", 1).is_none());
+        assert!(with_es(b"{", 1).is_none());
+        assert!(with_es(b"}", 1).is_none());
+        assert!(with_es(b"[]", 1).is_none());
+        assert!(with_es(b"{ ", 1).is_none());
+    }
+
+    #[test]
+    fn event_prefix_is_stable_across_threads() {
+        let mut threads = Vec::new();
+        for worker in 0..4u32 {
+            threads.push(std::thread::spawn(move || {
+                for step in 0..200u32 {
+                    let es = step.wrapping_mul(worker + 1);
+                    assert_eq!(with_es(b"{}", es).unwrap(), format!("{{\"es\":{es}}}").into_bytes());
+                }
+            }));
+        }
+        for thread in threads {
+            thread.join().unwrap();
+        }
+    }
+
+    #[test]
+    fn received_event_prefix_matches_with_es() {
+        let id = 74u32;
+        assert_ne!(bind_lane(id), 0);
+        let guest = derive_keys(&[8; 32], "guest");
+        assert!(start_lane(id, "host", &"08".repeat(32), "127.0.0.1", 9));
+        let body = encode_events(&[(7, br#"{"t":"k.wh"}"#.to_vec())]).unwrap();
+        let mut pkt = seal(&guest.tx, EVENTS, 1, &body);
+        let want = with_es(br#"{"t":"k.wh"}"#, 7).unwrap();
+        with(id, |l, out| {
+            let from = l.sess.as_ref().unwrap().peer;
+            l.packet(&mut pkt, from, out);
+            assert!(matches!(&out[..], [Out::Event(got)] if got == &want));
         });
         close_lane(id);
     }

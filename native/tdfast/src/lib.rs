@@ -5,3 +5,9 @@ pub mod ffi;
 pub mod lane;
 mod qos;
 pub mod wire;
+
+/// Bench hook for the per-event JSON prefix. Hidden from the helper ABI.
+#[doc(hidden)]
+pub fn bench_prefix_event(json: &[u8], es: u32) -> Option<Vec<u8>> {
+    lane::with_es(json, es)
+}
