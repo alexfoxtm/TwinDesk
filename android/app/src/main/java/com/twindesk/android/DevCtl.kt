@@ -292,7 +292,7 @@ class DevCtl(core: Core) : Feature(core) {
             ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE) ?: return
         val r = RingtoneManager.getRingtone(ctx, uri) ?: return
         r.audioAttributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
-        if (Build.VERSION.SDK_INT >= 28) r.isLooping = true
+        r.isLooping = true
         alarmBefore = audio.getStreamVolume(AudioManager.STREAM_ALARM)
         runCatching { audio.setStreamVolume(AudioManager.STREAM_ALARM, audio.getStreamMaxVolume(AudioManager.STREAM_ALARM), 0) }
         r.play()
@@ -307,7 +307,7 @@ class DevCtl(core: Core) : Feature(core) {
     // Locks with the Accessibility service (Android 9+); the computer locks over ADB otherwise.
     private fun lock() {
         val a = InputService.running ?: return
-        if (Build.VERSION.SDK_INT >= 28) a.performGlobalAction(AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN)
+        a.performGlobalAction(AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN)
     }
 
     private fun qs(id: String, on: Boolean) {
@@ -315,8 +315,8 @@ class DevCtl(core: Core) : Feature(core) {
             "torch" -> torch(on)
             "dnd" -> dnd(on)
             "rotate" -> if (Settings.System.canWrite(ctx)) Settings.System.putInt(ctx.contentResolver, Settings.System.ACCELEROMETER_ROTATION, if (on) 1 else 0) else panel(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS).setData(android.net.Uri.parse("package:" + ctx.packageName)))
-            "wifi" -> if (Build.VERSION.SDK_INT < 29) @Suppress("DEPRECATION") wifi()?.setWifiEnabled(on) else panel(Intent(Settings.Panel.ACTION_WIFI))
-            "data" -> panel(if (Build.VERSION.SDK_INT >= 29) Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY) else Intent(Settings.ACTION_DATA_ROAMING_SETTINGS))
+            "wifi" -> panel(Intent(Settings.Panel.ACTION_WIFI))
+            "data" -> panel(Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY))
             "bluetooth" -> {
                 val a = bt()
                 @Suppress("DEPRECATION", "MissingPermission")
@@ -390,7 +390,7 @@ class DevCtl(core: Core) : Feature(core) {
     private fun captureState(ask: Boolean): () -> Pair<String, JSONObject> {
         val torch = torchOn
         val ringing = ringing
-        val lock = InputService.running != null && Build.VERSION.SDK_INT >= 28
+        val lock = InputService.running != null
         return {
             val message = buildState(torch, ringing, lock)
             val key = message.toString()
@@ -424,7 +424,7 @@ class DevCtl(core: Core) : Feature(core) {
         runCatching { qs.put("dnd", ctx.getSystemService(NotificationManager::class.java).currentInterruptionFilter > NotificationManager.INTERRUPTION_FILTER_ALL) }
         runCatching { qs.put("rotate", Settings.System.getInt(ctx.contentResolver, Settings.System.ACCELEROMETER_ROTATION, 0) == 1) }
         runCatching { qs.put("saver", ctx.getSystemService(PowerManager::class.java).isPowerSaveMode) }
-        if (Build.VERSION.SDK_INT >= 29) { panel.put("wifi", true); panel.put("data", true); panel.put("hotspot", true) } else { panel.put("data", true); panel.put("hotspot", true) }
+        panel.put("wifi", true).put("data", true).put("hotspot", true)
         if (Build.VERSION.SDK_INT >= 33) panel.put("bluetooth", true)
         panel.put("saver", true)
         if (!Settings.System.canWrite(ctx)) panel.put("rotate", true)
@@ -471,7 +471,7 @@ class DevCtl(core: Core) : Feature(core) {
                     else -> ""
                 } else ""
                 o.put("cell", listOf(tm.networkOperatorName.orEmpty(), gen).filter { it.isNotBlank() }.joinToString(" · "))
-                if (Build.VERSION.SDK_INT >= 28) tm.signalStrength?.level?.let { o.put("signal", listOf("None", "Weak", "Fair", "Good", "Excellent")[it.coerceIn(0, 4)]) }
+                tm.signalStrength?.level?.let { o.put("signal", listOf("None", "Weak", "Fair", "Good", "Excellent")[it.coerceIn(0, 4)]) }
             }
         }
         return o

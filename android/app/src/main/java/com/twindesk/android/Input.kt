@@ -229,7 +229,7 @@ class InputService : AccessibilityService() {
             // The phone's Launcher key opens the drawer directly when available. Going Home
             // would leave the current app, so older phones ignore the key.
             KeyEvent.KEYCODE_ALL_APPS -> { GameKeys.allAppsAction(Build.VERSION.SDK_INT)?.let { performGlobalAction(it) }; return }
-            KeyEvent.KEYCODE_POWER -> { if (Build.VERSION.SDK_INT >= 28) performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN); return }
+            KeyEvent.KEYCODE_POWER -> { performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN); return }
             KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.KEYCODE_VOLUME_MUTE -> { adjustVolume(code); return }
         }
         val node = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.takeIf { it.isEditable }
@@ -363,7 +363,7 @@ class InputService : AccessibilityService() {
 
     // The field's text (not its hint, which some fields report as their text while empty).
     private fun text(node: AccessibilityNodeInfo): String =
-        if (Build.VERSION.SDK_INT >= 26 && node.isShowingHintText) "" else node.text?.toString() ?: ""
+        if (node.isShowingHintText) "" else node.text?.toString() ?: ""
 
     private fun insert(node: AccessibilityNodeInfo, t: String, s: Int, e: Int, add: String) =
         setText(node, t.substring(0, s) + add + t.substring(e), s + add.length)

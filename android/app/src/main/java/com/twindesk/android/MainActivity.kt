@@ -68,7 +68,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.material3.Icon
@@ -2908,20 +2907,6 @@ private fun GeneralPage(core: Core, v: Int) {
                 TextButton(onClick = { core.forget(h.id) }) { Text(tr("Forget"), color = pal.muted) }
             }
         }
-    }
-}
-
-
-// The phone's hero card: one surface with a faint tint of the accent (no inner shade, no
-// gradient), so nothing in it asks for attention; its buttons are white pills on it.
-@Composable
-private fun HeroCard(content: @Composable ColumnScope.() -> Unit) {
-    val p = pal
-    val dark = p.text.luminance() > 0.5f
-    val bg = androidx.compose.ui.graphics.lerp(p.card, p.accent, if (dark) 0.07f else 0.05f)
-    val soft = p.copy(chip = if (dark) Color.White.copy(alpha = 0.08f) else Color.White)
-    Column(Modifier.padding(bottom = Space.s16).fillMaxWidth().clip(MaterialTheme.shapes.extraLarge).background(bg)) {
-        androidx.compose.runtime.CompositionLocalProvider(LocalPalette provides soft) { content() }
     }
 }
 

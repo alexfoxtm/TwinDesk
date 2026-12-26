@@ -35,7 +35,6 @@ final class BlePeripheral: NSObject, CBPeripheralManagerDelegate {
   private var centrals = [UUID: CBCentral]()
   // Per central, in order: what's waiting to go out (ctrl or down, so a ctrl after data stays after it).
   private var out = [UUID: [(CBMutableCharacteristic, Data)]]()
-  private var sentBytes = [UUID: Int]()
   private var lastState = ""
   private var added = false // the service is up (didAdd)
   private var holding = false // bleHold: quiet, links kept

@@ -646,23 +646,21 @@ enum Orientation {
     private static func request(_ want: UIInterfaceOrientationMask) {
         guard let s = scene else { _ = ask.begin(want); return }
         _ = ask.begin(want)
-        if #available(iOS 16.0, *) {
-            for w in s.windows { controllers(w).forEach { $0.setNeedsUpdateOfSupportedInterfaceOrientations() } }
-            // Only a mask that leaves out where the window is asks it to turn; otherwise this is
-            // just what a later rotation may do.
-            let now: UIInterfaceOrientationMask = WindowShape.isWide(size) ? .landscape : .portrait
-            if !want.contains(now) {
-                s.requestGeometryUpdate(.iOS(interfaceOrientations: want)) { _ in
-                    // The window has not turned yet: its size still reads as it did before the ask.
-                    let now: UIInterfaceOrientationMask = WindowShape.isWide(size) ? .landscape : .portrait
-                    // A newer ask owns the answer, and a window that turned anyway stands.
-                    guard ask.mask == want, !want.contains(now) else { return }
-                    // Stage Manager and Split View can refuse the turn. Allow where the window is,
-                    // and count it so a page waiting on the turn stops instead of holding for 1.5 s.
-                    guard ask.finish(refused: true, showing: now) != nil else { return }
-                    for w in s.windows { controllers(w).forEach { $0.setNeedsUpdateOfSupportedInterfaceOrientations() } }
-                    relayout()
-                }
+        for w in s.windows { controllers(w).forEach { $0.setNeedsUpdateOfSupportedInterfaceOrientations() } }
+        // Only a mask that leaves out where the window is asks it to turn; otherwise this is
+        // just what a later rotation may do.
+        let now: UIInterfaceOrientationMask = WindowShape.isWide(size) ? .landscape : .portrait
+        if !want.contains(now) {
+            s.requestGeometryUpdate(.iOS(interfaceOrientations: want)) { _ in
+                // The window has not turned yet: its size still reads as it did before the ask.
+                let now: UIInterfaceOrientationMask = WindowShape.isWide(size) ? .landscape : .portrait
+                // A newer ask owns the answer, and a window that turned anyway stands.
+                guard ask.mask == want, !want.contains(now) else { return }
+                // Stage Manager and Split View can refuse the turn. Allow where the window is,
+                // and count it so a page waiting on the turn stops instead of holding for 1.5 s.
+                guard ask.finish(refused: true, showing: now) != nil else { return }
+                for w in s.windows { controllers(w).forEach { $0.setNeedsUpdateOfSupportedInterfaceOrientations() } }
+                relayout()
             }
         }
         relayout()

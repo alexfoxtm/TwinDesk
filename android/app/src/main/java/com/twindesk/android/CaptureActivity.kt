@@ -239,7 +239,7 @@ class CaptureActivity : ComponentActivity() {
         val values = android.content.ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME, name)
             put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
-            if (android.os.Build.VERSION.SDK_INT >= 29) put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/TwinDesk")
+            put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/TwinDesk")
         }
         val u = runCatching { contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) }.getOrNull() ?: return end()
         uri = u

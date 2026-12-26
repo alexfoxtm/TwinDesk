@@ -184,7 +184,7 @@ object Notify {
 
     // Wi-Fi Direct needs Wi-Fi on (no network needed), and Android doesn't let apps switch it on.
     fun wifiOff(ctx: Context, name: String) {
-        val panel = Intent(if (Build.VERSION.SDK_INT >= 29) android.provider.Settings.Panel.ACTION_WIFI else android.provider.Settings.ACTION_WIFI_SETTINGS)
+        val panel = Intent(android.provider.Settings.Panel.ACTION_WIFI)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         val open = PendingIntent.getActivity(ctx, 9, panel, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val text = tr("Files and screens with {name} use Wi-Fi Direct. Tap to turn on Wi-Fi; no network connection is required.", "name" to name)
