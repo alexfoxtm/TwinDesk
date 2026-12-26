@@ -232,12 +232,25 @@
   }
   const note = (text, kind = '') => el('div', { class: `note ${kind}`, text });
   const bytes = (n) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : n < 1073741824 ? `${(n / 1048576).toFixed(1)} MB` : `${(n / 1073741824).toFixed(2)} GB`);
+  // Rows painted together share the browser's locale setup. Discard it before the next
+  // event so an open page picks up changes to the system language or time zone.
+  let timeFormat, dateFormat;
   const ago = (t) => {
     const s = Math.round((Date.now() - t) / 1000);
     if (s < 45) return 'now';
     if (s < 3600) return `${Math.round(s / 60)} min`;
-    if (s < 86400) return new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-    return new Date(t).toLocaleDateString([], { month: 'short', day: 'numeric' });
+    const date = new Date(t);
+    if (typeof Intl === 'undefined' || !Intl.DateTimeFormat || isNaN(date.getTime())) {
+      return s < 86400 ? date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+        : date.toLocaleDateString([], { month: 'short', day: 'numeric' });
+    }
+    if (!timeFormat && !dateFormat) Promise.resolve().then(() => { timeFormat = dateFormat = null; });
+    if (s < 86400) {
+      if (!timeFormat) timeFormat = new Intl.DateTimeFormat([], { hour: 'numeric', minute: '2-digit' });
+      return timeFormat.format(date);
+    }
+    if (!dateFormat) dateFormat = new Intl.DateTimeFormat([], { month: 'short', day: 'numeric' });
+    return dateFormat.format(date);
   };
   function updateTime(label, at, prefix = '') {
     const text = prefix + ago(at);
@@ -948,6 +961,7 @@
     frameEvents = new AbortController();
     built.clear();
     peerBars.clear();
+    navKey = null;
     badgeHost = badge = null;
     topEl = identity();
     sheetEl = el('div', { class: 'sheet' });
@@ -988,7 +1002,7 @@
   }
   const renderTop = () => { if (topEl) topEl.update(); if (cur === 'overview' || cur === 'connection') renderPage(); };
 
-  let badgeHost, badge;
+  let badgeHost, badge, navKey;
   function paintBadge() {
     if (!badgeHost) return;
     if (!S.unseen) { badge?.remove(); badge = null; return; }
@@ -999,6 +1013,11 @@
     badge.textContent = String(navEl ? Math.min(99, S.unseen) : S.unseen);
   }
   function renderNav() {
+    // Media, screen and capture updates often leave the selection and live dots alone.
+    // The unread count is painted independently by paintBadge.
+    const key = [cur, more, S.screen.on, S.cam.on, S.listening || S.mic.on, kaOn].join('|');
+    if (navKey === key) return;
+    navKey = key;
     badgeHost = badge = null;
     if (navEl) {
       navEl.replaceChildren(...[...BOTTOM, 'more'].map((id) => {
