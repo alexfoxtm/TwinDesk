@@ -158,10 +158,10 @@ private fun RoundButton(icon: ImageVector, label: String, enabled: Boolean, big:
     val size = if (big) 76.dp else 56.dp
     Box(
         Modifier.size(width = if (big) 112.dp else size, height = size).clip(if (big) MaterialTheme.shapes.extraLarge else CircleShape)
-            .background(if (big) pal.accent.copy(alpha = if (enabled) 1f else 0.35f) else pal.chip)
+            .background(if (big) MaterialTheme.colorScheme.primary.copy(alpha = if (enabled) 1f else 0.35f) else pal.chip)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
-    ) { Icon(icon, label, tint = if (big) Color.White else pal.text.copy(alpha = if (enabled) 1f else 0.4f), modifier = Modifier.size(if (big) 30.dp else 24.dp)) }
+    ) { Icon(icon, label, tint = if (big) MaterialTheme.colorScheme.onPrimary else pal.text.copy(alpha = if (enabled) 1f else 0.4f), modifier = Modifier.size(if (big) 30.dp else 24.dp)) }
 }
 
 @Composable

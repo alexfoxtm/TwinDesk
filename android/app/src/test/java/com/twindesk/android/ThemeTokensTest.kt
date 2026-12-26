@@ -92,6 +92,21 @@ class ThemeTokensTest {
         assertTrue(picker.contains("Text(other, color = pal.text"))
     }
 
+    @Test fun messageMediaAndDeckFillsUseTheThemePair() {
+        val src = File(appDir(), "src/main/java/com/twindesk/android")
+        val deck = File(src, "Deck.kt").readText()
+        fun checkPair(surface: String, code: String, fills: Int = 1, labels: Int = 1) {
+            assertEquals("$surface fill", fills, code.split("MaterialTheme.colorScheme.primary").size - 1)
+            assertEquals("$surface content", labels, code.split("MaterialTheme.colorScheme.onPrimary").size - 1)
+            assertTrue("$surface forces white on the picked accent", "Color.White" !in code && "pal.accent" !in code)
+        }
+        checkPair("Outgoing SMS", File(src, "PeerUi.kt").readText().substringAfter("val out = m.optBoolean").substringBefore("val addrs ="), labels = 3)
+        checkPair("Play/pause", File(src, "MediaPage.kt").readText().substringAfter("fun RoundButton(").substringBefore("fun ComputerVolume("))
+        checkPair("Zone badge", deck.substringAfter("if (n >= 0) Box").substringBefore("else if (inFront)"))
+        checkPair("Assist chip", deck.substringAfter("fun Chip(").substringBefore("fun Mini("))
+        checkPair("Symbol picker", deck.substringAfter("val auto = icon.isEmpty()").substringBefore("OutlinedTextField("), fills = 2, labels = 2)
+    }
+
     private fun themeAt(accent: Long, theme: String): Pair<ColorScheme, Palette> {
         Look.load(RuntimeEnvironment.getApplication())
         Look.theme = theme

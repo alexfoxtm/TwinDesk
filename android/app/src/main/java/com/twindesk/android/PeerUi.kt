@@ -447,12 +447,12 @@ private fun androidx.compose.foundation.layout.ColumnScope.Conversation(peer: Pe
         items(items) { m ->
             val out = m.optBoolean("out")
             Box(Modifier.fillMaxWidth().padding(vertical = Space.s4), contentAlignment = if (out) Alignment.CenterEnd else Alignment.CenterStart) {
-                Column(Modifier.widthIn(max = 300.dp).clip(MaterialTheme.shapes.large).background(if (out) pal.accent else pal.card).padding(horizontal = Space.s12, vertical = Space.s8)) {
+                Column(Modifier.widthIn(max = 300.dp).clip(MaterialTheme.shapes.large).background(if (out) MaterialTheme.colorScheme.primary else pal.card).padding(horizontal = Space.s12, vertical = Space.s8)) {
                     if (!out && m.optString("fromName").isNotEmpty() && (t.optJSONArray("addrs")?.length() ?: 0) > 1) Text(m.optString("fromName"), color = pal.muted, fontSize = TypeSize.s12)
                     val body = m.optString("body")
-                    if (body.isNotEmpty()) Text(body, color = if (out) Color.White else pal.text, style = MaterialTheme.typography.bodyLarge)
-                    if (m.optBoolean("attachment")) Text(tr("Attachment"), color = if (out) Color.White else pal.muted, style = MaterialTheme.typography.bodyMedium)
-                    if (m.optJSONArray("parts")?.length() ?: 0 > 0) Text(tr("Picture"), color = if (out) Color.White else pal.muted, style = MaterialTheme.typography.bodyMedium)
+                    if (body.isNotEmpty()) Text(body, color = if (out) MaterialTheme.colorScheme.onPrimary else pal.text, style = MaterialTheme.typography.bodyLarge)
+                    if (m.optBoolean("attachment")) Text(tr("Attachment"), color = if (out) MaterialTheme.colorScheme.onPrimary else pal.muted, style = MaterialTheme.typography.bodyMedium)
+                    if (m.optJSONArray("parts")?.length() ?: 0 > 0) Text(tr("Picture"), color = if (out) MaterialTheme.colorScheme.onPrimary else pal.muted, style = MaterialTheme.typography.bodyMedium)
                 }
             }
         }

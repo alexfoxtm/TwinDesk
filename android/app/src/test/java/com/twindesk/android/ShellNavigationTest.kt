@@ -75,6 +75,31 @@ class ShellNavigationTest {
     }
 
     @Test
+    fun settingsSectionBackIsAFullSizeButton() {
+        withCore { core ->
+            SetupCheck.skip(core.ctx, core)
+            for (cls in listOf(windowClass(400, 800), windowClass(1000, 900))) {
+                withShell(core, cls) { shell ->
+                    MainActivity.openTab.value = Tab.General.name
+                    shell.frame()
+                    val appearance = shell.nodes().single { node ->
+                        node.config.contains(SemanticsActions.OnClick) && tr("Appearance") in shell.textsIn(node)
+                    }
+                    assertTrue(appearance.config[SemanticsActions.OnClick].action?.invoke() == true)
+                    shell.frame()
+                    val back = shell.nodes().single { tr("Back") in it.prop(SemanticsProperties.ContentDescription).orEmpty() }
+                    assertEquals(Role.Button, back.prop(SemanticsProperties.Role))
+                    val bounds = back.touchBoundsInRoot
+                    assertTrue("Back is ${bounds.width}x${bounds.height}dp", bounds.width >= 48f && bounds.height >= 48f)
+                    assertTrue(back.config[SemanticsActions.OnClick].action?.invoke() == true)
+                    shell.frame()
+                    assertTrue("Back returns to the section list", tr("Connections") in shell.texts())
+                }
+            }
+        }
+    }
+
+    @Test
     fun backGoesToTheStartPageThenLeavesTheApp() {
         withCore { core ->
             SetupCheck.skip(core.ctx, core)

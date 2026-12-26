@@ -1382,8 +1382,8 @@ private fun WindowSpace(d: Deck, space: JSONObject) {
             }.padding(5.dp).alpha(if (mw != null && n < 0) 0.45f else 1f), horizontalAlignment = Alignment.CenterHorizontally) {
             Box {
                 AppIcon(a, iconSize)
-                if (n >= 0) Box(Modifier.align(Alignment.TopEnd).offset(x = 6.dp, y = (-4).dp).size(18.dp).clip(CircleShape).background(pal.accent), contentAlignment = Alignment.Center) {
-                    Text("${n + 1}", color = Color.White, fontSize = TypeSize.s11, fontWeight = FontWeight.Bold)
+                if (n >= 0) Box(Modifier.align(Alignment.TopEnd).offset(x = 6.dp, y = (-4).dp).size(18.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary), contentAlignment = Alignment.Center) {
+                    Text("${n + 1}", color = MaterialTheme.colorScheme.onPrimary, fontSize = TypeSize.s11, fontWeight = FontWeight.Bold)
                 } else if (inFront) Box(Modifier.align(Alignment.TopEnd).size(8.dp).clip(CircleShape).background(pal.accent))
             }
             Text(win?.str("title", 40)?.ifEmpty { null } ?: a.str("name", 40), color = pal.text, fontSize = TypeSize.s11, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 3.dp))
@@ -1600,8 +1600,8 @@ private fun Chip(text: String, accent: Boolean = false, onClick: () -> Unit) = A
     onClick = onClick,
     label = { Text(text, maxLines = 1) },
     colors = AssistChipDefaults.assistChipColors(
-        containerColor = if (accent) pal.accent else pal.card,
-        labelColor = if (accent) Color.White else pal.text,
+        containerColor = if (accent) MaterialTheme.colorScheme.primary else pal.card,
+        labelColor = if (accent) MaterialTheme.colorScheme.onPrimary else pal.text,
     ),
 )
 
@@ -1751,13 +1751,13 @@ private fun TileEditor(core: Core, d: Deck, t: JSONObject, page: JSONObject, clo
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.s8), verticalArrangement = Arrangement.spacedBy(Space.s8)) {
                     val auto = icon.isEmpty()
                     TapTarget(onClick = { icon = "" }) {
-                        Box(Modifier.size(34.dp).clip(MaterialTheme.shapes.small).background(if (auto) pal.accent else pal.content), contentAlignment = Alignment.Center) {
-                            Text(tr("Auto"), color = if (auto) Color.White else pal.text, fontSize = TypeSize.s11)
+                        Box(Modifier.size(34.dp).clip(MaterialTheme.shapes.small).background(if (auto) MaterialTheme.colorScheme.primary else pal.content), contentAlignment = Alignment.Center) {
+                            Text(tr("Auto"), color = if (auto) MaterialTheme.colorScheme.onPrimary else pal.text, fontSize = TypeSize.s11)
                         }
                     }
                     for (s in DeckCatalog.SYMBOLS) TapTarget(label = tr("Symbol") + " " + s, onClick = { icon = s }) {
-                        Box(Modifier.size(34.dp).clip(MaterialTheme.shapes.small).background(if (icon == s) pal.accent else pal.content), contentAlignment = Alignment.Center) {
-                            DeckGlyph(s, if (icon == s) Color.White else pal.text, 18.dp)
+                        Box(Modifier.size(34.dp).clip(MaterialTheme.shapes.small).background(if (icon == s) MaterialTheme.colorScheme.primary else pal.content), contentAlignment = Alignment.Center) {
+                            DeckGlyph(s, if (icon == s) MaterialTheme.colorScheme.onPrimary else pal.text, 18.dp)
                         }
                     }
                 }
