@@ -11,7 +11,8 @@
     Run it:
       open shared/test/photos-viewer-focus.html
     or headless, reading the verdict from the #summary line of the dumped DOM:
-      "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --disable-gpu \
+      "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --use-mock-keychain --password-store=basic \
+        --disable-gpu \
         --virtual-time-budget=5000 --dump-dom \
         "file://$PWD/shared/test/photos-viewer-focus.html"
     The #summary line reads PASS only when every check passed; the receipt has the exact

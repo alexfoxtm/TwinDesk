@@ -10,7 +10,8 @@ TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 
 for s in 1 2; do
-  "$CHROME" --headless=new --disable-gpu --hide-scrollbars --allow-file-access-from-files \
+  "$CHROME" --headless=new --use-mock-keychain --password-store=basic \
+    --disable-gpu --hide-scrollbars --allow-file-access-from-files \
     --virtual-time-budget=6000 --window-size=660,440 --force-device-scale-factor=$s \
     --screenshot="$TMP/bg@${s}x.png" "file://$PWD/background.html" >/dev/null 2>&1
 done

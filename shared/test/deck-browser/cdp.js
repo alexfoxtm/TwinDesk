@@ -57,7 +57,8 @@ async function launch({ profile }) {
   fs.mkdirSync(path.dirname(profile), { recursive: true });
   const dir = fs.mkdtempSync(profile + '-');
   const proc = spawn(CHROME, [
-    '--headless=new', '--disable-gpu', '--hide-scrollbars', '--allow-file-access-from-files',
+    '--headless=new', '--use-mock-keychain', '--password-store=basic',
+    '--disable-gpu', '--hide-scrollbars', '--allow-file-access-from-files',
     '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--mute-audio',
     '--window-size=1280,900', `--user-data-dir=${dir}`, '--remote-debugging-port=0', 'about:blank',
   ], { stdio: ['ignore', 'ignore', 'pipe'] });

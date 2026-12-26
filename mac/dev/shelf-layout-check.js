@@ -36,7 +36,8 @@ function read(width) {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'twindesk-shelf-rendered.'));
   try {
     const run = spawnSync(chrome, [
-      '--headless=new', '--disable-gpu', '--hide-scrollbars', '--allow-file-access-from-files',
+      '--headless=new', '--use-mock-keychain', '--password-store=basic',
+      '--disable-gpu', '--hide-scrollbars', '--allow-file-access-from-files',
       '--no-first-run', '--no-default-browser-check', '--disable-extensions',
       `--user-data-dir=${profile}`, '--window-size=800,600', '--dump-dom',
       `${pathToFileURL(FIXTURE).href}?width=${width}`,
