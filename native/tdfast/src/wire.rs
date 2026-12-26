@@ -170,56 +170,53 @@ pub fn decode_move(b: &[u8]) -> Option<Move> {
 
 /// events: (es, json) newest last; as many of the newest as fit, EVENTS_KEEP at most (as JS).
 pub fn encode_events(events: &[(u32, Vec<u8>)]) -> Option<Vec<u8>> {
-    let room = MAX_PACKET - HDR - TAG - 1;
-    let mut picked: Vec<&(u32, Vec<u8>)> = Vec::new();
-    let mut used = 0;
-    for e in events.iter().rev() {
-        if picked.len() >= EVENTS_KEEP {
+    let mut buf = [0; MAX_PACKET - HDR - TAG];
+    encode_events_into(events, &mut buf).map(<[u8]>::to_vec)
+}
+
+/// Select the newest suffix that fits, then write it oldest first without a temporary list.
+pub fn encode_events_into<'a>(events: &[(u32, Vec<u8>)], out: &'a mut [u8; MAX_PACKET - HDR - TAG]) -> Option<&'a [u8]> {
+    let mut start = events.len();
+    let mut room = out.len() - 1;
+    for (_, json) in events.iter().rev().take(EVENTS_KEEP) {
+        let len = 6 + json.len();
+        if len > room {
             break;
         }
-        let len = 6 + e.1.len();
-        if used + len > room {
-            break;
-        }
-        picked.push(e);
-        used += len;
+        room -= len;
+        start -= 1;
     }
-    if picked.is_empty() {
+    if start == events.len() {
         return None;
     }
-    picked.reverse();
-    let mut out = Vec::with_capacity(1 + used);
-    out.push(picked.len() as u8);
-    for (es, json) in picked {
-        out.extend_from_slice(&es.to_le_bytes());
-        out.extend_from_slice(&(json.len() as u16).to_le_bytes());
-        out.extend_from_slice(json);
+    out[0] = (events.len() - start) as u8;
+    let mut off = 1;
+    for (es, json) in &events[start..] {
+        out[off..off + 4].copy_from_slice(&es.to_le_bytes());
+        out[off + 4..off + 6].copy_from_slice(&(json.len() as u16).to_le_bytes());
+        off += 6;
+        out[off..off + json.len()].copy_from_slice(json);
+        off += json.len();
     }
-    Some(out)
+    Some(&out[..off])
+}
+
+/// Borrow the complete records up to the first truncated one from the opened datagram.
+pub fn event_slices(b: &[u8]) -> impl Iterator<Item = (u32, &[u8])> {
+    let mut off = 1;
+    (0..b.first().copied().unwrap_or(0)).map_while(move |_| {
+        let header = b.get(off..off + 6)?;
+        let es = u32::from_le_bytes(header[..4].try_into().unwrap());
+        let len = u16::from_le_bytes(header[4..].try_into().unwrap()) as usize;
+        let json = b.get(off + 6..off + 6 + len)?;
+        off += 6 + len;
+        Some((es, json))
+    })
 }
 
 /// (es, json bytes) for each well-formed event.
 pub fn decode_events(b: &[u8]) -> Vec<(u32, Vec<u8>)> {
-    let mut out = Vec::new();
-    if b.is_empty() {
-        return out;
-    }
-    let n = b[0] as usize;
-    let mut off = 1;
-    for _ in 0..n {
-        if off + 6 > b.len() {
-            break;
-        }
-        let es = u32::from_le_bytes(b[off..off + 4].try_into().unwrap());
-        let len = u16::from_le_bytes(b[off + 4..off + 6].try_into().unwrap()) as usize;
-        off += 6;
-        if off + len > b.len() {
-            break;
-        }
-        out.push((es, b[off..off + len].to_vec()));
-        off += len;
-    }
-    out
+    event_slices(b).map(|(es, json)| (es, json.to_vec())).collect()
 }
 
 pub fn hex32(s: &str) -> Option<[u8; 32]> {
