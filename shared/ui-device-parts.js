@@ -629,6 +629,8 @@
 
       let notifKey = '';
       let clipKey = '';
+      let clipBucket = -1;
+      const clipHints = [];
       let appsKey = '';
       return {
         el: lower,
@@ -696,13 +698,18 @@
           const cb = s.clipboard || {};
           const recent = (cb.history || []).slice(0, 4);
           setHidden(clipCard, !cb.enabled || ov.clipboard === false);
-          const ck = JSON.stringify([recent.map((h) => [h.historyId, h.at, h.dir, h.truncated, h.clipped, !!(h.image && h.image.copy)]), cb.historySize, devName, Math.floor(Date.now() / 15000)]);
+          const ck = JSON.stringify([recent.map((h) => [h.historyId, h.at, h.dir, h.truncated, h.clipped, !!(h.image && h.image.copy)]), cb.historySize, devName]);
+          const bucket = Math.floor(Date.now() / 15000);
           if (!clipCard.hidden && ck !== clipKey) {
             clipKey = ck;
-            // The "ago" hints refresh on a 15 s tick that replaces every row. kept holds the
-            // rebuilt actions by "historyId:kind"; layout(restore) focuses the same action of
-            // the same item afterwards if it is still drawn. A card beside the list, or a
-            // control outside the page, keeps its own focus: restore is '' for those.
+            clipBucket = bucket;
+            clipHints.length = 0;
+            const hint = ({ dir, at }) => {
+              const prefix = t(dir === 'out' ? 'To {name}' : 'From {name}', { name: devName }) + ', ';
+              const hintEl = el('div', { class: 'hint', text: prefix + UI.ago(at) });
+              clipHints.push({ hintEl, prefix, at });
+              return hintEl;
+            };
             kept = new Map();
             const action = (h, kind, label, run) => {
               const b = UI.button(label, run, 'small');
@@ -716,7 +723,7 @@
               h.image && h.image.thumb ? el('img', { class: 'hist-thumb', src: h.image.thumb, alt: '' }) : null,
               el('div', { class: 'hist-text' }, [
                 el('div', { class: 'hist-preview', text: h.image ? (h.image.shot ? t('Screenshot') : t('Picture')) + ', ' + h.image.w + ' × ' + h.image.h : String(h.text || '').replace(/\s+/g, ' ').trim() || t('(whitespace)') }),
-                el('div', { class: 'hint', text: t(h.dir === 'out' ? 'To {name}' : 'From {name}', { name: devName }) + ', ' + UI.ago(h.at) }),
+                hint(h),
               ]),
               (() => { // Open / Email / Call for a link, an address, a number (shared/clipact.js)
                 const a = !h.image && !h.truncated && !h.clipped && api.openClip && window.ClipAct && ClipAct.of(h.text);
@@ -724,6 +731,9 @@
               })(),
               (h.image ? h.image.copy : !h.truncated) ? action(h, 'copy', t('Copy'), () => api.copyHistory({ id: h.historyId })) : null,
             ])) : [row(cb.historySize === 0 ? t('Recent items are off') : t('Nothing yet'), cb.historySize === 0 ? t('Turn them on in Clipboard') : t('What’s copied on either side shows here'))]));
+          } else if (!clipCard.hidden && clipBucket !== bucket) {
+            clipBucket = bucket;
+            for (const { hintEl, prefix, at } of clipHints) setText(hintEl, prefix + UI.ago(at));
           }
 
           // send files: while sending files is on (the Mac has no switch for it: always)

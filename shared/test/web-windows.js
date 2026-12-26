@@ -5,7 +5,7 @@
 'use strict';
 
 const assert = require('assert');
-const { createHash } = require('crypto');
+const crypto = require('crypto');
 const { EventEmitter } = require('events');
 const fs = require('fs');
 const os = require('os');
@@ -33,7 +33,7 @@ function hubWith(opts = {}) {
     self: () => ({ id: 'pc', name: 'PC', os: 'mac' }),
     ...opts,
   });
-  hub.devices.push({ id, name: 'browser', os: 'ios', notifs: true, keyHash: createHash('sha256').update(key).digest('hex') });
+  hub.devices.push({ id, name: 'browser', os: 'ios', notifs: true, keyHash: crypto.createHash('sha256').update(key).digest('hex') });
   return hub;
 }
 
@@ -96,10 +96,93 @@ function reopen() {
   again.close();
 }
 
+// A hidden page gets each public item in order, but only one alert and unread badge.
+function sendFiles() {
+  const hub = hubWith();
+  const ws = open(hub);
+  ws.hidden = true;
+  const paths = Array.from({ length: 100 }, (_, i) => {
+    const file = path.join(dir, `file-${i}.txt`);
+    fs.writeFileSync(file, 'example');
+    return file;
+  });
+  let changes = 0;
+  hub.on('change', () => changes++);
+  for (const n of [1, 100]) {
+    const kind = n === 1 ? 'drop' : 'files';
+    const files = paths.slice(0, n);
+    ws.sent.length = 0;
+    changes = 0;
+    let writes = 0;
+    const rename = fs.renameSync;
+    fs.renameSync = (src, dest) => {
+      if (dest === hub._chatFile(id)) writes++;
+      return rename(src, dest);
+    };
+    try {
+      assert.strictEqual(hub.sendFiles(id, [dir, ...files, path.join(dir, 'missing')], kind), n);
+    } finally { fs.renameSync = rename; }
+    assert.strictEqual(writes, 1);
+    assert.strictEqual(changes, 1);
+    const saved = JSON.parse(fs.readFileSync(hub._chatFile(id), 'utf8')).slice(-n);
+    assert.deepStrictEqual(saved.map((x) => x.file.path), files);
+    const items = ws.sent.filter((m) => m.t === 'chat.add').map((m) => m.item);
+    assert.deepStrictEqual(items.map((x) => x.id), saved.map((x) => x.id));
+    assert.strictEqual(new Set(items.map((x) => x.file.fid)).size, n);
+    assert.ok(items.every((x) => x.kind === kind && x.file.fid && !('path' in x.file)));
+    const alerts = ws.sent.filter((m) => m.t === 'alert');
+    assert.strictEqual(alerts.length, 1);
+    assert.strictEqual(alerts[0].kind, 'files');
+    assert.strictEqual(alerts[0].go, kind);
+    assert.strictEqual(alerts[0].title, n === 1 ? 'PC sent a file' : 'PC sent 100 files');
+    if (n === 1) assert.strictEqual(alerts[0].body, 'file-0.txt');
+  }
+  assert.strictEqual(JSON.parse(fs.readFileSync(hub.files, 'utf8'))[0].unread, 2);
+  ws.close();
+}
+
+// Warm the index before pairing. Old credentials must stop working on rotation or forget.
+function tokens() {
+  const hub = hubWith({ getCfg: () => ({ on: true }), say() {} });
+  const first = hub.devices[0];
+  const old = hub._token(first);
+  assert.ok(hub._byToken(old) === first);
+  const ws = { readyState: 1, send() {}, close() {} };
+  hub._message(ws, { t: 'pair', code: hub.code, name: 'new' });
+  const dev = hub.devices.find((d) => d.id === ws.dev);
+  const token = hub._token(dev);
+  assert.ok(hub._byToken({ headers: { 'x-twindesk-token': token } }) === dev);
+  assert.ok(hub._byToken(old) === first);
+  assert.strictEqual(hub._byToken(token.slice(0, -1) + (token.endsWith('0') ? '1' : '0')), null);
+  assert.strictEqual(hub._byToken('é'.repeat(40)), null);
+  const equal = crypto.timingSafeEqual;
+  const hmac = crypto.createHmac;
+  try {
+    crypto.createHmac = () => assert.fail('a warm lookup recomputed a token');
+    assert.ok(hub._byToken({ headers: {}, url: '/?t=' + token }) === dev);
+    crypto.timingSafeEqual = () => false;
+    assert.strictEqual(hub._byToken(token), null, 'a failed comparison must deny a matching entry');
+  } finally {
+    crypto.timingSafeEqual = equal;
+    crypto.createHmac = hmac;
+  }
+  hub._saveDevices();
+  assert.ok(!fs.readFileSync(hub.files, 'utf8').includes(token));
+  hub.secret = crypto.randomBytes(32).toString('hex');
+  assert.strictEqual(hub._byToken(token), null);
+  const rotated = hub._token(dev);
+  assert.ok(hub._byToken(rotated) === dev);
+  hub.forget(dev.id);
+  assert.strictEqual(hub._byToken(rotated), null);
+  assert.ok(hub._byToken(hub._token(first)) === first);
+}
+
 try {
   secondWindow();
   reopen();
-  console.log('web-windows: a second window keeps the session, the last ends it, reopen reuses it');
+  sendFiles();
+  tokens();
+  console.log('web-windows: window sessions, file batches and token lifetime verified');
 } finally {
   for (const ws of sockets) ws.close();
   fs.rmSync(dir, { recursive: true, force: true });

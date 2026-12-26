@@ -170,6 +170,7 @@ function publishUpload(part, dest, cb) {
 }
 
 class WebHub extends EventEmitter {
+  #tokens;
   constructor(opts) {
     super();
     Object.assign(this, opts);
@@ -262,7 +263,18 @@ class WebHub extends EventEmitter {
   _byToken(t) {
     if (t && typeof t === 'object') t = t.headers['x-twindesk-token'] || new URL(t.url, 'http://x').searchParams.get('t');
     if (typeof t !== 'string' || t.length !== 40) return null;
-    return this.devices.find((d) => crypto.timingSafeEqual(Buffer.from(this._token(d)), Buffer.from(t))) || null;
+    // Keep bearer tokens out of the device records written to disk. Pair and forget
+    // invalidate this index; a changed secret also requires fresh tokens.
+    if (this.#tokens?.secret !== this.secret) {
+      const byToken = new Map();
+      for (const dev of this.devices) {
+        const token = this._token(dev);
+        byToken.set(token, { dev, expected: Buffer.from(token) });
+      }
+      this.#tokens = { secret: this.secret, byToken };
+    }
+    const match = this.#tokens.byToken.get(t);
+    return match && crypto.timingSafeEqual(match.expected, Buffer.from(t)) ? match.dev : null;
   }
 
   // A Host header (or an Origin's host) that names this computer: one of its addresses, its .local
@@ -775,6 +787,7 @@ class WebHub extends EventEmitter {
         };
         dev.allow = this.allow(null); // what settings.web says for new devices, kept for this one from now on
         this.devices.push(dev);
+        this.#tokens = null;
         this._rotate(); // each code (and its QR code) pairs one device: the window shows the next one
         this._saveDevices();
         this.say(`${dev.name} is paired`, 'It can open TwinDesk on this computer from now on.');
@@ -1268,20 +1281,31 @@ class WebHub extends EventEmitter {
   }
 
   _chatAdd(devId, item) {
+    return this._chatBatch(devId, [item])[0];
+  }
+
+  // One message or one selection of files. Pages still receive each item in order.
+  _chatBatch(devId, items) {
     const list = this._chat(devId);
-    const full = { id: crypto.randomUUID(), at: Date.now(), ...item };
-    if (full.file && !full.file.fid) full.file.fid = crypto.randomBytes(9).toString('base64url');
-    list.push(full);
+    const added = items.map((item) => {
+      const full = { id: crypto.randomUUID(), at: Date.now(), ...item };
+      if (full.file && !full.file.fid) full.file.fid = crypto.randomBytes(9).toString('base64url');
+      return full;
+    });
+    list.push(...added);
     if (list.length > CHAT_KEEP) list.splice(0, list.length - CHAT_KEEP);
     try { writeJson(this._chatFile(devId), list); } catch (_) {}
-    this._send(devId, { t: 'chat.add', item: this._public(full) });
-    if (full.from === 'pc') {
+    for (const full of added) this._send(devId, { t: 'chat.add', item: this._public(full) });
+    const first = added[0];
+    if (first.from === 'pc') {
       const dev = this.devices.find((d) => d.id === devId);
-      if (full.file) this._alert(dev, 'files', { title: `${this.self().name} sent a file`, body: full.file.name, go: full.kind === 'files' ? 'files' : 'drop' });
-      else this._alert(dev, 'drop', { title: this.self().name, body: full.text, go: 'drop' });
+      if (first.file) {
+        const title = added.length === 1 ? `${this.self().name} sent a file` : `${this.self().name} sent ${added.length} files`;
+        this._alert(dev, 'files', { title, body: first.file.name, go: first.kind === 'files' ? 'files' : 'drop' });
+      } else this._alert(dev, 'drop', { title: this.self().name, body: first.text, go: 'drop' });
     }
     this.emit('change');
-    return full;
+    return added;
   }
 
   _chatDel(devId, id) {
@@ -1304,15 +1328,15 @@ class WebHub extends EventEmitter {
   // kind 'files': to its Files page (Receive); 'drop': into the conversation.
   sendFiles(devId, paths, kind = 'files') {
     if (!this.devices.some((d) => d.id === devId)) return 0;
-    let n = 0;
+    const items = [];
     for (const p of (paths || []).slice(0, 200)) {
       let st;
       try { st = fs.statSync(p); } catch (_) { continue; }
       if (!st.isFile()) continue; // folders: not yet (a phone saves files, not folders)
-      this._chatAdd(devId, { from: 'pc', kind: kind === 'drop' ? 'drop' : 'files', file: { name: path.basename(p), size: st.size, path: p } });
-      n++;
+      items.push({ from: 'pc', kind: kind === 'drop' ? 'drop' : 'files', file: { name: path.basename(p), size: st.size, path: p } });
     }
-    return n;
+    if (items.length) this._chatBatch(devId, items);
+    return items.length;
   }
 
   deleteItem(devId, id) {
@@ -1441,6 +1465,7 @@ class WebHub extends EventEmitter {
     if (!dev) return;
     if (tell) this._send(id, { t: 'forgotten' });
     this.devices = this.devices.filter((d) => d.id !== id);
+    this.#tokens = null;
     this._saveDevices();
     this.chats.delete(id);
     fs.rm(this._chatFile(id), { force: true }, () => {});
