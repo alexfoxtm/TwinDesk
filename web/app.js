@@ -163,16 +163,47 @@
   }
   function seg(options, get, set, cls = '') {
     const s = el('div', { class: `seg ${cls}`.trim(), role: 'radiogroup' });
-    s.paint = () => s.replaceChildren(...options.map(([v, l]) => el('button', { type: 'button', class: get() === v ? 'on' : '', text: l, onclick: () => { set(v); s.paint(); } })));
+    for (const [v, l] of options) s.append(el('button', { type: 'button', text: l, onclick: () => { set(v); s.paint(); } }));
+    let painted;
+    s.paint = () => {
+      const selected = get();
+      if (painted === selected) return;
+      painted = selected;
+      options.forEach(([v], i) => {
+        const button = s.children[i], on = v === selected;
+        button.classList.toggle('on', on);
+        button.setAttribute('aria-pressed', String(on));
+      });
+    };
     s.paint();
     return s;
+  }
+  // Keep unchanged rows mounted (including focused buttons and loaded images). A new
+  // snapshot may reuse an id with different content, so only reuse the same item object.
+  function rowList(parent, create) {
+    const rows = new Map();
+    return (items) => {
+      const keep = new Set(items);
+      for (const [id, part] of rows) {
+        if (!keep.has(part.item)) { part.node.remove(); rows.delete(id); }
+      }
+      items.forEach((item, i) => {
+        const id = item.id ?? item;
+        const previous = rows.get(id);
+        const node = previous ? previous.node : create(item);
+        if (previous) node.refreshTime?.();
+        else rows.set(id, { item, node });
+        if (parent.children[i] !== node) parent.insertBefore(node, parent.children[i] || null);
+      });
+      return rows;
+    };
   }
   function row(label, hint, ctl, onclick) {
     const h = el('span', { class: 'hint', text: hint || '' });
     if (!hint) h.hidden = true;
     const l = el('span', { class: 'label', text: label });
     const r = el('div', { class: `row${onclick ? ' click' : ''}`, onclick }, [el('div', { class: 'text' }, [l, h]), ctl ? el('div', { class: 'ctl' }, [].concat(ctl)) : null]);
-    r.setHint = (t) => { h.textContent = t || ''; h.hidden = !t; };
+    r.setHint = (t) => { if (h.textContent !== (t || '')) { h.textContent = t || ''; h.hidden = !t; } };
     r.setLabel = (t) => { l.textContent = t; };
     return r;
   }
@@ -208,6 +239,10 @@
     if (s < 86400) return new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
     return new Date(t).toLocaleDateString([], { month: 'short', day: 'numeric' });
   };
+  function updateTime(label, at, prefix = '') {
+    const text = prefix + ago(at);
+    if (label.textContent !== text) label.textContent = text;
+  }
   let toastTimer;
   function toast(t) {
     const e = $('toast');
@@ -449,14 +484,29 @@
     if (m) m.href = `/manifest.webmanifest?h=${encodeURIComponent(frag)}`;
   }
 
+  function resetPairingData() {
+    clearTimeout(progT);
+    progT = null;
+    for (const u of S.uploads.values()) u.cancel();
+    S.uploads.clear();
+    blobs.clear();
+    S.chat = [];
+    S.notifs = [];
+    S.notifsOn = false;
+    S.paused = '';
+    S.unseen = 0;
+    S.rtt = null;
+    S.clip = { text: '', at: 0, history: [] };
+    S.devs = S.media = S.alerts = null;
+  }
   function dropCreds(why) {
     // The pairing is gone: the viewer has nothing left to reconnect to.
     closeOverlay(true);
     const o = load();
     delete o.creds;
     save(o);
+    resetPairingData();
     S.creds = null;
-    S.chat = [];
     S.conn = 'pairing';
     S.pairErr = why || '';
     history.replaceState(null, '', '/');
@@ -638,7 +688,8 @@
       stopCam(true); stopMic(true);
       closeOverlay(true);
       keepAlive(false);
-      return render();
+      // The paused view is still paired, but no page cache crosses the disconnect.
+      return S.paused === 'here' ? render() : frame();
     }
     if (S.creds) {
       S.conn = silent || tries > 1 ? 'offline' : 'connecting';
@@ -661,7 +712,7 @@
     clearTimeout(retry);
     if (ws) try { ws.close(1000, 'disconnect'); } catch (_) {}
     S.conn = 'paused';
-    render();
+    frame();
   }
   function reconnect() {
     S.paused = '';
@@ -680,6 +731,7 @@
   function onMessage(m) {
     switch (m.t) {
       case 'paired':
+        resetPairingData();
         S.creds = { id: m.id, key: m.key, token: m.token };
         S.pc = m.pc;
         S.link = m.link || '';
@@ -717,26 +769,38 @@
         renderPage();
         break;
       case 'pc.links': if (S.pc) { S.pc.ips = m.ips || S.pc.ips; S.pc.cable = m.cable || []; } probeCable(); break;
-      case 'pong': lastPong = performance.now(); probeBy = 0; S.rtt = Math.max(1, Math.round(performance.now() - m.at)); renderTop(); refresh('connection', 'receive'); break;
+      case 'pong':
+        lastPong = performance.now(); probeBy = 0;
+        S.rtt = Math.max(1, Math.round(lastPong - m.at));
+        if (topEl) topEl.update();
+        if (cur === 'connection') refresh('connection');
+        else currentPage()?.pong?.();
+        break;
       case 'clip': S.clip = { text: m.text || '', at: m.at, from: m.from, history: m.history || S.clip.history }; refresh('clipboard', 'overview'); if (copyWant) copyLatest(); break;
       case 'chat.all': S.chat = m.items || []; refresh('files', 'drop', 'overview'); break;
       case 'chat.add':
-        S.chat.push(m.item);
+        S.chat = [...S.chat, m.item];
         if (m.item.from === 'pc' && !document.hidden && cur !== 'drop' && cur !== 'files') toast(m.item.file ? tr('{name} sent {file}', { name: pcName(), file: m.item.file.name }) : `${pcName()}: ${String(m.item.text).slice(0, 60)}`);
         refresh('files', 'drop', 'overview');
         break;
       case 'chat.state': {
         const x = S.chat.find((i) => i.id === m.id);
-        if (x && x.file) { x.file.got = m.got || 0; x.file.saved = m.saved || 0; refresh('files'); }
+        if (x && x.file) {
+          const saved = x.file.saved || 0;
+          x.file.got = m.got || 0;
+          x.file.saved = m.saved || 0;
+          if (saved !== x.file.saved) refresh('files');
+          else currentPage()?.download?.(x);
+        }
         break;
       }
       case 'chat.gone': S.chat = S.chat.filter((x) => x.id !== m.id); refresh('files', 'drop', 'overview'); break;
-      case 'notifs.all': S.notifs = m.items || []; S.notifsOn = true; refresh('notifications'); break;
+      case 'notifs.all': S.notifs = m.items || []; S.notifsOn = true; refresh('notifications', 'overview'); break;
       case 'notif':
         S.notifs = [m.item, ...S.notifs.filter((x) => x.id !== m.item.id)].slice(0, 100);
         if (cur !== 'notifications') S.unseen++;
-        refresh('notifications');
-        renderNav();
+        currentPage()?.notify?.();
+        paintBadge();
         break;
       case 'screen.state':
         S.screen = { ...m, status: m.status || 'off', on: !!m.on, why: m.why || '', touch: m.touch === true };
@@ -868,6 +932,8 @@
   let cur = 'overview';
   let more = false;
   const built = new Map(); // id -> {el, render}
+  const currentPage = () => more ? null : built.get(cur)?.el;
+  let frameEvents;
   let topEl = null, navEl = null, sheetEl = null, sideEl = null;
   const pcName = () => (S.pc && S.pc.name) || (S.serving && S.serving.name) || tr('your computer');
   const online = () => S.conn === 'online';
@@ -878,7 +944,11 @@
     document.documentElement.classList.toggle('wide', wide && !!S.creds);
     document.documentElement.classList.toggle('solo', wide && !S.creds);
     applyLook();
+    frameEvents?.abort();
+    frameEvents = new AbortController();
     built.clear();
+    peerBars.clear();
+    badgeHost = badge = null;
     topEl = identity();
     sheetEl = el('div', { class: 'sheet' });
     if (!S.creds) {
@@ -918,15 +988,27 @@
   }
   const renderTop = () => { if (topEl) topEl.update(); if (cur === 'overview' || cur === 'connection') renderPage(); };
 
+  let badgeHost, badge;
+  function paintBadge() {
+    if (!badgeHost) return;
+    if (!S.unseen) { badge?.remove(); badge = null; return; }
+    if (!badge) {
+      badge = navEl ? el('i', { class: 'count' }) : el('span', { class: 'state' });
+      badgeHost.append(badge);
+    }
+    badge.textContent = String(navEl ? Math.min(99, S.unseen) : S.unseen);
+  }
   function renderNav() {
+    badgeHost = badge = null;
     if (navEl) {
       navEl.replaceChildren(...[...BOTTOM, 'more'].map((id) => {
         const on = id === 'more' ? more || !BOTTOM.includes(cur) : !more && cur === id;
         const p = PAGE[id] || { title: tr('More'), icon: 'more' };
-        const count = id === 'more' && S.unseen ? el('i', { class: 'count', text: String(Math.min(99, S.unseen)) }) : null;
         const live = id === 'receive' && S.screen.on ? el('span', { class: 'dot' }) : null;
+        const pill = el('span', { class: 'pill' }, [icon(p.icon, 24), live]);
+        if (id === 'more') badgeHost = pill;
         return el('button', { class: on ? 'on' : '', onclick: () => (id === 'more' ? showMore() : show(id)) }, [
-          el('span', { class: 'pill' }, [icon(p.icon, 24), count, live]), el('span', { text: p.short || p.title }),
+          pill, el('span', { text: p.short || p.title }),
         ]);
       }));
     }
@@ -937,10 +1019,13 @@
         if (p.g === 'bottom' && g !== 'bottom') kids.push(el('div', { class: 'sep' }));
         else if (g !== null && p.g !== g) kids.push(el('div', { class: 'group' }));
         g = p.g;
-        kids.push(el('button', { class: `nav-item${cur === p.id ? ' on' : ''}`, onclick: () => show(p.id) }, [tile(p.icon, p.c, 26), el('span', { class: 'label', text: p.title }), navState(p.id)]));
+        const button = el('button', { class: `nav-item${cur === p.id ? ' on' : ''}`, onclick: () => show(p.id) }, [tile(p.icon, p.c, 26), el('span', { class: 'label', text: p.title }), p.id === 'notifications' ? null : navState(p.id)]);
+        if (p.id === 'notifications') badgeHost = button;
+        kids.push(button);
       }
       sideEl.replaceChildren(...kids);
     }
+    paintBadge();
   }
   function navState(id) {
     if (id === 'notifications' && S.unseen) return el('span', { class: 'state', text: String(S.unseen) });
@@ -1036,9 +1121,9 @@
   }
   function refresh(...ids) {
     if (!more && ids.includes(cur)) renderPage();
-    if (ids.some((i) => ['notifications', 'receive', 'camera', 'sound', 'background'].includes(i))) renderNav();
+    if (ids.some((i) => ['receive', 'camera', 'sound', 'background'].includes(i))) renderNav();
   }
-  function render() { renderTop(); renderNav(); renderPage(); }
+  function render() { renderNav(); renderPage(); }
   const offlineNote = () => note(S.conn === 'paused' ? (S.paused === 'computer' ? tr('Disconnected on {name}. Still paired: Connect when you want it back.', { name: pcName() }) : tr('Disconnected. Still paired: Connect when you want it back.')) : S.conn === 'offline' ? tr('{name} is not reachable. Make sure TwinDesk is open on it and both devices are on the same network.', { name: pcName() }) : tr('Connecting to {name}…', { name: pcName() }), 'warn');
   const needOnline = () => { if (online()) return true; toast(tr('Not connected to {name}', { name: pcName() })); return false; };
   const statusText = () => (online() ? [tr('Connected'), S.link === 'USB-C' ? 'USB-C' : '', S.rtt != null ? `${S.rtt} ms` : '', S.secure ? tr('Secure') : ''].filter(Boolean).join(' · ')
@@ -1395,6 +1480,16 @@
     status.append(dot, stText);
     const actions = el('div', { class: 'dv-actions' });
     const facts = el('dl', { class: 'dv-facts' });
+    const [linkVal, rttVal, addrVal, versionVal] = [tr('Connection'), tr('Latency'), tr('Address'), 'TwinDesk'].map((label) => {
+      const value = el('dd');
+      facts.append(el('dt', { text: label }), value);
+      return value;
+    });
+    page.pong = () => {
+      stText.textContent = [statusText(), osName(S.pc && S.pc.os)].filter(Boolean).join(' · ');
+      rttVal.textContent = online() && S.rtt != null ? `${S.rtt} ms` : '—';
+      for (const r of [...nList.children, ...fList.children]) r.refreshTime();
+    };
     const hero = el('div', { class: 'dv-hero' }, [
       el('div', { class: 'dv-pic' }, [el('div', { class: 'screen' }), el('div', { class: 'base' })]),
       el('div', { class: 'dv-main' }, [name, status, actions]),
@@ -1432,6 +1527,21 @@
     const inst = installCard();
     const secOffer = secureOffer();
     page.append(hero, off, secOffer, inst, grid);
+    const paintNotifs = rowList(nList, (n) => {
+      const time = el('span', { class: 'muted', style: 'font-size:var(--text-hint)', text: ago(n.at) });
+      const r = row([n.appName, n.title].filter(Boolean).join(' · ') || tr('Notification'), String(n.body || '').slice(0, 90), [time]);
+      r.refreshTime = () => updateTime(time, n.at);
+      return r;
+    });
+    const paintFiles = rowList(fList, (x) => fileRow(x));
+    const sizeGrid = () => grid.classList.toggle('one', [...grid.children].filter((c) => !c.hidden).length < 2);
+    let actionsKey, media, chat, notifications, clipboard;
+    page.notify = () => {
+      notifications = S.notifs;
+      paintNotifs(S.notifs.slice(0, 3));
+      notifs.hidden = !S.notifs.length;
+      sizeGrid();
+    };
     return () => {
       inst.update();
       secOffer.update();
@@ -1440,46 +1550,53 @@
       const ringing = !!st.ringing;
       name.textContent = pcName();
       dot.className = `dot${online() ? ' good' : S.conn === 'offline' || S.conn === 'paused' ? '' : ' warn'}`;
-      stText.textContent = [statusText(), osName(S.pc && S.pc.os)].filter(Boolean).join(' · ');
-      const A = online() ? [
-        btn(tr('Show screen'), () => openViewer(), 'primary', 'display'),
-        btn(tr('Send files'), () => pickFiles(), '', 'up'),
-        can.ring && btn(ringing ? tr('Stop ringing') : tr('Ring'), () => { haptic(); send({ t: 'dev.do', do: ringing ? 'ringStop' : 'ring' }); st.ringing = !ringing; renderPage(); }, ringing ? 'on' : '', 'ring'),
-        can.lock && btn(tr('Lock'), () => { haptic(); send({ t: 'dev.do', do: 'lock' }); toast(tr('Locking {name}', { name: pcName() })); }, '', 'lock'),
-        can.sleep && btn(tr('Sleep'), () => { haptic(); send({ t: 'dev.do', do: 'sleep' }); toast(tr('Putting {name} to sleep', { name: pcName() })); }, '', 'sleep'),
-        btn(tr('Disconnect'), () => disconnectHere(), '', 'stop'),
-      ] : S.conn === 'paused' ? [
-        btn(tr('Connect'), () => reconnect(), 'primary'),
-        btn(tr('Use another computer'), () => forgetHere()),
-      ] : [
-        btn(tr('Try again'), () => { tries = 0; connect(); }, 'primary'),
-        btn(tr('Use another computer'), () => forgetHere()),
-      ];
-      actions.replaceChildren(...A.filter(Boolean));
-      const F = [
-        [tr('Connection'), [S.link, S.secure ? tr('Secure') : tr('Not secure')].filter(Boolean).join(' · ')],
-        [tr('Latency'), online() && S.rtt != null ? `${S.rtt} ms` : '—'],
-        [tr('Address'), (S.pc && S.pc.ips && S.pc.ips[0]) || location.hostname],
-        ['TwinDesk', (S.pc && S.pc.version) || '—'],
-      ];
-      facts.replaceChildren(...F.flatMap(([k, v]) => [el('dt', { text: k }), el('dd', { text: v })]));
-      off.replaceChildren(...(online() ? [] : [offlineNote()]));
+      page.pong();
+      const key = [S.conn, S.paused, !!can.ring, ringing, !!can.lock, !!can.sleep].join('|');
+      if (key !== actionsKey) {
+        actionsKey = key;
+        const A = online() ? [
+          btn(tr('Show screen'), () => openViewer(), 'primary', 'display'),
+          btn(tr('Send files'), () => pickFiles(), '', 'up'),
+          can.ring && btn(ringing ? tr('Stop ringing') : tr('Ring'), () => { haptic(); send({ t: 'dev.do', do: ringing ? 'ringStop' : 'ring' }); S.devs.state.ringing = !ringing; renderPage(); }, ringing ? 'on' : '', 'ring'),
+          can.lock && btn(tr('Lock'), () => { haptic(); send({ t: 'dev.do', do: 'lock' }); toast(tr('Locking {name}', { name: pcName() })); }, '', 'lock'),
+          can.sleep && btn(tr('Sleep'), () => { haptic(); send({ t: 'dev.do', do: 'sleep' }); toast(tr('Putting {name} to sleep', { name: pcName() })); }, '', 'sleep'),
+          btn(tr('Disconnect'), () => disconnectHere(), '', 'stop'),
+        ] : S.conn === 'paused' ? [
+          btn(tr('Connect'), () => reconnect(), 'primary'),
+          btn(tr('Use another computer'), () => forgetHere()),
+        ] : [
+          btn(tr('Try again'), () => { tries = 0; connect(); }, 'primary'),
+          btn(tr('Use another computer'), () => forgetHere()),
+        ];
+        actions.replaceChildren(...A.filter(Boolean));
+        off.replaceChildren(...(online() ? [] : [offlineNote()]));
+      }
+      linkVal.textContent = [S.link, S.secure ? tr('Secure') : tr('Not secure')].filter(Boolean).join(' · ');
+      addrVal.textContent = (S.pc && S.pc.ips && S.pc.ips[0]) || location.hostname;
+      versionVal.textContent = (S.pc && S.pc.version) || '—';
       const m = S.media || {};
       np.hidden = !(S.pc && S.pc.media && m.title && online());
-      npT.textContent = m.title || '';
-      npA.textContent = [m.artist, m.album].filter(Boolean).join(' — ');
-      art.style.backgroundImage = m.art ? `url("${m.art}")` : '';
-      art.firstChild.style.display = m.art ? 'none' : '';
-      playB.replaceChildren(icon(m.playing === false ? 'play' : 'pause'));
-      clipText.textContent = S.clip.text || tr('The clipboard is empty');
-      clipText.classList.toggle('muted', !S.clip.text);
+      if (media !== S.media) {
+        media = S.media;
+        npT.textContent = m.title || '';
+        npA.textContent = [m.artist, m.album].filter(Boolean).join(' — ');
+        art.style.backgroundImage = m.art ? `url("${m.art}")` : '';
+        art.firstChild.style.display = m.art ? 'none' : '';
+        playB.replaceChildren(icon(m.playing === false ? 'play' : 'pause'));
+      }
+      if (clipboard !== S.clip) {
+        clipboard = S.clip;
+        clipText.textContent = S.clip.text || tr('The clipboard is empty');
+        clipText.classList.toggle('muted', !S.clip.text);
+      }
       clip.hidden = !online();
-      const N = S.notifs.slice(0, 3);
-      nList.replaceChildren(...N.map((n) => row([n.appName, n.title].filter(Boolean).join(' · ') || tr('Notification'), String(n.body || '').slice(0, 90), [el('span', { class: 'muted', style: 'font-size:var(--text-hint)', text: ago(n.at) })])));
-      notifs.hidden = !N.length;
-      const fl = S.chat.filter((x) => x.file).slice(-3).reverse();
-      fList.replaceChildren(...fl.map((x) => fileRow(x)));
-      files.hidden = !fl.length;
+      if (notifications !== S.notifs) page.notify();
+      if (chat !== S.chat) {
+        chat = S.chat;
+        const fl = S.chat.filter((x) => x.file).slice(-3).reverse();
+        paintFiles(fl);
+        files.hidden = !fl.length;
+      }
       sendCard.hidden = !online() || (ME.mobile && !IPAD);
       btRow.hidden = !can.bluetooth;
       dndRow.hidden = !can.dnd;
@@ -1487,7 +1604,7 @@
       dndSw.checked = !!st.dnd;
       controls.hidden = !online() || (!can.bluetooth && !can.dnd);
       // A card alone in the grid takes the whole width.
-      grid.classList.toggle('one', [...grid.children].filter((c) => !c.hidden).length < 2);
+      sizeGrid();
     };
   };
 
@@ -1561,7 +1678,7 @@
       b.hidden = true;
     }, 'small primary');
     b.hidden = !installEvt || STANDALONE;
-    addEventListener('beforeinstallprompt', () => { b.hidden = STANDALONE; });
+    addEventListener('beforeinstallprompt', () => { b.hidden = STANDALONE; }, { signal: frameEvents.signal });
     return b;
   }
 
@@ -1596,12 +1713,14 @@
   }
 
   function fileRow(x, extra) {
-    const r = row(x.file.name, x.from === 'pc' ? tr('From {name} · {size} · {ago}', { name: pcName(), size: bytes(x.file.size), ago: ago(x.at) }) : tr('Sent · {size} · {ago}', { size: bytes(x.file.size), ago: ago(x.at) }), [
+    const hint = () => x.from === 'pc' ? tr('From {name} · {size} · {ago}', { name: pcName(), size: bytes(x.file.size), ago: ago(x.at) }) : tr('Sent · {size} · {ago}', { size: bytes(x.file.size), ago: ago(x.at) });
+    const r = row(x.file.name, hint(), [
       ...(extra || []),
       x.from === 'pc' ? saveBtn(x) : el('span', { class: 'muted', text: '✓' }),
     ]);
     const ext = el('span', { class: 'ext', text: (x.file.name.split('.').pop() || 'file').slice(0, 4) });
     if (isImage(x.file.name) && !/heic$/i.test(x.file.name)) ext.replaceChildren(el('img', { src: fileUrl(x, true), alt: '', loading: 'lazy', onerror: function () { this.remove(); } }));
+    if (!extra) r.refreshTime = () => r.setHint(hint());
     r.prepend(ext);
     return r;
   }
@@ -1622,15 +1741,17 @@
     // A big file goes straight to the browser's downloads (Files on an iPhone): read into memory for
     // the share sheet first, it would take as long again and may not fit.
     if (x.file.size > 80 * 1024 * 1024 && !/\.(jpe?g|png|gif|webp|heic|mov|mp4)$/i.test(x.file.name)) { location.href = fileUrl(x); return; }
+    const owner = S.creds;
     const ready = blobs.get(x.file.fid);
     if (ready) {
-      try { await navigator.share({ files: [ready] }); } catch (e) { if (e.name !== 'AbortError') location.href = fileUrl(x); }
+      try { await navigator.share({ files: [ready] }); } catch (e) { if (S.creds === owner && e.name !== 'AbortError') location.href = fileUrl(x); }
       return;
     }
     if (b) b.textContent = '…';
     try {
       const r = await fetch(fileUrl(x));
       const blob = await r.blob();
+      if (S.creds !== owner) return;
       const f = new File([blob], x.file.name, { type: blob.type || 'application/octet-stream' });
       if (!navigator.canShare({ files: [f] })) { location.href = fileUrl(x); return; }
       blobs.set(x.file.fid, f);
@@ -1638,10 +1759,10 @@
         await navigator.share({ files: [f] });
       } catch (e) {
         if (e.name === 'NotAllowedError') toast(tr('Ready. Tap Save again.'));
-        else if (e.name !== 'AbortError') location.href = fileUrl(x);
+        else if (S.creds === owner && e.name !== 'AbortError') location.href = fileUrl(x);
       }
     } catch (_) {
-      location.href = fileUrl(x);
+      if (S.creds === owner) location.href = fileUrl(x);
     } finally {
       if (b) b.textContent = tr('Save');
     }
@@ -1667,6 +1788,7 @@
     const speed = el('input', { type: 'range', min: '0.4', max: '3', step: '0.1', style: 'width:150px' });
     speed.onchange = () => { prefs.speed = Number(speed.value); savePrefs(); toFrame('viewer', optsFor('viewer')); };
     const st = { status: valueRow(tr('Status')), picture: valueRow(tr('Resolution')), mode: valueRow(tr('Mode')), rtt: valueRow(tr('Latency')) };
+    page.pong = () => st.rtt.set(online() && S.rtt != null ? `${S.rtt} ms` : '');
     const ctlRow = row(tr('Allow control'), '', [ctlSw]);
     const fullRow = row(tr('Open in full screen'), tr('Hides the browser interface while viewing'), [fullSw]);
     const penRow = row(ME.apple ? tr('Apple Pencil input') : tr('Stylus input'), tr('Sends pressure and tilt for drawing apps. When off, the stylus works like a finger.'), [penSw]);
@@ -1710,7 +1832,7 @@
       st.status.set(s === 'off' ? tr('Not viewing') : live ? tr('Live') : s.startsWith('error') ? tr('Stopped') : tr('Starting…'));
       st.picture.set(S.picture ? `${S.picture[0]} × ${S.picture[1]}` : '');
       st.mode.set(s === 'off' ? '' : prefs.mode === 'extend' && ext ? tr('Extended display') : tr('Mirrored display'));
-      st.rtt.set(online() && S.rtt != null ? `${S.rtt} ms` : '');
+      page.pong();
     };
   };
 
@@ -1791,11 +1913,56 @@
   };
 
   // ---- Files ----
+  // Upload ids are local to a request, even when several files have the same name.
+  // Only starts and loadends change membership. A timer tick touches just the live rows.
+  function uploadRows(page, parent, to) {
+    const rows = new Map();
+    page.progress = () => {
+      for (const [id, part] of rows) {
+        const u = S.uploads.get(id);
+        if (!u || part.sent === u.sent) continue;
+        part.sent = u.sent;
+        part.hint.textContent = tr('{sent} of {size}', { sent: bytes(u.sent), size: bytes(u.size) });
+        part.bar.style.width = Math.round(u.sent / Math.max(1, u.size) * 100) + '%';
+      }
+    };
+    return (visible = true) => {
+      for (const [id, part] of rows) {
+        if (!visible || !S.uploads.has(id)) { part.node.remove(); rows.delete(id); }
+      }
+      if (!visible) return 0;
+      for (const [id, u] of S.uploads) {
+        if (u.to !== to || rows.has(id)) continue;
+        const bar = el('i');
+        const track = el('div', { class: 'bar' }, [bar]);
+        const controls = [cancelBtn(u), el('span', { class: 'spin' })];
+        let node, hint;
+        if (to === 'drop') {
+          hint = el('div', { class: 'sz' });
+          node = el('div', { class: 'msg me' }, [el('div', { class: 'file' }, [
+            el('div', { class: 'ext', text: (u.name.split('.').pop() || '').slice(0, 4) }),
+            el('div', { style: 'min-width:0' }, [el('div', { class: 'nm', text: u.name }), hint, track]),
+            ...controls,
+          ])]);
+        } else {
+          node = row(u.name, '', controls);
+          hint = node.querySelector('.hint');
+          hint.hidden = false;
+          node.querySelector('.text').append(track);
+        }
+        parent.append(node);
+        rows.set(id, { node, hint, bar });
+      }
+      page.progress();
+      return rows.size;
+    };
+  }
+
   BUILD.files = (page) => {
     const hd = head(tr('Files'));
     // Send: from here to the computer. Receive: what the computer sent, waiting to be saved here.
     let view = 'send';
-    const tabs = seg([['send', tr('Send')], ['receive', tr('Receive')]], () => view, (v) => { view = v; shown = ''; queueMicrotask(paint); }, 'full');
+    const tabs = seg([['send', tr('Send')], ['receive', tr('Receive')]], () => view, (v) => { view = v; paint(); }, 'full');
     const tabsWrap = el('div', { style: 'margin-bottom:var(--space-16)' }, [tabs]);
     const zone = el('div', { class: 'dropzone', onclick: () => pickFiles() }, [tile('up', PAGE.files.c, 46), el('b', { text: tr('Drop files here to send') }), el('span', { text: tr('or click to choose files') })]);
     const actions = el('div', { class: 'two', style: 'margin-bottom:var(--space-24)' }, [
@@ -1811,7 +1978,8 @@
     const waitWrap = el('div', { class: 'card-wrap' }, [el('div', { class: 'card-title' }, [el('span', { text: tr('Waiting') }), saveAll]), wait]);
     const done = el('div', { class: 'card' });
     const doneWrap = el('div', { class: 'card-wrap' }, [el('div', { class: 'card-title' }, [el('span', { text: tr('Saved') }), el('button', { class: 'muted act', text: tr('Clear'), onclick: () => { for (const x of incoming().filter((i) => i.file.saved)) send({ t: 'chat.del', id: x.id }); } })]), done]);
-    const empty = el('div', { class: 'empty' });
+    const emptyText = el('div');
+    const empty = el('div', { class: 'empty' }, [emptyText]);
     const sendPart = el('div', {}, [zone, actions, progWrap, sentWrap]);
     const recvPart = el('div', {}, [waitWrap, doneWrap]);
     let depth = 0;
@@ -1846,7 +2014,28 @@
         document.body.append(a); a.click(); a.remove();
       }, i * 400));
     };
-    let shown = '';
+    const uploads = uploadRows(page, prog, 'files');
+    const paintSent = rowList(sent, (x) => fileRow(x));
+    const received = (x) => fileRow(x, [btn(tr('Remove'), () => send({ t: 'chat.del', id: x.id }), 'small')]);
+    const paintSaved = rowList(done, received);
+    const paintWaiting = rowList(wait, received);
+    let downloads;
+    page.download = (x) => {
+      const r = downloads?.get(x.id)?.node;
+      if (!r) return;
+      const f = x.file;
+      if (f.got > 0 && f.got < f.size) {
+        if (!r.bar) {
+          r.bar = el('i');
+          r.querySelector('.text').append(el('div', { class: 'bar' }, [r.bar]));
+        }
+        r.bar.style.width = Math.round(f.got / f.size * 100) + '%';
+        r.setHint(tr('Saving… {got} of {size}', { got: bytes(f.got), size: bytes(f.size) }));
+      } else {
+        if (r.bar) { r.bar.parentNode.remove(); r.bar = null; }
+        r.setHint(tr('From {name} · {size} · {ago}', { name: pcName(), size: bytes(f.size), ago: ago(x.at) }));
+      }
+    };
     let seen = 0;
     const paint = () => {
       const got = incoming();
@@ -1860,10 +2049,7 @@
       tabs.paint();
       const badge = waiting.length ? ` (${waiting.length})` : '';
       tabs.children[1].textContent = tr('Receive') + badge;
-      const ups = [...S.uploads.values()].filter((u) => u.to !== 'drop');
-      const key = JSON.stringify([view, files().map((x) => [x.id, x.file.got, x.file.saved]), ups.map((u) => Math.round(u.sent / Math.max(1, u.size) * 50))]);
-      if (key === shown) return;
-      shown = key;
+      const sending = uploads(view === 'send');
       sendPart.hidden = view !== 'send';
       recvPart.hidden = view !== 'receive';
       const touchOnly = ME.mobile && !IPAD;
@@ -1871,35 +2057,23 @@
       actions.hidden = !touchOnly;
       if (view === 'send') {
         const out = files().filter((x) => x.from !== 'pc').reverse();
-        prog.replaceChildren(...ups.map((u) => {
-          const r = row(u.name, tr('{sent} of {size}', { sent: bytes(u.sent), size: bytes(u.size) }), [cancelBtn(u), el('span', { class: 'spin' })]);
-          r.querySelector('.text').append(el('div', { class: 'bar' }, [el('i', { style: `width:${Math.round(u.sent / Math.max(1, u.size) * 100)}%` })]));
-          return r;
-        }));
-        progWrap.hidden = !ups.length;
-        sent.replaceChildren(...out.slice(0, 40).map((x) => fileRow(x)));
+        if (downloads) { paintWaiting([]); downloads = null; }
+        progWrap.hidden = !sending;
+        paintSent(out.slice(0, 40));
         sentWrap.hidden = !out.length;
-        empty.replaceChildren(el('div', { text: tr('Nothing sent yet. Choose files to send them to {name}.', { name: pcName() }) }));
-        empty.hidden = !!(out.length || ups.length) || !touchOnly;
+        emptyText.textContent = tr('Nothing sent yet. Choose files to send them to {name}.', { name: pcName() });
+        empty.hidden = !!(out.length || sending) || !touchOnly;
       } else {
         const saved = got.filter((x) => x.file.saved);
-        wait.replaceChildren(...waiting.slice(0, 60).map((x) => {
-          const f = x.file;
-          const going = f.got > 0 && f.size && f.got < f.size;
-          const r = fileRow(x, [btn(tr('Remove'), () => send({ t: 'chat.del', id: x.id }), 'small')]);
-          r.setHint(going ? tr('Saving… {got} of {size}', { got: bytes(f.got), size: bytes(f.size) }) : tr('From {name} · {size} · {ago}', { name: pcName(), size: bytes(f.size), ago: ago(x.at) }));
-          if (going) r.querySelector('.text').append(el('div', { class: 'bar' }, [el('i', { style: `width:${Math.round((f.got / f.size) * 100)}%` })]));
-          return r;
-        }));
+        downloads = paintWaiting(waiting.slice(0, 60));
+        for (const { item } of downloads.values()) page.download(item);
         waitWrap.hidden = !waiting.length;
         saveAll.hidden = waiting.length < 2;
-        done.replaceChildren(...saved.slice(0, 40).map((x) => {
-          const r = fileRow(x, [btn(tr('Remove'), () => send({ t: 'chat.del', id: x.id }), 'small')]);
+        for (const { item: x, node: r } of paintSaved(saved.slice(0, 40)).values()) {
           r.setHint(tr('Saved · {size} · {ago}', { size: bytes(x.file.size), ago: ago(x.file.saved) }));
-          return r;
-        }));
+        }
         doneWrap.hidden = !saved.length;
-        empty.replaceChildren(el('div', { text: tr('Nothing to receive. Files {name} sends from its Files page appear here.', { name: pcName() }) }));
+        emptyText.textContent = tr('Nothing to receive. Files {name} sends from its Files page appear here.', { name: pcName() });
         empty.hidden = !!got.length;
       }
     };
@@ -1923,29 +2097,37 @@
     page.ondragover = (e) => { e.preventDefault(); };
     page.ondrop = (e) => { e.preventDefault(); if (e.dataTransfer.files.length) upload([...e.dataTransfer.files], true, 'drop'); };
     page.append(top, thread, form);
-    let shown = '';
+    const uploads = uploadRows(page, thread, 'drop');
+    const messages = rowList(thread, (item) => {
+      if (!(item instanceof Date)) return bubble(item);
+      const today = item.toDateString() === new Date().toDateString();
+      return el('div', { class: 'day', text: today ? tr('Today') : item.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' }) });
+    });
+    const empty = el('div', { class: 'empty' }, [tile('drop', PAGE.drop.c, 54), el('div', { text: tr('No messages yet. Send a note, link or photo to {name}.', { name: pcName() }) })]);
+    let shown;
     return () => {
       hd.desc(tr('Messages, links and files shared with {name}.', { name: pcName() }));
-      const items = S.chat.filter((x) => x.kind !== 'files');
-      const ups = [...S.uploads.values()].filter((u) => u.to === 'drop');
-      const key = JSON.stringify([items.map((x) => x.id), ups.map((u) => [u.name, Math.round(u.sent / Math.max(1, u.size) * 50)])]);
       grow();
-      if (key === shown) return;
-      shown = key;
       const atEnd = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 60;
-      const kids = [];
-      let day = '';
-      for (const x of items) {
-        const d = new Date(x.at).toDateString();
-        if (d !== day) { day = d; kids.push(el('div', { class: 'day', text: d === new Date().toDateString() ? tr('Today') : new Date(x.at).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' }) })); }
-        kids.push(bubble(x));
+      if (shown !== S.chat) {
+        shown = S.chat;
+        const items = [];
+        let day = '';
+        for (const x of S.chat) {
+          if (x.kind === 'files') continue;
+          const d = new Date(x.at).toDateString();
+          if (d !== day) {
+            day = d;
+            items.push(new Date(x.at));
+          }
+          items.push(x);
+        }
+        messages(items);
       }
-      for (const u of ups) {
-        kids.push(el('div', { class: 'msg me' }, [el('div', { class: 'file' }, [el('div', { class: 'ext', text: (u.name.split('.').pop() || '').slice(0, 4) }), el('div', { style: 'min-width:0' }, [el('div', { class: 'nm', text: u.name }), el('div', { class: 'sz', text: tr('{sent} of {size}', { sent: bytes(u.sent), size: bytes(u.size) }) }), el('div', { class: 'bar' }, [el('i', { style: `width:${Math.round(u.sent / Math.max(1, u.size) * 100)}%` })])]), cancelBtn(u), el('span', { class: 'spin' })])]));
-      }
-      if (!kids.length) kids.push(el('div', { class: 'empty' }, [tile('drop', PAGE.drop.c, 54), el('div', { text: tr('No messages yet. Send a note, link or photo to {name}.', { name: pcName() }) })]));
-      thread.replaceChildren(...kids);
-      if (atEnd || ups.length) thread.scrollTop = thread.scrollHeight;
+      const sending = uploads();
+      if (empty.parentNode) empty.remove();
+      if (!thread.children.length) thread.append(empty);
+      if (atEnd || sending) thread.scrollTop = thread.scrollHeight;
     };
   };
 
@@ -1971,7 +2153,9 @@
       meta.append(el('button', { text: tr('Copy'), onclick: () => copy(x.text) }));
     }
     meta.append(del);
-    return el('div', { class: `msg ${me ? 'me' : 'them'}` }, [body, meta]);
+    const message = el('div', { class: `msg ${me ? 'me' : 'them'}` }, [body, meta]);
+    message.refreshTime = () => updateTime(meta.firstChild, x.at, `${me ? tr('You') : pcName()} · `);
+    return message;
   }
 
   const fileInput = el('input', { type: 'file', multiple: true, hidden: true });
@@ -1987,7 +2171,7 @@
   let upSeq = 0;
   // Progress repaints at most 5 times a second: repainting on every event slows a phone's upload.
   let progT = null;
-  const progressSoon = () => { if (!progT) progT = setTimeout(() => { progT = null; refresh('files', 'drop'); }, 200); };
+  const progressSoon = () => { if (!progT) progT = setTimeout(() => { progT = null; currentPage()?.progress?.(); }, 200); };
   function upload(files, stay, to) {
     if (!needOnline()) return;
     if (!stay && cur !== 'files' && cur !== 'drop') go('files');
@@ -2005,7 +2189,7 @@
       x.open('POST', `/api/up?name=${encodeURIComponent(u.name)}&t=${encodeURIComponent(S.creds.token)}${to === 'drop' ? '&to=drop' : ''}`);
       x.upload.onprogress = (e) => { if (u.cancelled) return; u.sent = e.loaded; progressSoon(); };
       x.onloadend = () => {
-        S.uploads.delete(id);
+        if (!S.uploads.delete(id)) return;
         if (u.cancelled) { refresh('files', 'drop', 'overview'); return; }
         if (x.status !== 200) toast(tr('Could not send {name}', { name: u.name }));
         else haptic();
@@ -2095,26 +2279,39 @@
     const hd = head(tr('Notifications'), on);
     const bg = row(tr('Lock screen alerts'), '', [chev()], () => go('background'));
     const list = el('div');
+    const paint = rowList(list, (n) => {
+      const code = /\b(\d{4,8})\b/.exec(`${n.title} ${n.body}`);
+      const time = el('span', { text: ago(n.at) });
+      const card = el('div', { class: 'alert' }, [
+        el('div', { class: 'aico' }, [n.icon ? el('img', { src: n.icon, alt: '' }) : (n.appName || '?').slice(0, 1)]),
+        el('div', { style: 'min-width:0' }, [
+          el('div', { class: 'h' }, [el('span', { text: n.appName || n.app || '' }), time]),
+          el('div', { class: 't', text: n.title || '' }),
+          n.subtitle ? el('div', { class: 'b', text: n.subtitle }) : null,
+          el('div', { class: 'b', text: n.body || '' }),
+          code && /code|otp|verif|password|pin/i.test(`${n.title} ${n.body}`) ? btn(tr('Copy code {code}', { code: code[1] }), () => copy(code[1]), 'small soft') : null,
+        ]),
+      ]);
+      card.refreshTime = () => updateTime(time, n.at);
+      return card;
+    });
+    const empty = el('div', { class: 'empty' }, [tile('bell', PAGE.notifications.c, 54), el('div')]);
+    page.notify = () => {
+      const items = S.notifs;
+      if (items.length) empty.remove();
+      paint(items);
+      if (!items.length) {
+        empty.lastChild.textContent = load().notifs === false ? tr('Notifications are turned off.') : (S.pc && S.pc.os === 'mac' ? tr('No notifications yet. On macOS, TwinDesk needs Full Disk Access to read notifications.') : tr('No notifications yet.'));
+        list.append(empty);
+      }
+    };
     page.append(hd, card('', [bg]), list);
     return () => {
       hd.desc(tr('Notifications from {name}.', { name: pcName() }));
       on.checked = load().notifs !== false;
       on.disabled = !online();
       bg.setHint(S.alerts && S.alerts.notifs && notifPerm() === 'granted' ? tr('On. Notifications also arrive when TwinDesk is closed.') : tr('Receive these notifications when TwinDesk is closed'));
-      const items = S.notifs;
-      list.replaceChildren(...(items.length ? items.map((n) => {
-        const code = /\b(\d{4,8})\b/.exec(`${n.title} ${n.body}`);
-        return el('div', { class: 'alert' }, [
-          el('div', { class: 'aico' }, [n.icon ? el('img', { src: n.icon, alt: '' }) : (n.appName || '?').slice(0, 1)]),
-          el('div', { style: 'min-width:0' }, [
-            el('div', { class: 'h' }, [el('span', { text: n.appName || n.app || '' }), el('span', { text: ago(n.at) })]),
-            el('div', { class: 't', text: n.title || '' }),
-            n.subtitle ? el('div', { class: 'b', text: n.subtitle }) : null,
-            el('div', { class: 'b', text: n.body || '' }),
-            code && /code|otp|verif|password|pin/i.test(`${n.title} ${n.body}`) ? btn(tr('Copy code {code}', { code: code[1] }), () => copy(code[1]), 'small soft') : null,
-          ]),
-        ]);
-      }) : [el('div', { class: 'empty' }, [tile('bell', PAGE.notifications.c, 54), el('div', { text: load().notifs === false ? tr('Notifications are turned off.') : (S.pc && S.pc.os === 'mac' ? tr('No notifications yet. On macOS, TwinDesk needs Full Disk Access to read notifications.') : tr('No notifications yet.')) })])]));
+      page.notify();
     };
   };
 
