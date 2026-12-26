@@ -123,15 +123,16 @@ class FilePullRaceTest {
         val errors = CopyOnWriteArrayList<String>()
         private val blockedOnce = AtomicBoolean(false)
 
-        override fun read(off: Long, len: Int): ByteArray? {
+        override fun read(off: Long, b: ByteArray, len: Int): Int {
             readCount.incrementAndGet()
             activeOther.incrementAndGet()
             try {
                 if (activeWrites.get() > 0) errors.add("read raced active write")
                 if (closed.get()) errors.add("read after close")
-                if (off >= buf.size) return null
+                if (off >= buf.size) return -1
                 val n = minOf(len.toLong(), buf.size - off).toInt()
-                return buf.copyOfRange(off.toInt(), off.toInt() + n)
+                System.arraycopy(buf, off.toInt(), b, 0, n)
+                return n
             } finally {
                 activeOther.decrementAndGet()
             }

@@ -43,28 +43,35 @@ object FileResume {
 
     // The SHA-256 of each of the first k ranges, read once from the file's start. Null when the
     // bytes are not there (a shorter file, or a read that failed).
-    fun hashesOf(read: (Long, Int) -> ByteArray?, ranges: List<Range>, k: Int): List<String>? {
+    fun hashesOf(read: (Long, ByteArray, Int) -> Int, ranges: List<Range>, k: Int): List<String>? {
         val out = ArrayList<String>(k)
+        val buf = ByteArray(READ)
         for (i in 0 until k) {
             val md = MessageDigest.getInstance("SHA-256")
-            var at = ranges[i].off
-            var left = ranges[i].len
-            while (left > 0) {
-                val b = read(at, minOf(left, READ.toLong()).toInt()) ?: return null
-                if (b.isEmpty()) return null
-                md.update(b)
-                at += b.size
-                left -= b.size
-            }
+            if (!update(md, read, buf, ranges[i].off, ranges[i].len)) return null
             out.add(md.digest().hex())
         }
         return out
     }
 
+    // A short positional read only replaces the beginning of the scratch buffer.
+    private fun update(md: MessageDigest, read: (Long, ByteArray, Int) -> Int, buf: ByteArray,
+                       off: Long, len: Long): Boolean {
+        var at = off
+        val end = off + len
+        while (at < end) {
+            val n = read(at, buf, minOf(end - at, buf.size.toLong()).toInt())
+            if (n <= 0) return false
+            md.update(buf, 0, n)
+            at += n
+        }
+        return true
+    }
+
     // A sender's decision for an accepted file: where to start and the verified hashes (null: from 0).
     // resume is file.accept's array. One mismatch (the file changed, or the hashes were made up), a
     // different size, or a proposal for the whole file and it goes from its start.
-    fun verify(size: Long, resume: List<String>?, read: (Long, Int) -> ByteArray?, actual: Long = size): Checked {
+    fun verify(size: Long, resume: List<String>?, read: (Long, ByteArray, Int) -> Int, actual: Long = size): Checked {
         val from0 = Checked(0, null)
         if (actual != size) return from0
         val ranges = plan(size)
@@ -77,7 +84,7 @@ object FileResume {
 
     // A file that can be read and written at an offset: the TV's Downloads entry, or the test's bytes.
     interface Sink {
-        fun read(off: Long, len: Int): ByteArray?
+        fun read(off: Long, b: ByteArray, len: Int): Int
         fun write(off: Long, b: ByteArray, len: Int)
         fun truncate(off: Long)
         fun close()
@@ -127,24 +134,24 @@ object FileResume {
                 if (!resumeOk || chunkOff != expectedOff) restart()
             }
             if (pos + data.size > size) return false
-            write(data)
+            write(data, data.size)
             return true
         }
 
         // A byte from the fast-file GET. It never resumes: the Mac serves a whole file that way.
-        fun pulled(data: ByteArray) {
+        fun pulled(data: ByteArray, len: Int) {
             if (proposed != null && !checked) {
                 checked = true
                 restart()
             }
-            write(data)
+            write(data, len)
         }
 
-        private fun write(data: ByteArray) {
-            sink.write(pos, data, data.size)
-            whole.update(data)
-            pos += data.size
-            got += data.size
+        private fun write(data: ByteArray, len: Int) {
+            sink.write(pos, data, len)
+            whole.update(data, 0, len)
+            pos += len
+            got += len
             seq++
         }
 
@@ -165,13 +172,7 @@ object FileResume {
         private fun seed() {
             if (seeded) return
             seeded = true
-            var at = 0L
-            while (at < off) {
-                val b = sink.read(at, minOf(off - at, READ.toLong()).toInt()) ?: return
-                if (b.isEmpty()) return
-                whole.update(b)
-                at += b.size
-            }
+            update(whole, sink::read, ByteArray(READ), 0, off)
         }
 
         fun complete(): Boolean = pos == size
@@ -185,7 +186,7 @@ object FileResume {
             while (k < ranges.size && ranges[k].off + ranges[k].len <= pos) k++
             if (k < 1 || k >= ranges.size) return null
             val cut = ranges[k].off
-            val hashes = hashesOf({ o, n -> sink.read(o, n) }, ranges, k) ?: return null
+            val hashes = hashesOf(sink::read, ranges, k) ?: return null
             sink.truncate(cut)
             return Kept(cut, hashes)
         }

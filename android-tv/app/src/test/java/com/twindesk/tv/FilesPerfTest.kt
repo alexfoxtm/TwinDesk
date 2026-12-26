@@ -34,7 +34,9 @@ class FilesPerfTest {
                 file.writeText("replacement")
                 sink.write(0, byteArrayOf(1, 2, 3), 3)
                 sink.truncate(2)
-                assertArrayEquals(byteArrayOf(1, 2), sink.read(0, 3))
+                val bytes = ByteArray(3)
+                assertEquals(2, sink.read(0, bytes, 3))
+                assertArrayEquals(byteArrayOf(1, 2, 0), bytes)
                 assertArrayEquals(byteArrayOf(1, 2), moved.readBytes())
                 assertEquals("replacement", file.readText())
             } finally { sink.close() }

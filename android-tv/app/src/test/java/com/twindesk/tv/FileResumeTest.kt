@@ -16,20 +16,17 @@ class FileResumeTest {
     private val data = ByteArray(size.toInt()) { ((it * 31 + 7) and 0xff).toByte() }
     private val ranges = FileResume.plan(size)
 
-    private fun readOf(b: ByteArray): (Long, Int) -> ByteArray? = { off, len ->
-        if (off >= b.size) null else {
-            val n = minOf(len.toLong(), b.size - off).toInt()
-            b.copyOfRange(off.toInt(), off.toInt() + n)
-        }
-    }
+    private fun readOf(b: ByteArray) = MemorySink(b)::read
 
     private fun sha(b: ByteArray) = MessageDigest.getInstance("SHA-256").digest(b).hex()
 
     private class MemorySink(var data: ByteArray) : FileResume.Sink {
-        override fun read(off: Long, len: Int): ByteArray? {
-            if (off >= data.size) return null
-            val n = minOf(len.toLong(), data.size - off).toInt()
-            return data.copyOfRange(off.toInt(), off.toInt() + n)
+        override fun read(off: Long, b: ByteArray, len: Int): Int {
+            if (off >= data.size) return -1
+            // Exercise a short read even in the middle of a range.
+            val n = minOf(len.toLong(), data.size - off, 65537L).toInt()
+            System.arraycopy(data, off.toInt(), b, 0, n)
+            return n
         }
         override fun write(off: Long, b: ByteArray, len: Int) {
             val need = (off + len).toInt()
@@ -38,6 +35,21 @@ class FileResumeTest {
         }
         override fun truncate(off: Long) { data = data.copyOf(off.toInt()) }
         override fun close() {}
+    }
+
+    @Test fun fastPullConsumesOnlyTheValidBytesBeforeBufferReuse() {
+        val sink = MemorySink(ByteArray(0))
+        val r = FileResume.Receive(5, sink)
+        val buf = byteArrayOf(1, 2, 3, 4)
+        r.pulled(buf, 4)
+        buf[0] = 5
+        r.pulled(buf, 1)
+        buf.fill(0)
+        val expected = byteArrayOf(1, 2, 3, 4, 5)
+        assertTrue(r.complete())
+        assertEquals(5L, r.got)
+        assertArrayEquals(expected, sink.data)
+        assertEquals(sha(expected), r.digest())
     }
 
     // The Mac's plan(size): up to 8 MB is one range, else four aligned ones.
