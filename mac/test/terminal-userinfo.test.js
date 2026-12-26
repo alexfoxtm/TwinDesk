@@ -59,6 +59,35 @@ async function run() {
   assert.equal(after.user, '', 'the view survives after the key is installed');
   assert.equal(after.installed, 1, 'and sees the installed key');
 
+  const file = path.join(home, '.ssh', 'authorized_keys');
+  const read = fs.readFileSync;
+  let reads = 0, lookups = 0;
+  os.userInfo = () => { lookups++; return { username: 'fixture' }; };
+  fs.readFileSync = (p, ...args) => {
+    if (p === file) reads++;
+    return read(p, ...args);
+  };
+  try {
+    assert.equal(terminal.view.user, 'fixture', 'a failed lookup can recover');
+    assert.equal(terminal.view.installed, 1);
+    assert.equal(lookups, 1);
+    assert.equal(reads, 0, 'unchanged views reuse the count');
+    const line = read(file, 'utf8');
+    fs.writeFileSync(file, line.replace('alexfoxtm', 'unmanaged'));
+    fs.utimesSync(file, 100, 100);
+    assert.equal(terminal.view.installed, 0, 'same-size external edit');
+    fs.appendFileSync(file, line);
+    assert.equal(terminal.view.installed, 1, 'new external entry');
+    fs.unlinkSync(file);
+    assert.equal(terminal.view.installed, 0, 'external deletion');
+    fs.writeFileSync(file, line);
+    assert.equal(terminal.view.installed, 1, 'recreation');
+    terminal.forget('dev');
+    assert.equal(terminal.view.installed, 0, 'local revocation');
+  } finally {
+    fs.readFileSync = read;
+  }
+
   console.log('terminal userinfo: ok');
 }
 

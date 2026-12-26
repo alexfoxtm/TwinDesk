@@ -40,6 +40,27 @@ h2.add([{ at: now + 1, text: 'three' }]);
 assert.deepStrictEqual(h2.unlock().map((x) => x.text), ['three', 'two', 'one']);
 assert.strictEqual(unwraps, 1, 'once a session');
 
+// Equal times prefer later lines, but preserve row order inside a line, even after an older duplicate.
+const capped = new HistKeep({ dir, name: 'capped', wrap, max: 3 });
+capped.setOn(true, 7);
+const pub = capped._pub();
+capped.add([{ at: now, id: 'a', text: 'first' }, { at: now, id: 'b' }]);
+fs.appendFileSync(capped.file, 'broken\n' + JSON.stringify({ t: now, c: 'broken' }) + '\n');
+capped.add([{ at: now, id: 'a', text: 'replacement' }, { at: now, id: 'c' }]);
+capped.add([{ at: now - 1, id: 'b' }]);
+assert.ok(pub && pub === capped._pub(), 'reuse the parsed public key');
+const initial = capped.unlock();
+assert.deepStrictEqual(initial.map(x => x.id), ['a', 'c', 'b']);
+assert.equal(initial[0].text, 'replacement');
+capped.add([{ at: now, id: 'c' }]);
+capped.add([{ at: now + 1, id: 'd' }]);
+capped.add([{ at: now - 2, id: 'd' }]);
+assert.deepStrictEqual(capped.unlock().map(x => x.id), ['d', 'c', 'a']);
+assert.deepStrictEqual(initial.map(x => x.id), ['a', 'c', 'b'], 'previous results stay snapshots');
+capped.setOn(false, 7);
+capped.setOn(true, 7);
+assert.ok(capped._pub() !== pub, 'forget retires the cached public key');
+
 // A day's keeping drops lines by their time without opening them.
 const h3 = new HistKeep({ dir, name: 'n', wrap });
 h3.setOn(true, 1);

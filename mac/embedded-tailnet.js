@@ -15,6 +15,8 @@ const { PATH: MIRROR_PATH } = require('../shared/nativescreen.js');
 const { EMBEDDED_FOLDER } = require('../shared/foldershare.js');
 
 const local = '127.0.0.1';
+const POLL_MS = 1200;
+const STEADY_POLL_MS = 15000;
 const helperPath = path.join(__dirname, '..', 'mac-helper', '.build', 'release', 'twindesk-network');
 const validNode = (id) => typeof id === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(id);
 
@@ -45,13 +47,17 @@ class EmbeddedTailnet {
     // Direct and Mesh emit client after authentication. Only the server's ingress
     // witness identifies embedded sessions, never a loopback address or a hello field.
     server.on('client', (ctx) => {
+      if (ctx.authed) this._wakePoll();
       if (ctx.authed && P.isPhoneOs(ctx.os)) {
         const route = ctx.embeddedPeer ? 'embedded-tailnet' : ctx.transport === 'ble' ? 'ble' : 'ip';
         console.log(`[network] phone=${ctx.os} route=${route}`);
       }
       void this.media.start(ctx);
     });
-    server.on('closed', (ctx) => this.media.close(ctx));
+    server.on('closed', (ctx) => {
+      this._wakePoll();
+      this.media.close(ctx);
+    });
     server.on('message', (msg, ctx, ws) => {
       if (msg.t === 'embedded.route.want' && ws && ws === ctx.ws &&
           typeof msg.request === 'string' && /^[a-f0-9]{32}$/.test(msg.request)) {
@@ -130,6 +136,7 @@ class EmbeddedTailnet {
   }
 
   _closeBackend() {
+    this._wakePoll();
     this.media.closeAll();
     this.generation = '';
     this.selfID = '';
@@ -189,6 +196,7 @@ class EmbeddedTailnet {
       const port = socket.localPort;
       const generation = this.generation;
       const proof = await this._request('claimIngress', { port, sourcePort, generation });
+      if (epoch === this.epoch && !proof?.ok) this._wakePoll();
       if (epoch !== this.epoch || socket.destroyed || this.sockets.get(sourcePort) !== entry ||
           this.generation !== generation || !proof?.ok || !validNode(proof.peer)) return socket.destroy();
       entry.peer = proof.peer;
@@ -215,12 +223,29 @@ class EmbeddedTailnet {
     return true;
   }
 
+  _pollEvery(ms) {
+    if (this.timer && this.pollMs === ms) return;
+    clearInterval(this.timer);
+    const epoch = this.epoch;
+    this.pollMs = ms;
+    this.timer = setInterval(() => { void this._refresh(epoch); }, ms);
+    this.timer.unref();
+  }
+
+  _wakePoll() {
+    if (!this.timer) return;
+    // An in-flight status reply predates this action and cannot establish stability.
+    if (this.refreshing) this.refreshing.woken = true;
+    this._pollEvery(POLL_MS);
+  }
+
   async _refresh(epoch) {
     if (epoch !== this.epoch || this.refreshing) return;
     const refresh = {};
     this.refreshing = refresh;
     const oldState = this.state;
     const wasReady = !!this.generation;
+    let steady = false;
     try {
       const status = await this._request('status');
       if (epoch !== this.epoch) return;
@@ -240,6 +265,7 @@ class EmbeddedTailnet {
           }
         }
         this.wantLogin = false;
+        steady = !changed && !!this.generation;
       } else {
         this._closeBackend();
         if (this.wantLogin && status?.authURL) {
@@ -255,6 +281,7 @@ class EmbeddedTailnet {
       }
     } finally {
       if (this.refreshing === refresh) this.refreshing = null;
+      if (epoch === this.epoch && this.timer) this._pollEvery(steady && !refresh.woken ? STEADY_POLL_MS : POLL_MS);
       if (epoch === this.epoch && (oldState !== this.state || wasReady !== !!this.generation)) this.onChange();
     }
   }
@@ -266,6 +293,7 @@ class EmbeddedTailnet {
 
   async start(interactive = false) {
     if (!this.available || this.stopping) return this.view();
+    this._wakePoll();
     if (interactive) {
       this.enabled = true;
       this.remember(true);
@@ -306,10 +334,7 @@ class EmbeddedTailnet {
     }
     if (interactive || this.wantLogin) await this._login();
     if (epoch !== this.epoch) return this.view();
-    if (!this.timer) {
-      this.timer = setInterval(() => { void this._refresh(epoch); }, 1200);
-      this.timer.unref();
-    }
+    this._pollEvery(POLL_MS);
     await this._refresh(epoch);
     return this.view();
   }
@@ -347,6 +372,7 @@ class EmbeddedTailnet {
   }
 
   pairingQr() {
+    this._wakePoll();
     if (!this.generation || !this.selfID) return { url: '', why: 'Start embedded Tailscale first' };
     const now = Date.now();
     for (const [key, until] of this.proofs) if (until <= now) this.proofs.delete(key);

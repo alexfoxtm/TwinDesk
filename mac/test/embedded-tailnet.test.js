@@ -488,6 +488,51 @@ function startupFixture(t) {
   return { host, calls, count, answer, tick, remembered };
 }
 
+test('only a stable serving generation polls slowly and activity restores fast checks', async t => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const { host, tick } = startupFixture(t);
+  let status = { ok: true, state: 'running', selfID: 'node' };
+  let polls = 0;
+  host._request = async op => {
+    if (op !== 'status') return { ok: true };
+    polls++;
+    return status;
+  };
+  host._serve = async () => {
+    host.backend = { close() {} };
+    host.generation = 'serving';
+    return true;
+  };
+  const next = async ms => {
+    const before = polls;
+    t.mock.timers.tick(ms - 1);
+    assert.equal(polls, before);
+    t.mock.timers.tick(1);
+    await tick();
+    assert.equal(polls, before + 1);
+  };
+  await host.start();
+  await next(1200);
+  await next(15000);
+  status = null;
+  await next(15000);
+  assert.equal(host.state, 'error');
+  status = { ok: true, state: 'running', selfID: 'node' };
+  await next(1200);
+  await next(1200);
+  status.selfID = 'rotated';
+  await next(15000);
+  await next(1200);
+  host.pairingQr();
+  await next(1200);
+  host.server.emit('client', { authed: true, os: 'ios' });
+  await next(1200);
+  await host.stop();
+  const stopped = polls;
+  t.mock.timers.tick(30000);
+  assert.equal(polls, stopped);
+});
+
 for (const [name, first] of [['start(false) and start(true)', false], ['two start(true) calls', true]]) {
   test(`overlapping ${name} send one start and one login`, async (t) => {
     const f = startupFixture(t);
