@@ -21,7 +21,8 @@ private let sessionTapCallback: CGEventTapCallBack = { _, type, event, _ in
   Capture.shared.handleSession(type, event)
 }
 
-private func now() -> Double { ProcessInfo.processInfo.systemUptime }
+// CLOCK_UPTIME_RAW is the awake clock behind ProcessInfo.systemUptime, without the singleton hop.
+private func now() -> Double { Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) * 1e-9 }
 
 // Hiding the pointer from a background process needs the window server's "SetsCursorInBackground"
 // connection property (private; the same call Synergy/Barrier-style tools use).
@@ -200,7 +201,7 @@ final class Capture {
 
   func allowScreenInput(epoch: Int) -> Bool {
     guard epoch > retiredScreenInputEpoch, !capturing, startTap() else { return false }
-    guard ProcessInfo.processInfo.systemUptime - lastLocalScreenEvent >= 0.35,
+    guard now() - lastLocalScreenEvent >= 0.35,
           localDown.isEmpty, localMouseButtons.isEmpty else {
       retireScreenInput(epoch: epoch)
       return false
@@ -225,7 +226,7 @@ final class Capture {
       localMouseButtons.remove(event.getIntegerValueField(.mouseEventButtonNumber))
     default: break
     }
-    lastLocalScreenEvent = ProcessInfo.processInfo.systemUptime
+    lastLocalScreenEvent = now()
     if let epoch = screenInputEpoch { retireScreenInput(epoch: epoch) }
   }
 #endif
@@ -1278,9 +1279,13 @@ final class Capture {
         }
       } else if dx != 0 || dy != 0 {
 #if TDFAST
-        if let m = NativeLane.shared.move(dx, dy) { ev(m) } // nil: it went on the input lane (Lane.swift)
+        switch NativeLane.shared.move(dx, dy) {
+        case .sent: break // it went on the input lane (Lane.swift)
+        case .plain: emitPointerMove(dx: dx, dy: dy)
+        case .fields(let fields): ev(fields)
+        }
 #else
-        ev(["t": "k.mm", "dx": dx, "dy": dy])
+        emitPointerMove(dx: dx, dy: dy)
 #endif
         Shake.feed(dx, dy) // after it went: shaken, the pointer comes home (Shake.swift)
       }

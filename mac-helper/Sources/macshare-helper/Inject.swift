@@ -83,7 +83,7 @@ final class Injector {
   }
 
   func declareActivity() {
-    let now = ProcessInfo.processInfo.systemUptime
+    let now = helperUptime()
     if now - lastActivity < 1 { return }
     lastActivity = now
     IOPMAssertionDeclareUserActivity("TwinDesk remote input" as CFString, kIOPMUserActiveLocal, &activityID)
@@ -116,11 +116,28 @@ final class Injector {
   }
 
   /// Where an event's picture point (0...1) lands on the display at `bounds` (also a tap's, for textFocus).
-  static func point(_ ev: [String: Any], in bounds: CGRect) -> CGPoint {
-    let x = min(max((ev["x"] as? NSNumber)?.doubleValue ?? 0, 0), 1)
-    let y = min(max((ev["y"] as? NSNumber)?.doubleValue ?? 0, 0), 1)
+  static func clampedPoint(_ x: Double, _ y: Double, _ bounds: CGRect) -> CGPoint {
+    let x = min(max(x, 0), 1)
+    let y = min(max(y, 0), 1)
     return CGPoint(x: bounds.minX + min(x * bounds.width, bounds.width - 1),
                    y: bounds.minY + min(y * bounds.height, bounds.height - 1))
+  }
+
+  static func point(_ ev: [String: Any], in bounds: CGRect) -> CGPoint {
+    clampedPoint((ev["x"] as? NSNumber)?.doubleValue ?? 0, (ev["y"] as? NSNumber)?.doubleValue ?? 0, bounds)
+  }
+
+  /// in.mm with no pen. Same clamp and same posted event as input(_:bounds:).
+  func moveAbsolute(x: Double, y: Double, bounds: CGRect) {
+    if remoteOverview { return }
+    let location = Self.clampedPoint(x, y, bounds)
+    Capture.shared.injectedPointer(at: location)
+    if let b = heldButtons.min() {
+      let type: CGEventType = b == 0 ? .leftMouseDragged : b == 1 ? .rightMouseDragged : .otherMouseDragged
+      mouse(type, at: location, button: b, clickState: clickCount[b])
+    } else {
+      mouse(.mouseMoved, at: location, button: 0)
+    }
   }
 
   /// One `in.*` message (key codes already swapped by main) onto the display at `bounds`.
@@ -170,7 +187,7 @@ final class Injector {
     if b == 0 && down && WindowGrab.shared.tryGrab(at: p, flags: flags.rawValue) { return false }
     if b == 0 && !down && WindowGrab.shared.upPending { _ = WindowGrab.shared.up(); return false }
     if down {
-      let now = ProcessInfo.processInfo.systemUptime
+      let now = helperUptime()
       var count: Int64 = 1
       if let l = lastDown, l.button == b, now - l.at < NSEvent.doubleClickInterval,
          abs(l.point.x - p.x) <= 4, abs(l.point.y - p.y) <= 4 {

@@ -8,6 +8,7 @@ import IOKit.hid
 
 // One serial queue writes stdout, so lines never interleave.
 let writerQueue = DispatchQueue(label: "macshare.writer")
+private let stdoutNewline = Data([0x0A])
 
 func emit(_ obj: [String: Any]) {
   guard let data = try? JSONSerialization.data(withJSONObject: obj) else {
@@ -16,7 +17,19 @@ func emit(_ obj: [String: Any]) {
   }
   writerQueue.async {
     FileHandle.standardOutput.write(data)
-    FileHandle.standardOutput.write(Data([0x0A]))
+    FileHandle.standardOutput.write(stdoutNewline)
+  }
+}
+
+/// Captured k.mm. Same parsed object as emit(["event":"ev","ev":["t":"k.mm","dx":dx,"dy":dy]]).
+func emitPointerMove(dx: Double, dy: Double) {
+  guard let data = helperPointerMoveJSON(dx: dx, dy: dy) else {
+    emit(["event": "ev", "ev": ["t": "k.mm", "dx": dx, "dy": dy]])
+    return
+  }
+  writerQueue.async {
+    FileHandle.standardOutput.write(data)
+    FileHandle.standardOutput.write(stdoutNewline)
   }
 }
 
@@ -109,6 +122,16 @@ func zones(_ v: Any?) -> [Zone]? {
 }
 
 func handle(_ line: String) {
+  if let move = helperInjectMove(line) {
+    Capture.shared.touch()
+    injector.moveRel(move.dx, move.dy)
+    return
+  }
+  if let move = helperInputMove(line) {
+    Capture.shared.touch()
+    injector.moveAbsolute(x: move.x, y: move.y, bounds: CGRect(x: move.minX, y: move.minY, width: move.width, height: move.height))
+    return
+  }
   guard let data = line.data(using: .utf8),
         let msg = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
         let cmd = msg["cmd"] as? String

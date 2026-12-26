@@ -15,6 +15,9 @@ import Cocoa
 let writerQueue = DispatchQueue(label: "portal-arrival-wiring.writer")
 var emitted: [[String: Any]] = []
 func emit(_ obj: [String: Any]) { emitted.append(obj) }
+func emitPointerMove(dx: Double, dy: Double) {
+  emit(["event": "ev", "ev": ["t": "k.mm", "dx": dx, "dy": dy]])
+}
 func log(_ s: String) {}
 
 let injectedMark: Int64 = 0x7477_6E64
