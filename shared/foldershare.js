@@ -31,6 +31,7 @@ const https = require('https');
 const tls = require('tls');
 const crypto = require('crypto');
 const { EventEmitter } = require('events');
+const { finished } = require('stream/promises');
 const P = require('./protocol.js');
 
 const op = (url) => String(url).replace(/^\/[^/?]+/, '/…'); // a request, for the log: never the token
@@ -559,7 +560,11 @@ class FolderShare extends EventEmitter {
     if (p === root && !['GET list', 'GET stat'].includes(`${req.method} ${op}`)) return done(403);
     const entry = (f, st) => ({ name: path.basename(f), dir: st.isDirectory(), size: st.isDirectory() ? 0 : st.size, mtime: Math.floor(st.mtimeMs) });
     const fsp = fs.promises;
-    const publishable = () => allowed() && fs.realpathSync(path.dirname(p)) === path.dirname(p);
+    const parent = path.dirname(p);
+    const inside = () => p.startsWith(root + path.sep) && fs.realpathSync(parent) === parent;
+    const publishable = () => allowed() && inside();
+    const sameFile = (st, now) => now.isFile() && now.dev === st.dev && now.ino === st.ino;
+    if (req.aborted || res.destroyed) return;
     if (!allowed()) return close();
     switch (`${req.method} ${op}`) {
       case 'GET list': {
@@ -588,70 +593,95 @@ class FolderShare extends EventEmitter {
       }
       case 'GET file':
       case 'HEAD file': {
-        const st = await fsp.stat(p).catch(() => null);
-        if (!allowed()) return close();
-        if (!st || !st.isFile()) return done(404);
-        let start = 0;
-        let end = st.size - 1;
-        const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
-        if (range && st.size) {
-          if (range[1]) start = Number(range[1]);
-          if (range[2]) end = range[1] ? Math.min(Number(range[2]), end) : st.size - 1;
-          if (!range[1] && range[2]) start = Math.max(0, st.size - Number(range[2]));
-          if (start > end) return done(416);
+        let fd;
+        try {
+          // _local already resolved allowed links. Pin the file before sending headers or data.
+          const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK } = fs.constants;
+          fd = fs.openSync(p, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+          const st = fs.fstatSync(fd);
+          if (!st.isFile() || !sameFile(st, fs.lstatSync(p)) || !inside()) return done(404);
+          let start = 0;
+          let end = st.size - 1;
+          const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
+          if (range && st.size) {
+            if (range[1]) start = Number(range[1]);
+            if (range[2]) end = range[1] ? Math.min(Number(range[2]), end) : st.size - 1;
+            if (!range[1] && range[2]) start = Math.max(0, st.size - Number(range[2]));
+            if (start > end) return done(416);
+          }
+          const len = st.size ? end - start + 1 : 0;
+          res.writeHead(range && st.size ? 206 : 200, {
+            'Content-Type': 'application/octet-stream', 'Content-Length': len, 'Accept-Ranges': 'bytes',
+            ...(range && st.size ? { 'Content-Range': `bytes ${start}-${end}/${st.size}` } : {}),
+          });
+          if (req.method === 'HEAD' || !len) return res.end();
+          const s = fs.createReadStream(p, { fd, start, end });
+          fd = undefined; // the stream now owns it
+          s.on('error', () => res.destroy());
+          const l = this._track(rel, root, res);
+          res.on('close', () => { s.destroy(); this.live.delete(l); });
+          return s.pipe(res);
+        } catch {
+          return res.headersSent ? res.destroy() : done(404);
+        } finally {
+          if (fd !== undefined) fs.close(fd, () => {});
         }
-        const len = st.size ? end - start + 1 : 0;
-        res.writeHead(range && st.size ? 206 : 200, {
-          'Content-Type': 'application/octet-stream', 'Content-Length': len, 'Accept-Ranges': 'bytes',
-          ...(range && st.size ? { 'Content-Range': `bytes ${start}-${end}/${st.size}` } : {}),
-        });
-        if (req.method === 'HEAD' || !len) return res.end();
-        const s = fs.createReadStream(p, { start, end });
-        s.on('error', () => res.destroy());
-        const l = this._track(rel, root, res);
-        res.on('close', () => { s.destroy(); this.live.delete(l); });
-        return s.pipe(res);
       }
       case 'PUT file': {
         const tmp = `${p}.twindesk-part-${crypto.randomBytes(8).toString('hex')}`;
+        const writable = () => publishable() && !fs.lstatSync(p, { throwIfNoEntry: false })?.isSymbolicLink();
         const l = this._track(rel, root, res);
-        const ok = await new Promise((resolve) => {
-          const out = fs.createWriteStream(tmp);
-          out.on('error', () => resolve(false));
-          out.on('finish', () => resolve(!l.cut));
-          req.on('aborted', () => { out.destroy(); resolve(false); });
-          res.once('close', () => { out.destroy(); resolve(false); });
-          req.pipe(out);
-        });
-        this.live.delete(l);
-        if (!ok || !allowed()) { fs.rm(tmp, { force: true }, () => {}); return l.cut ? undefined : done(409); }
+        let fd, staged;
         try {
-          if (!publishable()) { fs.rm(tmp, { force: true }, () => {}); return done(409); }
+          if (!writable()) return done(409);
+          fd = fs.openSync(tmp, 'wx', 0o600);
+          staged = fs.fstatSync(fd);
+          if (!inside() || !sameFile(staged, fs.lstatSync(tmp))) return done(409);
+          const out = fs.createWriteStream(tmp, { fd });
+          fd = undefined;
+          const abort = () => out.destroy();
+          req.once('aborted', abort);
+          req.once('error', abort);
+          res.once('close', () => { if (!req.complete || !out.writableFinished) abort(); });
+          req.pipe(out);
+          await finished(out);
+          if (!req.complete || l.cut || !writable()) return done(409);
+          const st = fs.lstatSync(tmp);
+          if (!sameFile(staged, st)) return done(409);
           fs.renameSync(tmp, p);
+          staged = null;
+          return done(201, JSON.stringify(entry(p, st)));
         } catch {
-          fs.rm(tmp, { force: true }, () => {});
           return done(409);
+        } finally {
+          this.live.delete(l);
+          if (fd !== undefined) fs.close(fd, () => {});
+          // Even after revocation, remove only the file this request actually created.
+          try { if (staged && inside() && sameFile(staged, fs.lstatSync(tmp))) fs.unlinkSync(tmp); } catch {}
         }
-        return done(201, JSON.stringify(entry(p, await fsp.stat(p))));
       }
       case 'POST mkdir':
-        if (!publishable()) return close();
-        fs.mkdirSync(p);
-        return done(201, JSON.stringify(entry(p, await fsp.stat(p))));
+        try {
+          if (!publishable()) return done(409);
+          fs.mkdirSync(p);
+          return done(201, JSON.stringify(entry(p, fs.lstatSync(p))));
+        } catch { return done(409); }
       case 'POST delete':
-        if (p === root) return done(403);
-        if (!publishable()) return close();
-        fs.rmSync(p, { recursive: true, force: true });
-        return done(204);
+        try {
+          if (!publishable()) return done(409);
+          fs.rmSync(p, { recursive: true });
+          return done(204);
+        } catch (e) { return done(e.code === 'ENOENT' ? 404 : 409); }
       case 'POST rename': {
         const name = str(u.searchParams.get('name'), 255);
         if (!name || /[/\\\u0000-\u001f]/.test(name) || name === '.' || name === '..' || p === root) return done(400);
-        const to = path.join(path.dirname(p), name);
-        if (fs.existsSync(to)) return done(412);
-        if (!allowed()) return req.socket.destroy();
-        if (!publishable()) return close();
-        fs.renameSync(p, to);
-        return done(200, JSON.stringify(entry(to, await fsp.stat(to))));
+        const to = path.join(parent, name);
+        try {
+          if (!publishable()) return done(409);
+          if (fs.lstatSync(to, { throwIfNoEntry: false })) return done(412);
+          fs.renameSync(p, to);
+          return done(200, JSON.stringify(entry(to, fs.lstatSync(to))));
+        } catch { return done(409); }
       }
       default:
         return done(405);
