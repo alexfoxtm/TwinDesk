@@ -77,3 +77,30 @@ fn events_keep_four() {
     let d = decode_events(&encode_events(&list).unwrap());
     assert_eq!(d.iter().map(|e| e.0).collect::<Vec<_>>(), vec![3, 4, 5, 6]);
 }
+
+#[test]
+fn events_at_packet_limit() {
+    let mut buf = [0xa5; MAX_PACKET - HDR - TAG];
+    let mut list = vec![(1, b"{}".to_vec()), (2, vec![b'x'; buf.len() - 15]), (3, b"{}".to_vec())];
+    let body = encode_events_into(&list, &mut buf).unwrap();
+    assert_eq!(body.len(), MAX_PACKET - HDR - TAG);
+    assert_eq!(decode_events(body), list[1..]);
+    let (_, first) = event_slices(body).next().unwrap();
+    assert_eq!(first.as_ptr(), body[7..].as_ptr());
+
+    // One byte over: drop the entire older record. Never skip a large newest record.
+    list[1].1.push(b'x');
+    assert_eq!(encode_events_into(&list, &mut buf).unwrap(), b"\x01\x03\0\0\0\x02\0{}");
+    list.push((4, vec![0; buf.len() - 6]));
+    assert!(encode_events_into(&list, &mut buf).is_none());
+    assert!(encode_events_into(&[], &mut buf).is_none());
+}
+
+#[test]
+fn truncated_events_keep_only_complete_records() {
+    let body = b"\x02\x01\0\0\0\x02\0{}\x02\0\0\0\x07\0{\"x\":1}";
+    for end in 0..body.len() {
+        let expected = if end < 9 { vec![] } else { vec![(1, b"{}".to_vec())] };
+        assert_eq!(decode_events(&body[..end]), expected, "cut at {end}");
+    }
+}

@@ -244,12 +244,10 @@ impl Lane {
     }
 
     fn send_events(&mut self) {
-        let body = match &mut self.sess {
-            Some(s) => encode_events(s.events.make_contiguous()),
-            None => None,
-        };
-        if let Some(b) = body {
-            self.send(EVENTS, &b);
+        let Some(s) = &mut self.sess else { return };
+        let mut buf = [0; MAX_PACKET - HDR - TAG];
+        if let Some(body) = encode_events_into(s.events.make_contiguous(), &mut buf) {
+            self.send(EVENTS, body);
         }
     }
 
@@ -322,8 +320,8 @@ impl Lane {
                 }
             }
             EVENTS => {
-                for (es, json) in decode_events(body) {
-                    if let Some(j) = with_es(&json, es) {
+                for (es, json) in event_slices(body) {
+                    if let Some(j) = with_es(json, es) {
                         out.push(Out::Event(j));
                     }
                 }
