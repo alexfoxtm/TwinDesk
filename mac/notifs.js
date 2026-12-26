@@ -543,6 +543,19 @@ class Notifs extends EventEmitter {
     };
   }
 
+  _historyIcons() {
+    const icons = {};
+    if (!this.historyIcons?.size || !this.history) return icons;
+    for (const { app } of this.history) {
+      if (Object.hasOwn(icons, app) || !this.historyIcons.has(app)) continue;
+      const value = this.historyIcons.get(app);
+      // A peer's app name is a data key, including the legacy prototype setter.
+      if (app === '__proto__') Object.defineProperty(icons, app, { value, enumerable: true, writable: true, configurable: true });
+      else icons[app] = value;
+    }
+    return icons;
+  }
+
   get view() {
     // Only a local post changes the list. Keep the returned array private to each view.
     this._recentApps ??= [...this.apps.values()].sort((a, b) => b.at - a.at).slice(0, 40);
@@ -558,8 +571,7 @@ class Notifs extends EventEmitter {
       history: replyHistory(this),
       otp: this.otp.view,
       otpShortcutRegistered: !!this.otpShortcut.held,
-      historyIcons: Object.fromEntries([...new Set((this.history || []).map((h) => h.app))]
-        .filter((a) => this.historyIcons && this.historyIcons.has(a)).map((a) => [a, this.historyIcons.get(a)])),
+      historyIcons: this._historyIcons(),
     };
   }
 }
