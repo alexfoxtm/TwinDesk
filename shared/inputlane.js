@@ -764,7 +764,13 @@ class EventOrder {
   // The messages that can go now, in order. lane: from the lane (dropped rather than held far ahead).
   push(msg, lane = false) {
     const es = msg && msg.es;
-    if (!Number.isInteger(es) || es <= this.done || this.held.has(es)) return [];
+    if (!Number.isInteger(es) || es <= this.done) return [];
+    // In order with no gap: nothing to queue or drain.
+    if (!this.held.size && es === this.done + 1) {
+      this.done = es;
+      return [msg];
+    }
+    if (this.held.has(es)) return [];
     if (lane && es - this.done > HOLD_MAX) return [];
     this.held.set(es, msg);
     // WSS is in order, so a gap there is a number the other side never sent: rather than hold

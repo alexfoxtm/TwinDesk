@@ -176,7 +176,7 @@ class NativeScreen extends EventEmitter {
     this.req = req;
     const hdrBuf = Buffer.allocUnsafe(12);
     let hdrPos = 0, framePos = 0;
-    let frameBuf = null, ptsFlags;
+    let frameBuf = null, flags, pts;
     req.on('data', (chunk) => {
       if (this.closed || this.req !== req || (this.owns && !this.owns()) ||
           (routeCurrent && !routeCurrent())) return req.destroy();
@@ -199,7 +199,10 @@ class NativeScreen extends EventEmitter {
           }
           const size = hdrBuf.readUInt32BE(8);
           if (size > MAX_FRAME) return req.destroy();
-          ptsFlags = hdrBuf.readBigUInt64BE(0);
+          // The high word carries the flags and 29 timestamp bits. Scale before
+          // adding the low word so even a 61-bit PTS rounds only once.
+          flags = hdrBuf.readUInt32BE(0);
+          pts = (flags & 0x1fffffff) * 0x100000000 + hdrBuf.readUInt32BE(4);
           frameBuf = Buffer.allocUnsafe(size);
           framePos = 0;
         }
@@ -209,9 +212,8 @@ class NativeScreen extends EventEmitter {
         framePos += take;
         if (framePos < frameBuf.length) return;
         const data = frameBuf; // the window owns this complete frame
-        const f = ptsFlags;
         frameBuf = null;
-        this.emit('video', { config: !!(f & (1n << 62n)), key: !!(f & (1n << 61n)), pts: Number(f & ((1n << 61n) - 1n)), data });
+        this.emit('video', { config: !!(flags & 0x40000000), key: !!(flags & 0x20000000), pts, data });
       }
     });
     const ended = () => {
