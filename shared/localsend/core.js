@@ -61,6 +61,7 @@ const MAX_CONNECTIONS_PER_IP = 12; // one address can't hold every connection (s
 const MAX_VERIFYING = 8; // TLS checks of announced devices at one time
 const SPACE_MARGIN = 64 * 1024 * 1024;
 const HASH_UP_TO = 16 * 1024 * 1024; // files we send up to this size carry their SHA-256
+const UPLOADS = 4; // per transfer, below the receiver's per-address limit
 const DEVICE_TYPES = ['mobile', 'desktop', 'web', 'headless', 'server'];
 
 // ---- The identity: a self-signed certificate; its SHA-256 is the LocalSend fingerprint ----
@@ -276,17 +277,22 @@ function pinnedSocket(ip, port, fingerprint, signal, identity) {
     let done = false;
     // The certificate is self-signed by design: what's checked is its hash, below.
     const socket = tls.connect({ host: ip, port, rejectUnauthorized: false, ALPNProtocols: ['http/1.1'], ...(identity ? { key: identity.keyPem, cert: identity.certPem } : {}) });
-    const fail = (e) => {
-      if (done) return;
+    const onAbort = () => fail(new LsError('cancelled'));
+    const finish = () => {
       done = true;
       clearTimeout(timer);
+      if (signal) signal.removeEventListener('abort', onAbort);
+    };
+    const fail = (e) => {
+      if (done) return;
+      finish();
       socket.destroy();
       reject(e);
     };
     const timer = setTimeout(() => fail(new LsError('unreachable', 'timed out')), CONNECT_MS);
     if (signal) {
       if (signal.aborted) return fail(new LsError('cancelled'));
-      signal.addEventListener('abort', () => fail(new LsError('cancelled')), { once: true });
+      signal.addEventListener('abort', onAbort, { once: true });
     }
     socket.once('error', (e) => fail(new LsError('unreachable', e.message)));
     socket.once('secureConnect', () => {
@@ -294,8 +300,7 @@ function pinnedSocket(ip, port, fingerprint, signal, identity) {
       const got = cert && cert.raw ? fingerprintOf(cert.raw) : '';
       if (!got || (fingerprint && got !== String(fingerprint).toLowerCase())) return fail(new LsError('fingerprint', 'the certificate is not that device’s'));
       if (done) return;
-      done = true;
-      clearTimeout(timer);
+      finish();
       resolve({ socket, fingerprint: got });
     });
   });
@@ -303,10 +308,15 @@ function pinnedSocket(ip, port, fingerprint, signal, identity) {
 
 // One HTTP request over a checked socket. body: a Buffer, or a readable stream with `length`.
 // → { status, body (Buffer, at most `max`), fingerprint }
-async function request({ ip, port, fingerprint, method, path: target, body, length, type, signal, wait = IO_MS, max = MAX_SMALL_JSON, onSent, identity }) {
-  const { socket, fingerprint: got } = await pinnedSocket(ip, port, fingerprint, signal, identity);
+async function request(options) {
+  const { ip, port, fingerprint, signal, identity } = options;
+  return sendRequest(options, await pinnedSocket(ip, port, fingerprint, signal, identity));
+}
+
+function sendRequest({ ip, port, method, path: target, body, length, type, signal, wait = IO_MS, max = MAX_SMALL_JSON, onSent }, { socket, fingerprint: got, agent }) {
   return new Promise((resolve, reject) => {
     let settled = false;
+    let answered = false;
     const end = (fn, v) => {
       if (settled) return;
       settled = true;
@@ -314,22 +324,28 @@ async function request({ ip, port, fingerprint, method, path: target, body, leng
       if (signal) signal.removeEventListener('abort', onAbort);
       fn(v);
     };
-    const headers = { Connection: 'close' };
+    const headers = agent ? {} : { Connection: 'close' };
     if (type) headers['Content-Type'] = type;
     if (body) headers['Content-Length'] = Buffer.isBuffer(body) ? body.length : length;
     else if (method === 'POST') headers['Content-Length'] = 0;
-    // No agent is named: Node then takes the socket from createConnection (with `agent: false` it would
-    // make its own agent and a connection of its own, unchecked and in the clear).
-    const req = http.request({ createConnection: () => socket, host: ip, port, method, path: target, headers });
+    // Only the upload pool or an already checked socket. Never fall back to a default agent.
+    const options = { host: ip, port, method, path: target, headers };
+    const req = agent ? https.request({ ...options, agent }) : http.request({ ...options, createConnection: () => socket });
     const stream = body && !Buffer.isBuffer(body) ? body : null;
-    const drop = () => { req.destroy(); socket.destroy(); if (stream) stream.destroy(); };
+    const drop = () => { req.destroy(); if (socket) socket.destroy(); if (stream) stream.destroy(); };
     const onAbort = () => { drop(); end(reject, new LsError('cancelled')); };
     const late = () => { drop(); end(reject, new LsError('timeout', 'no answer')); };
     let timer = setTimeout(late, wait);
     const alive = () => { clearTimeout(timer); timer = setTimeout(late, wait); };
     if (signal) signal.addEventListener('abort', onAbort, { once: true });
-    req.on('error', (e) => { if (stream) stream.destroy(); end(reject, e instanceof LsError ? e : new LsError('unreachable', e.message)); });
+    req.on('error', (e) => {
+      if (stream) stream.destroy();
+      const error = e instanceof LsError ? e : new LsError('unreachable', e.message);
+      if (req.reusedSocket && !answered && (e.code === 'ECONNRESET' || e.code === 'EPIPE')) error.staleSocket = true;
+      end(reject, error);
+    });
     req.on('response', (res) => {
+      answered = true;
       const chunks = [];
       let size = 0;
       res.on('data', (c) => {
@@ -337,15 +353,21 @@ async function request({ ip, port, fingerprint, method, path: target, body, leng
         if (size > max) { drop(); return end(reject, new LsError('answer', 'the answer is too long')); }
         chunks.push(c);
       });
-      res.on('end', () => end(resolve, { status: res.statusCode, body: Buffer.concat(chunks), fingerprint: got }));
-      res.on('error', (e) => end(reject, new LsError('unreachable', e.message)));
+      res.on('end', () => {
+        if (stream && !req.writableEnded) drop(); // an early reply must not keep reading the file
+        end(resolve, { status: res.statusCode, body: Buffer.concat(chunks), fingerprint: got });
+      });
+      res.on('error', (e) => { drop(); end(reject, new LsError('unreachable', e.message)); });
     });
+    if (stream) stream.on('error', (e) => { drop(); end(reject, new LsError('read', e.message)); });
+    if (signal?.aborted) return onAbort();
     if (stream) {
       let sent = 0;
+      stream.pause();
+      req.once('socket', () => stream.resume());
       stream.on('data', (c) => { alive(); sent += c.length; if (onSent) onSent(c.length); if (!req.write(c)) { stream.pause(); req.once('drain', () => stream.resume()); } });
       // Fewer bytes than promised (the file changed under us): the request can't be finished honestly.
       stream.on('end', () => { if (sent === length) req.end(); else { drop(); end(reject, new LsError('read', 'the file changed while it was sent')); } });
-      stream.on('error', (e) => { drop(); end(reject, new LsError('read', e.message)); });
     } else req.end(body || undefined);
   });
 }
@@ -371,11 +393,12 @@ function planFiles(paths) {
     let st;
     try { st = fs.lstatSync(abs); } catch { return; }
     if (st.isFile()) {
-      if (list.length < MAX_FILES) list.push({ path: abs, name: rel, size: st.size, modified: st.mtime });
+      list.push({ path: abs, name: rel, size: st.size, modified: st.mtime });
     } else if (st.isDirectory() && depth < MAX_DEPTH) {
       let entries = [];
       try { entries = fs.readdirSync(abs).sort(); } catch { /* unreadable: left out */ }
       for (const n of entries) {
+        if (list.length >= MAX_FILES) break;
         const seg = cleanSegment(n);
         if (n !== '.DS_Store' && seg) walk(path.join(abs, n), `${rel}/${seg}`, depth + 1);
       }
@@ -383,6 +406,7 @@ function planFiles(paths) {
   };
   const seen = new Set();
   for (const p of paths) {
+    if (list.length >= MAX_FILES) break;
     const top = cleanSegment(path.basename(String(p)));
     if (!top || seen.has(top) || !path.isAbsolute(String(p))) continue;
     seen.add(top);
@@ -393,10 +417,28 @@ function planFiles(paths) {
   return { list, names, total: list.reduce((n, f) => n + f.size, 0) };
 }
 
-const hashFile = (file) => new Promise((resolve, reject) => {
+const readFlags = fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW;
+const hashFile = (file, signal) => new Promise((resolve, reject) => {
   const h = crypto.createHash('sha256');
-  fs.createReadStream(file).on('data', (c) => h.update(c)).on('end', () => resolve(h.digest('hex'))).on('error', reject);
+  fs.createReadStream(file, { flags: readFlags, signal }).on('data', (c) => h.update(c)).on('end', () => resolve(h.digest('hex'))).on('error', reject);
 });
+
+async function parallelFiles(list, limit, abort, work) {
+  let next = 0;
+  const worker = async () => {
+    while (next < list.length && !abort.signal.aborted) {
+      const i = next++;
+      await work(list[i], i);
+    }
+  };
+  try {
+    await Promise.all(Array.from({ length: Math.min(limit, list.length) }, worker));
+  } catch (e) {
+    abort.abort(); // stop sibling streams and handshakes on the first failure
+    throw e;
+  }
+  if (abort.signal.aborted) throw new LsError('cancelled');
+}
 
 // The connections a server has open, by the address they came from: at most MAX_CONNECTIONS in all
 // and at most MAX_CONNECTIONS_PER_IP from one address, the numbers the Android core uses too. One
@@ -871,7 +913,7 @@ class LocalSend extends EventEmitter {
     const id = token();
     const session = {
       id, ip, files: new Map(files.map((f) => [f.id, f])), staging: path.join(this.o.dir, 'localsend-incoming', id), saveDir,
-      roots: new Map(), saved: [], abort: new AbortController(), active: Date.now(), last: 0,
+      roots: new Map(), saved: [], doneCount: 0, abort: new AbortController(), active: Date.now(), last: 0,
       transfer: { id: `in-${id}`, dir: 'in', peer: { alias: offer.alias, ip, known: offer.known, verified: offer.verified, fingerprint: cert }, names, files: files.length, total, done: 0, state: 'running', at: Date.now() },
     };
     try { fs.mkdirSync(session.staging, { recursive: true, mode: 0o700 }); } catch { return this._reply(res, 500, { message: 'Cannot store' }); }
@@ -997,8 +1039,7 @@ class LocalSend extends EventEmitter {
       f.state = 'waiting';
       return this._reply(res, 500, { message: 'Cannot store' });
     }
-    f.state = 'done';
-    if ([...session.files.values()].every((x) => x.state === 'done')) this._endSession(session, 'done');
+    if (session.doneCount === session.files.size) this._endSession(session, 'done');
     return this._reply(res, 200);
   }
 
@@ -1051,8 +1092,10 @@ class LocalSend extends EventEmitter {
         }
       }
       fs.rmSync(part, { force: true });
-      if (this.o.stored) { try { this.o.stored(dest); } catch { /* the app's own mark */ } }
+      f.state = 'done';
+      session.doneCount++;
       if (!f.folder.length) session.saved.push(dest);
+      if (this.o.stored) { try { this.o.stored(dest); } catch { /* the app's own mark */ } }
     };
     const p = this._finalize.then(run);
     this._finalize = p.catch(() => {});
@@ -1068,10 +1111,9 @@ class LocalSend extends EventEmitter {
   _endSession(s, state) {
     if (!this._sessions.delete(s.id)) return;
     s.abort.abort();
-    const files = [...s.files.values()];
     s.transfer.state = state;
     s.transfer.saved = s.saved.slice();
-    s.transfer.arrived = files.filter((f) => f.state === 'done').length; // what's kept when it ended early
+    s.transfer.arrived = s.doneCount; // what's kept when it ended early
     if (state === 'done') s.transfer.done = s.transfer.total;
     fs.rm(s.staging, { recursive: true, force: true }, () => {});
     this.emit('transfer', { ...s.transfer }, s.saveDir);
@@ -1119,16 +1161,18 @@ class LocalSend extends EventEmitter {
     const signal = entry.abort.signal;
     const to = { ip: peer.ip, port: peer.port, fingerprint: peer.fingerprint, signal };
     const files = {};
-    for (let i = 0; i < list.length; i++) {
-      const f = list[i];
+    await parallelFiles(list, 8, entry.abort, async (f, i) => {
       f.id = `f${i}`;
-      files[f.id] = {
+      const dto = {
         id: f.id, fileName: f.name, size: f.size, fileType: mimeOf(f.name),
-        ...(f.size <= HASH_UP_TO ? { sha256: await hashFile(f.path).catch(() => { throw new LsError('read', `can't read ${path.basename(f.path)}`); }) } : {}),
         metadata: { modified: f.modified.toISOString() },
       };
-      if (signal.aborted) throw new LsError('cancelled');
-    }
+      files[f.id] = dto;
+      if (f.size <= HASH_UP_TO) {
+        try { dto.sha256 = await hashFile(f.path, signal); }
+        catch { throw signal.aborted ? new LsError('cancelled') : new LsError('read', `can't read ${path.basename(f.path)}`); }
+      }
+    });
     const pin = typeof opts.pin === 'string' && opts.pin ? `?pin=${encodeURIComponent(opts.pin)}` : '';
     const res = await this._request({ ...to, method: 'POST', path: `${API}/prepare-upload${pin}`, body: Buffer.from(JSON.stringify({ info: this.info(), files })), type: 'application/json', wait: ANSWER_WAIT_MS, max: MAX_JSON });
     if (res.status === 204) return; // it has them, or needs none
@@ -1141,24 +1185,39 @@ class LocalSend extends EventEmitter {
     transfer.state = 'running';
     this.emit('transfer', { ...transfer });
     const cancelThere = () => this._request({ ip: peer.ip, port: peer.port, fingerprint: peer.fingerprint, method: 'POST', path: `${API}/cancel?sessionId=${encodeURIComponent(ok.sessionId)}`, wait: 5000 }).catch(() => {});
+    const agent = new https.Agent({ keepAlive: true, maxSockets: UPLOADS });
+    // Do not return the connecting socket. Node may write as soon as it gets one.
+    agent.createConnection = (_options, callback) => {
+      pinnedSocket(peer.ip, peer.port, peer.fingerprint, signal, this.identity).then(({ socket }) => callback(null, socket), callback);
+    };
+    const upload = async (f) => {
+      const tok = ok.files[f.id];
+      if (typeof tok !== 'string') { transfer.total -= f.size; return; } // it took only some of them
+      const q = `sessionId=${encodeURIComponent(ok.sessionId)}&fileId=${encodeURIComponent(f.id)}&token=${encodeURIComponent(tok)}`;
+      let sent = 0;
+      const attempt = () => sendRequest({
+        ...to, method: 'POST', path: `${API}/upload?${q}`, length: f.size, type: 'application/octet-stream', wait: IO_MS * 2,
+        body: f.size ? fs.createReadStream(f.path, { flags: readFlags, start: 0, end: f.size - 1 }) : null,
+        onSent: (n) => {
+          sent += n;
+          transfer.done += n;
+          this._progress(entry);
+        },
+      }, { agent, fingerprint: peer.fingerprint });
+      const up = await attempt().catch((e) => {
+        // A peer can retire an idle connection just as we reuse it. Retry once with
+        // the same single-use token, never after an HTTP answer or a cancellation.
+        if (!e.staleSocket || signal.aborted) throw e;
+        transfer.done -= sent;
+        sent = 0;
+        return attempt();
+      });
+      if (up.status === 422) throw new LsError('integrity', `${path.basename(f.path)} arrived changed`);
+      if (up.status < 200 || up.status >= 300) throw new LsError('answer', `HTTP ${up.status}`);
+      if (sent !== f.size) throw new LsError('read', `${path.basename(f.path)} changed while it was sent`);
+    };
     try {
-      for (const f of list) {
-        const tok = ok.files[f.id];
-        if (typeof tok !== 'string') { transfer.total -= f.size; continue; } // it took only some of them
-        const q = `sessionId=${encodeURIComponent(ok.sessionId)}&fileId=${encodeURIComponent(f.id)}&token=${encodeURIComponent(tok)}`;
-        let sent = 0;
-        const up = await this._request({
-          ...to, method: 'POST', path: `${API}/upload?${q}`, body: f.size ? fs.createReadStream(f.path, { start: 0, end: f.size - 1 }) : null, length: f.size, type: 'application/octet-stream', wait: IO_MS * 2,
-          onSent: (n) => {
-            sent += n;
-            transfer.done += n;
-            if (Date.now() - entry.last >= PROGRESS_MS) { entry.last = Date.now(); this.emit('transfer', { ...transfer }); }
-          },
-        });
-        if (up.status === 422) throw new LsError('integrity', `${path.basename(f.path)} arrived changed`);
-        if (up.status < 200 || up.status >= 300) throw new LsError('answer', `HTTP ${up.status}`);
-        if (sent !== f.size) throw new LsError('read', `${path.basename(f.path)} changed while it was sent`);
-      }
+      await parallelFiles(list, UPLOADS, entry.abort, upload).finally(() => agent.destroy());
     } catch (e) {
       await cancelThere();
       throw e;

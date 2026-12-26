@@ -247,6 +247,7 @@ async function main() {
   assert.strictEqual(out1.done, out1.total);
   const [in1] = await arrived(b, 1);
   assert.strictEqual(in1.state, 'done');
+  assert.strictEqual(in1.arrived, 4);
   assert.strictEqual(b.offered.length, 1);
   const o1 = b.offered[0];
   assert.strictEqual(o1.alias, 'Mac A');
@@ -381,6 +382,7 @@ async function main() {
   const two = [{ id: 'p', fileName: 'p.txt', data: Buffer.from('p') }, { id: 'q', fileName: 'q.txt', data: Buffer.from('q') }];
   const prep2 = await raw(b.port, 'POST', `${API}/prepare-upload`, offerOf(two));
   assert.strictEqual((await up(b.port, prep2.json.sessionId, 'p', prep2.json.files.p, two[0].data)).status, 200);
+  assert.strictEqual((await up(b.port, prep2.json.sessionId, 'p', prep2.json.files.p, two[0].data)).status, 403);
   assert.strictEqual((await raw(b.port, 'POST', `${API}/cancel?sessionId=${prep2.json.sessionId}`)).status, 200);
   assert.strictEqual((await up(b.port, prep2.json.sessionId, 'q', prep2.json.files.q, two[1].data)).status, 403);
   const cancelled = [...b.seen.values()].at(-1);
@@ -564,6 +566,34 @@ async function main() {
     assert.strictEqual(fs.existsSync(path.join(receiver.save, 'cancelled.txt')), false);
   }
 
+  // Four concurrent uploads, including a peer retiring its first connection. The remaining
+  // sockets carry multiple files, and no socket outlives this batch.
+  const batch = Array.from({ length: 16 }, (_, i) => {
+    const file = path.join(tmp, `batch-${i}.bin`);
+    fs.writeFileSync(file, Buffer.alloc(65536, i));
+    return file;
+  });
+  {
+    const receiver = node('Bulk');
+    await receiver.start();
+    const peer = await a.probe('127.0.0.1', receiver.port);
+    const sockets = new Set();
+    receiver._server.prependListener('request', (req, res) => {
+      if (!req.url.startsWith(`${API}/upload?`)) return;
+      if (!sockets.size) res.setHeader('Connection', 'close');
+      sockets.add(req.socket);
+      assert.strictEqual(sha(req.socket.getPeerCertificate().raw), a.fingerprint);
+    });
+    const end = await finished(a, a.send(peer.id, batch));
+    assert.strictEqual(end.state, 'done', end.detail);
+    assert.strictEqual(end.done, batch.length * 65536);
+    assert.strictEqual((await arrived(receiver, 1))[0].arrived, batch.length);
+    assert.ok(sockets.size >= 4 && sockets.size <= 5, 'four upload sockets and at most one replacement');
+    await until(() => [...sockets].every((s) => s.destroyed), 'pool closed after success', 3000);
+    for (const file of batch) assert.deepStrictEqual(fs.readFileSync(path.join(receiver.save, path.basename(file))), fs.readFileSync(file));
+    receiver.stop();
+  }
+
   // ---- our client against a receiver that takes no connection without a client certificate ----
   {
     const strict = await fakeReceiver(true);
@@ -620,14 +650,33 @@ async function main() {
   assert.strictEqual(phone.uploads.length, ups + 1);
   // We stop while it's on its way: the other side is told.
   phone.mode = 'stall';
-  const t8 = a.send(peerP.id, [path.join(src, 'album', 'a.bin')]);
-  await until(() => phone.stalled.length === 1, 'the upload is on its way');
+  const open = new Set();
+  phone.server.on('connection', (s) => { open.add(s); s.once('close', () => open.delete(s)); });
+  const t8 = a.send(peerP.id, batch);
+  await until(() => phone.stalled.length === 4, 'four uploads in flight');
   assert.ok(a.cancel(t8));
   assert.strictEqual((await finished(a, t8)).state, 'cancelled');
   await until(() => phone.cancels.includes('S 1'), 'the cancel arrives');
+  await until(() => !open.size, 'pool closed after cancellation', 3000);
+  assert.strictEqual(phone.stalled.length, 4);
+  assert.strictEqual(phone.cancels.length, 1);
   phone.mode = 'ok';
   assert.throws(() => a.send(peerP.id, [path.join(src, 'nothing-here')]), (e) => e.code === 'empty');
   assert.throws(() => a.send('nobody', [path.join(src, 'hello.txt')]), (e) => e.code === 'peer');
+
+  // The prepare succeeds, then the endpoint changes identity. Even the first pooled
+  // connection must finish the certificate check before any HTTP reaches that peer.
+  {
+    const swapped = await fakeReceiver();
+    const peer = await a.probe('127.0.0.1', swapped.port);
+    const replacement = ls.makeIdentity();
+    const before = swapped.requests;
+    swapped.server.once('request', () => swapped.server.setSecureContext({ key: replacement.keyPem, cert: replacement.certPem }));
+    const end = await finished(a, a.send(peer.id, batch));
+    assert.deepStrictEqual([end.state, end.error], ['failed', 'fingerprint']);
+    assert.strictEqual(swapped.prepares.length, 1);
+    assert.strictEqual(swapped.requests, before + 1);
+  }
 
   // ---- a failure path: another device says it's B ----
   const impostor = await fakeReceiver();
