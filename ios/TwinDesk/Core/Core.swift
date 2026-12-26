@@ -205,15 +205,24 @@ final class Core: ObservableObject, LinkEvents {
     private func refresh() {
         let l = link
         let apply = {
-            self.state = l.state
-            self.pair = l.pair
-            self.host = l.host
-            self.rttMs = l.rttMs
-            self.doctorRoute = l.doctorRouteView
-            self.lastDoctorEvent = l.lastDoctorEvent
-            self.nearby = self.discovery.list()
-            self.hosts = self.store.hosts().sorted { $0.lastSeen > $1.lastSeen }
-            self.message = l.message
+            let state = l.state
+            if self.state != state { self.state = state }
+            let pair = l.pair
+            if self.pair != pair { self.pair = pair }
+            let host = l.host
+            if self.host != host { self.host = host }
+            let rttMs = l.rttMs
+            if self.rttMs != rttMs { self.rttMs = rttMs }
+            let doctorRoute = l.doctorRouteView
+            if self.doctorRoute != doctorRoute { self.doctorRoute = doctorRoute }
+            let lastDoctorEvent = l.lastDoctorEvent
+            if self.lastDoctorEvent != lastDoctorEvent { self.lastDoctorEvent = lastDoctorEvent }
+            let nearby = self.discovery.list()
+            if self.nearby != nearby { self.nearby = nearby }
+            let hosts = self.store.hosts().sorted { $0.lastSeen > $1.lastSeen }
+            if self.hosts != hosts { self.hosts = hosts }
+            let message = l.message
+            if self.message != message { self.message = message }
             // After that read, which retries a Forget the Keychain would not save. Its own flag: a
             // session or another message must not hide it (ConnectionView).
             let unsaved = self.store.forgetUnsaved()
