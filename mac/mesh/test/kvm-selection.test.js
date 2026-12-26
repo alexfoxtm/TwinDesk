@@ -446,7 +446,8 @@ async function bothAway(linkedBy) {
   A.kvm._connectedTo = () => false;
   return N;
 }
-// A new Kvm on the settings as saved.
+// Only the independent loopback setups overlap in the matrices below. Keep
+// each restart's save and reload synchronous on the shared profile.
 function again(A) {
   store.saveSettings(A.settings);
   A.settings = store.loadSettings();
@@ -456,14 +457,14 @@ function again(A) {
 
 for (const restart of [false, true]) {
   test(`cursor sharing turned on with nothing connected leaves a device switched off by itself off${restart ? ', over restarts' : ''}`, async () => {
-    for (const [linkedBy, flips, want] of [
+    await Promise.all([
       [{ B: false, C: true }, [false, true], { B: false, C: true }],
       [{ B: false, C: true }, [false, true, false, true], { B: false, C: true }],
       [{ B: false, C: true }, [false], { B: false, C: false }],
       [{ B: false, C: false }, [true], { B: false, C: true }], // C is the one shown
       [{ B: true, C: false }, [true], { B: true, C: true }],
       [{ B: true, C: true }, [false, true], { B: true, C: true }],
-    ]) {
+    ].map(async ([linkedBy, flips, want]) => {
       const N = await bothAway(linkedBy);
       try {
         const { A, B, C } = N;
@@ -477,7 +478,7 @@ for (const restart of [false, true]) {
       } finally {
         closeAll(N);
       }
-    }
+    }));
   });
 }
 
@@ -516,13 +517,13 @@ test('cursor sharing on with nothing connected: not for a last one that is forgo
 // Settings from a version that kept no memory of an off with nothing connected: the switch off, no device's own.
 for (const restart of [false, true]) {
   test(`cursor sharing off from an older version, turned on with nothing connected, is on when a device comes back${restart ? ', over restarts' : ''}`, async () => {
-    for (const [linkedBy, flips, want] of [
+    await Promise.all([
       [{}, [true], { B: true, C: true }],
       [{}, [true, false], { B: false, C: false }],
       [{}, [true, false, true], { B: true, C: true }],
       [{ B: false }, [true], { B: false, C: true }], // B's own off stays
       [{ B: false }, [true, false, true], { B: false, C: true }],
-    ]) {
+    ].map(async ([linkedBy, flips, want]) => {
       const N = await bothAway({ B: true, C: true });
       try {
         const { A, B, C } = N;
@@ -544,7 +545,7 @@ for (const restart of [false, true]) {
       } finally {
         closeAll(N);
       }
-    }
+    }));
   });
 }
 

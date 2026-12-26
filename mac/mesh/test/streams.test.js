@@ -20,6 +20,8 @@ const { staleSocket } = require('../live-socket.js');
 const { node, close, waitFor, pairPhone, helloPhone, hello, rawConnect } = require('./lib/mesh.js');
 
 const T = P.T;
+const { describe, test: run, after } = require('node:test');
+const { startClock } = require('./lib/run.js');
 const tests = [];
 const test = (name, fn) => tests.push([name, fn]);
 
@@ -2563,4 +2565,9 @@ test('an added display made again under a new id moves the extra streams that mi
   } finally { close(A); }
 });
 
-require('./lib/run.js').runTests(tests, { virtualTime: true });
+// Each case has its own loopback servers and fixture state. Share one clock
+// so overlapping waits still run every application timer and assertion.
+after(startClock());
+describe('streams', { concurrency: 4 }, () => {
+  for (const [name, fn] of tests) run(name, fn);
+});

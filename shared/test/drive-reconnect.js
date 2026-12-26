@@ -40,7 +40,7 @@ const write = (d, rel, text, ago = 10000) => {
 const read = (d, rel) => { try { return fs.readFileSync(path.join(d.dir, rel), 'utf8'); } catch { return null; } };
 const wait = async (fn, ms = 8000) => {
   const end = Date.now() + ms;
-  while (Date.now() < end) { if (await fn()) return true; await sleep(50); }
+  while (Date.now() < end) { if (await fn()) return true; await sleep(5); }
   return false;
 };
 const idle = (l) => wait(() => !l.merging && !l.queue.length && !l.active && !l.candidate);
@@ -215,18 +215,18 @@ const indexed = (who) => sent[who].filter((m) => m.t === P.T.DRIVE_INDEX).reduce
   const deferring = new DriveLink({ drive: fake, send: () => {}, session: () => ({ host: true, token, transport: 'ip' }), memory: mem, partGapMs: 0 });
   deferring.onMessage({ t: P.T.DRIVE_HELLO, v: 1 });
   deferring.onMessage({ t: P.T.DRIVE_INDEX, entries: [], last: true, upto: { e: 'e9', n: 4 } });
-  await sleep(50);
+  assert.ok(await idle(deferring), 'merge settled');
   assert.deepStrictEqual(mem.have, { e: 'e9', n: 1 }, 'deferred: stays where it had all');
   fake.merge = async () => Object.defineProperty([], 'deferred', { value: false });
   deferring.onMessage({ t: P.T.DRIVE_INDEX, entries: [], last: true, upto: { e: 'e9', n: 5 } });
-  await sleep(50);
+  assert.ok(await idle(deferring), 'merge settled');
   assert.deepStrictEqual(mem.have, { e: 'e9', n: 5 }, 'all of it here: moves on');
   // An update that doesn't follow on from there (one went missing): no move.
   deferring.onMessage({ t: P.T.DRIVE_UPDATE, entries: [], r: { e: 'e9', from: 7, to: 8 } });
-  await sleep(50);
+  assert.ok(await idle(deferring), 'merge settled');
   assert.deepStrictEqual(mem.have, { e: 'e9', n: 5 });
   deferring.onMessage({ t: P.T.DRIVE_UPDATE, entries: [], r: { e: 'e9', from: 5, to: 6 } });
-  await sleep(50);
+  assert.ok(await idle(deferring), 'merge settled');
   assert.deepStrictEqual(mem.have, { e: 'e9', n: 6 }, 'one that follows on: moves on');
 
   // Completing a later part can't make a deferred earlier part disappear.

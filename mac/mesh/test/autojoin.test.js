@@ -7,7 +7,8 @@ const assert = require('assert');
 const crypto = require('crypto');
 const P = require('../../../shared/protocol.js');
 const I = require('../../../shared/intro.js');
-const { runTests } = require('./lib/run.js');
+const { describe, test: run, after } = require('node:test');
+const { startClock } = require('./lib/run.js');
 const { node, close, waitFor, pair, linked, socketCount, pairPhone, helloPhone, rawConnect } = require('./lib/mesh.js');
 const { AutoJoin } = require('../autojoin.js');
 
@@ -298,4 +299,8 @@ test('addGrant: stored like a pairing, once, and the list is capped', async () =
   }
 });
 
-runTests(tests, { virtualTime: true });
+// Each group has separate servers, pairings and in-memory storage.
+after(startClock());
+describe('auto-join', { concurrency: 4 }, () => {
+  for (const [name, fn] of tests) run(name, fn);
+});

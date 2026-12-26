@@ -41,7 +41,11 @@ const { DriveLink } = require('../../shared/drive-link.js');
 const PC = 'a'.repeat(32);
 const PHONE = 'b'.repeat(32);
 const TOKEN = 'ab'.repeat(32);
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// Keep the negative I/O observations in real time while the fixture polls and
+// application timers share the Mesh integration clock.
+const { setTimeout: sleep } = require('node:timers/promises');
+const { startClock } = require('../mesh/test/lib/run.js');
+test.after(startClock());
 
 // Hold just the server's one-second close deadline while real socket I/O
 // settles. Run its actual callback once the pre-close checks are complete.

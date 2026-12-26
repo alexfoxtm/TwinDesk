@@ -8,7 +8,8 @@ const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { spawnSync } = require('child_process');
+const { execFile, spawnSync } = require('child_process');
+const { describe, test } = require('node:test');
 
 const SCRIPT = path.resolve(__dirname, '../../mac/scripts/smb-share.sh');
 const sh = spawnSync('sh', ['-c', 'echo ok'], { encoding: 'utf8' });
@@ -26,7 +27,7 @@ const STUBS = {
   launchctl: 'true',
 };
 
-function run(env) {
+async function run(env) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'smb-share-'));
   const bin = path.join(root, 'bin');
   const state = path.join(root, 'state');
@@ -43,46 +44,53 @@ function run(env) {
   if (env.HAVE_ACL) fs.writeFileSync(path.join(state, 'acl'), '');
   const log = path.join(root, 'log');
   fs.writeFileSync(log, '');
-  const r = spawnSync('sh', [SCRIPT, dir, pw], {
-    encoding: 'utf8',
-    env: { ...process.env, PATH: bin + path.delimiter + process.env.PATH, LOG: log, STATE: state, ...env },
-  });
-  const has = (n) => fs.existsSync(path.join(state, n));
-  const out = { status: r.status, user: has('user'), acl: has('acl'), share: has('share'), log: fs.readFileSync(log, 'utf8'), pwGone: !fs.existsSync(pw) };
-  try { fs.rmSync(root, { recursive: true, force: true }); } catch (_) { /* Windows: best effort */ }
-  return out;
+  try {
+    const status = await new Promise((resolve, reject) => {
+      execFile('sh', [SCRIPT, dir, pw], {
+        env: { ...process.env, PATH: bin + path.delimiter + process.env.PATH, LOG: log, STATE: state, ...env },
+      }, (error) => {
+        if (error && !Number.isInteger(error.code)) return reject(error);
+        resolve(error ? error.code : 0);
+      });
+    });
+    const has = (n) => fs.existsSync(path.join(state, n));
+    return { status, user: has('user'), acl: has('acl'), share: has('share'), log: fs.readFileSync(log, 'utf8'), pwGone: !fs.existsSync(pw) };
+  } finally {
+    try { fs.rmSync(root, { recursive: true, force: true }); } catch (_) { /* Windows: best effort */ }
+  }
 }
 
-// Success: everything stays.
-let r = run({});
-assert.strictEqual(r.status, 0, r.log);
-assert.deepStrictEqual([r.user, r.acl, r.share, r.pwGone], [true, true, true, true]);
-
-// A new account, chmod +a fails (a privacy-protected folder): the account goes again.
-r = run({ FAIL: 'chmod' });
-assert.notStrictEqual(r.status, 0);
-assert.deepStrictEqual([r.user, r.acl, r.share], [false, false, false], 'nothing left behind');
-
-// An account from before (sharing again), chmod +a fails: the account stays.
-r = run({ FAIL: 'chmod', HAVE_USER: '1' });
-assert.notStrictEqual(r.status, 0);
-assert.strictEqual(r.user, true, "an account this run didn't add is kept");
-
-// sharing -a fails: its ACL entry and the new account are removed.
-r = run({ FAIL: 'sharing', FAIL_ARG: '-a' });
-assert.notStrictEqual(r.status, 0);
-assert.deepStrictEqual([r.user, r.acl, r.share], [false, false, false]);
-
-// The SMB server can't be switched on: the share it added comes off too.
-r = run({ FAIL: 'launchctl', FAIL_ARG: 'enable' });
-assert.notStrictEqual(r.status, 0);
-assert.deepStrictEqual([r.user, r.acl, r.share], [false, false, false]);
-
-// Sharing the same folder again: no second ACL entry, and a later failure leaves the first one.
-r = run({ HAVE_USER: '1', HAVE_ACL: '1' });
-assert.strictEqual(r.status, 0);
-assert.ok(!/chmod \+a/.test(r.log), 'the entry was there: not added again');
-r = run({ HAVE_USER: '1', HAVE_ACL: '1', FAIL: 'sharing', FAIL_ARG: '-a' });
-assert.strictEqual(r.acl, true, 'an entry from before stays');
-
-console.log('smb-share-undo: ok');
+describe('SMB share rollback', { concurrency: 4 }, () => {
+  test('Success: everything stays', async () => {
+    const r = await run({});
+    assert.strictEqual(r.status, 0, r.log);
+    assert.deepStrictEqual([r.user, r.acl, r.share, r.pwGone], [true, true, true, true]);
+  });
+  test('A new account, chmod +a fails (a privacy-protected folder): the account goes again', async () => {
+    const r = await run({ FAIL: 'chmod' });
+    assert.notStrictEqual(r.status, 0);
+    assert.deepStrictEqual([r.user, r.acl, r.share], [false, false, false], 'nothing left behind');
+  });
+  test('An account from before (sharing again), chmod +a fails: the account stays', async () => {
+    const r = await run({ FAIL: 'chmod', HAVE_USER: '1' });
+    assert.notStrictEqual(r.status, 0);
+    assert.strictEqual(r.user, true, "an account this run didn't add is kept");
+  });
+  test('sharing -a fails: its ACL entry and the new account are removed', async () => {
+    const r = await run({ FAIL: 'sharing', FAIL_ARG: '-a' });
+    assert.notStrictEqual(r.status, 0);
+    assert.deepStrictEqual([r.user, r.acl, r.share], [false, false, false]);
+  });
+  test('The SMB server can\'t be switched on: the share it added comes off too', async () => {
+    const r = await run({ FAIL: 'launchctl', FAIL_ARG: 'enable' });
+    assert.notStrictEqual(r.status, 0);
+    assert.deepStrictEqual([r.user, r.acl, r.share], [false, false, false]);
+  });
+  test('Sharing the same folder again: no second ACL entry, and a later failure leaves the first one', async () => {
+    let r = await run({ HAVE_USER: '1', HAVE_ACL: '1' });
+    assert.strictEqual(r.status, 0);
+    assert.ok(!/chmod \+a/.test(r.log), 'the entry was there: not added again');
+    r = await run({ HAVE_USER: '1', HAVE_ACL: '1', FAIL: 'sharing', FAIL_ARG: '-a' });
+    assert.strictEqual(r.acl, true, 'an entry from before stays');
+  });
+});
