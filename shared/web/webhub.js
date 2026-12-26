@@ -1354,9 +1354,10 @@ class WebHub extends EventEmitter {
   // ---- notifications ----
   _notifsFor(dev) {
     const al = this.allow(dev);
-    if (!al.notifs) return [];
-    const muted = Array.isArray(al.muted) ? al.muted : [];
-    return this.notifs.filter((x) => !muted.includes(x.app));
+    if (!al.notifs || !this.notifs.length) return [];
+    if (!Array.isArray(al.muted) || !al.muted.length) return this.notifs.slice();
+    const muted = new Set(al.muted);
+    return this.notifs.filter((x) => !muted.has(x.app));
   }
 
   _wantNotifs() {

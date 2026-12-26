@@ -92,6 +92,7 @@ class DriveLink {
     this.broken = false; // something didn't come: no candidate until their next index
     this.merging = 0;
     this.queue = []; // downloads to do
+    this.queueHead = 0;
     this.active = 0;
     this.wants = new Map(); // id -> {pull, resolve, timer} (host: waiting for the guest's PUT)
     this.live = new Set(); // host: what cuts each GET and PUT on its way
@@ -175,8 +176,9 @@ class DriveLink {
     this.candidate = null; // what didn't come comes again: the next hello asks from memory.have
     this.broken = false;
     this.merging = 0;
-    for (const p of this.queue) this.drive.release(p);
+    for (let i = this.queueHead; i < this.queue.length; i++) this.drive.release(this.queue[i]);
     this.queue = [];
+    this.queueHead = 0;
     for (const [id, w] of this.wants) this._wantDone(id, w, false);
     this.active = 0;
     this.moving = 0;
@@ -330,7 +332,14 @@ class DriveLink {
   // ---- downloads ----
   _next() {
     while (this.active < PARALLEL && this.queue.length && this.ready) {
-      const p = this.queue.shift();
+      // Large indexes can queue thousands of downloads. Compact in batches instead of
+      // moving the entire backlog for each file. An empty queue always has length zero.
+      const p = this.queue[this.queueHead];
+      this.queue[this.queueHead++] = null;
+      if (this.queueHead === this.queue.length || (this.queueHead >= PART && this.queueHead * 2 >= this.queue.length)) {
+        this.queue = this.queue.slice(this.queueHead);
+        this.queueHead = 0;
+      }
       this.active++;
       this.moving++;
       this.onChange();
@@ -499,7 +508,7 @@ class DriveLink {
   }
 
   status() {
-    return { connected: this.ready, moving: this.moving + this.queue.length };
+    return { connected: this.ready, moving: this.moving + this.queue.length - this.queueHead };
   }
 }
 

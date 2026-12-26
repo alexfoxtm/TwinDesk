@@ -267,7 +267,8 @@ class Drive extends EventEmitter {
   }
 
   _hasLive() {
-    return [...this.index.values()].some((e) => !e.d);
+    for (const e of this.index.values()) if (!e.d) return true;
+    return false;
   }
 
   // ---- which folder this is ----
@@ -327,8 +328,9 @@ class Drive extends EventEmitter {
   // index has it (.twindesk/ was cleaned away, or the files were copied to a new disk), which deletes
   // nothing. An index from before root ids has no id to compare: one such file is enough.
   async _isOurs(files, mark) {
+    if (mark && mark === this.rootId) return true;
     const live = [...this.index.values()].filter((e) => !e.d);
-    if (!live.length || (mark && mark === this.rootId)) return true;
+    if (!live.length) return true;
     const at = new Map(files.map((f) => [f.relDisk.normalize('NFC'), f.abs]));
     const one = !this.rootId;
     for (const L of live) {
@@ -558,7 +560,12 @@ class Drive extends EventEmitter {
   // What changed after number n of this epoch (entries(), but only those).
   entriesSince(n) {
     if (n === this.seq) return [];
-    return this.entries().filter((e) => (this.seqOf.get(e.p) || 0) > n);
+    const changed = [];
+    // Keep index order without copying the entire index for a small delta.
+    for (const e of this.index.values()) {
+      if ((this.seqOf.get(e.p) || 0) > n && !this.skipped.has(e.p)) changed.push(e);
+    }
+    return changed;
   }
 
   _changed(list) {
