@@ -230,38 +230,76 @@
   // id, not the id alone: two phones can post one id and each row must survive. JSON keeps the pair
   // apart whatever characters the strings hold, its 'n' prefix keeps it apart from a raw 'i' id, and
   // an empty origin is a bucket of its own.
+  // Same partition as JSON.stringify([origin, id]) for the strings a notification actually carries.
+  function notifKey(it) {
+    const origin = (it.meta && it.meta.origin) || '';
+    const id = it.id;
+    if (typeof origin === 'string' && typeof id === 'string') return 'n' + origin.length + '\n' + origin + '\n' + id;
+    return 'n' + JSON.stringify([origin, id]);
+  }
+
   function dedupeSort(list) {
     const best = new Map();
     (list || []).forEach((it, seq) => {
       if (!it || typeof it !== 'object') return;
-      const key = it.kind === 'notif' ? 'n' + JSON.stringify([(it.meta && it.meta.origin) || '', it.id]) : 'i' + it.id;
+      const key = it.kind === 'notif' ? notifKey(it) : 'i' + it.id;
       const prev = best.get(key);
       if (!prev || it.at > prev.it.at) best.set(key, { it, seq });
     });
     return [...best.values()].sort((a, b) => b.it.at - a.it.at || a.seq - b.seq).map((x) => x.it);
   }
 
+  // The search text of one row. Reused while that row's fields are the same strings; a replaced
+  // field misses and is built again. Only string fields are cached, so a value object cannot go stale.
+  const hays = new WeakMap();
+  const textField = (v) => v == null || typeof v === 'string';
   function blob(it) {
-    return [it.title, it.subtitle, it.body, it.peer, it.path, baseName(it.path)].join('\n').toLowerCase();
+    const title = it.title, subtitle = it.subtitle, body = it.body, peer = it.peer, path = it.path;
+    const can = textField(title) && textField(subtitle) && textField(body) && textField(peer) && textField(path);
+    if (can) {
+      const hit = hays.get(it);
+      if (hit && hit.title === title && hit.subtitle === subtitle && hit.body === body && hit.peer === peer && hit.path === path) return hit.hay;
+    }
+    const hay = [title, subtitle, body, peer, path, baseName(path)].join('\n').toLowerCase();
+    if (can) hays.set(it, { title, subtitle, body, peer, path, hay });
+    return hay;
+  }
+
+  // One slot: a keystroke asks the same query of every row. The key is the string before trim,
+  // so a later query, or an object whose string changed, is parsed again.
+  let queryCacheKey, queryCacheToks;
+  function tokensOf(query) {
+    const key = query == null ? '' : (typeof query === 'string' ? query : String(query));
+    if (key === queryCacheKey) return queryCacheToks;
+    const q = key.trim().toLowerCase();
+    queryCacheKey = key;
+    queryCacheToks = q ? q.split(/\s+/) : null;
+    return queryCacheToks;
+  }
+
+  function matchTokens(it, toks) {
+    if (!toks) return true;
+    const hay = blob(it);
+    for (let i = 0; i < toks.length; i++) if (!hay.includes(toks[i])) return false;
+    return true;
   }
 
   // Every whitespace-separated token must occur, case-insensitive. Empty query matches all.
   function matchQuery(it, query) {
-    const q = String(query == null ? '' : query).trim().toLowerCase();
-    if (!q) return true;
-    const hay = blob(it);
-    return q.split(/\s+/).every((tok) => hay.includes(tok));
+    return matchTokens(it, tokensOf(query));
   }
 
   function filter(items, { category = 'all', query = '' } = {}) {
     const cat = category === 'all' || KINDS.includes(category) ? category : 'all';
-    return (items || []).filter((it) => it && (cat === 'all' || it.kind === cat) && matchQuery(it, query));
+    const toks = tokensOf(query);
+    return (items || []).filter((it) => it && (cat === 'all' || it.kind === cat) && matchTokens(it, toks));
   }
 
   function counts(items, query) {
     const c = { all: 0, clip: 0, notif: 0, file: 0, call: 0 };
+    const toks = tokensOf(query);
     for (const it of items || []) {
-      if (!it || !matchQuery(it, query)) continue;
+      if (!it || !matchTokens(it, toks)) continue;
       c.all++;
       if (c[it.kind] != null) c[it.kind]++;
     }

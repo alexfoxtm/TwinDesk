@@ -80,7 +80,75 @@
   //   action: 'select'|'connect'|'none', sub, via: [names] }.
   // The same physical device can reach the list under different ids (a beacon, a session and an old
   // pairing, a reinstalled app): name + OS, lower-cased and trimmed, is the fallback key between them.
-  const nameKey = (name, os) => String(name || '').normalize('NFC').toLocaleLowerCase().replace(/\s+/g, ' ').trim() + '|' + (os || '');
+  // ASCII names skip NFC and toLocaleLowerCase (they match it while A–Z still fold to a–z). The cache
+  // is the name and OS already folded; a locale change drops it. A burst of distinct names stays bounded.
+  // navigator.language is the page's locale and is a property read. Intl is only the fallback,
+  // so a tile rebuild does not construct a formatter. A different locale drops the folded names.
+  const localeTag = () => {
+    const nav = typeof navigator !== 'undefined' && navigator && navigator.language;
+    if (typeof nav === 'string' && nav) return nav;
+    try { return Intl.DateTimeFormat().resolvedOptions().locale || ''; }
+    catch (_) { return ''; }
+  };
+  let localeSeen = localeTag();
+  let asciiFold = localeSeen !== '' && 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.toLocaleLowerCase() === 'abcdefghijklmnopqrstuvwxyz';
+  let nameCache = new Map();
+  const isAsciiWs = (c) => c === 32 || (c >= 9 && c <= 13);
+  function readLocale() {
+    const loc = localeTag();
+    if (loc === localeSeen) return;
+    localeSeen = loc;
+    asciiFold = loc !== '' && 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.toLocaleLowerCase() === 'abcdefghijklmnopqrstuvwxyz';
+    nameCache = new Map();
+  }
+  function foldAscii(raw) {
+    const n = raw.length;
+    let i = 0;
+    while (i < n && isAsciiWs(raw.charCodeAt(i))) i++;
+    let j = n;
+    while (j > i && isAsciiWs(raw.charCodeAt(j - 1))) j--;
+    let upper = false, gap = false, prevWs = false;
+    for (let k = i; k < j; k++) {
+      const c = raw.charCodeAt(k);
+      if (c > 127) return null;
+      if (isAsciiWs(c)) {
+        if (prevWs || c !== 32) gap = true;
+        prevWs = true;
+      } else {
+        prevWs = false;
+        if (c >= 65 && c <= 90) upper = true;
+      }
+    }
+    if (!upper && !gap && i === 0 && j === n) return raw;
+    let out = '';
+    prevWs = false;
+    for (let k = i; k < j; k++) {
+      const c = raw.charCodeAt(k);
+      if (isAsciiWs(c)) { prevWs = true; continue; }
+      if (prevWs) { out += ' '; prevWs = false; }
+      out += String.fromCharCode(c >= 65 && c <= 90 ? c + 32 : c);
+    }
+    return out;
+  }
+  function nameKey(name, os) {
+    const raw = typeof name === 'string' ? name : String(name || '');
+    const o = typeof os === 'string' ? os : (os || '');
+    let row = nameCache.get(raw);
+    if (row) {
+      const hit = row.get(o);
+      if (hit !== undefined) return hit;
+    }
+    let folded = asciiFold ? foldAscii(raw) : null;
+    if (folded == null) folded = raw.normalize('NFC').toLocaleLowerCase().replace(/\s+/g, ' ').trim();
+    const v = folded + '|' + o;
+    if (!row) {
+      if (nameCache.size >= 256) nameCache = new Map();
+      row = new Map();
+      nameCache.set(raw, row);
+    } else if (row.size >= 8) row.clear();
+    row.set(o, v);
+    return v;
+  }
 
   // One tile per physical device: a connected device never also shows as nearby, waiting or via (matched by
   // id first, then by name + OS); the connected entry's data wins. Offline entries are listed once per id and
@@ -90,6 +158,7 @@
   // the tile that stands for one, not connected here, gets cable (its id: a click opens that screen); one
   // with no tile gets its own.
   function buildTiles({ peers = [], phones = [], transport = '', cables = [] } = {}) {
+    readLocale();
     const sel = selectedOf(peers);
     const selId = sel ? sel.id : null;
     const phoneT = (d) => {
@@ -158,7 +227,12 @@
       else out.push({ id: c.id, kind: 'phone', os, name: c.name || (os === 'ios' ? 'iPhone' : 'Phone'), connected: false, selected: false, via: [], state: 'via', action: 'none', sub: os === 'ios' ? 'USB' : '', forget: [], cable: c.id });
     }
     const rank = (t) => (t.connected ? 0 : t.state === 'via' ? 3 : t.state === 'offline' ? 2 : 1);
-    return out.map((t, i) => [t, i]).sort((x, y) => rank(x[0]) - rank(y[0]) || x[1] - y[1]).map((x) => x[0]);
+    const order = new Array(out.length);
+    for (let i = 0; i < out.length; i++) order[i] = i;
+    order.sort((a, b) => rank(out[a]) - rank(out[b]) || a - b);
+    const ranked = new Array(out.length);
+    for (let i = 0; i < out.length; i++) ranked[i] = out[order[i]];
+    return ranked;
   }
 
   // Linux has no hub: its one peer (the app's `peer` {id, name, os} and link state) as a peers list.
