@@ -170,6 +170,7 @@ function publishUpload(part, dest, cb) {
 }
 
 class WebHub extends EventEmitter {
+  #tokens = new WeakMap();
   constructor(opts) {
     super();
     Object.assign(this, opts);
@@ -260,9 +261,20 @@ class WebHub extends EventEmitter {
   }
 
   _byToken(t) {
-    if (t && typeof t === 'object') t = t.headers['x-twindesk-token'] || new URL(t.url, 'http://x').searchParams.get('t');
+    if (t && typeof t === 'object' && t.headers) t = t.headers['x-twindesk-token'] || new URL(t.url, 'http://x').searchParams.get('t');
     if (typeof t !== 'string' || t.length !== 40) return null;
-    return this.devices.find((d) => crypto.timingSafeEqual(Buffer.from(this._token(d)), Buffer.from(t))) || null;
+    const input = Buffer.from(t);
+    let match = null;
+    // Cache only the derivation. Always scan the current devices, even after a match.
+    for (const dev of this.devices) {
+      let cached = this.#tokens.get(dev);
+      if (!cached || cached.secret !== this.secret || cached.id !== dev.id || cached.keyHash !== dev.keyHash) {
+        cached = { secret: this.secret, id: dev.id, keyHash: dev.keyHash, expected: Buffer.from(this._token(dev)) };
+        this.#tokens.set(dev, cached);
+      }
+      if (input.length === cached.expected.length && crypto.timingSafeEqual(cached.expected, input)) match = dev;
+    }
+    return match;
   }
 
   // A Host header (or an Origin's host) that names this computer: one of its addresses, its .local
@@ -1268,20 +1280,31 @@ class WebHub extends EventEmitter {
   }
 
   _chatAdd(devId, item) {
+    return this._chatBatch(devId, [item])[0];
+  }
+
+  // One message or one selection of files. Pages still receive each item in order.
+  _chatBatch(devId, items) {
     const list = this._chat(devId);
-    const full = { id: crypto.randomUUID(), at: Date.now(), ...item };
-    if (full.file && !full.file.fid) full.file.fid = crypto.randomBytes(9).toString('base64url');
-    list.push(full);
+    const added = items.map((item) => {
+      const full = { id: crypto.randomUUID(), at: Date.now(), ...item };
+      if (full.file && !full.file.fid) full.file.fid = crypto.randomBytes(9).toString('base64url');
+      return full;
+    });
+    list.push(...added);
     if (list.length > CHAT_KEEP) list.splice(0, list.length - CHAT_KEEP);
     try { writeJson(this._chatFile(devId), list); } catch (_) {}
-    this._send(devId, { t: 'chat.add', item: this._public(full) });
-    if (full.from === 'pc') {
+    for (const full of added) this._send(devId, { t: 'chat.add', item: this._public(full) });
+    const first = added[0];
+    if (first.from === 'pc') {
       const dev = this.devices.find((d) => d.id === devId);
-      if (full.file) this._alert(dev, 'files', { title: `${this.self().name} sent a file`, body: full.file.name, go: full.kind === 'files' ? 'files' : 'drop' });
-      else this._alert(dev, 'drop', { title: this.self().name, body: full.text, go: 'drop' });
+      if (first.file) {
+        const title = added.length === 1 ? `${this.self().name} sent a file` : `${this.self().name} sent ${added.length} files`;
+        this._alert(dev, 'files', { title, body: first.file.name, go: first.kind === 'files' ? 'files' : 'drop' });
+      } else this._alert(dev, 'drop', { title: this.self().name, body: first.text, go: 'drop' });
     }
     this.emit('change');
-    return full;
+    return added;
   }
 
   _chatDel(devId, id) {
@@ -1304,15 +1327,15 @@ class WebHub extends EventEmitter {
   // kind 'files': to its Files page (Receive); 'drop': into the conversation.
   sendFiles(devId, paths, kind = 'files') {
     if (!this.devices.some((d) => d.id === devId)) return 0;
-    let n = 0;
+    const items = [];
     for (const p of (paths || []).slice(0, 200)) {
       let st;
       try { st = fs.statSync(p); } catch (_) { continue; }
       if (!st.isFile()) continue; // folders: not yet (a phone saves files, not folders)
-      this._chatAdd(devId, { from: 'pc', kind: kind === 'drop' ? 'drop' : 'files', file: { name: path.basename(p), size: st.size, path: p } });
-      n++;
+      items.push({ from: 'pc', kind: kind === 'drop' ? 'drop' : 'files', file: { name: path.basename(p), size: st.size, path: p } });
     }
-    return n;
+    if (items.length) this._chatBatch(devId, items);
+    return items.length;
   }
 
   deleteItem(devId, id) {

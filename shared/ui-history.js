@@ -29,6 +29,15 @@
     const card = UI.card(what === 'clip' ? t('History') : t('Notification history'), [keepRow, daysRow, err, items].filter(Boolean));
     let asked = false;
     let lastKey = '';
+    let lastBucket = -1;
+    const hints = [];
+    const age = (at) => UI.ago ? UI.ago(at) : new Date(at).toLocaleString();
+    const hint = ({ appName, app, at }) => {
+      const prefix = (appName || app || '') + ', ';
+      const hintEl = el('div', { class: 'hint', attrs: { 'data-literal': '' }, text: prefix + age(at) });
+      hints.push({ hintEl, prefix, at });
+      return hintEl;
+    };
     return {
       el: card,
       update(s) {
@@ -47,14 +56,25 @@
         }
         if (!h.save) asked = false;
         if (!items) return;
-        const hist = (s.notifs && s.notifs.history) || [];
-        const key = JSON.stringify(hist.map((x) => [x.id, x.at, x.copySession])) + Math.floor(Date.now() / 15000);
-        if (key === lastKey) return;
-        lastKey = key;
-        items.replaceChildren(...(hist.length ? hist.slice(0, 200).map((x) => el('div', { class: 'hist-item' }, [
+        const hist = ((s.notifs && s.notifs.history) || []).slice(0, 200);
+        const dataKey = JSON.stringify(hist.map((x) => [x.id, x.from, x.at, x.copySession]));
+        const bucket = Math.floor(Date.now() / 15000);
+        if (dataKey === lastKey) {
+          if (bucket === lastBucket) return;
+          lastBucket = bucket;
+          for (const { hintEl, prefix, at } of hints) {
+            const text = prefix + age(at);
+            if (hintEl.textContent !== text) hintEl.textContent = text;
+          }
+          return;
+        }
+        lastKey = dataKey;
+        lastBucket = bucket;
+        hints.length = 0;
+        items.replaceChildren(...(hist.length ? hist.map((x) => el('div', { class: 'hist-item' }, [
           el('div', { class: 'hist-text' }, [
             el('div', { class: 'hist-preview selectable', attrs: { 'data-literal': '' }, text: [x.title, x.body].filter(Boolean).join(' — ') }),
-            el('div', { class: 'hint', attrs: { 'data-literal': '' }, text: `${x.appName || x.app || ''}, ${UI.ago ? UI.ago(x.at) : new Date(x.at).toLocaleString()}` }),
+            hint(x),
           ]),
           ...(UI.api.copyNotif && x.copySession ? [false, true].map((includeTitle) => {
             const button = UI.button(t(includeTitle ? 'Copy title and text' : 'Copy text'), async () => {

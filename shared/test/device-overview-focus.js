@@ -1,8 +1,6 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
-// The Overview's recent clipboard items rebuild on the 15 s "ago" tick
-// (shared/ui-device-parts.js lower()): a focused Copy or Open action that survives the
-// rebuild keeps the focus, on the same action of the same item, and focus anywhere else
-// (a card beside the list, another device's control, outside the page) is left alone.
+// History ages update in place. Real clipboard changes or a re-layout keep focus on
+// the same action of the same item and leave focus anywhere else alone.
 'use strict';
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -13,10 +11,12 @@ const contains = (root, n) => { for (let x = n; x; x = x.parent) if (x === root)
 
 function setup() {
   let clock = 0;
+  let created = 0;
   const document = { activeElement: null };
   const calls = [];
   class Node {
     constructor(tag) {
+      created++;
       this.tag = tag;
       this.children = [];
       this.parent = null;
@@ -89,7 +89,7 @@ function setup() {
     button(text, click) { const b = el('button', { text }); b.onclick = click; return b; },
     card(title, children, opts = {}) { return el('card', { title }, [...children, ...(opts.actions || [])]); },
     icon(name) { return el('icon', { name }); },
-    ago() { return 'now'; },
+    ago(at) { return clock > at ? '15 s ago' : 'now'; },
     go() {},
   };
   const ClipAct = { of: (text) => (/^https?:/.test(text) ? { kind: 'link' } : /@/.test(text) ? { kind: 'mail' } : null) };
@@ -117,26 +117,60 @@ function setup() {
     ui: { overview: {} },
   }, { devName: 'Phone' });
   const tick = () => { clock += 15000; };
-  return { document, lower, update, tick, byText, action, card, size, mq, all, calls };
+  return { UI, now: () => clock, document, lower, update, tick, byText, action, card, size, mq, all, calls, created: () => created };
 }
 
-// A focused Copy action survives the 15 s rebuild: the new list's Copy, for the same item.
+// A 15 s tick only changes the age, even when the incoming rows are fresh objects.
 {
-  const { document, lower, update, tick, byText, calls } = setup();
+  const { document, lower, update, tick, byText, calls, all, created } = setup();
   update([{ historyId: 11, at: 1, dir: 'in', text: 'hello' }]);
   const before = byText(lower.el, 'Copy');
   assert.ok(before, 'the item has a Copy action');
+  const hint = all(lower.el).find((n) => n.textContent === 'From Phone, now');
+  const count = created();
   before.focus();
   tick();
   update([{ historyId: 11, at: 1, dir: 'in', text: 'hello' }]);
   const after = byText(lower.el, 'Copy');
-  assert.notEqual(after, before, 'the 15 s tick rebuilt the list');
-  assert.ok(!contains(lower.el, before), 'the old Copy is detached from the page');
+  assert.equal(created(), count);
+  assert.equal(hint.textContent, 'From Phone, 15 s ago');
+  assert.equal(after, before, 'the same Copy stays in the page');
   assert.equal(document.activeElement, after, 'focus follows the surviving Copy action');
   after.onclick();
   assert.equal(calls.length, 1, 'and copies once');
   assert.equal(calls[0][0], 'copy');
   assert.equal(calls[0][1].id, 11, 'and copies the item that was focused');
+}
+
+// Notification history retains both the focused control and the original hint node.
+{
+  const { UI, now, document, tick, byText, all, created } = setup();
+  UI.api.copyNotif = () => true;
+  UI.switch = UI.select = () => ({ el: UI.el('input'), set() {} });
+  UI.note = () => Object.assign(UI.el('div'), { set() {} });
+  UI.describe = () => {};
+  UI.row = () => Object.assign(UI.el('row'), { setHint() {} });
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../ui-history.js'), 'utf8'),
+    { UI, I18n: { t: (s) => s }, Date: { now } });
+  const card = UI.historyCard('notifs', { list: true });
+  const update = () => card.update({ history: { save: false }, notifs: { history: [
+    { id: 'one', at: 1, appName: 'Mail', copySession: 'session' },
+  ] } });
+  update();
+  const copy = byText(card.el, 'Copy text');
+  const hint = all(card.el).find((n) => n.textContent === 'Mail, now');
+  copy.focus();
+  const count = created();
+  tick();
+  update();
+  assert.equal(created(), count);
+  assert.equal(hint.textContent, 'Mail, 15 s ago');
+  assert.equal(document.activeElement, copy);
+  // The next tick still formats to the same age. Even an identical write replaces the text node.
+  Object.defineProperty(hint, 'textContent', { value: hint.textContent, writable: false });
+  tick();
+  update();
+  assert.equal(created(), count);
 }
 
 // The same for Open, and by item, not by position: a new item above keeps focus on its own row.
@@ -197,7 +231,7 @@ function setup() {
   seeAll.focus();
   tick();
   update([{ historyId: 11, at: 1, dir: 'in', text: 'hello' }]);
-  assert.equal(document.activeElement, seeAll, 'a rebuild of the clipboard list does not steal focus from a card beside it');
+  assert.equal(document.activeElement, seeAll, 'a clipboard age update does not steal focus from a card beside it');
 }
 
 // Guard: focus outside the Overview stays where it is.
@@ -231,4 +265,4 @@ function setup() {
   assert.equal(document.activeElement, null, 'a surviving item with no surviving Open does not move focus to Copy');
 }
 
-console.log('device-overview-focus: the 15 s rebuild keeps a surviving Copy/Open focus and leaves other focus alone');
+console.log('device-overview-focus: ages update in place and surviving Copy/Open actions keep focus');
