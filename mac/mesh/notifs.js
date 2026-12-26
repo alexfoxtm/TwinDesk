@@ -594,20 +594,23 @@ class Notifs extends EventEmitter {
     const ids = new Set([...(this.seenFrom ? this.seenFrom.keys() : []), ...Object.keys(hiddenFrom)]);
     for (const id of ids) {
       const seen = this.seenFrom?.get(id);
-      // The default list changes only on _seen. Always merge device-specific hides live.
-      if (seen && !hiddenFrom[id]) {
+      // Hiding a seen app changes only its flag. An unseen hide still needs the full merge.
+      const hides = hiddenFrom[id];
+      if (seen && (!hides || Object.keys(hides).every((app) => seen.has(app)))) {
         this._sortedApps ||= new WeakMap();
         let sorted = this._sortedApps.get(seen);
         if (!sorted) {
           sorted = [...seen].sort((a, b) => a[1].localeCompare(b[1]));
           this._sortedApps.set(seen, sorted);
         }
-        out[id] = sorted.map(([app, name]) => ({ app, name, hidden: false }));
+        out[id] = hides
+          ? sorted.map(([app, name]) => ({ app, name, hidden: hides[app] !== undefined }))
+          : sorted.map(([app, name]) => ({ app, name, hidden: false }));
         continue;
       }
       const list = new Map(seen);
-      for (const [app, name] of Object.entries(hiddenFrom[id] || {})) if (!list.has(app)) list.set(app, name);
-      out[id] = [...list].map(([app, name]) => ({ app, name, hidden: !!(hiddenFrom[id] && hiddenFrom[id][app] !== undefined) })).sort((a, b) => a.name.localeCompare(b.name));
+      for (const [app, name] of Object.entries(hides || {})) if (!list.has(app)) list.set(app, name);
+      out[id] = [...list].map(([app, name]) => ({ app, name, hidden: !!(hides && hides[app] !== undefined) })).sort((a, b) => a.name.localeCompare(b.name));
     }
     return out;
   }
