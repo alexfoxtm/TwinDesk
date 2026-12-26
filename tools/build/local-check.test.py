@@ -758,6 +758,56 @@ class Gate(unittest.TestCase):
         self.assertLess(text.index('trial shared/test/actor.js'), text.index('running under its lock'))
         self.assertLess(text.index('running under its lock'), text.index('trial shared/test/pure.js'))
 
+    def run_sandbox_pair(self, second):
+        steps = [LC.node_step(self.repo, name) for name in ('a_pass.js', second)]
+        if second == 'b_survivor.js':
+            steps.append(LC.Step('must not run', [['true']]))
+        barrier = threading.Barrier(2, timeout=5)
+
+        def attempt(iso, argv, cwd, seconds, log, survivors):
+            barrier.wait()
+            log.write(('trial ' + argv[-1] + ' token=fixture\n').encode())
+            if argv[-1] == 'b_hang.js':
+                time.sleep(seconds)
+                return None, []
+            time.sleep(0.1)
+            if argv[-1] == 'b_survivor.js':
+                survivors.append('pid 42 (fixture)')
+            return 0, []
+
+        with mock.patch.dict(os.environ, self.env, clear=True), \
+                mock.patch.object(LC, 'plan_steps', return_value=(steps, [])), \
+                mock.patch.object(LC.Isolation, 'works', return_value=True), \
+                mock.patch.object(LC.Isolation, 'run', attempt), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            code = LC.execute(LC.parse_args(self.command('--timeout-total', '3')[2:]), time.monotonic())
+        receipt = self.receipt()
+        first, last = receipt['steps']
+        self.assertEqual((first['name'], first['outcome']), ('a_pass.js', 'pass'))
+        self.assertTrue(first['isolated'])
+        self.assertGreater(first['seconds'], 0)
+        self.assertEqual(last['name'], second)
+        self.assertEqual(last['locks'], [])
+        with open(receipt['log']) as log:
+            text = log.read()
+        self.assertLess(text.index('trial a_pass.js'), text.index('trial ' + second))
+        self.assertIn(last['note'], text)
+        self.assertNotIn('timed out before', text)
+        return code, last, out.getvalue()
+
+    def test_parallel_timeout_keeps_the_pass_and_the_timed_out_attempt(self):
+        code, last, out = self.run_sandbox_pair('b_hang.js')
+        self.assertEqual((code, last['outcome']), (1, 'timeout'), out)
+        self.assertGreater(last['seconds'], 0)
+        self.assertIn('trial b_hang.js token=<redacted>', out)
+        self.assertNotIn('token=fixture', out)
+
+    def test_parallel_survivor_stops_after_recording_the_responsible_step(self):
+        code, last, out = self.run_sandbox_pair('b_survivor.js')
+        self.assertEqual((code, last['outcome']), (2, 'environment'), out)
+        self.assertEqual(last['note'], 'cleanup: survived: pid 42 (fixture)')
+        self.assertEqual(self.receipt()['survivors'], ['pid 42 (fixture)'])
+
     def test_no_lock_is_held_while_another_is_waited_for(self):
         def free(path):
             with open(path, 'a') as handle:

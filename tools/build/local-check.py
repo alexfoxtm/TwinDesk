@@ -55,6 +55,7 @@ calls setsid() leaves its group and is neither seen nor signalled.
 """
 
 import argparse
+from collections import namedtuple
 from concurrent.futures import ThreadPoolExecutor
 import fcntl
 import itertools
@@ -967,18 +968,23 @@ def skip_lines(output):
             if SKIPPED.search(l) and not TAP_NAME.fullmatch(l)]
 
 
+SandboxAttempt = namedtuple('SandboxAttempt', 'code attempts seconds output survivors ran')
+
+
 def sandbox_attempt(step, context):
     """Each worker has private output. Only the main thread logs results or retries under locks."""
     started = time.monotonic()
     seconds = min(context['deadline'] - started, step.timeout, ISOLATED_LIMIT)
     with tempfile.TemporaryFile(dir=context['scratch']) as output:
-        code, attempts = None, []
-        if seconds > 0 and not context['survivors']:
+        code, attempts, step_survivors = None, [], []
+        ran = seconds > 0
+        if ran:
             code, attempts = context['isolation'].run(
                 step.commands[0], os.path.join(context['root'], step.cwd), seconds, output,
-                context['survivors'])
+                step_survivors)
         output.seek(0)
-        return code, attempts, round(time.monotonic() - started, 1), output.read()
+        return SandboxAttempt(code, attempts, round(time.monotonic() - started, 1),
+                              output.read(), step_survivors, ran)
 
 
 def sandbox_batches(steps, context):
@@ -986,6 +992,8 @@ def sandbox_batches(steps, context):
     def parallel(step):
         return bool(context['isolation'] and step.isolate and not step.slot)
 
+    if context['survivors']:  # The sandbox probe failed cleanup.
+        return
     with ThreadPoolExecutor(max_workers=ISOLATED_WORKERS) as pool:
         for eligible, group in itertools.groupby(steps, parallel):
             if not eligible:
@@ -1031,13 +1039,21 @@ def run_step(step, context, attempt=None):
 
     survivors = context['survivors']
     if step.isolate and context['isolation']:
-        code, attempts, record['seconds'], output = attempt or sandbox_attempt(step, context)
-        log.write(output)
-        if survivors:
-            return finish('environment', 'cleanup: survived: ' + ', '.join(survivors))
-        if code == 0 and not attempts and not skip_lines(output.decode('utf-8', 'replace')):
+        attempt = attempt or sandbox_attempt(step, context)
+        code, attempts, record['seconds'] = attempt.code, attempt.attempts, attempt.seconds
+        log.write(attempt.output)
+        output = attempt.output.decode('utf-8', 'replace')
+        survivors.extend(attempt.survivors)
+        if not survivors and code == 0 and not attempts and not skip_lines(output):
             record['isolated'] = True
             return finish('pass', code=0)
+        if survivors or time.monotonic() >= deadline:
+            context['excerpts'].append([step.name] + [sanitize(l) for l in output.splitlines()[-39:]])
+            if survivors:
+                return finish('environment', 'cleanup: survived: ' + ', '.join(survivors))
+            if context['starved']:
+                return finish('environment', 'out of time after a shared lock wait')
+            return finish('timeout', 'timed out')
         why = ('tried to start ' + ', '.join(attempts[:3]) if attempts else
                'exit %s' % code if code != 0 else 'it reported a skip')
         log.write(('not proven inside the sandbox (%s); running under its lock\n' % why).encode())
@@ -1291,9 +1307,7 @@ def check(run, deadline, paths):
         run.say('sandbox=%s' % ('on' if context['isolation'] else 'off, every run step is locked'))
         for step, attempt in sandbox_batches(steps, context):
             interrupt_point()
-            if run.survivors:
-                break
-            if time.monotonic() >= deadline:
+            if (attempt is None or not attempt.ran) and time.monotonic() >= deadline:
                 # A budget spent waiting for a shared lock says nothing about the commit.
                 outcome = 'environment' if context['starved'] else 'timeout'
                 receipt['steps'].append({'name': step.name, 'command': step.command, 'exit': None,
@@ -1306,6 +1320,8 @@ def check(run, deadline, paths):
             waited = record['wait_seconds']
             run.say('%-11s %6.1fs %s%s' % (record['outcome'], record['seconds'], record['name'],
                                           ' (waited %.1fs for locks)' % waited if waited else ''))
+            if run.survivors:
+                break
 
         interrupt_point()
         # A step that moved HEAD, or a pull request that moved, makes the result stale.
