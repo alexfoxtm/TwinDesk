@@ -7,6 +7,7 @@
 //   drop.who {} → ; drop.who {members} ← : who the To picker offers (the computer first)
 // item: {id, from, name, os, at, to: "*" | id, text?, file?: {name, size, mime, data (base64)}}
 import Foundation
+import Darwin
 import CoreFoundation
 import UIKit
 import ImageIO
@@ -80,12 +81,16 @@ final class Drop: Feature {
         k = j.int64("k"); readK = j.int64("read"); onFlag = (j["on"] as? NSNumber)?.boolValue ?? false
         for (id, n) in (j.obj("blocked") ?? [:]) { blocked[id] = n as? String ?? "" }
         for x in (j["items"] as? [JSON]) ?? [] {
+            guard let id = x["id"] as? String, isItemId(id), byId[id] == nil else { continue }
             let f = x.obj("file")
-            let it = Item(id: x.str("id", max: 64), from: x.str("from", max: 64), name: x.str("name", max: 64), os: x.str("os", max: 10), at: x.int64("at"),
+            if let f {
+                guard let name = f["name"] as? String, name == safeName(name) else { continue }
+            }
+            let it = Item(id: id, from: x.str("from", max: 64), name: x.str("name", max: 64), os: x.str("os", max: 10), at: x.int64("at"),
                           to: x.str("to", max: 64).isEmpty ? "*" : x.str("to", max: 64), text: x.str("text", max: Self.maxText),
                           file: f.map { FileInfo(name: $0.str("name", max: 200), size: $0.int64("size"), mime: $0.str("mime", max: 100)) },
                           gone: x.bool("gone"), hid: x.bool("hid"), k: x.int64("k"), delivered: x.str("from", max: 64) == me && x.bool("delivered"))
-            if isItemId(it.id), byId[it.id] == nil { items.append(it); byId[it.id] = it }
+            items.append(it); byId[id] = it
         }
         items.sort { $0.at != $1.at ? $0.at < $1.at : $0.id < $1.id }
     }
@@ -119,9 +124,27 @@ final class Drop: Feature {
         } catch { return false }
     }
 
-    func fileURL(_ x: Item) -> URL? { x.file.map { root.appendingPathComponent("files", isDirectory: true).appendingPathComponent(x.id, isDirectory: true).appendingPathComponent($0.name) } }
+    // A missing component can be created. A link (including a dangling one) cannot
+    // stand in for files, an item's folder or its attachment.
+    private func accepts(_ url: URL, _ type: mode_t) -> Bool {
+        var st = stat()
+        return Darwin.lstat(url.path, &st) == 0 ? st.st_mode & S_IFMT == type : errno == ENOENT
+    }
+
+    private func fileDir(_ id: String) -> URL? {
+        let files = root.appendingPathComponent("files", isDirectory: true)
+        let dir = files.appendingPathComponent(id, isDirectory: true)
+        return accepts(files, S_IFDIR) && accepts(dir, S_IFDIR) ? dir : nil
+    }
+
+    func fileURL(_ x: Item) -> URL? {
+        guard let file = x.file, let dir = fileDir(x.id) else { return nil }
+        let url = dir.appendingPathComponent(file.name, isDirectory: false)
+        return accepts(url, S_IFREG) ? url : nil
+    }
+
     private func dropFile(_ x: Item) {
-        try? FileManager.default.removeItem(at: root.appendingPathComponent("files", isDirectory: true).appendingPathComponent(x.id, isDirectory: true))
+        if x.file != nil, let dir = fileDir(x.id) { try? FileManager.default.removeItem(at: dir) }
         thumbs.removeObject(forKey: x.id as NSString)
     }
 
@@ -290,8 +313,8 @@ final class Drop: Feature {
         // separators become "_" (DEL included, as there).
         var s = String(n.prefix(200))
             .replacingOccurrences(of: "[\u{200b}-\u{200f}\u{202a}-\u{202e}\u{2060}-\u{2069}\u{feff}\u{061c}]", with: "", options: .regularExpression)
-            .replacingOccurrences(of: "[\\\\/:*?\"<>|\\u0000-\\u001f\\u007f]", with: "_", options: .regularExpression)
-        s = s.replacingOccurrences(of: "^\\.+", with: "_", options: .regularExpression).trimmingCharacters(in: .whitespaces)
+            .replacingOccurrences(of: "[\\\\/:*?\"<>|\\p{Cc}]", with: "_", options: .regularExpression)
+        s = s.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "^\\.+", with: "_", options: .regularExpression)
         return s.isEmpty ? "file" : s
     }
 
@@ -360,9 +383,13 @@ final class Drop: Feature {
         k += 1
         let fresh = Item(id: id, from: from, name: j.str("name", max: 64), os: j.str("os", max: 10), at: at, to: to,
                          text: gone ? "" : text, file: gone ? nil : info, gone: gone, hid: false, k: k)
-        if let data, let url = fileURL(fresh) {
+        if let data {
+            guard let url = fileURL(fresh) else { return false }
+            let dir = url.deletingLastPathComponent()
+            let fm = FileManager.default
+            guard (try? fm.createDirectory(at: dir.deletingLastPathComponent(), withIntermediateDirectories: true)) != nil,
+                  (try? fm.createDirectory(at: dir, withIntermediateDirectories: false)) != nil else { return false }
             do {
-                try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try data.write(to: url, options: .atomic)
                 let handle = try FileHandle(forWritingTo: url)
                 defer { try? handle.close() }

@@ -212,13 +212,13 @@ Run the iOS Drop Photos picker fixture on macOS from the repository root:
 swiftc -swift-version 5 ios/TwinDesk/Core/DropPhotos.swift ios/test/drop-photos-unreadable.swift -o /tmp/drop-photos-unreadable && /tmp/drop-photos-unreadable
 ```
 
-Run the offline iOS Drop receipts fixture on macOS from the repository root.
+Run the offline iOS tests for Drop receipts, attachments and Hub file paths on macOS from the repository root.
 
 ```sh
 python3 ios/test/run-drop-receipts.py
 ```
 
-The runner compiles the production receipt logic with real ImageIO and UniformTypeIdentifiers, stubbed app and link boundaries, and disposable storage. It runs outside hosted CI.
+The runner compiles the production Drop logic and Hub file operations with real ImageIO and UniformTypeIdentifiers, stubbed app and link boundaries, and disposable storage. `hub-drop-paths.swift` checks folder operations, transfer paths, live and dangling symlinks, name collisions, and attachment names and IDs on receipt and reload. It runs outside hosted CI.
 
 Run the offline iPhone repeating-work fixture on macOS from the repository root.
 
