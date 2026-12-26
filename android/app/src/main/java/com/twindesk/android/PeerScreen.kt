@@ -1067,6 +1067,22 @@ internal class PeerPictureFrame(context: Context) : FrameLayout(context) {
     }
 }
 
+// Private to one feed. The decoder copies the valid prefix before the next read.
+// Don't retain an unusually large frame for the rest of the stream.
+internal class PeerVideoBuffer {
+    private var scratch = ByteArray(0)
+
+    fun read(input: DataInputStream, length: Int): ByteArray {
+        val limit = 512 * 1024
+        if (length > scratch.size && length <= limit) {
+            scratch = ByteArray((scratch.size * 2).coerceIn(length, limit))
+        }
+        val data = if (length <= scratch.size) scratch else ByteArray(length)
+        input.readFully(data, 0, length)
+        return data
+    }
+}
+
 // The other phone's screen, full screen. Back closes it (and the other phone stops).
 class PeerViewActivity : ComponentActivity(), SurfaceHolder.Callback {
     private lateinit var view: SurfaceView
@@ -1152,11 +1168,12 @@ class PeerViewActivity : ComponentActivity(), SurfaceHolder.Callback {
         ready.await(5, TimeUnit.SECONDS)
         val s = DataInputStream(input)
         val head = ByteArray(12)
+        val bb = ByteBuffer.wrap(head)
+        val frames = PeerVideoBuffer()
         val info = MediaCodec.BufferInfo()
         try {
             while (alive) {
                 s.readFully(head)
-                val bb = ByteBuffer.wrap(head)
                 if (head[0].toInt() and 0x80 != 0) {
                     val w = bb.getInt(4); val h = bb.getInt(8)
                     start(w, h)
@@ -1165,14 +1182,13 @@ class PeerViewActivity : ComponentActivity(), SurfaceHolder.Callback {
                 val flags = bb.getLong(0)
                 val len = bb.getInt(8)
                 if (len <= 0 || len > 8 * 1024 * 1024) break
-                val data = ByteArray(len)
-                s.readFully(data)
+                val data = frames.read(s, len)
                 val c = codec ?: continue
                 val config = flags and (1L shl 62) != 0L
                 val pts = flags and ((1L shl 61) - 1)
                 val i = c.dequeueInputBuffer(50_000)
                 if (i >= 0) {
-                    c.getInputBuffer(i)!!.apply { clear(); put(data) }
+                    c.getInputBuffer(i)!!.apply { clear(); put(data, 0, len) }
                     c.queueInputBuffer(i, 0, len, pts, if (config) MediaCodec.BUFFER_FLAG_CODEC_CONFIG else 0)
                 }
                 while (true) {
@@ -1211,6 +1227,14 @@ class PeerViewActivity : ComponentActivity(), SurfaceHolder.Callback {
         frame.videoHeight = h
         frame.requestLayout()
     }
+}
+
+// AudioTrack consumes this prefix synchronously, before the playback worker decodes again.
+internal fun readPeerPcm(output: ByteBuffer, offset: Int, size: Int, pcm: ByteArray): Int {
+    val length = minOf(size, pcm.size)
+    output.position(offset)
+    output.get(pcm, 0, length)
+    return length
 }
 
 class PeerAudioPlayer {
@@ -1377,18 +1401,17 @@ class PeerAudioPlayer {
             val (cType, data) = item
             val t = track ?: continue
 
-            val pcmBytes: ByteArray? = if (cType == "pcm" || codec == null) {
-                data
-            } else {
+            val raw = cType == "pcm" || codec == null
+            val length = if (raw) data.size else {
                 decodeOpus(data, ptsUs, info, pcmOut).also { ptsUs += 20000L }
             }
 
-            if (pcmBytes != null && pcmBytes.isNotEmpty()) {
-                t.write(pcmBytes, 0, pcmBytes.size)
+            if (length > 0) {
+                t.write(if (raw) data else pcmOut, 0, length)
                 lastWriteTime = System.currentTimeMillis()
                 val prebufferTarget = (RATE * CHANNELS * BYTES_PER_SAMPLE * CUSHION_MS) / 1000
                 if (prebuffering) {
-                    bufferedBytes += pcmBytes.size
+                    bufferedBytes += length
                     if (bufferedBytes >= prebufferTarget) {
                         runCatching { t.play() }
                         prebuffering = false
@@ -1404,8 +1427,8 @@ class PeerAudioPlayer {
         }
     }
 
-    private fun decodeOpus(data: ByteArray, pts: Long, info: MediaCodec.BufferInfo, pcmOut: ByteArray): ByteArray? {
-        val c = codec ?: return null
+    private fun decodeOpus(data: ByteArray, pts: Long, info: MediaCodec.BufferInfo, pcmOut: ByteArray): Int {
+        val c = codec ?: return 0
         return try {
             val inputIdx = c.dequeueInputBuffer(10_000)
             if (inputIdx >= 0) {
@@ -1416,7 +1439,7 @@ class PeerAudioPlayer {
                     c.queueInputBuffer(inputIdx, 0, data.size, pts, 0)
                 }
             }
-            var result: ByteArray? = null
+            var length = 0
             while (running) {
                 val outIdx = c.dequeueOutputBuffer(info, 0)
                 if (outIdx < 0) {
@@ -1426,19 +1449,16 @@ class PeerAudioPlayer {
                 if (info.size > 0) {
                     val outBuf = c.getOutputBuffer(outIdx)
                     if (outBuf != null) {
-                        val len = minOf(info.size, pcmOut.size)
-                        outBuf.position(info.offset)
-                        outBuf.get(pcmOut, 0, len)
-                        result = pcmOut.copyOf(len)
+                        length = readPeerPcm(outBuf, info.offset, info.size, pcmOut)
                     }
                 }
                 c.releaseOutputBuffer(outIdx, false)
-                if (result != null) break
+                if (length > 0) break
             }
-            result
+            length
         } catch (e: Exception) {
             Log.w("TwinDesk", "opus decode: ${e.message}")
-            null
+            0
         }
     }
 
