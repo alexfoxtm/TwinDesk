@@ -365,4 +365,35 @@ modal.sync({ updates: offer });
 assert.equal(refs().linkBtn.disabled, false);
 assert.notEqual(content.firstElementChild._refs.lead.textContent, failure);
 
+// A tray install closes the dialog. Dismissing the offer must not hide a later failure.
+modal.hide();
+actions.length = 0;
+const install = { ...offer, installable: true };
+const banner = content.firstElementChild;
+const dismiss = banner.querySelectorAll('button').find((b) => b.title === 'Dismiss banner');
+modal.sync({ updates: install });
+dismiss.onclick();
+modal.show();
+refs().updateBtn.onclick();
+assert.equal(overlay.hidden, true);
+modal.sync({ updates: { ...install, stage: 'downloading' } });
+assert.equal(banner.hidden, true, 'the offer stays dismissed during the download');
+const failed = { ...install, installError: 'Download failed' };
+modal.sync({ updates: failed });
+assert.equal(banner.hidden, false);
+assert.equal(banner._refs.lead.textContent, failed.installError);
+assert.equal(banner._refs.getBtn.disabled, false);
+banner._refs.getBtn.onclick();
+assert.deepEqual(actions, ['update', 'update']);
+modal.sync({ updates: install });
+assert.equal(banner.hidden, true, 'clearing the failure respects the original dismissal');
+modal.sync({ updates: failed });
+assert.equal(banner.hidden, false, 'a failed retry is visible again');
+dismiss.onclick();
+modal.sync({ updates: { ...failed } });
+assert.equal(banner.hidden, true, 'a state refresh respects dismissal of this failure');
+modal.sync({ updates: install });
+modal.sync({ updates: failed });
+assert.equal(banner.hidden, false, 'dismissing a failure does not silence the next attempt');
+
 console.log('ui-updater-modal: synthetic releases render their own versions and notes');

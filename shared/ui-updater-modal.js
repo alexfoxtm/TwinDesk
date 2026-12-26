@@ -15,6 +15,7 @@
   let lastUpdates = null;
   let dismissedPromptFor = '';
   let bannerDismissedFor = '';
+  let errorDismissed = false;
 
   function escapeHtml(str) {
     return String(str || '')
@@ -352,6 +353,7 @@
     closeBtn.setAttribute('aria-label', t('Dismiss banner'));
     closeBtn.onclick = () => {
       banner.hidden = true;
+      errorDismissed = !!lastUpdates?.installError;
       if (lastUpdates && lastUpdates.latest) {
         bannerDismissedFor = lastUpdates.latest;
       }
@@ -518,13 +520,16 @@
   function syncState(state) {
     if (!state || !state.updates) return;
     const u = state.updates;
+    // Dismissing an error lasts through refreshes, but not a retry or a different release.
+    if (u.latest !== lastUpdates?.latest || u.installError !== lastUpdates?.installError) errorDismissed = false;
     lastUpdates = u;
 
     createElements();
 
     // Check banner visibility
     if (banner && banner._refs) {
-      const showBanner = u.available && !u.skipped && bannerDismissedFor !== u.latest;
+      const showBanner = u.installError ? !errorDismissed
+        : u.available && !u.skipped && bannerDismissedFor !== u.latest;
       banner.hidden = !showBanner;
       if (showBanner) {
         const lead = u.installError || t('TwinDesk {version} is available.', { version: u.latest });
