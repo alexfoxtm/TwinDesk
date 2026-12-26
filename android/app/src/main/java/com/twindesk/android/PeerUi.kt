@@ -557,6 +557,19 @@ private fun androidx.compose.foundation.layout.ColumnScope.BigPhoto(peer: Peer, 
     }
 }
 
+// Extract each sort key once. Keep the original rows and the wire order for equal keys.
+internal fun sortedPeerFiles(items: JSONArray?): List<JSONObject> {
+    if (items == null) return emptyList()
+    class Entry(val row: JSONObject) {
+        val directory = row.optBoolean("dir")
+        val name = row.optString("name").lowercase()
+    }
+    val entries = ArrayList<Entry>(items.length())
+    for (i in 0 until items.length()) items.optJSONObject(i)?.let { entries.add(Entry(it)) }
+    entries.sortWith(compareByDescending<Entry> { it.directory }.thenBy { it.name })
+    return entries.map { it.row }
+}
+
 @Composable
 private fun androidx.compose.foundation.layout.ColumnScope.FilesBrowse(peer: Peer) {
     var path by rememberSaveable { mutableStateOf("") } // the folder being browsed survives a fold
@@ -571,7 +584,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.FilesBrowse(peer: Pee
     val res = r
     if (res == null) return Text("Loading…", color = pal.muted)
     Problem(peer, res, "files") { load++ }
-    val list = res.optJSONArray("items").objects().sortedWith(compareByDescending<JSONObject> { it.optBoolean("dir") }.thenBy { it.optString("name").lowercase() })
+    val list = remember(res) { sortedPeerFiles(res.optJSONArray("items")) }
     LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
         items(list) { f ->
             val dir = f.optBoolean("dir")

@@ -56,11 +56,24 @@ object NavOrder {
 
     data class Saved(val order: List<String>, val bar: Int)
 
-    fun load(store: Store): Saved? = runCatching {
-        val o = JSONObject(store.prefsString(KEY, ""))
-        val a = o.getJSONArray("order")
-        Saved((0 until a.length()).map { a.getString(it) }.distinct(), o.optInt("bar", 4).coerceIn(MIN_BAR, MAX_BAR))
-    }.getOrNull()?.takeIf { it.order.isNotEmpty() }
+    // The bar and sidebar read the same preference several times per redraw. Publish the
+    // text and its immutable result together, including the default (no saved order).
+    @Volatile private var cached: Pair<String, Saved?> = "" to null
+
+    fun load(store: Store): Saved? = runCatching { decode(store.prefsString(KEY, "")) }.getOrNull()
+
+    internal fun decode(raw: String): Saved? {
+        val previous = cached
+        if (previous.first == raw) return previous.second
+        val saved = runCatching {
+            val o = JSONObject(raw)
+            val a = o.getJSONArray("order")
+            val order = (0 until a.length()).map { a.getString(it) }.distinct()
+            Saved(java.util.Collections.unmodifiableList(order), o.optInt("bar", 4).coerceIn(MIN_BAR, MAX_BAR))
+        }.getOrNull()?.takeIf { it.order.isNotEmpty() }
+        cached = raw to saved
+        return saved
+    }
 
     fun save(store: Store, order: List<String>, bar: Int) {
         store.setPrefsString(KEY, JSONObject().put("order", JSONArray(order)).put("bar", bar.coerceIn(MIN_BAR, MAX_BAR)).toString())

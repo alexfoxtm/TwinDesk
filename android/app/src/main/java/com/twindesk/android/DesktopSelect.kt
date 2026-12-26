@@ -22,6 +22,7 @@ object DesktopSelect {
 
     private val SPACE_ID = Regex("^[0-9]{1,20}$")
     private val DISPLAY_ID = Regex("^[0-9]{1,16}$")
+    private val NAME_SEPARATORS = Regex("[\\s\\u0000-\\u001f\\u007f\\u200b-\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ufeff]+")
 
     data class WireDisplay(
         val id: String,
@@ -268,10 +269,5 @@ object DesktopSelect {
         return if (SPACE_ID.matches(v) && v != "0") v else null
     }
 
-    private fun cleanName(name: String): String {
-        val cleaned = name.replace(Regex("[\\u0000-\\u001f\\u007f\\u200b-\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ufeff]"), " ")
-            .replace(Regex("\\s+"), " ")
-            .trim()
-        return cleaned.take(60)
-    }
+    internal fun cleanName(name: String) = name.replace(NAME_SEPARATORS, " ").trim().take(60)
 }
