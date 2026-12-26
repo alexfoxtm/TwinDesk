@@ -2106,12 +2106,15 @@ class Drop extends EventEmitter {
   // Files on their way: a batch (Send files, a paste) as one entry, {count, done, bytes, got, at}; the
   // others one by one (the first few: a drag of 10,000 files isn't 10,000 lines).
   get view() {
-    const batches = new Map([...this.batches].map(([id, b]) => [id, { batch: id, kind: b.kind, count: b.count, done: b.done, bytes: b.bytes, got: b.doneBytes, at: b.at }]));
+    const batches = this.batches.size ? new Map() : null;
+    for (const [id, b] of this.batches) {
+      batches.set(id, { batch: id, kind: b.kind, count: b.count, done: b.done, bytes: b.bytes, got: b.doneBytes, at: b.at });
+    }
     const receiving = [];
     let more = 0;
     for (const t of this.active.values()) {
       if (t.folderSync) continue;
-      const b = t.batch && batches.get(t.batch);
+      const b = t.batch && batches?.get(t.batch);
       if (b) b.got += t.settled || t.discarded ? 0 : t.got;
       else if (receiving.length < 5) receiving.push({ name: t.name, size: t.size, got: t.got });
       else more++;
@@ -2119,7 +2122,7 @@ class Drop extends EventEmitter {
     return {
       receiving,
       receivingMore: more,
-      inBatches: [...batches.values()],
+      inBatches: batches ? [...batches.values()] : [],
       recent: this.recent,
       defaultFolder: DOWNLOADS,
     };

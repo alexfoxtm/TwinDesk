@@ -305,9 +305,21 @@ class Kvm extends EventEmitter {
     return (byPeer[id] !== undefined && Portals.normalize(byPeer[id], { local: id === Portals.LOCAL_PEER })) || [];
   }
 
-  _remotePortalSources() {
-    return Object.keys(this.cfg.portalsByPeer || {}).filter((id) => id !== Portals.LOCAL_PEER)
-      .flatMap((id) => this.rulesFor(id).map((rule) => rule.source));
+  _remotePortalSources(peers) {
+    // Reuse this view's normalized rules, but keep reserved endpoints independent of editable rules.
+    const visible = peers && new Map();
+    const sources = [];
+    try {
+      if (peers) for (const peer of peers) visible.set(peer.id, peer.rules);
+      for (const id of Object.keys(this.cfg.portalsByPeer || {})) {
+        if (id === Portals.LOCAL_PEER) continue;
+        const rules = visible?.get(id);
+        for (const rule of rules || this.rulesFor(id)) sources.push(rules ? { ...rule.source } : rule.source);
+      }
+      return sources;
+    } finally {
+      visible?.clear();
+    }
   }
 
   // What the helper watches: every usable rule towards a computer we may drive now, plus local rules
@@ -352,7 +364,7 @@ class Kvm extends EventEmitter {
       return { id, name: (sess && sess.displayName && sess.displayName()) || id, os: this._peerOs(id), displays: this._theirDisplays(id, displays), rules: this.rulesFor(id) };
     });
     if (this.helperLocalPortals && (mine.length >= 2 || localRules.length > 0)) {
-      peers.push({ id: Portals.LOCAL_PEER, name: 'This Mac', os: P.OS.MAC, local: true, displays: mine, rules: localRules, reservedSources: this._remotePortalSources() });
+      peers.push({ id: Portals.LOCAL_PEER, name: 'This Mac', os: P.OS.MAC, local: true, displays: mine, rules: localRules, reservedSources: this._remotePortalSources(peers) });
     }
     return {
       supported: this.helperPortalVersion === PORTAL_VERSION,
