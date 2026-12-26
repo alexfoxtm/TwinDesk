@@ -58,6 +58,8 @@ jobs:
           distribution: temurin
           java-version: 21
 
+      - uses: gradle/actions/setup-gradle@v4
+
       # Signed with the ANDROID_KEYSTORE secret when it's there, so the APKs install over the ones
       # people already have (and the computers can install the full one over the standard one).
       # Without it they're signed with this runner's own debug key: fine to try, but they won't
