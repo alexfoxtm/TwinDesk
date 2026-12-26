@@ -25,6 +25,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
+import java.nio.file.Files.isSymbolicLink
+import java.nio.file.Path
 import java.util.UUID
 
 class Drop(core: Core) : Feature(core) {
@@ -155,16 +157,21 @@ class Drop(core: Core) : Feature(core) {
             val a = j.optJSONArray("items") ?: JSONArray()
             for (i in 0 until a.length()) {
                 val x = a.optJSONObject(i) ?: continue
-                val f = x.optJSONObject("file")
-                val it = Item(x.str("id", 64), x.str("from", 64), x.str("name", 64), x.str("os", 10), x.optLong("at"), x.str("to", 64).ifEmpty { "*" },
-                    x.str("text", MAX_TEXT), f?.let { FileInfo(it.str("name", 200), it.optLong("size"), it.str("mime", 100)) },
+                val id = x.opt("id") as? String ?: continue
+                if (!ITEM_ID.matches(id) || byId.containsKey(id)) continue
+                val file = if (x.has("file")) {
+                    val f = x.optJSONObject("file") ?: continue
+                    val name = f.opt("name") as? String ?: continue
+                    val size = f.optLong("size", -1)
+                    if (name != safeName(name) || size !in 0..MAX_FILE.toLong()) continue
+                    FileInfo(name, size, f.str("mime", 100))
+                } else null
+                val it = Item(id, x.str("from", 64), x.str("name", 64), x.str("os", 10), x.optLong("at"), x.str("to", 64).ifEmpty { "*" },
+                    x.str("text", MAX_TEXT), file,
                     x.optBoolean("gone"), x.optBoolean("hid"), x.optLong("k"), x.optBoolean("delivered"))
-                val file = it.file
-                if (ITEM_ID.matches(it.id) && ID.matches(it.from) && (it.to == "*" || ID.matches(it.to)) &&
-                mine(it.to, it.from) && it.at > 0 && !byId.containsKey(it.id) &&
-                (file == null || (file.name == safeName(file.name) && file.size in 0..MAX_FILE.toLong()))) {
-                items.add(it); byId[it.id] = it
-            }
+                if (ID.matches(it.from) && (it.to == "*" || ID.matches(it.to)) && mine(it.to, it.from) && it.at > 0) {
+                    items.add(it); byId[it.id] = it
+                }
             }
             items.sortWith(compareBy<Item>({ it.at }, { it.id }))
         }
@@ -200,8 +207,37 @@ class Drop(core: Core) : Feature(core) {
         }.getOrDefault(false)
     }
 
-    fun fileOf(x: Item): File? = x.file?.let { File(File(File(root, "files"), x.id), it.name) }
-    private fun dropFile(x: Item) { File(File(root, "files"), x.id).deleteRecursively(); synchronized(thumbs) { thumbs.remove(x.id) } }
+    // Keep the last component unresolved so cleanup can unlink a replaced item directory.
+    private fun itemDir(id: String): Path? {
+        val files = File(root, "files")
+        if (!ITEM_ID.matches(id) || isSymbolicLink(root.toPath()) || isSymbolicLink(files.toPath())) return null
+        return files.canonicalFile.toPath().resolve(id)
+    }
+
+    fun fileOf(x: Item): File? = runCatching {
+        val name = x.file?.name ?: return null
+        if (name != safeName(name)) return null
+        val dir = itemDir(x.id) ?: return null
+        val path = dir.resolve(name)
+        if (isSymbolicLink(dir) || isSymbolicLink(path)) return null
+        path.toFile().takeIf { it.canonicalFile.toPath().parent == dir }
+    }.getOrNull()
+
+    private fun safeDelete(f: File, base: Path) {
+        if (isSymbolicLink(f.toPath())) {
+            if (f.parentFile?.canonicalFile?.toPath()?.startsWith(base) != true) return
+        } else {
+            val path = f.canonicalFile.toPath()
+            if (path == base || !path.startsWith(base)) return
+            if (f.isDirectory) f.listFiles()?.forEach { safeDelete(it, base) }
+        }
+        f.delete()
+    }
+
+    private fun dropFile(x: Item) {
+        runCatching { itemDir(x.id)?.let { safeDelete(it.toFile(), it.parent) } }
+        synchronized(thumbs) { thumbs.remove(x.id) }
+    }
 
     private fun insert(it: Item) {
         var i = items.size
@@ -370,8 +406,8 @@ class Drop(core: Core) : Feature(core) {
     // read as a different one ("Report\u202efdp.exe" showing as "Reportexe.pdf"). DEL joins the controls.
     private fun safeName(n: String) = wholeChars(n)
         .replace(Regex("[\\u200b-\\u200f\\u202a-\\u202e\\u2060-\\u2069\\ufeff\\u061c]"), "")
-        .replace(Regex("[\\\\/:*?\"<>|\\u0000-\\u001f\\u007f]"), "_")
-        .replace(LEADING_DOTS, "_").trim().ifEmpty { "file" }.let(::cutName)
+        .replace(Regex("[\\\\/:*?\"<>|\\u0000-\\u001f\\u007f-\\u009f]"), "_")
+        .trim().replace(LEADING_DOTS, "_").ifEmpty { "file" }.let(::cutName)
 
     // A receipt means the complete valid item is saved here. Reading it is independent.
     @Synchronized private fun acknowledge(items: List<Item>, owner: Owner) {
@@ -403,6 +439,8 @@ class Drop(core: Core) : Feature(core) {
             var data: ByteArray? = null
             if (j.has("file") && j.optJSONObject("file") == null) return false
             j.optJSONObject("file")?.let { f ->
+                val name = f.opt("name") as? String ?: return false
+                if (name == "." || name == ".." || '/' in name || '\\' in name) return false
                 val size = f.optLong("size", -1)
                 if (size < 0 || size > MAX_FILE) return false
                 val encoded = f.opt("data") as? String ?: return false
@@ -410,7 +448,7 @@ class Drop(core: Core) : Feature(core) {
                     !encoded.matches(Regex("[A-Za-z0-9+/]*={0,2}"))) return false
                 data = runCatching { Base64.decode(encoded, Base64.DEFAULT) }.getOrNull() ?: return false
                 if (data!!.size.toLong() != size) return false
-                info = FileInfo(safeName(f.str("name", 200)), size, f.str("mime", 100))
+                info = FileInfo(safeName(name.take(200)), size, f.str("mime", 100))
             }
             val text = j.str("text", MAX_TEXT)
             if (!gone && text.isEmpty() && info == null) return false
@@ -433,7 +471,9 @@ class Drop(core: Core) : Feature(core) {
             if (from == me && !gone) return false // ours, gone from here: not back
             fresh = Item(id, from, j.str("name", 64), j.str("os", 10), at, to, if (gone) "" else text, if (gone) null else info, gone, false, ++k)
             if (info != null && !gone) runCatching {
-                fileOf(fresh)!!.apply { parentFile?.mkdirs() }.outputStream().use { output -> output.write(data!!); output.fd.sync() }
+                val file = fileOf(fresh) ?: return false
+                file.parentFile?.mkdirs()
+                file.outputStream().use { output -> output.write(data!!); output.fd.sync() }
             }.onFailure { return false }
             insert(fresh)
             save()

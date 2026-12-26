@@ -12,6 +12,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.io.File
+import java.nio.file.Files.createSymbolicLink
+import java.nio.file.Files.isSymbolicLink
 import java.util.concurrent.ExecutorService
 
 @RunWith(RobolectricTestRunner::class)
@@ -87,6 +89,65 @@ class DropTest {
         val reopened = Drop(core)
         assertTrue(reopened.view().single { it.id == addressed.id }.delivered)
         reopened.onClosed()
+    }
+
+    @Test fun unsafeAttachmentPathsAreRejectedOnReceiveAndReload() = withCore { core ->
+        fun item(id: String, name: String) = JSONObject().put("id", id).put("from", "mac-a")
+            .put("at", 1L).put("to", core.store.deviceId)
+            .put("file", JSONObject().put("name", name).put("size", 1).put("data", "YQ=="))
+        val batch = JSONArray()
+        for (id in listOf("../outside", "sub/path", "sub\\path", "a".repeat(64) + "/bad"))
+            batch.put(item(id, "test.txt"))
+        for ((i, name) in listOf("../outside", "sub/path", "sub\\path", ".", "..", "a".repeat(200) + "/bad").withIndex())
+            batch.put(item("unsafe-$i", name))
+        val id = "12345678-abcd-1234-abcd-123456789012"
+        batch.put(item(id, "report.pdf"))
+        val room = File(core.ctx.filesDir, "drop/room.json")
+        room.parentFile!!.mkdirs()
+        room.writeText(JSONObject().put("items", batch).toString())
+        assertEquals(id, Drop(core).view().single().id)
+        assertTrue(room.delete())
+
+        val socket = RecordingSocket()
+        connect(core, socket)
+        val route = requireNotNull(core.link.currentTrustedRoute())
+        core.drop.setOn(true)
+        core.drop.onMessage(Drop.MSGS, JSONObject().put("items", batch), route)
+        waitUntil { socket.frames.map(::JSONObject).any { it.optString("t") == Drop.ACK && it.optString("id") == id } }
+        val received = core.drop.view().single()
+        assertEquals("a", core.drop.fileOf(received)!!.readText())
+        for (name in listOf("../outside", "sub\\path", ".", "..", "a\u0085b")) {
+            received.file = Drop.FileInfo(name, 1, "text/plain")
+            assertNull(core.drop.fileOf(received))
+        }
+    }
+
+    @Test fun deletingAnAttachmentLeavesSymlinkTargetsUntouched() = withCore { core ->
+        core.drop.setOn(true)
+        val outside = File(core.ctx.cacheDir, "outside").apply { mkdirs() }
+        val keep = File(outside, "keep.txt").apply { writeText("keep") }
+        core.drop.postFiles("*", listOf(Uri.fromFile(keep), Uri.fromFile(keep)))
+        waitUntil { core.drop.view().size == 2 }
+        val (item, other) = core.drop.view()
+        val file = requireNotNull(core.drop.fileOf(item))
+        val dir = file.parentFile!!
+        assertEquals("keep", file.readText())
+        assertTrue(file.delete())
+        createSymbolicLink(file.toPath(), keep.toPath())
+        createSymbolicLink(File(dir, "nested").toPath(), outside.toPath())
+        assertNull(core.drop.fileOf(item))
+        core.drop.del(item.id, false)
+        assertFalse(dir.exists())
+        assertEquals("keep", keep.readText())
+
+        val second = requireNotNull(core.drop.fileOf(other))
+        assertTrue(second.delete())
+        assertTrue(second.parentFile!!.delete())
+        val link = createSymbolicLink(second.parentFile!!.toPath(), outside.toPath())
+        assertNull(core.drop.fileOf(other))
+        core.drop.del(other.id, false)
+        assertFalse(isSymbolicLink(link))
+        assertEquals("keep", keep.readText())
     }
 
     @Test fun receivedFileNameDropsBidiAndInvisibleMarksAndMapsControls() = withCore { core ->
