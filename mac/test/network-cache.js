@@ -116,6 +116,14 @@ async function run(ctx, mode = 'mac', extraEnv = {}) {
   return { status: r.status, text: r.stdout + r.stderr };
 }
 
+// No competing process in these cases. Record every grace/retry without
+// waiting for a lock whose contents only this fixture can change.
+function recordWaits(ctx) {
+  fs.writeFileSync(path.join(ctx.bin, 'sleep'), `#!/bin/bash
+echo "$1" >> "$HOME/waits"
+`, { mode: 0o755 });
+}
+
 // Only refusal cases can use two attempts. Recovery may need another pass to book the lock.
 const refusal = { TWINDESK_NETWORK_LOCK_WAIT: '2' };
 
@@ -141,8 +149,9 @@ function cacheTest(name, fn, { skip = false, timeout = 300000 } = {}) {
   cases.push(() => test(name, { skip: process.platform !== 'darwin' || skip, timeout }, fn));
 }
 
-// Start the long booking race alongside the other independent checkouts.
+// Start both long races alongside the other independent checkouts.
 cacheTest('a late booking never overwrites a live owner', lateBooking);
+cacheTest('an ownerless claim does not wedge two reclaimers', competingReclaimers);
 
 cacheTest('the network cache is used only when it is whole and is repaired when it is ours', async () => {
   const ctx = checkout();
@@ -246,12 +255,14 @@ cacheTest('an abandoned or dead lock is taken, a live one is not', async () => {
     assert.equal(r.status, 0, r.text);
     const key = path.basename(cachedLink(ctx));
     const lockdir = path.join(ctx.cache, `.lock.${key}`);
+    recordWaits(ctx);
     const runShort = () => run(ctx, 'mac', { TWINDESK_NETWORK_LOCK_WAIT: '5' });
     fs.rmSync(path.join(ctx.cache, key)); // it has to publish, so it has to take the lock
     // No owner: made but never booked (a kill in between). Taken after the grace.
     fs.mkdirSync(lockdir);
     r = await runShort();
     assert.equal(r.status, 0, r.text);
+    assert.match(fs.readFileSync(path.join(ctx.tmp, 'waits'), 'utf8'), /^2\n/, 'ownerless grace');
     // A dead owner: its process is gone.
     fs.rmSync(lockdir, { recursive: true, force: true });
     fs.rmSync(path.join(ctx.cache, key));
@@ -446,6 +457,7 @@ cacheTest('a live owner this user may not signal is not stolen', async () => {
     fs.rmSync(path.join(ctx.cache, key)); // it has to publish, so it has to take the lock
     fs.mkdirSync(lockdir);
     fs.writeFileSync(path.join(lockdir, 'owner'), '1 token\n');
+    recordWaits(ctx);
     const out = await run(ctx, 'mac', { TWINDESK_NETWORK_LOCK_WAIT: '3' });
     assert.notEqual(out.status, 0);
     assert.match(out.text, /Another build holds/);
@@ -501,11 +513,7 @@ async function ownerScenario(owner, before, check, extraEnv = {}) {
     fs.mkdirSync(lockdir);
     if (owner !== null) fs.writeFileSync(path.join(lockdir, 'owner'), owner);
     if (before) before(ctx, lockdir);
-    // No competing process in these cases. Record every grace/retry without
-    // waiting for a lock whose contents only this fixture can change.
-    fs.writeFileSync(path.join(ctx.bin, 'sleep'), `#!/bin/bash
-echo "$1" >> "$HOME/waits"
-`, { mode: 0o755 });
+    recordWaits(ctx);
     const env = typeof extraEnv === 'function' ? extraEnv(ctx) : extraEnv;
     check(await run(ctx, 'mac', { TWINDESK_NETWORK_LOCK_WAIT: '5', ...env }), lockdir, ctx);
     if (owner === null) assert.match(fs.readFileSync(path.join(ctx.tmp, 'waits'), 'utf8'), /^2\n/, 'ownerless grace');
@@ -864,7 +872,7 @@ cacheTest('an ownerless claim gets its grace and is dropped', async () => {
   });
 });
 
-cacheTest('an ownerless claim does not wedge two reclaimers', async () => {
+async function competingReclaimers() {
   const ctx = checkout();
   try {
     let r = await run(ctx);
@@ -899,7 +907,7 @@ cacheTest('an ownerless claim does not wedge two reclaimers', async () => {
   } finally {
     fs.rmSync(ctx.tmp, { recursive: true, force: true });
   }
-});
+}
 
 async function lateBooking() {
   const ctx = checkout();

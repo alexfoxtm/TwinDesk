@@ -14,7 +14,6 @@ const path = require('path');
 const { WebSocketServer } = require('ws');
 const P = require('../../../shared/protocol.js');
 const overlappingDials = require('../../../shared/test/lib/mesh-overlapping-dials.js');
-const { runTests } = require('./lib/run.js');
 const { Peer } = require('../peer.js');
 const { node, close, waitFor, pair, linked, socketCount, loadTestCert, closeDirect, hello } = require('./lib/mesh.js');
 const directStore = require('../../store.js');
@@ -34,6 +33,8 @@ async function mutual(opts = {}) {
   return { lo, hi };
 }
 
+const { describe, test: run, after } = require('node:test');
+const { startClock } = require('./lib/run.js');
 const tests = [];
 const test = (name, fn) => tests.push([name, fn]);
 
@@ -150,7 +151,9 @@ test('Connect in the paired list brings a two-way pair back after Disconnect', a
       await waitFor(() => linked(lo, hi) && socketCount(lo, hi) === 1, 'one link');
       const [host, guest] = hi.links.get(LO).authed ? [lo, hi] : [hi, lo];
       disconnect(host, guest);
-      await waitFor(() => !linked(lo, hi) && host.server.clients.size === 0, 'the link to go down');
+      // Either end can observe the close first. Both must be down before pressing
+      // Connect, or the guest can still report an active session and ignore it.
+      await waitFor(() => !linked(lo, hi) && host.server.clients.size === 0 && socketCount(lo, hi) === 0, 'the link to go down');
       const [on, peer] = presses === 'the other side' ? [guest, host] : [host, guest];
       const invites = [];
       actionsOf(on, peer, invites).pairWith(peer.id);
@@ -387,7 +390,8 @@ async function directMac(id, m) {
   };
 }
 
-test('Connect to a Mac in Direct mode, which dials on the invite, makes one session and drops none', async () => {
+// This longer matrix owns the Direct store and runs serially alongside the Mesh-only cases.
+tests.unshift(['Connect to a Mac in Direct mode, which dials on the invite, makes one session and drops none', async () => {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'twindesk-tiebreak-direct-'));
   directStore.init(profile);
   try {
@@ -430,6 +434,11 @@ test('Connect to a Mac in Direct mode, which dials on the invite, makes one sess
   } finally {
     fs.rmSync(profile, { recursive: true, force: true });
   }
-});
+}]);
 
-runTests(tests, { virtualTime: true });
+// Each case has its own loopback servers and fixture state. Share one clock
+// so overlapping waits still run every application timer and assertion.
+after(startClock());
+describe('link arbitration', { concurrency: 4 }, () => {
+  for (const [name, fn] of tests) run(name, fn);
+});

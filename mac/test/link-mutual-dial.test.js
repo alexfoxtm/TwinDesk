@@ -24,6 +24,7 @@ const { Server } = require('../server.js');
 const { Pairing } = require('../pairing.js');
 const { Link } = require('../link.js');
 const { Peer } = require('../peer.js');
+const { startClock } = require('../mesh/test/lib/run.js');
 const { loadTestCert, waitFor } = require('../mesh/test/lib/mesh.js');
 
 const LO = 'a'.repeat(32); // smaller id
@@ -35,6 +36,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'twindesk-mutual-dial-'));
 store.init(profile);
+// Advance the path lags, reconnect timers and both observation windows together.
+test.after(startClock());
 test.after(() => fs.rmSync(profile, { recursive: true, force: true }));
 
 async function mac(id, others, lag) {

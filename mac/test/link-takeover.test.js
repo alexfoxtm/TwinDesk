@@ -24,6 +24,7 @@ const { Server } = require('../server.js');
 const { Pairing } = require('../pairing.js');
 const { Link } = require('../link.js');
 const { Link: MeshLink } = require('../mesh/link.js');
+const { startClock } = require('../mesh/test/lib/run.js');
 const { loadTestCert, closeDirect, hello, waitFor } = require('../mesh/test/lib/mesh.js');
 
 const ME = 'cccccccc-0000-4000-8000-000000000009';
@@ -73,7 +74,14 @@ function watched(t, link, hostOf) {
   const hellos = [];
   const raw = link._raw;
   link._raw = function (m) { if (m.t === P.T.HELLO) hellos.push([hostOf(), !!m.takeover]); return raw.call(this, m); };
-  t.after(() => (link.destroy ? link.destroy() : link.stop()));
+  // Finish the close on the clock that armed its timer, before the next test can switch clocks.
+  t.after(async () => {
+    const ws = link.ws;
+    const closed = ws && ws.readyState !== ws.CLOSED && new Promise(resolve => ws.once('close', resolve));
+    if (link.destroy) link.destroy();
+    else link.stop();
+    await closed;
+  });
   return hellos;
 }
 
@@ -347,6 +355,7 @@ async function stranger(t) {
 }
 
 test('Direct: a given address where something else answers is not saved, and the known one is tried', async (t) => {
+  t.after(startClock()); // Keep the full backoff between the failed and stored addresses.
   const a = await busyHost(t, A);
   const wrong = await stranger(t);
   const { link, hellos } = direct(t, [entry(A, a.port)]);
@@ -1065,6 +1074,7 @@ test('ipc.js: switching from a phone to B reserves B immediately so poke() dials
 });
 
 test('Direct: switching from two-way Mac A to B refuses A\'s reverse poke while B\'s first address fails, and still allows B', async (t) => {
+  t.after(startClock()); // Keep the full backoff between the failed and stored addresses.
   const a = await busyHost(t, A);
   const b = await busyHost(t, B);
   const deadB = await freePort();

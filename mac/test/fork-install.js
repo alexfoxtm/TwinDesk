@@ -3,7 +3,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { spawnSync } = require('node:child_process');
+const { execFile, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -290,7 +290,7 @@ printf 'new-apk-bytes\\n' > app/build/outputs/apk/full/release/app-full-release.
 
 function run(ctx, args, extra) {
   write(path.join(ctx.stubDir, 'clock'), String(Math.floor(Date.now() / 1000)));
-  const result = spawnSync(bash, [path.join(ctx.root, 'mac/fork-install.sh'), ...args], {
+  const options = {
     env: {
       PATH: `${ctx.bin}${path.delimiter}/usr/bin${path.delimiter}/bin`,
       HOME: path.join(ctx.tmp, 'home'),
@@ -307,8 +307,13 @@ function run(ctx, args, extra) {
       ...extra,
     },
     encoding: 'utf8',
+  };
+  return new Promise((resolve, reject) => {
+    execFile(bash, [path.join(ctx.root, 'mac/fork-install.sh'), ...args], options, (error, stdout, stderr) => {
+      if (error && !Number.isInteger(error.code)) return reject(error);
+      resolve({ status: error ? error.code : 0, stdout, stderr });
+    });
   });
-  return result;
 }
 
 function placeBuiltApp(ctx, apkBytes) {
@@ -353,7 +358,7 @@ function selectedApk(root) {
   return result.stdout.trim();
 }
 
-function main() {
+async function main() {
   const script = fs.readFileSync(repoScript, 'utf8');
   const build = fs.readFileSync(repoBuild, 'utf8');
   assert.match(build, /ls "\$ROOT"\/android\/dist\/\*-full\.apk 2>\/dev\/null \| sort \| tail -1/);
@@ -373,13 +378,24 @@ function main() {
   assert.notEqual(unknown.status, 0);
   assert.match(unknown.stderr, /unknown flag/);
 
-  const dry = makeCheckout();
-  try {
+  // Each scenario owns its checkout, stubs, log and clock. Keep repeated
+  // invocations on the same checkout in order, with at most four installers live.
+  const cases = [];
+  const scenario = (fn) => cases.push(async () => {
+    const ctx = makeCheckout();
+    try {
+      await fn(ctx);
+    } finally {
+      fs.rmSync(ctx.tmp, { recursive: true, force: true });
+    }
+  });
+
+  scenario(async (dry) => {
     write(path.join(dry.root, 'android/dist/twindesk-full-3.2.1-zzzzzzzz-full.apk'), 'old');
     write(path.join(dry.root, 'mac/dist/TwinDesk Fork.app/Contents/MacOS/TwinDesk'), 'old-build');
     placeInstalled(dry);
     const before = snapshot(dry.root);
-    const result = run(dry, ['--dry-run']);
+    const result = await run(dry, ['--dry-run']);
     assert.equal(result.status, 0, result.stdout + result.stderr);
     assert.deepEqual(snapshot(dry.root), before);
     assert.equal(stateChanging(callsOf(dry.calls)).length, 0, callsOf(dry.calls).join('\n'));
@@ -393,15 +409,12 @@ function main() {
     assert.match(result.stdout, /adb is not run during --dry-run/);
     assert.equal(called(callsOf(dry.calls), 'adb').length, 0);
     assert.doesNotMatch(result.stdout, /^phone: install -r /m);
-  } finally {
-    fs.rmSync(dry.tmp, { recursive: true, force: true });
-  }
+  });
 
-  const apks = makeCheckout();
-  try {
+  scenario(async (apks) => {
     write(path.join(apks.root, 'android/dist/twindesk-full-3.2.1-zzzzzzzz-full.apk'), 'sorts-after');
     write(path.join(apks.root, 'android/dist/twindesk-full-3.2.1-00000000-full.apk'), 'sorts-before');
-    const result = run(apks, ['--no-install']);
+    const result = await run(apks, ['--no-install']);
     assert.equal(result.status, 0, result.stdout + result.stderr);
     const dist = path.join(apks.root, 'android/dist');
     const left = fs.readdirSync(dist).filter((name) => name.endsWith('-full.apk')).sort();
@@ -411,30 +424,24 @@ function main() {
     assert.ok(selectedApk(apks.root).endsWith('twindesk-full-3.2.1-aaaaaaaa-full.apk'));
     assert.match(result.stdout, /bundled apk matches/);
     assert.equal(called(callsOf(apks.calls), 'ditto').length, 0);
-  } finally {
-    fs.rmSync(apks.tmp, { recursive: true, force: true });
-  }
+  });
 
-  const mismatch = makeCheckout();
-  try {
-    const result = run(mismatch, ['--no-install'], { STUB_BAD_APK: '1' });
+  scenario(async (mismatch) => {
+    const result = await run(mismatch, ['--no-install'], { STUB_BAD_APK: '1' });
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /sha256/);
     assert.equal(called(callsOf(mismatch.calls), 'ditto').length, 0);
     assert.equal(called(callsOf(mismatch.calls), 'osascript').length, 0);
-  } finally {
-    fs.rmSync(mismatch.tmp, { recursive: true, force: true });
-  }
+  });
 
-  const waited = makeCheckout();
-  try {
+  scenario(async (waited) => {
     placeBuiltApp(waited);
     placeInstalled(waited);
     commitApk(waited);
     write(path.join(waited.stubDir, 'ps.mode'), 'count');
     write(path.join(waited.stubDir, 'ps.limit'), '4');
     const started = Math.floor(Date.now() / 1000);
-    const result = run(waited, ['--skip-android', '--skip-mac', '--quit-timeout', '15']);
+    const result = await run(waited, ['--skip-android', '--skip-mac', '--quit-timeout', '15']);
     assert.equal(result.status, 0, result.stdout + result.stderr);
     const log = callsOf(waited.calls);
     assert.ok(called(log, 'ps').length >= 4, log.join('\n'));
@@ -456,17 +463,14 @@ function main() {
     assert.equal(fs.existsSync(path.join(waited.applications, 'TwinDesk Fork.app/MARKER')), false);
     assert.match(result.stdout, /main process exited/);
     assert.match(result.stdout, /confirmed new main process \(pid 6262, CFBundleVersion 74\)/);
-  } finally {
-    fs.rmSync(waited.tmp, { recursive: true, force: true });
-  }
+  });
 
-  const stuck = makeCheckout();
-  try {
+  scenario(async (stuck) => {
     placeBuiltApp(stuck);
     placeInstalled(stuck);
     commitApk(stuck);
     write(path.join(stuck.stubDir, 'ps.mode'), 'forever');
-    const result = run(stuck, ['--skip-android', '--skip-mac', '--quit-timeout', '2']);
+    const result = await run(stuck, ['--skip-android', '--skip-mac', '--quit-timeout', '2']);
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /still running/);
     assert.match(result.stderr, /left it in place/);
@@ -477,26 +481,21 @@ function main() {
     assert.equal(fs.readFileSync(path.join(stuck.applications, 'TwinDesk Fork.app/MARKER'), 'utf8'), 'installed');
     assert.equal(fs.existsSync(path.join(stuck.root, 'mac/dist/previous-before-aaaaaaaa')), false);
     assert.equal(fs.existsSync(path.join(stuck.root, 'mac/dist/TwinDesk Fork.app/Contents/MacOS/TwinDesk')), true);
-  } finally {
-    fs.rmSync(stuck.tmp, { recursive: true, force: true });
-  }
+  });
 
-  const relaunched = makeCheckout();
-  try {
+  scenario(async (relaunched) => {
     placeBuiltApp(relaunched);
     placeInstalled(relaunched);
     commitApk(relaunched);
     write(path.join(relaunched.stubDir, 'ps.mode'), 'before-copy');
-    const result = run(relaunched, ['--skip-android', '--skip-mac']);
+    const result = await run(relaunched, ['--skip-android', '--skip-mac']);
     assert.notEqual(result.status, 0);
     assert.equal(called(callsOf(relaunched.calls), 'ditto').length, 0, 'a main process appeared before the copy');
     assert.match(result.stderr, /main process is running \(pid 7777\)/);
     assert.equal(called(callsOf(relaunched.calls), 'open').length, 0);
     const archived = path.join(relaunched.root, 'mac/dist/previous-before-aaaaaaaa/installed/TwinDesk Fork.app/MARKER');
     assert.equal(fs.readFileSync(archived, 'utf8'), 'installed');
-  } finally {
-    fs.rmSync(relaunched.tmp, { recursive: true, force: true });
-  }
+  });
 
   // The competing process appears at each filesystem transition in isolation.
   for (const [mode, installed, archived, partial] of [
@@ -505,14 +504,13 @@ function main() {
     ['before-archive-partial', 'new', true, false],
     ['before-restore', null, true, true],
   ]) {
-    const ctx = makeCheckout();
-    try {
+    scenario(async (ctx) => {
       placeBuiltApp(ctx);
       placeInstalled(ctx);
       commitApk(ctx);
       write(path.join(ctx.stubDir, 'ps.mode'), mode);
       const rollback = mode === 'before-archive-partial' || mode === 'before-restore';
-      const result = run(ctx, ['--skip-android', '--skip-mac'], rollback ? { STUB_DITTO_FAIL: '1' } : {});
+      const result = await run(ctx, ['--skip-android', '--skip-mac'], rollback ? { STUB_DITTO_FAIL: '1' } : {});
       const app = path.join(ctx.applications, 'TwinDesk Fork.app');
       const archive = path.join(ctx.root, 'mac/dist/previous-before-aaaaaaaa/installed');
       assert.notEqual(result.status, 0, mode);
@@ -523,52 +521,43 @@ function main() {
       assert.equal(fs.existsSync(path.join(archive, 'TwinDesk Fork.app/MARKER')), archived, mode);
       assert.equal(fs.existsSync(path.join(archive, 'partial-TwinDesk Fork.app/Contents/MacOS/TwinDesk')), partial, mode);
       assert.match(result.stderr, /main process is running \(pid 7777\)/, mode);
-    } finally {
-      fs.rmSync(ctx.tmp, { recursive: true, force: true });
-    }
+    });
   }
 
   for (const [launch, diagnostic] of [
     [{ STUB_LAUNCH_PID: '4242' }, /launch still shows the previous pid 4242/],
     [{ STUB_LAUNCH_BUILD: '73' }, /pid 6262 is running build 73, expected 74/],
   ]) {
-    const ctx = makeCheckout();
-    try {
+    scenario(async (ctx) => {
       placeBuiltApp(ctx);
       placeInstalled(ctx);
       commitApk(ctx);
       write(path.join(ctx.stubDir, 'ps.mode'), 'count');
       write(path.join(ctx.stubDir, 'ps.limit'), '1');
-      const result = run(ctx, ['--skip-android', '--skip-mac'], launch);
+      const result = await run(ctx, ['--skip-android', '--skip-mac'], launch);
       assert.notEqual(result.status, 0, result.stdout);
       assert.equal(called(callsOf(ctx.calls), 'open').length, 1);
       assert.match(result.stderr, diagnostic);
-    } finally {
-      fs.rmSync(ctx.tmp, { recursive: true, force: true });
-    }
+    });
   }
 
-  const emulator = makeCheckout();
-  try {
+  scenario(async (emulator) => {
     placeBuiltApp(emulator);
     commitApk(emulator);
     write(path.join(emulator.stubDir, 'devices'), 'List of devices attached\nemulator-5554\tdevice\n');
-    const result = run(emulator, ['--skip-android', '--skip-mac']);
+    const result = await run(emulator, ['--skip-android', '--skip-mac']);
     assert.notEqual(result.status, 0, 'an attached emulator must refuse');
     assert.match(result.stderr, /only an emulator is attached; nothing was installed/);
     const calls = callsOf(emulator.calls);
     assert.equal(called(calls, 'ditto').length, 0, calls.join('\n'));
     assert.equal(called(calls, 'open').length, 0, calls.join('\n'));
     assert.equal(called(calls, 'adb').some((line) => line.split('\t').includes('install')), false);
-  } finally {
-    fs.rmSync(emulator.tmp, { recursive: true, force: true });
-  }
+  });
 
-  const device = makeCheckout();
-  try {
+  scenario(async (device) => {
     placeBuiltApp(device);
     write(path.join(device.root, 'android/dist/twindesk-full-3.2.1-aaaaaaaa-full.apk'), 'new-apk-bytes\n');
-    const result = run(device, ['--skip-android', '--skip-mac', '--device', '192.0.2.1:5555']);
+    const result = await run(device, ['--skip-android', '--skip-mac', '--device', '192.0.2.1:5555']);
     assert.equal(result.status, 0, result.stdout + result.stderr);
     const installs = called(callsOf(device.calls), 'adb').filter((line) => line.split('\t').includes('install'));
     assert.equal(installs.length, 1, callsOf(device.calls).join('\n'));
@@ -578,15 +567,12 @@ function main() {
     assert.match(result.stdout, /phone: crash buffer does not mention io\.github\.alexfoxtm\.twindesk\.android/);
     assert.match(result.stdout, /phone: io\.github\.alexfoxtm\.twindesk\.android is not running/);
     assert.equal(result.stderr, '', 'an app that is not running on the phone is not a failed step');
-  } finally {
-    fs.rmSync(device.tmp, { recursive: true, force: true });
-  }
+  });
 
   // The build route's installer is the one that checks the device answer; the source
   // installer (this checkout's) does not, so these cases run where the check exists.
   if (/could not read whether/.test(fs.readFileSync(path.join(__dirname, '..', 'fork-install.sh'), 'utf8'))) {
-    const unreadable = makeCheckout();
-    try {
+    scenario(async (unreadable) => {
       placeBuiltApp(unreadable);
       write(path.join(unreadable.root, 'android/dist/twindesk-full-3.2.1-aaaaaaaa-full.apk'), 'new-apk-bytes\n');
       const cases = [
@@ -596,24 +582,21 @@ function main() {
       ];
       for (const [marker, what] of cases) {
         write(path.join(unreadable.stubDir, marker), '1');
-        const refused = run(unreadable, ['--skip-android', '--skip-mac', '--device', '192.0.2.1:5555']);
+        const refused = await run(unreadable, ['--skip-android', '--skip-mac', '--device', '192.0.2.1:5555']);
         assert.notEqual(refused.status, 0, what + ' must refuse');
         assert.match(refused.stderr, /could not (read|tell) whether 192\.0\.2\.1:5555 is an emulator/, what);
         fs.rmSync(path.join(unreadable.stubDir, marker));
       }
-      const noAdb = run(unreadable, ['--skip-android', '--skip-mac', '--device', '192.0.2.1:5555'], { FORK_INSTALL_ADB: '/nonexistent/adb' });
+      const noAdb = await run(unreadable, ['--skip-android', '--skip-mac', '--device', '192.0.2.1:5555'], { FORK_INSTALL_ADB: '/nonexistent/adb' });
       assert.notEqual(noAdb.status, 0, 'a missing adb must refuse');
       assert.match(noAdb.stderr, /adb not found|FORK_INSTALL_ADB is not executable/);
       assert.equal(called(callsOf(unreadable.calls), 'adb').filter((line) => line.split('\t').includes('install')).length, 0, 'nothing was installed');
-    } finally {
-      fs.rmSync(unreadable.tmp, { recursive: true, force: true });
-    }
+    });
   } else {
     console.log('fork-install: device fail-closed cases skipped (this installer has no device check)');
   }
 
-  const upstream = makeCheckout();
-  try {
+  scenario(async (upstream) => {
     write(path.join(upstream.root, 'mac/build-app.sh'), [
       "FORK_APP='dist/TwinDesk.app'",
       'APK_DEST=vendor/twindesk-android-full.apk',
@@ -623,36 +606,30 @@ function main() {
     ].join('\n'));
     write(path.join(upstream.root, 'android/app/build.gradle.kts'), '        applicationId = "org.macshare.mac.android"\n        versionName = "3.2.1"\n');
     write(path.join(upstream.root, 'mac/phone-bridge.js'), "const APP_ID = 'org.macshare.mac.android';\n");
-    const result = run(upstream, ['--dry-run']);
+    const result = await run(upstream, ['--dry-run']);
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /not this fork/);
     assert.equal(stateChanging(callsOf(upstream.calls)).length, 0);
-  } finally {
-    fs.rmSync(upstream.tmp, { recursive: true, force: true });
-  }
+  });
 
-  const dirty = makeCheckout();
-  try {
+  scenario(async (dirty) => {
     write(path.join(dirty.stubDir, 'dirty'), '1');
-    const refused = run(dirty, ['--dry-run']);
+    const refused = await run(dirty, ['--dry-run']);
     assert.notEqual(refused.status, 0);
     assert.match(refused.stderr, /not clean/);
     assert.equal(callsOf(dirty.calls).some((line) => line.includes('gradlew')), false);
     fs.writeFileSync(dirty.calls, '');
-    const allowed = run(dirty, ['--dry-run', '--allow-dirty']);
+    const allowed = await run(dirty, ['--dry-run', '--allow-dirty']);
     assert.equal(allowed.status, 0, allowed.stdout + allowed.stderr);
     assert.match(allowed.stdout, /\(dirty\)/);
     assert.equal(stateChanging(callsOf(dirty.calls)).length, 0);
-  } finally {
-    fs.rmSync(dirty.tmp, { recursive: true, force: true });
-  }
+  });
 
-  const dittoFail = makeCheckout();
-  try {
+  scenario(async (dittoFail) => {
     placeBuiltApp(dittoFail);
     placeInstalled(dittoFail);
     commitApk(dittoFail);
-    const result = run(dittoFail, ['--skip-android', '--skip-mac'], { STUB_DITTO_FAIL: '1' });
+    const result = await run(dittoFail, ['--skip-android', '--skip-mac'], { STUB_DITTO_FAIL: '1' });
     assert.notEqual(result.status, 0);
     const archive = path.join(dittoFail.root, 'mac/dist/previous-before-aaaaaaaa/installed');
     assert.match(result.stderr, /ditto into/);
@@ -662,16 +639,13 @@ function main() {
     assert.equal(fs.readFileSync(path.join(archive, 'partial-TwinDesk Fork.app/Contents/MacOS/TwinDesk'), 'utf8'), 'x');
     assert.equal(fs.existsSync(path.join(archive, 'TwinDesk Fork.app')), false);
     assert.equal(called(callsOf(dittoFail.calls), 'open').length, 0);
-  } finally {
-    fs.rmSync(dittoFail.tmp, { recursive: true, force: true });
-  }
+  });
 
-  const signFail = makeCheckout();
-  try {
+  scenario(async (signFail) => {
     placeBuiltApp(signFail);
     placeInstalled(signFail);
     commitApk(signFail);
-    const result = run(signFail, ['--skip-android', '--skip-mac'], { STUB_CODESIGN_INSTALL_FAIL: '1' });
+    const result = await run(signFail, ['--skip-android', '--skip-mac'], { STUB_CODESIGN_INSTALL_FAIL: '1' });
     assert.notEqual(result.status, 0);
     const archive = path.join(signFail.root, 'mac/dist/previous-before-aaaaaaaa/installed');
     assert.match(result.stderr, /signature check/);
@@ -681,17 +655,14 @@ function main() {
     assert.equal(fs.readFileSync(path.join(archive, 'partial-TwinDesk Fork.app/Contents/MacOS/TwinDesk'), 'utf8'), 'x');
     assert.equal(called(callsOf(signFail.calls), 'open').length, 0);
     assert.equal(called(callsOf(signFail.calls), 'ditto').length, 1);
-  } finally {
-    fs.rmSync(signFail.tmp, { recursive: true, force: true });
-  }
+  });
 
-  const appeared = makeCheckout();
-  try {
+  scenario(async (appeared) => {
     placeBuiltApp(appeared);
     placeInstalled(appeared);
     commitApk(appeared);
     write(path.join(appeared.stubDir, 'ps.mode'), 'appear');
-    const result = run(appeared, ['--skip-android', '--skip-mac', '--quit-timeout', '2']);
+    const result = await run(appeared, ['--skip-android', '--skip-mac', '--quit-timeout', '2']);
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /still running/);
     assert.match(result.stderr, /left it in place/);
@@ -701,17 +672,14 @@ function main() {
     assert.equal(called(log, 'ditto').length, 0);
     assert.equal(fs.readFileSync(path.join(appeared.applications, 'TwinDesk Fork.app/MARKER'), 'utf8'), 'installed');
     assert.equal(fs.existsSync(path.join(appeared.root, 'mac/dist/previous-before-aaaaaaaa')), false);
-  } finally {
-    fs.rmSync(appeared.tmp, { recursive: true, force: true });
-  }
+  });
 
-  const secondQuit = makeCheckout();
-  try {
+  scenario(async (secondQuit) => {
     placeBuiltApp(secondQuit);
     placeInstalled(secondQuit);
     commitApk(secondQuit);
     write(path.join(secondQuit.stubDir, 'ps.mode'), 'second');
-    const result = run(secondQuit, ['--skip-android', '--skip-mac', '--quit-timeout', '2']);
+    const result = await run(secondQuit, ['--skip-android', '--skip-mac', '--quit-timeout', '2']);
     assert.equal(result.status, 0, result.stdout + result.stderr);
     const log = callsOf(secondQuit.calls);
     assert.equal(called(log, 'osascript').length, 2, log.join('\n'));
@@ -721,17 +689,14 @@ function main() {
     assert.match(result.stdout, /main process exited/);
     assert.equal(fs.readFileSync(path.join(secondQuit.root, 'mac/dist/previous-before-aaaaaaaa/installed/TwinDesk Fork.app/MARKER'), 'utf8'), 'installed');
     assert.equal(fs.readFileSync(path.join(secondQuit.applications, 'TwinDesk Fork.app/Contents/MacOS/TwinDesk'), 'utf8'), 'x');
-  } finally {
-    fs.rmSync(secondQuit.tmp, { recursive: true, force: true });
-  }
+  });
 
-  const psFail = makeCheckout();
-  try {
+  scenario(async (psFail) => {
     placeBuiltApp(psFail);
     placeInstalled(psFail);
     commitApk(psFail);
     write(path.join(psFail.stubDir, 'ps.mode'), 'fail');
-    const result = run(psFail, ['--skip-android', '--skip-mac', '--quit-timeout', '2']);
+    const result = await run(psFail, ['--skip-android', '--skip-mac', '--quit-timeout', '2']);
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /could not list processes/);
     assert.doesNotMatch(result.stdout, /mac: not running/);
@@ -739,12 +704,9 @@ function main() {
     assert.equal(called(callsOf(psFail.calls), 'osascript').length, 0);
     assert.equal(fs.readFileSync(path.join(psFail.applications, 'TwinDesk Fork.app/MARKER'), 'utf8'), 'installed');
     assert.equal(fs.existsSync(path.join(psFail.root, 'mac/dist/previous-before-aaaaaaaa')), false);
-  } finally {
-    fs.rmSync(psFail.tmp, { recursive: true, force: true });
-  }
+  });
 
-  const paren = makeCheckout();
-  try {
+  scenario(async (paren) => {
     const apps = path.join(paren.root, 'Applications (test)');
     fs.mkdirSync(apps);
     write(path.join(paren.stubDir, 'main-bin'), path.join(apps, 'TwinDesk Fork.app/Contents/MacOS/TwinDesk'));
@@ -752,7 +714,7 @@ function main() {
     placeInstalled(paren, apps);
     commitApk(paren);
     write(path.join(paren.stubDir, 'ps.mode'), 'forever');
-    const result = run(paren, ['--skip-android', '--skip-mac', '--quit-timeout', '2'], {
+    const result = await run(paren, ['--skip-android', '--skip-mac', '--quit-timeout', '2'], {
       FORK_INSTALL_APPLICATIONS: `${apps}/`,
     });
     assert.notEqual(result.status, 0);
@@ -762,18 +724,15 @@ function main() {
     assert.equal(fs.readFileSync(path.join(apps, 'TwinDesk Fork.app/MARKER'), 'utf8'), 'installed');
     const joined = callsOf(paren.calls).join('\n');
     assert.doesNotMatch(joined, /Applications \(test\)\/\//);
-  } finally {
-    fs.rmSync(paren.tmp, { recursive: true, force: true });
-  }
+  });
 
-  const sameApk = makeCheckout();
-  try {
+  scenario(async (sameApk) => {
     const dist = path.join(sameApk.root, 'android/dist');
     const previous = path.join(dist, 'previous');
     write(path.join(dist, 'twindesk-full-3.2.1-aaaaaaaa-full.apk'), 'old-same\n');
     write(path.join(previous, 'twindesk-full-3.2.1-aaaaaaaa-full.apk'), 'already\n');
     write(path.join(dist, 'twindesk-full-3.2.1-zzzzzzzz-full.apk'), 'older\n');
-    const result = run(sameApk, ['--no-install']);
+    const result = await run(sameApk, ['--no-install']);
     assert.equal(result.status, 0, result.stdout + result.stderr);
     assert.equal(fs.readFileSync(path.join(dist, 'twindesk-full-3.2.1-aaaaaaaa-full.apk'), 'utf8'), 'new-apk-bytes\n');
     assert.equal(fs.readFileSync(path.join(previous, 'twindesk-full-3.2.1-aaaaaaaa-full.apk'), 'utf8'), 'already\n');
@@ -781,15 +740,12 @@ function main() {
     assert.equal(fs.readFileSync(path.join(previous, 'twindesk-full-3.2.1-zzzzzzzz-full.apk'), 'utf8'), 'older\n');
     const left = fs.readdirSync(dist).filter((name) => name.endsWith('-full.apk')).sort();
     assert.deepEqual(left, ['twindesk-full-3.2.1-aaaaaaaa-full.apk']);
-  } finally {
-    fs.rmSync(sameApk.tmp, { recursive: true, force: true });
-  }
+  });
 
-  const skipMissing = makeCheckout();
-  try {
+  scenario(async (skipMissing) => {
     write(path.join(skipMissing.root, 'android/dist/twindesk-full-3.2.1-zzzzzzzz-full.apk'), 'older\n');
     const before = snapshot(skipMissing.root);
-    const result = run(skipMissing, ['--skip-android']);
+    const result = await run(skipMissing, ['--skip-android']);
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /twindesk-full-3\.2\.1-aaaaaaaa-full\.apk/);
     assert.match(result.stderr, /without --skip-android/);
@@ -798,7 +754,7 @@ function main() {
     assert.equal(called(callsOf(skipMissing.calls), 'adb').filter((line) => line.split('\t').includes('install')).length, 0);
     assert.equal(fs.readFileSync(path.join(skipMissing.root, 'android/dist/twindesk-full-3.2.1-zzzzzzzz-full.apk'), 'utf8'), 'older\n');
     fs.writeFileSync(skipMissing.calls, '');
-    const dryMiss = run(skipMissing, ['--dry-run', '--skip-android']);
+    const dryMiss = await run(skipMissing, ['--dry-run', '--skip-android']);
     assert.notEqual(dryMiss.status, 0);
     assert.match(`${dryMiss.stdout}\n${dryMiss.stderr}`, /twindesk-full-3\.2\.1-aaaaaaaa-full\.apk/);
     assert.match(`${dryMiss.stdout}\n${dryMiss.stderr}`, /without --skip-android/);
@@ -806,28 +762,25 @@ function main() {
     assert.equal(stateChanging(callsOf(skipMissing.calls)).length, 0);
     assert.equal(called(callsOf(skipMissing.calls), 'adb').length, 0);
     fs.writeFileSync(skipMissing.calls, '');
-    const irrelevant = run(skipMissing, ['--skip-android', '--skip-mac', '--no-install']);
+    const irrelevant = await run(skipMissing, ['--skip-android', '--skip-mac', '--no-install']);
     assert.equal(irrelevant.status, 0, irrelevant.stdout + irrelevant.stderr);
     const present = makeCheckout();
     try {
       commitApk(present, 'commit-apk\n');
-      const dryOk = run(present, ['--dry-run', '--skip-android']);
+      const dryOk = await run(present, ['--dry-run', '--skip-android']);
       assert.equal(dryOk.status, 0, dryOk.stdout + dryOk.stderr);
       assert.equal(called(callsOf(present.calls), 'adb').length, 0);
       assert.match(dryOk.stdout, /android: skipped/);
     } finally {
       fs.rmSync(present.tmp, { recursive: true, force: true });
     }
-  } finally {
-    fs.rmSync(skipMissing.tmp, { recursive: true, force: true });
-  }
+  });
 
-  const olderNotUsed = makeCheckout();
-  try {
+  scenario(async (olderNotUsed) => {
     commitApk(olderNotUsed, 'commit-apk\n');
     write(path.join(olderNotUsed.root, 'android/dist/twindesk-full-3.2.1-zzzzzzzz-full.apk'), 'older-apk\n');
     placeBuiltApp(olderNotUsed);
-    const rejected = run(olderNotUsed, ['--skip-android', '--skip-mac', '--device', '192.0.2.1:5555']);
+    const rejected = await run(olderNotUsed, ['--skip-android', '--skip-mac', '--device', '192.0.2.1:5555']);
     assert.notEqual(rejected.status, 0);
     assert.match(rejected.stderr, /bundled apk sha256 .* does not match/);
     for (const command of ['osascript', 'ditto', 'open']) {
@@ -837,98 +790,80 @@ function main() {
     assert.equal(called(callsOf(olderNotUsed.calls), 'adb').filter((line) => line.split('\t').includes('install')).length, 0, 'no adb install');
     fs.writeFileSync(olderNotUsed.calls, '');
     placeBuiltApp(olderNotUsed, 'commit-apk\n');
-    const result = run(olderNotUsed, ['--skip-android', '--skip-mac', '--device', '192.0.2.1:5555']);
+    const result = await run(olderNotUsed, ['--skip-android', '--skip-mac', '--device', '192.0.2.1:5555']);
     assert.equal(result.status, 0, result.stdout + result.stderr);
     const installs = called(callsOf(olderNotUsed.calls), 'adb').filter((line) => line.split('\t').includes('install'));
     assert.equal(installs.length, 1, callsOf(olderNotUsed.calls).join('\n'));
     assert.ok(installs[0].endsWith('twindesk-full-3.2.1-aaaaaaaa-full.apk'));
     assert.equal(fs.readFileSync(path.join(olderNotUsed.root, 'android/dist/twindesk-full-3.2.1-zzzzzzzz-full.apk'), 'utf8'), 'older-apk\n');
-  } finally {
-    fs.rmSync(olderNotUsed.tmp, { recursive: true, force: true });
-  }
+  });
 
-  const errTrap = makeCheckout();
-  try {
+  scenario(async (errTrap) => {
     commitApk(errTrap);
-    const result = run(errTrap, ['--skip-android'], { STUB_NPM_FAIL: '1' });
+    const result = await run(errTrap, ['--skip-android'], { STUB_NPM_FAIL: '1' });
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /step failed: mac: npm run dist/);
     assert.match(result.stderr, /fork-install: log: /);
     assert.equal(called(callsOf(errTrap.calls), 'ditto').length, 0);
     assert.equal(called(callsOf(errTrap.calls), 'osascript').length, 0);
-  } finally {
-    fs.rmSync(errTrap.tmp, { recursive: true, force: true });
-  }
+  });
 
-  const missingLog = makeCheckout();
-  try {
+  scenario(async (missingLog) => {
     placeBuiltApp(missingLog);
     commitApk(missingLog);
-    const result = run(missingLog, ['--skip-android', '--skip-mac', '--quit-timeout', '2']);
+    const result = await run(missingLog, ['--skip-android', '--skip-mac', '--quit-timeout', '2']);
     assert.equal(result.status, 0, result.stdout + result.stderr);
     assert.match(result.stdout, /mac log: missing /);
     assert.match(result.stdout, /mac: not running/);
     assert.doesNotMatch(result.stdout, /no warnings or errors since start/);
     assert.equal(called(callsOf(missingLog.calls), 'osascript').length, 0);
     assert.equal(called(callsOf(missingLog.calls), 'ditto').length, 1);
-  } finally {
-    fs.rmSync(missingLog.tmp, { recursive: true, force: true });
-  }
+  });
 
-  const noStart = makeCheckout();
-  try {
+  scenario(async (noStart) => {
     placeBuiltApp(noStart);
     commitApk(noStart);
     const logFile = path.join(noStart.tmp, 'TwinDesk.log');
     write(logFile, '12:00 WARN hello\n');
-    const result = run(noStart, ['--skip-android', '--skip-mac'], { FORK_INSTALL_APP_LOG: logFile });
+    const result = await run(noStart, ['--skip-android', '--skip-mac'], { FORK_INSTALL_APP_LOG: logFile });
     assert.equal(result.status, 0, result.stdout + result.stderr);
     assert.match(result.stdout, /no start line for this launch/);
     assert.doesNotMatch(result.stdout, /no warnings or errors since start/);
-  } finally {
-    fs.rmSync(noStart.tmp, { recursive: true, force: true });
-  }
+  });
 
-  const crashLog = makeCheckout();
-  try {
+  scenario(async (crashLog) => {
     placeBuiltApp(crashLog);
     commitApk(crashLog);
     const logFile = path.join(crashLog.tmp, 'TwinDesk.log');
     write(logFile, '---- TwinDesk 3.2.1 started\n12:00 [crash] test: boom\n');
-    const result = run(crashLog, ['--skip-android', '--skip-mac'], { FORK_INSTALL_APP_LOG: logFile });
+    const result = await run(crashLog, ['--skip-android', '--skip-mac'], { FORK_INSTALL_APP_LOG: logFile });
     assert.equal(result.status, 0, result.stdout + result.stderr);
     assert.match(result.stdout, /\[crash\] test: boom/);
     assert.match(result.stdout, /warnings, errors, or crashes since start/);
     assert.doesNotMatch(result.stdout, /no warnings or errors since start/);
-  } finally {
-    fs.rmSync(crashLog.tmp, { recursive: true, force: true });
-  }
+  });
 
-  const unreadLog = makeCheckout();
-  try {
+  scenario(async (unreadLog) => {
     placeBuiltApp(unreadLog);
     commitApk(unreadLog);
     const logFile = path.join(unreadLog.tmp, 'TwinDesk.log');
     write(logFile, '---- TwinDesk 3.2.1 started\n12:00 WARN hidden\n');
     fs.chmodSync(logFile, 0o000);
-    const result = run(unreadLog, ['--skip-android', '--skip-mac'], { FORK_INSTALL_APP_LOG: logFile });
+    const result = await run(unreadLog, ['--skip-android', '--skip-mac'], { FORK_INSTALL_APP_LOG: logFile });
     fs.chmodSync(logFile, 0o644);
     assert.equal(result.status, 0, result.stdout + result.stderr);
     assert.match(result.stdout, /mac log: unreadable /);
     assert.doesNotMatch(result.stdout, /no warnings or errors since start/);
     assert.doesNotMatch(result.stdout, /WARN hidden/);
-  } finally {
-    fs.rmSync(unreadLog.tmp, { recursive: true, force: true });
-  }
+  });
 
-  const phoneFail = makeCheckout();
-  try {
+  scenario(async (phoneFail) => {
     placeBuiltApp(phoneFail, 'commit-apk\n');
     placeInstalled(phoneFail);
     commitApk(phoneFail, 'commit-apk\n');
     write(path.join(phoneFail.stubDir, 'install-fail'), '1');
     write(path.join(phoneFail.stubDir, 'phone-crash-large'), '1');
-    const result = run(phoneFail, ['--skip-android', '--skip-mac', '--device', '192.0.2.1:5555']);
+    const result = await run(phoneFail, ['--skip-android', '--skip-mac', '--device', '192.0.2.1:5555']);
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /phone install failed/);
     assert.match(result.stderr, /Mac app was left installed/);
@@ -937,49 +872,40 @@ function main() {
     assert.equal(fs.readFileSync(path.join(phoneFail.applications, 'TwinDesk Fork.app/Contents/MacOS/TwinDesk'), 'utf8'), 'x');
     assert.equal(fs.readFileSync(path.join(phoneFail.root, 'mac/dist/previous-before-aaaaaaaa/installed/TwinDesk Fork.app/MARKER'), 'utf8'), 'installed');
     assert.equal(called(callsOf(phoneFail.calls), 'adb').some((line) => line.includes('logcat')), true);
-  } finally {
-    fs.rmSync(phoneFail.tmp, { recursive: true, force: true });
-  }
+  });
 
-  const skipMacDry = makeCheckout();
-  try {
+  scenario(async (skipMacDry) => {
     commitApk(skipMacDry);
-    const result = run(skipMacDry, ['--dry-run', '--skip-mac']);
+    const result = await run(skipMacDry, ['--dry-run', '--skip-mac']);
     assert.equal(result.status, 0, result.stdout + result.stderr);
     assert.match(result.stdout, /codesign/);
     assert.match(result.stdout, /shasum/);
     assert.equal(called(callsOf(skipMacDry.calls), 'adb').length, 0);
     fs.writeFileSync(skipMacDry.calls, '');
-    const both = run(skipMacDry, ['--dry-run', '--skip-mac', '--no-install']);
+    const both = await run(skipMacDry, ['--dry-run', '--skip-mac', '--no-install']);
     assert.equal(both.status, 0, both.stdout + both.stderr);
     assert.doesNotMatch(both.stdout, /shasum/);
     assert.doesNotMatch(both.stdout, /codesign/);
     assert.equal(called(callsOf(skipMacDry.calls), 'adb').length, 0);
-  } finally {
-    fs.rmSync(skipMacDry.tmp, { recursive: true, force: true });
-  }
+  });
 
-  const missingPkg = makeCheckout();
-  try {
+  scenario(async (missingPkg) => {
     fs.rmSync(path.join(missingPkg.root, 'mac/package.json'));
-    const result = run(missingPkg, ['--dry-run']);
+    const result = await run(missingPkg, ['--dry-run']);
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /missing mac\/package.json/);
     assert.equal(stateChanging(callsOf(missingPkg.calls)).length, 0);
-  } finally {
-    fs.rmSync(missingPkg.tmp, { recursive: true, force: true });
-  }
+  });
 
   // /bin/bash 3.2: a doubled or trailing slash in the install folder still finds the running app.
-  const slashes = makeCheckout();
-  try {
+  scenario(async (slashes) => {
     placeBuiltApp(slashes);
     placeInstalled(slashes);
     commitApk(slashes);
     write(path.join(slashes.stubDir, 'ps.mode'), 'count');
     write(path.join(slashes.stubDir, 'ps.limit'), '2');
     const odd = `${path.dirname(slashes.applications)}//Applications///`;
-    const result = run(slashes, ['--skip-android', '--skip-mac', '--quit-timeout', '15'], { FORK_INSTALL_APPLICATIONS: odd });
+    const result = await run(slashes, ['--skip-android', '--skip-mac', '--quit-timeout', '15'], { FORK_INSTALL_APPLICATIONS: odd });
     assert.equal(result.status, 0, result.stdout + result.stderr);
     const log = callsOf(slashes.calls);
     assert.equal(called(log, 'osascript').length, 1, log.join('\n'));
@@ -989,34 +915,28 @@ function main() {
     ]);
     assert.equal(fs.readFileSync(path.join(slashes.applications, 'TwinDesk Fork.app/Contents/MacOS/TwinDesk'), 'utf8'), 'x');
     assert.doesNotMatch(result.stdout + result.stderr, /\\/);
-  } finally {
-    fs.rmSync(slashes.tmp, { recursive: true, force: true });
-  }
+  });
 
   // A first install that fails the signature check is not opened, and the error says where it is.
-  const freshSignFail = makeCheckout();
-  try {
+  scenario(async (freshSignFail) => {
     placeBuiltApp(freshSignFail);
     commitApk(freshSignFail);
-    const result = run(freshSignFail, ['--skip-android', '--skip-mac'], { STUB_CODESIGN_INSTALL_FAIL: '1' });
+    const result = await run(freshSignFail, ['--skip-android', '--skip-mac'], { STUB_CODESIGN_INSTALL_FAIL: '1' });
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /signature check/);
     assert.ok(result.stderr.includes(`it is at ${path.join(freshSignFail.applications, 'TwinDesk Fork.app')}`), result.stderr);
     assert.doesNotMatch(result.stderr, /step failed/);
     assert.equal(called(callsOf(freshSignFail.calls), 'open').length, 0);
-  } finally {
-    fs.rmSync(freshSignFail.tmp, { recursive: true, force: true });
-  }
+  });
 
-  const reusedBuild = makeCheckout();
-  try {
+  scenario(async (reusedBuild) => {
     placeInstalled(reusedBuild, reusedBuild.applications, '74');
-    const result = run(reusedBuild, []);
+    const result = await run(reusedBuild, []);
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /fork build 74 must exceed installed Mac build 74/);
     assert.deepEqual(stateChanging(callsOf(reusedBuild.calls)), []);
     commitApk(reusedBuild);
-    const staleApk = run(reusedBuild, ['--no-install', '--skip-android'], { STUB_APK_VERSION_CODE: '30201' });
+    const staleApk = await run(reusedBuild, ['--no-install', '--skip-android'], { STUB_APK_VERSION_CODE: '30201' });
     assert.notEqual(staleApk.status, 0);
     assert.match(staleApk.stderr, /APK metadata must match 3\.2\.1 \(versionCode 100074\)/);
     assert.deepEqual(stateChanging(callsOf(reusedBuild.calls)), []);
@@ -1024,53 +944,48 @@ function main() {
     write(path.join(installed, 'Info.plist'), 'CFBundleIdentifier=io.github.alexfoxtm.twindesk\nCFBundleShortVersionString=3.2.1\nCFBundleVersion=74\n');
     const bundled = path.join(installed, 'Resources/app/mac/vendor/twindesk-android-full.apk');
     write(bundled, 'new-apk-bytes\n');
-    const retry = run(reusedBuild, ['--android-only', '--device', 'galaxy']);
+    const retry = await run(reusedBuild, ['--android-only', '--device', 'galaxy']);
     assert.equal(retry.status, 0, retry.stdout + retry.stderr);
     assert.match(retry.stdout, /using the APK bundled with installed Mac build 74/);
     const calls = callsOf(reusedBuild.calls);
     assert.equal(called(calls, 'adb').filter((line) => line.includes('\tinstall\t-r\t')).length, 1);
     for (const name of ['osascript', 'ditto', 'open', 'gradlew', 'npm']) assert.deepEqual(called(calls, name), []);
     write(bundled, 'another-apk\n');
-    const mismatch = run(reusedBuild, ['--android-only', '--device', 'galaxy']);
+    const mismatch = await run(reusedBuild, ['--android-only', '--device', 'galaxy']);
     assert.notEqual(mismatch.status, 0);
     assert.match(mismatch.stderr, /must match the APK bundled in the installed Mac/);
     assert.equal(called(callsOf(reusedBuild.calls), 'adb').filter((line) => line.includes('\tinstall\t-r\t')).length, 1);
-  } finally {
-    fs.rmSync(reusedBuild.tmp, { recursive: true, force: true });
-  }
+  });
 
   // adb that cannot list devices refuses before the Mac install, with no false "step failed".
-  const adbFail = makeCheckout();
-  try {
+  scenario(async (adbFail) => {
     placeBuiltApp(adbFail);
     commitApk(adbFail);
     write(path.join(adbFail.stubDir, 'devices-fail'), '1');
-    const result = run(adbFail, ['--skip-android', '--skip-mac']);
+    const result = await run(adbFail, ['--skip-android', '--skip-mac']);
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /phone: could not list devices \(adb devices failed\); nothing was installed/);
     assert.doesNotMatch(result.stderr, /step failed/);
     assert.equal(called(callsOf(adbFail.calls), 'ditto').length, 0, 'nothing was copied');
     assert.equal(called(callsOf(adbFail.calls), 'open').length, 0, 'nothing was opened');
-  } finally {
-    fs.rmSync(adbFail.tmp, { recursive: true, force: true });
-  }
+  });
 
   // --dry-run --device on a Mac without adb prints the command with a plain "adb".
-  const noAdb = makeCheckout();
-  try {
+  scenario(async (noAdb) => {
     commitApk(noAdb);
     fs.rmSync(path.join(noAdb.bin, 'adb'));
-    const result = run(noAdb, ['--dry-run', '--skip-mac', '--device', '192.0.2.1:5555'], { FORK_INSTALL_ADB: '' });
+    const result = await run(noAdb, ['--dry-run', '--skip-mac', '--device', '192.0.2.1:5555'], { FORK_INSTALL_ADB: '' });
     assert.equal(result.status, 0, result.stdout + result.stderr);
     assert.match(result.stdout, /would run: adb -s 192\.0\.2\.1:5555 install -r /);
     assert.match(result.stdout, /would run: adb -s 192\.0\.2\.1:5555 shell pidof /);
     assert.match(result.stdout, /would run: adb -s 192\.0\.2\.1:5555 logcat -b crash -d/);
     assert.doesNotMatch(result.stdout, /would run: ''/);
-  } finally {
-    fs.rmSync(noAdb.tmp, { recursive: true, force: true });
-  }
+  });
 
+  await Promise.all(Array.from({ length: 4 }, async () => {
+    while (cases.length) await cases.shift()();
+  }));
   console.log('fork-install: ok');
 }
 
-main();
+main().catch((error) => { console.error(error); process.exitCode = 1; });

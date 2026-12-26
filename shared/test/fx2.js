@@ -12,6 +12,7 @@ const path = require('path');
 const https = require('https');
 const crypto = require('crypto');
 const { fork } = require('child_process');
+const { mock } = require('node:test');
 const { makeCa } = require('../web/x509.js');
 const P = require('../protocol.js');
 const { FastFiles, receiverHook } = require('../fastfile.js');
@@ -307,17 +308,28 @@ async function arrived(to, id, p) {
     const aborted = [];
     const drop = { active: files, _restart: Drop.prototype._restart, _abort: (id, why, tell) => aborted.push({ id, why, tell }) };
     const hook = receiverHook({ find: (id) => files.get(id) || null, open: () => true, end() {}, fail() {}, restart: (t) => drop._restart(t) });
-    // The wait's timer is unref'd: without a ref'd handle node would exit here, silently and with 0.
-    const alive = setInterval(() => {}, 250);
+    // Only these two targets use the mock clock. Check both sides of the real
+    // resume deadline before awaiting either unref'd timer's result.
+    // A pending promise alone would let Node exit successfully before the later cases.
+    const guard = setTimeout(() => assert.fail('resume targets did not settle'), 5000);
+    mock.timers.enable({ apis: ['setTimeout'] });
     try {
-      const [w0, wK] = await Promise.all([hook.target('late0', 4096, () => true), hook.target('lateK', 4096, () => true)]);
+      const targets = [hook.target('late0', 4096, () => true), hook.target('lateK', 4096, () => true)];
+      mock.timers.tick(2999);
+      await Promise.resolve();
+      for (const f of files.values()) assert.strictEqual(fs.fstatSync(f.fd).size, 1024, 'kept until the deadline');
+      mock.timers.tick(1);
+      await Promise.resolve();
+      for (const f of files.values()) assert.strictEqual(f.resumeTimedOut, true);
+      const [w0, wK] = await Promise.all(targets);
       for (const [where, f] of [[w0, files.get('late0')], [wK, files.get('lateK')]]) {
         assert.strictEqual(where, f.tmp, 'no file.resume in time: the engine gets the plain path, every range');
         assert.strictEqual(fs.fstatSync(f.fd).size, 0, 'the restart emptied the kept prefix');
         fs.writeSync(f.fd, Buffer.alloc(512, 9), 0, 512, 2048); // a range the engine wrote since
       }
     } finally {
-      clearInterval(alive);
+      mock.timers.reset();
+      clearTimeout(guard);
     }
     // off 0: the sender sends every range, which is what the engine asks for. Nothing is truncated.
     Drop.prototype._resume.call(drop, { id: 'late0', off: 0 });

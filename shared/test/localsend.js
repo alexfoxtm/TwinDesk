@@ -420,7 +420,8 @@ async function main() {
 
   // ---- who is asking: the certificate, never what the request says ----
   {
-    const gate = node('Gate');
+    // The decline cooldown is exercised above. Here each certificate gets its own immediate turn.
+    const gate = node('Gate', { cooldownMs: 0 });
     gate.policy = () => {};
     await gate.start();
     const ask = async (info, identity, accept) => {
@@ -430,7 +431,6 @@ async function main() {
       gate.answer(offer.id, accept);
       const res = await p;
       if (accept) await raw(gate.port, 'POST', `${API}/cancel?sessionId=${res.json.sessionId}`, null, {}, { identity });
-      else await sleep(350); // the pause after a no
       return offer;
     };
     const phoneId = ls.makeIdentity();
@@ -459,15 +459,18 @@ async function main() {
     assert.strictEqual(gate.peers().length, 1);
 
     // ---- ten at once from one address: one question ----
-    // Every body is held back half-sent, so each request is past the first check before any is asked about.
+    // Hold the two admitted bodies until the other eight requests have been refused.
+    // Then let both race the second check before answering the single question.
     let release;
     const hold = new Promise((r) => { release = r; });
     const asked3 = gate.offered.length;
-    const flood = Array.from({ length: 10 }, () => raw(gate.port, 'POST', `${API}/prepare-upload`, offerOf([one]), {}, { hold }));
-    await sleep(200);
+    let replied = 0;
+    const flood = Array.from({ length: 10 }, () => raw(gate.port, 'POST', `${API}/prepare-upload`, offerOf([one]), {}, { hold })
+      .then((res) => { replied++; return res; }));
+    await until(() => replied === 8 && gate._offering.get('127.0.0.1') === 2, 'both allowed bodies held open');
     release();
     await until(() => gate.offers().length >= 1, 'one of them is asked about');
-    await sleep(200);
+    await until(() => replied === 9, 'all other offers refused');
     assert.strictEqual(gate.offers().length, 1);
     assert.strictEqual(gate.offered.length, asked3 + 1);
     gate.answer(gate.offers()[0].id, true); // and that one still gets its yes
@@ -698,7 +701,7 @@ async function main() {
   const claim = Buffer.from(JSON.stringify({ ...b.info(true), port: impostor.port }));
   // To A, who has checked B: B stays where it was proven to be.
   a._onDatagram(claim, { address: '127.0.0.1' });
-  await sleep(300);
+  await until(() => !a._verifying, 'known peer verification finished');
   const stillB = a.peers().find((p) => p.fingerprint === b.fingerprint);
   assert.ok(stillB.verified && stillB.port === b.port);
   // Nor is a proven device renamed by a datagram that has its address as the source.
@@ -709,7 +712,7 @@ async function main() {
   await fresh.start();
   fresh._onDatagram(claim, { address: '127.0.0.1' });
   const fake = await until(() => fresh.peers().find((p) => p.fingerprint === b.fingerprint), 'the claim is listed');
-  await sleep(300);
+  await until(() => !fresh._verifying, 'new peer verification finished');
   assert.strictEqual(fresh.peers()[0].verified, false);
   const out9 = await finished(fresh, fresh.send(fake.id, [path.join(src, 'hello.txt')]));
   assert.deepStrictEqual([out9.state, out9.error], ['failed', 'fingerprint']);
