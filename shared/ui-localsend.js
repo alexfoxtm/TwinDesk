@@ -74,6 +74,10 @@
     let peersKey = '';
     let offersKey = '';
     let listKey = '';
+    let rows = [];
+    const liveTransfer = (tr) => tr.state === 'waiting' || tr.state === 'running';
+    const canShow = (tr) => !!(tr.dir === 'in' && tr.saved && tr.saved.length);
+    const detail = (tr) => [UI.bytes(tr.total), liveTransfer(tr) ? '' : UI.ago(tr.at)].filter(Boolean).join(' · ');
     const pins = new Map(); // transfer id -> what's typed so far (a redraw keeps it)
 
     function update(s) {
@@ -138,30 +142,44 @@
       }
 
       if (moving.hidden !== !v.transfers.length) moving.hidden = !v.transfers.length;
-      const lk = JSON.stringify(v.transfers.map((tr) => [tr.id, tr.state, tr.error, pct(tr), tr.pin]));
+      const lk = JSON.stringify(v.transfers.map((tr) => [tr.id, tr.state, tr.error, pct(tr), tr.pin, tr.dir, canShow(tr)]));
       if (lk !== listKey) {
         listKey = lk;
+        // Progress changes the text, not the controls. Keep the exact transfer's buttons
+        // and PIN field attached while their identity, order and actions stay the same.
+        if (rows.length === v.transfers.length && v.transfers.every((tr, i) => {
+          const r = rows[i];
+          return r.id === tr.id && r.dir === tr.dir && r.live === liveTransfer(tr) && r.pin === tr.pin && r.show === canShow(tr);
+        })) {
+          v.transfers.forEach((tr, i) => {
+            const { preview, hint } = rows[i];
+            const text = line(tr), sub = detail(tr);
+            if (preview.textContent !== text) preview.textContent = text;
+            if (hint.textContent !== sub) hint.textContent = sub;
+          });
+          return;
+        }
+        rows = [];
         for (const id of pins.keys()) if (!v.transfers.some((tr) => tr.id === id && tr.pin)) pins.delete(id);
         list.replaceChildren(...v.transfers.map((tr) => {
-          const live = tr.state === 'waiting' || tr.state === 'running';
+          const live = liveTransfer(tr);
           let pin = null;
           if (tr.pin) {
             pin = el('input', { type: 'text', placeholder: t('PIN'), maxLength: 64, autocomplete: 'off', spellcheck: false, value: pins.get(tr.id) || '', attrs: { 'aria-label': t('PIN') } });
             pin.oninput = () => pins.set(tr.id, pin.value);
             pin.onkeydown = (e) => { if (e.key === 'Enter' && pin.value) api.lsPin({ id: tr.id, pin: pin.value }); };
           }
-          const row = el('div', { class: 'hist-item' }, [
+          const preview = el('div', { class: 'hist-preview', text: line(tr) });
+          const hint = el('div', { class: 'hint', text: detail(tr) });
+          rows.push({ id: tr.id, dir: tr.dir, live, pin: tr.pin, show: canShow(tr), preview, hint });
+          return el('div', { class: 'hist-item' }, [
             el('span', { class: `hist-dir ${tr.dir}` }, [UI.icon(tr.dir === 'out' ? 'up' : 'down')]),
-            el('div', { class: 'hist-text' }, [
-              el('div', { class: 'hist-preview', text: line(tr) }),
-              el('div', { class: 'hint', text: [UI.bytes(tr.total), live ? '' : UI.ago(tr.at)].filter(Boolean).join(' · ') }),
-            ]),
+            el('div', { class: 'hist-text' }, [preview, hint]),
             pin,
             pin ? UI.button(t('Send'), () => { if (pin.value) api.lsPin({ id: tr.id, pin: pin.value }); }, 'small') : null,
             live ? UI.button(t('Cancel'), () => api.lsCancel(tr.id), 'small') : null,
-            tr.dir === 'in' && tr.saved && tr.saved.length ? UI.button(t('Show'), () => api.lsReveal(tr.id), 'small') : null,
+            canShow(tr) ? UI.button(t('Show'), () => api.lsReveal(tr.id), 'small') : null,
           ]);
-          return row;
         }));
       }
     }

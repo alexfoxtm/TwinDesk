@@ -61,6 +61,7 @@ UI.notifShowCard = () => {
 
   const card = UI.card(t('Showing here'), [styleRow, lookRow, otpRow, quietRow, hoursRow, pauseRow, appsHead, appsBox]);
   let key = '';
+  let inputs = '';
 
   return {
     el: card,
@@ -90,8 +91,15 @@ UI.notifShowCard = () => {
       for (const h of n.history || []) if (h.app && !seen.has(h.app)) seen.set(h.app, h.appName || h.app);
       for (const [app, v] of Object.entries(own)) if (!seen.has(app)) seen.set(app, v.name || app);
       const icons = n.historyIcons || {};
-      const list = [...seen].sort((a, b) => a[1].localeCompare(b[1]));
-      const k = JSON.stringify([list, own, Object.keys(icons)]);
+      // Skip sorting on repeated state pushes. A new history order can still produce
+      // the same rows, so compare the sorted result too before replacing any controls.
+      const list = [...seen];
+      const iconKeys = Object.keys(icons);
+      const next = JSON.stringify([list, own, iconKeys]);
+      if (next === inputs) return;
+      inputs = next;
+      list.sort((a, b) => a[1].localeCompare(b[1]));
+      const k = JSON.stringify([list, own, iconKeys]);
       if (appsHead.hidden !== !list.length) appsHead.hidden = !list.length;
       if (k === key) return;
       key = k;

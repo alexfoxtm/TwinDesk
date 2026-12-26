@@ -561,7 +561,10 @@ UI.tab({
     }
 
     // Group currently loaded items by local-calendar day without changing list order or fetching more pages.
+    // Paging, removal and reset each replace the array. Selection alone keeps its day groups.
+    const daysByList = new WeakMap();
     function loadedDays() {
+      if (daysByList.has(items)) return daysByList.get(items);
       const byDay = new Map();
       for (const it of items) {
         const key = dayKeyOf(it);
@@ -570,7 +573,9 @@ UI.tab({
         if (!g) { g = { key, label: dayLabelFor(key, it.at), ids: [] }; byDay.set(key, g); }
         g.ids.push(it.id);
       }
-      return [...byDay.values()].sort((a, b) => b.key.localeCompare(a.key));
+      const days = [...byDay.values()].sort((a, b) => b.key.localeCompare(a.key));
+      daysByList.set(items, days);
+      return days;
     }
 
     function daySelection(key, days) {
