@@ -109,8 +109,19 @@ internal fun profileAppsPayload(profiles: List<ProfileRow>, budget: Int = APP_PA
     return if (rows.toString().toByteArray(Charsets.UTF_8).size <= budget) rows else JSONArray()
 }
 
-private fun iconBytes(image: String): Int =
-    JSONObject().put("icon", image).toString().toByteArray(Charsets.UTF_8).size - 1 // braces replaced by a comma
+// Android escapes '/' in JSON strings. Some JVM serializers leave it alone.
+private val slashExtra = JSONObject.quote("/").length - 3
+
+internal fun iconBytes(image: String): Int {
+    // A no-wrap PNG data URL is ASCII. Count the field in place, including the leading comma.
+    var bytes = ",\"icon\":\"\"".length + image.length
+    for (c in image) {
+        if (c == '/') bytes += slashExtra
+        else if (c !in ' '..'~' || c == '"' || c == '\\' || c == '<')
+            return JSONObject().put("icon", image).toString().toByteArray(Charsets.UTF_8).size - 1
+    }
+    return bytes
+}
 
 private val appsLogId = Regex("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 private fun phoneAppsLogId(id: String?): String = id?.takeIf(appsLogId::matches) ?: "-"
