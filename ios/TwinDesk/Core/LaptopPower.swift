@@ -35,11 +35,14 @@ enum LaptopPowerRules {
     // JSON numbers all arrive as NSNumber: a Boolean or a fraction is not a whole number here.
     // A Double loses digits (20.0000000000000001 reads as 20), so the exact decimal is compared
     // too: a number the decoder kept more precisely than an Int64 is refused, not rounded.
+    // Integer JSON is already that exact integer, so a ping does not build the decimal objects.
     static func whole(_ value: Any?, _ range: ClosedRange<Int64>) -> Int64? {
         guard let n = value as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() else { return nil }
         let d = n.doubleValue
         guard d.isFinite, d == d.rounded(), d >= Double(range.lowerBound), d <= Double(range.upperBound) else { return nil }
         let i = Int64(d)
+        let kind = n.objCType.pointee
+        if !(n is NSDecimalNumber), kind != UInt8(ascii: "d"), kind != UInt8(ascii: "f"), n.int64Value == i { return i }
         guard n.decimalValue == NSDecimalNumber(value: i).decimalValue else { return nil }
         return i
     }

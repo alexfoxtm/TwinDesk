@@ -103,23 +103,49 @@ final class I18n: ObservableObject {
     }
 }
 
-private let trVar = try! NSRegularExpression(pattern: "\\{(\\w+)\\}")
+// What \{(\w+)\} accepts: ASCII letters, digits and "_", plus the letters, marks, decimal digits,
+// connector punctuation, joiners and private-use scalars that pattern accepts here. A name is
+// filled once, so braces inside a device's name stay as they are.
+private func placeholderWord(_ scalar: Unicode.Scalar) -> Bool {
+    let v = scalar.value
+    if v < 128 { return (48...57).contains(v) || (65...90).contains(v) || (97...122).contains(v) || v == 95 }
+    if v == 0x200C || v == 0x200D || (0xF870...0xF87F).contains(v) || (0xF884...0xF899).contains(v) || v == 0xF89F { return true }
+    if scalar.properties.isAlphabetic { return true }
+    switch scalar.properties.generalCategory {
+    case .nonspacingMark, .spacingMark, .enclosingMark, .decimalNumber, .connectorPunctuation: return true
+    default: return false
+    }
+}
 
 // The text in this iPhone's language. {name} parts are filled once, so braces in a device's name
 // stay as they are.
 func tr(_ text: String, _ vars: [String: Any] = [:]) -> String {
     let s = I18n.shared.text(text)
-    if vars.isEmpty { return s }
-    let ns = s as NSString
+    if vars.isEmpty || !s.utf8.contains(UInt8(ascii: "{")) { return s }
     var out = ""
-    var at = 0
-    for m in trVar.matches(in: s, range: NSRange(location: 0, length: ns.length)) {
-        out += ns.substring(with: NSRange(location: at, length: m.range.location - at))
-        let name = ns.substring(with: m.range(at: 1))
-        if let v = vars[name] { out += plain(v) } else { out += ns.substring(with: m.range) }
-        at = m.range.location + m.range.length
+    out.reserveCapacity(s.utf8.count)
+    let scalars = s.unicodeScalars
+    var i = scalars.startIndex
+    while i < scalars.endIndex {
+        if scalars[i] != "{" {
+            var j = i
+            while j < scalars.endIndex, scalars[j] != "{" { j = scalars.index(after: j) }
+            out.append(contentsOf: s[i..<j])
+            i = j
+            continue
+        }
+        var j = scalars.index(after: i)
+        let nameStart = j
+        while j < scalars.endIndex, placeholderWord(scalars[j]) { j = scalars.index(after: j) }
+        if j > nameStart, j < scalars.endIndex, scalars[j] == "}" {
+            if let v = vars[String(s[nameStart..<j])] { out.append(plain(v)) } else { out.append(contentsOf: s[i...j]) }
+            i = scalars.index(after: j)
+        } else {
+            out.append("{")
+            i = scalars.index(after: i)
+        }
     }
-    return out + ns.substring(from: at)
+    return out
 }
 
 // A value as text; an optional shows what it holds, not "Optional(…)".

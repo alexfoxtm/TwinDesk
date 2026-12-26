@@ -817,11 +817,16 @@ enum Keys {
         (f.contains(.shift) ? 1 : 0) | (f.contains(.control) ? 2 : 0) | (f.contains(.alternate) ? 4 : 0) | (f.contains(.command) ? 8 : 0)
     }
 
+    // Built once. A press then returns the same code string the US layout already uses.
+    private static let letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".map { "Key\($0)" }
+    private static let digits = (1...9).map { "Digit\($0)" }
+    private static let functions = (1...12).map { "F\($0)" }
+
     // A hardware key (UIKeyboardHIDUsage) as its code.
     static func forHID(_ u: Int) -> String? {
         switch u {
-        case 0x04...0x1D: return "Key" + String(UnicodeScalar(UInt8(65 + u - 0x04)))
-        case 0x1E...0x26: return "Digit\(u - 0x1D)"
+        case 0x04...0x1D: return letters[u - 0x04]
+        case 0x1E...0x26: return digits[u - 0x1E]
         case 0x27: return "Digit0"
         case 0x28: return "Enter"
         case 0x29: return "Escape"
@@ -840,7 +845,7 @@ enum Keys {
         case 0x37: return "Period"
         case 0x38: return "Slash"
         case 0x39: return "CapsLock"
-        case 0x3A...0x45: return "F\(u - 0x39)"
+        case 0x3A...0x45: return functions[u - 0x3A]
         case 0x49: return "Insert"
         case 0x4A: return "Home"
         case 0x4B: return "PageUp"
