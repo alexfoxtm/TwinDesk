@@ -113,14 +113,21 @@ final class Deck: Feature {
         return nil
     }
 
+    // Decode the generated catalog once. Keep catalog order within a kind: the first
+    // matching step (or entry without a step) wins, including duplicate actions.
+    private static let actions = Dictionary(grouping: DeckCatalog.entries.map { entry in
+        let action = entry.action
+        return (kind: action.str("k"), what: action.str("what"), entry: entry)
+    }, by: \.kind)
+
     // Whether the computer can run this action (its kind, and the entry's needs).
     func runs(_ a: JSON) -> Bool {
         let k = a.str("k")
         if k == "nav" || k == "none" { return true }
-        if k == "widget" { return DeckCatalog.entry(a).map { DeckCatalog.available($0, caps, platform) == nil } ?? true }
-        if !can.contains(k) { return false }
-        guard let e = DeckCatalog.entry(a) else { return true }
-        return DeckCatalog.available(e, caps, platform) == nil
+        if k != "widget" && !can.contains(k) { return false }
+        let what = a.str("what")
+        guard let match = Self.actions[k]?.first(where: { $0.what.isEmpty || $0.what == what }) else { return true }
+        return DeckCatalog.available(match.entry, caps, platform) == nil
     }
 }
 

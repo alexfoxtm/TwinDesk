@@ -62,7 +62,8 @@ final class History {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         if save { load() }
         clipList.removeAll { $0.text == text && $0.dir == dir && $0.sourceId == source?.id }
-        let preview = String(text.prefix(History.clipLimit))
+        // Every character takes at least one UTF-8 byte. Only walk graphemes if it might overflow.
+        let preview = text.isContiguousUTF8 && text.utf8.count <= History.clipLimit ? text : String(text.prefix(History.clipLimit))
         clipList.insert(Entry(at: Date().timeIntervalSince1970, text: preview, dir: dir, sourceId: source?.id, sourceName: source?.name, truncated: preview != text), at: 0)
         if clipList.count > History.max { clipList.removeLast(clipList.count - History.max) }
         write()
