@@ -113,6 +113,12 @@ test('sidebar names still merge on case, space and NFC, and connected devices st
       { id: 'pad', name: 'Mac Book', os: 'ios', state: 'offline', connected: false },
       { id: 'gap', name: 'A\tB\nC', os: 'linux', state: 'offline', connected: false },
       { id: 'gap2', name: 'a b c', os: 'linux', state: 'offline', connected: false },
+      { id: 'lowtab', name: 'my\tphone', os: 'android', state: 'offline', connected: false },
+      { id: 'lownl', name: 'my\nphone', os: 'android', state: 'offline', connected: false },
+      { id: 'lowcr', name: 'my\rphone', os: 'android', state: 'offline', connected: false },
+      { id: 'lowvt', name: 'my\vphone', os: 'android', state: 'offline', connected: false },
+      { id: 'lowff', name: 'my\fphone', os: 'android', state: 'offline', connected: false },
+      { id: 'lowsp', name: 'my phone', os: 'android', state: 'offline', connected: false },
       { id: 'cafe', name: 'Café', os: 'mac', state: 'offline', connected: false },
       { id: 'cafe2', name: 'Cafe\u0301', os: 'mac', state: 'offline', connected: false },
       { id: 'nbsp', name: 'A\u00A0B', os: 'win', state: 'offline', connected: false },
@@ -121,8 +127,9 @@ test('sidebar names still merge on case, space and NFC, and connected devices st
     phones: [{ id: 'near', name: '  Phone\t1 ', os: 'ios', connecting: true }],
     cables: [{ id: 'wire', name: 'phone 1', os: 'ios' }],
   });
-  assert.deepEqual(tiles.map((tile) => tile.id), ['on', 'on2', 'near', 'off', 'pad', 'gap', 'cafe', 'nbsp']);
+  assert.deepEqual(tiles.map((tile) => tile.id), ['on', 'on2', 'near', 'off', 'pad', 'gap', 'lowtab', 'cafe', 'nbsp']);
   assert.deepEqual(tiles.find((tile) => tile.id === 'off').forget, ['off', 'fold']);
+  assert.deepEqual(tiles.find((tile) => tile.id === 'lowtab').forget, ['lowtab', 'lownl', 'lowcr', 'lowvt', 'lowff', 'lowsp']);
   assert.deepEqual(tiles.find((tile) => tile.id === 'cafe').forget, ['cafe', 'cafe2']);
   assert.deepEqual(tiles.find((tile) => tile.id === 'nbsp').forget, ['nbsp', 'nbsp2']);
   assert.equal(tiles.find((tile) => tile.id === 'near').cable, 'wire');

@@ -112,7 +112,7 @@
       const c = raw.charCodeAt(k);
       if (c > 127) return null;
       if (isAsciiWs(c)) {
-        if (prevWs) gap = true;
+        if (prevWs || c !== 32) gap = true;
         prevWs = true;
       } else {
         prevWs = false;
