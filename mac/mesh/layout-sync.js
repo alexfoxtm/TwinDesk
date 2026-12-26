@@ -167,9 +167,8 @@ class LayoutSync {
   }
 
   // The plane as it is now: the arranged world, or the one from the grid, for every known device.
-  world() {
-    const v = this.view();
-    const ids = Object.keys(v.cells), displays = this.allDisplays(), phone = (id) => this._isPhone(id);
+  world(v = this.view(), displays = this.allDisplays()) {
+    const ids = Object.keys(v.cells), phone = (id) => this._isPhone(id);
     // In one piece, no gaps, phones as leaves (#225); worked out again only when something changed.
     const key = JSON.stringify([v.world || null, v.cells, displays, ids.filter(phone)]);
     if (!this._worldMemo || this._worldMemo.key !== key) {
@@ -181,11 +180,11 @@ class LayoutSync {
   }
 
   // Where the edges of device id lead: { left: [{ from, to, dev, … }], … } (shared/layout-world.js).
-  stretches(id = this.selfId) {
-    const v = this.view();
-    const ids = Object.keys(v.cells);
+  stretches(id = this.selfId, snapshot) {
+    const ids = snapshot ? snapshot.ids : Object.keys(this.view().cells);
     if (!ids.includes(id)) return { left: [], right: [], top: [], bottom: [] };
-    return W.stretches(this.world(), this.allDisplays(), ids, id, (x) => this._present(x), (x) => this._isPhone(x), this._crossOpts());
+    const { world, displays } = snapshot || { world: this.world(), displays: this.allDisplays() };
+    return W.stretches(world, displays, ids, id, (x) => this._present(x), (x) => this._isPhone(x), this._crossOpts());
   }
 
   // For the helper: the sides with somewhere to go, and the zones along them (only where monitors touch).
@@ -321,24 +320,35 @@ class LayoutSync {
   // whether this device's mouse gets there (reach: self, reached, blocked, behind; L.reach).
   state() {
     const v = this.view();
+    const cellIds = Object.keys(v.cells);
+    // Drop targets depend only on the grid. Keep private copies across unrelated state pushes.
+    const key = JSON.stringify(v.cells);
+    if (this._targetsMemo?.key !== key) {
+      const byId = {};
+      for (const id of cellIds) byId[id] = L.targets(v, id).map((c) => c.x + ',' + c.y);
+      this._targetsMemo = { key, byId };
+    }
     const targets = {};
-    for (const id of Object.keys(v.cells)) targets[id] = L.targets(v, id).map((c) => c.x + ',' + c.y);
+    for (const id of cellIds) targets[id] = this._targetsMemo.byId[id].slice();
     const reach = L.reach(v, this.selfId, (id) => this.canDrive(id), (id) => this.endsChain(id));
     // The monitor map (#225): every device's monitors in the plane, and where each edge of ours leads.
-    const world = this.world();
+    const displays = this.allDisplays();
+    const world = this.world(v, displays);
     const ids = Object.keys(world);
-    const monitors = W.placed(world, this.allDisplays(), ids, (id) => this._isPhone(id));
+    const monitors = W.placed(world, displays, ids, (id) => this._isPhone(id));
     const online = {};
     for (const id of ids) online[id] = this._present(id);
-    const st = this.stretches();
+    const snapshot = { ids: cellIds, world, displays };
+    const st = this.stretches(this.selfId, snapshot);
     const edges = [];
     for (const side of W.SIDES) for (const x of st[side]) edges.push({ side, from: x.from, to: x.to, at: x.at, dev: x.dev, gap: x.gap });
     // Red on the map: wherever a computer that isn't connected stops the pointer of one that is (ours
     // or another's edge: the mesh line it cuts), each piece once.
     const blocked = [], seen = new Set();
+    const hasOfflineComputer = ids.some((id) => !online[id] && !this._isPhone(id));
     for (const id of ids) {
-      if (!this._present(id) || this._isPhone(id)) continue;
-      for (const b of (id === this.selfId ? st : this.stretches(id)).blocked || []) {
+      if (!hasOfflineComputer || !online[id] || this._isPhone(id)) continue;
+      for (const b of (id === this.selfId ? st : this.stretches(id, snapshot)).blocked || []) {
         const k = [b.side, b.at, b.from, b.to].join();
         if (!seen.has(k)) { seen.add(k); blocked.push({ ...b, by: id }); }
       }

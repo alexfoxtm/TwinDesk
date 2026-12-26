@@ -558,6 +558,7 @@ class Notifs extends EventEmitter {
     if (isOwn(app, ev.appName)) return; // TwinDesk's own toasts are never forwarded
     if (this.guard.repeat('out', app, ev.title, ev.body)) return;
     this.apps.set(app, { app, appName: str(ev.appName, 100) || app, at: Date.now() });
+    this._recentApps = null;
     if (this.apps.size > 200) this.apps.delete(this.apps.keys().next().value); // the view shows 40; the rest is a peer-fed list
     if (this.webWant && !(this.cfg.muted || []).includes(app)) {
       this.emit('notif', { id: str(ev.id, 64), app, appName: str(ev.appName, 100), title: str(ev.title), subtitle: str(ev.subtitle), body: this.cfg.hideText ? '' : str(ev.body), at: Math.round(Number(ev.at)) || Date.now() });
@@ -583,6 +584,7 @@ class Notifs extends EventEmitter {
     one.delete(app);
     one.set(app, str(m.appName, 100) || app);
     if (one.size > 60) one.delete(one.keys().next().value);
+    this._sortedApps?.delete(one);
   }
 
   // Per device: [{app, name, hidden}], the apps seen from it and the ones hidden from it (Who shares what).
@@ -591,7 +593,19 @@ class Notifs extends EventEmitter {
     const hiddenFrom = (this.cfg && this.cfg.fromApps) || {};
     const ids = new Set([...(this.seenFrom ? this.seenFrom.keys() : []), ...Object.keys(hiddenFrom)]);
     for (const id of ids) {
-      const list = new Map(this.seenFrom && this.seenFrom.get(id));
+      const seen = this.seenFrom?.get(id);
+      // The default list changes only on _seen. Always merge device-specific hides live.
+      if (seen && !hiddenFrom[id]) {
+        this._sortedApps ||= new WeakMap();
+        let sorted = this._sortedApps.get(seen);
+        if (!sorted) {
+          sorted = [...seen].sort((a, b) => a[1].localeCompare(b[1]));
+          this._sortedApps.set(seen, sorted);
+        }
+        out[id] = sorted.map(([app, name]) => ({ app, name, hidden: false }));
+        continue;
+      }
+      const list = new Map(seen);
       for (const [app, name] of Object.entries(hiddenFrom[id] || {})) if (!list.has(app)) list.set(app, name);
       out[id] = [...list].map(([app, name]) => ({ app, name, hidden: !!(hiddenFrom[id] && hiddenFrom[id][app] !== undefined) })).sort((a, b) => a.name.localeCompare(b.name));
     }
@@ -798,6 +812,7 @@ class Notifs extends EventEmitter {
   }
 
   get view() {
+    this._recentApps ||= [...this.apps.values()].sort((a, b) => b.at - a.at).slice(0, 40);
     return {
       access: this.access,
       nativeAccess: this.nativePermission.view,
@@ -806,7 +821,7 @@ class Notifs extends EventEmitter {
       sent: this.sent,
       shown: this.shown,
       paused: isPaused(), // session only (shared/notifrules.js): never in settings
-      apps: [...this.apps.values()].sort((a, b) => b.at - a.at).slice(0, 40),
+      apps: this._recentApps.slice(),
       appsFrom: this.appsFrom(), // per device: its apps and which are hidden here (Who shares what › Notifications)
       otp: this.otp.view,
       otpShortcutRegistered: !!this.otpShortcut.held,
