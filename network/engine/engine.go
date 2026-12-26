@@ -116,7 +116,9 @@ func (e *engine) call(raw string) string {
 	if !ok {
 		return `{"ok":false,"error":"bad-request"}`
 	}
-	data, _ := json.Marshal(e.dispatch(req))
+	// Give the encoder an addressable reply so it needn't copy the whole struct.
+	result := e.dispatch(req)
+	data, _ := json.Marshal(&result)
 	return string(data)
 }
 
