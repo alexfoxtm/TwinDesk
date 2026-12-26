@@ -666,7 +666,7 @@ class Files(core: Core) : Feature(core) {
     private fun refuse(id: String, why: String) { core.send(msg(Proto.T.FILE_REFUSE, "id" to id, "why" to why)) }
 
     private fun sanitizeSegment(s: String): String {
-        var n = wholeChars(s).replace(Regex("[\\u0000-\\u001f/:\\\\]"), "_").trim()
+        var n = wholeChars(s).replace(UNSAFE_SEGMENT, "_").trim()
         if (n.isEmpty() || n == "." || n == "..") n = "file"
         return n
     }
@@ -1805,6 +1805,7 @@ class Files(core: Core) : Feature(core) {
         private const val KEPT_MS = 24 * 3600_000L
         private const val KEPT_MAX = 8
         private const val NAMES_MAX = 10_000
+        private val UNSAFE_SEGMENT = Regex("[\\u0000-\\u001f/:\\\\]")
 
         private data class Hint(val next: Int, val modified: java.nio.file.attribute.FileTime)
         private val hints = object : LinkedHashMap<Triple<File, String, String>, Hint>(128, 0.75f, true) {
@@ -1838,7 +1839,7 @@ class Files(core: Core) : Feature(core) {
             for (probe in 0 until NAMES_MAX) {
                 val i = if (probe == 0) 1 else 2 + (start - 2 + probe - 1) % (NAMES_MAX - 1)
                 val end = " $i$ext"
-                val candidate = File(canonical, if (i == 1) name else cutBytes(stem, FILE_NAME_BYTES - end.toByteArray().size) + end)
+                val candidate = File(canonical, if (i == 1) name else utf8Prefix(stem, FILE_NAME_BYTES - end.toByteArray().size) + end)
                 // A positive probe only skips a collision. Only CREATE_NEW can claim a name.
                 if (i == 1 && hint != null && java.nio.file.Files.exists(candidate.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) continue
                 try {
@@ -1912,19 +1913,6 @@ internal fun receivedFilesIntent(placed: List<Pair<Uri, String?>>, folderFor: (U
 // A file name holds 255 bytes of UTF-8: 127 Cyrillic letters, or 85 Chinese characters.
 private const val FILE_NAME_BYTES = 255
 
-// The start of s that fits in max bytes, never half of a surrogate pair.
-private fun cutBytes(s: String, max: Int): String {
-    var left = max
-    var i = 0
-    while (i < s.length) {
-        val next = i + Character.charCount(s.codePointAt(i))
-        left -= s.substring(i, next).toByteArray().size
-        if (left < 0) break
-        i = next
-    }
-    return s.substring(0, i)
-}
-
 // A name without the halves of surrogate pairs a cut by length left in it, here (str) or at the sender:
 // they are stored as "?", so the name would not read back. Three routes start with it, before the name
 // is checked, so that what is left is what the checks see ("..", leading dots): Files.sanitizeSegment (a
@@ -1951,7 +1939,7 @@ internal fun cutName(name: String): String {
     if (name.length <= 200 && name.toByteArray().size <= FILE_NAME_BYTES) return name
     val dot = name.lastIndexOf('.')
     val ext = if (dot > 0 && name.length - dot <= 16) name.substring(dot) else ""
-    val cut = (cutBytes(name.removeSuffix(ext), Ls.MAX_NAME_BYTES - ext.toByteArray().size) + ext).trimEnd()
+    val cut = (utf8Prefix(name, Ls.MAX_NAME_BYTES - ext.toByteArray().size, name.length - ext.length) + ext).trimEnd()
     return if (cut.isEmpty() || cut == "." || cut == "..") "file" else cut
 }
 
