@@ -71,6 +71,11 @@ android {
 tasks.named("preBuild") { dependsOn(sharePhone) }
 tasks.configureEach { if (name.startsWith("compile") || name.startsWith("merge") && name.endsWith("Assets")) dependsOn(sharePhone) }
 
+tasks.withType<Test>().configureEach {
+    // Keep one JVM on small CI runners and bound Robolectric memory on larger hosts.
+    maxParallelForks = (Runtime.getRuntime().availableProcessors() / 4).coerceIn(1, 3)
+}
+
 dependencies {
     implementation("com.squareup.okhttp3:okhttp:5.5.0")
     testImplementation("junit:junit:4.13.2")

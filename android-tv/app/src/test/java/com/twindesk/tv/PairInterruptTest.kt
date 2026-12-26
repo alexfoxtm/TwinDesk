@@ -9,11 +9,13 @@ import org.junit.Test
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.util.concurrent.ExecutorService
+import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 
 class PairInterruptTest {
+    private val changes = Semaphore(0)
     private val events = object : Link.Events {
-        override fun onChange() {}
+        override fun onChange() = changes.release()
         override fun onWelcome(host: Host) {}
         override fun onMessage(m: org.json.JSONObject) {}
         override fun onClosed(host: Host, code: String?) {}
@@ -35,7 +37,9 @@ class PairInterruptTest {
             assertEquals("", link.message)
 
             val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-            while (link.pair?.phase != "failed" && System.nanoTime() < until) Thread.sleep(10)
+            while (link.pair?.phase != "failed") {
+                if (!changes.tryAcquire(until - System.nanoTime(), TimeUnit.NANOSECONDS)) break
+            }
             assertEquals("failed", link.pair?.phase)
             link.cancelPairing()
             drain()

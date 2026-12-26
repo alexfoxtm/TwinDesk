@@ -116,19 +116,22 @@ class FilePullRaceTest {
         private var buf = ByteArray(0)
         private val activeWrites = AtomicInteger(0)
         private val activeOther = AtomicInteger(0)
-        val closed = AtomicBoolean(false)
+        private val closed = CountDownLatch(1)
+        private val isClosed get() = closed.count == 0L
         val readCount = AtomicInteger(0)
         val truncateCount = AtomicInteger(0)
         val closeCount = AtomicInteger(0)
         val errors = CopyOnWriteArrayList<String>()
         private val blockedOnce = AtomicBoolean(false)
 
+        fun awaitClosed() = assertTrue("sink did not close", closed.await(5, TimeUnit.SECONDS))
+
         override fun read(off: Long, b: ByteArray, len: Int): Int {
             readCount.incrementAndGet()
             activeOther.incrementAndGet()
             try {
                 if (activeWrites.get() > 0) errors.add("read raced active write")
-                if (closed.get()) errors.add("read after close")
+                if (isClosed) errors.add("read after close")
                 if (off >= buf.size) return -1
                 val n = minOf(len.toLong(), buf.size - off).toInt()
                 System.arraycopy(buf, off.toInt(), b, 0, n)
@@ -141,7 +144,7 @@ class FilePullRaceTest {
         override fun write(off: Long, b: ByteArray, len: Int) {
             activeWrites.incrementAndGet()
             try {
-                if (closed.get()) errors.add("write after close")
+                if (isClosed) errors.add("write after close")
                 if (activeOther.get() > 0) errors.add("write raced read/truncate/close")
                 val need = (off + len).toInt()
                 if (buf.size < need) buf = buf.copyOf(need)
@@ -149,7 +152,7 @@ class FilePullRaceTest {
                 if (blockAtBytes >= 0 && need >= blockAtBytes && blockedOnce.compareAndSet(false, true)) {
                     writeBlocked.countDown()
                     if (!releaseWrite.await(5, TimeUnit.SECONDS)) errors.add("timed out waiting to release write")
-                    if (closed.get()) errors.add("closed while write was still running")
+                    if (isClosed) errors.add("closed while write was still running")
                     if (activeOther.get() > 0) errors.add("read/truncate/close ran while write was still running")
                 }
             } finally {
@@ -162,7 +165,7 @@ class FilePullRaceTest {
             activeOther.incrementAndGet()
             try {
                 if (activeWrites.get() > 0) errors.add("truncate raced active write")
-                if (closed.get()) errors.add("truncate after close")
+                if (isClosed) errors.add("truncate after close")
                 buf = buf.copyOf(off.toInt())
             } finally {
                 activeOther.decrementAndGet()
@@ -174,7 +177,7 @@ class FilePullRaceTest {
             activeOther.incrementAndGet()
             try {
                 if (activeWrites.get() > 0) errors.add("close raced active write")
-                closed.set(true)
+                closed.countDown()
             } finally {
                 activeOther.decrementAndGet()
             }
@@ -258,12 +261,6 @@ class FilePullRaceTest {
         override fun <T : Any> tag(type: Class<T>, computeIfAbsent: () -> T): T = computeIfAbsent()
     }
 
-    private fun waitUntil(predicate: () -> Boolean) {
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-        while (!predicate() && System.nanoTime() < deadline) Thread.sleep(5)
-        assertTrue("timed out waiting for condition", predicate())
-    }
-
     @Test
     fun pauseDuringWriteDefersParkUntilPullExits() {
         val h = newHarness()
@@ -295,7 +292,7 @@ class FilePullRaceTest {
         // Let write finish and pull unwind; park() runs safely on io afterward.
         sink.releaseWrite.countDown()
         assertTrue(call.finished.await(5, TimeUnit.SECONDS))
-        waitUntil { sink.closed.get() }
+        sink.awaitClosed()
         h.drainIo()
 
         assertEquals(emptyList<String>(), sink.errors.toList())
@@ -335,7 +332,7 @@ class FilePullRaceTest {
 
         sink.releaseWrite.countDown()
         assertTrue(call.finished.await(5, TimeUnit.SECONDS))
-        waitUntil { sink.closed.get() }
+        sink.awaitClosed()
         h.drainIo()
 
         assertEquals(emptyList<String>(), sink.errors.toList())
@@ -374,7 +371,7 @@ class FilePullRaceTest {
 
         sink.releaseWrite.countDown()
         assertTrue(call.finished.await(5, TimeUnit.SECONDS))
-        waitUntil { sink.closed.get() }
+        sink.awaitClosed()
         h.drainIo()
 
         assertEquals(emptyList<String>(), sink.errors.toList())
@@ -411,7 +408,7 @@ class FilePullRaceTest {
 
         sink.releaseWrite.countDown()
         assertTrue(call.finished.await(5, TimeUnit.SECONDS))
-        waitUntil { sink.closed.get() }
+        sink.awaitClosed()
         h.drainIo()
 
         assertEquals(emptyList<String>(), sink.errors.toList())
@@ -499,7 +496,7 @@ class FilePullRaceTest {
         assertEquals(0, sink.closeCount.get())
 
         releaseNewCall.countDown()
-        waitUntil { sink.closed.get() }
+        sink.awaitClosed()
         h.drainIo()
 
         val call = createdCall

@@ -170,6 +170,8 @@ type lifecycleLab struct {
 	id      *tailcfg.Node // the phone's first enrolled identity
 }
 
+// Each lab has private listeners, scratch storage and sandboxed engine
+// processes. Long-running lifecycle cases can overlap across labs.
 func newBareLab(t *testing.T) *lifecycleLab {
 	t.Helper()
 	control, _ := startPrivateControl(t, true, true)
@@ -265,6 +267,7 @@ func (l *lifecycleLab) stopAndExit() {
 }
 
 func TestLifecycleRestart(t *testing.T) {
+	t.Parallel()
 	l := newLab(t)
 	for range 3 {
 		l.stopAndExit()
@@ -281,6 +284,7 @@ func TestLifecycleKilledProcess(t *testing.T) {
 }
 
 func TestLifecycleLockHandover(t *testing.T) {
+	t.Parallel()
 	// The Mac kills a slow outgoing helper after 3 s.
 	for _, held := range []time.Duration{400 * time.Millisecond, 2900 * time.Millisecond} {
 		t.Run(held.String(), func(t *testing.T) {
@@ -294,6 +298,7 @@ func TestLifecycleLockHandover(t *testing.T) {
 }
 
 func TestLifecycleDamagedState(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"empty", "missing", "truncated"} {
 		t.Run(kind, func(t *testing.T) {
 			l := newLab(t)
@@ -367,6 +372,7 @@ func TestLifecycleInterruptedFirstStart(t *testing.T) {
 // The counterpart: an enrolled account that lost only its state must not
 // register a second node. The SDK's profile-data directory tells them apart.
 func TestLifecycleLostStateFailsClosed(t *testing.T) {
+	t.Parallel()
 	for _, missing := range []ipn.StateKey{"file", "all", ipn.CurrentProfileStateKey, ipn.KnownProfilesStateKey, "prefs", ipn.MachineKeyStateKey} {
 		t.Run(string(missing), func(t *testing.T) {
 			l := newBareLab(t)
@@ -621,6 +627,7 @@ func slowLink(t *testing.T, to string, rtt *atomic.Int64) string {
 // Sign-out takes about six control round trips, so at 1 s it outlasts the
 // 5 s the engine allows its other calls and must still be confirmed.
 func TestLifecycleSlowLinkLogout(t *testing.T) {
+	t.Parallel()
 	control, _ := startPrivateControl(t, true, true)
 	var rtt atomic.Int64
 	control.ExplicitBaseURL = slowLink(t, control.HTTPTestServer.Listener.Addr().String(), &rtt)
@@ -642,12 +649,14 @@ func TestLifecycleSlowLinkLogout(t *testing.T) {
 // Known limitation: with control unreachable, sign-out wipes this device and
 // warns, but the node stays registered until removed in the Tailscale admin.
 func TestLifecycleOfflineLogoutKnownLimitation(t *testing.T) {
+	t.Parallel()
 	for _, stopped := range []bool{false, true} {
 		name := "live"
 		if stopped {
 			name = "stopped"
 		}
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			l := newLab(t)
 			if stopped {
 				l.phone.ok(request{Op: "stop"})

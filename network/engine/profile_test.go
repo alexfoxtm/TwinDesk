@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"tailscale.com/ipn"
@@ -114,20 +115,27 @@ func TestProfileRestartLockHandoverAndStoppedLogoutRevokesOwnedNode(t *testing.T
 	savedState := writeSyntheticAccountState(t, p1.accountPath, false)
 	firstName := p1.name
 
-	// Hold the lock briefly to simulate an outgoing process finishing shutdown
-	// across restart/update, then verify the incoming open waits and reuses the
-	// exact same identity and persisted state.
-	released := make(chan struct{})
-	go func() {
-		time.Sleep(60 * time.Millisecond)
+	// Release only once the incoming open is blocked on its retry timer.
+	// The lock is real, but the retry interval runs on the test clock.
+	var p2 *profile
+	synctest.Test(t, func(t *testing.T) {
+		opened := make(chan struct{})
+		go func() {
+			p2, err = spec.openProfile(context.Background(), "Desk Mac")
+			close(opened)
+		}()
+		synctest.Wait()
 		p1.close()
-		close(released)
-	}()
-	p2, err := spec.openProfile(context.Background(), "Desk Mac")
+		select {
+		case <-opened:
+			t.Fatal("openProfile returned before lock handover")
+		default:
+		}
+		<-opened
+	})
 	if err != nil {
 		t.Fatalf("openProfile during lock handover failed: %v", err)
 	}
-	<-released
 	if p2.name != firstName {
 		p2.close()
 		t.Fatalf("restart changed installation identity: got %q, want %q", p2.name, firstName)
@@ -173,14 +181,6 @@ func TestProfileRestartLockHandoverAndStoppedLogoutRevokesOwnedNode(t *testing.T
 }
 
 func TestProfileFailsClosedOnCorruptEmptyStateAndContendedLock(t *testing.T) {
-	prevTimeout, prevPoll := lockWaitTimeout, lockPollInterval
-	lockWaitTimeout = 80 * time.Millisecond
-	lockPollInterval = 10 * time.Millisecond
-	t.Cleanup(func() {
-		lockWaitTimeout = prevTimeout
-		lockPollInterval = prevPoll
-	})
-
 	parent := t.TempDir()
 	spec, err := installationAt(filepath.Join(parent, "installation"), "mac")
 	if err != nil {
@@ -272,10 +272,16 @@ func TestProfileFailsClosedOnCorruptEmptyStateAndContendedLock(t *testing.T) {
 		t.Fatalf("expected valid restored state to open cleanly: %v", err)
 	}
 	defer holder.close()
-	if contended, err := spec.openProfile(context.Background(), "Desk Mac"); err == nil {
-		contended.close()
-		t.Fatal("concurrent openProfile succeeded while another holder kept the lock")
-	}
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		if contended, err := spec.openProfile(context.Background(), "Desk Mac"); err == nil {
+			contended.close()
+			t.Fatal("concurrent openProfile succeeded while another holder kept the lock")
+		}
+		if waited := time.Since(start); waited != lockWaitTimeout {
+			t.Fatalf("lock wait took %v, want %v", waited, lockWaitTimeout)
+		}
+	})
 }
 
 // Earlier builds signed out through the SDK, which persists LoggedOut before
