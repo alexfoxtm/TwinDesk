@@ -488,23 +488,28 @@ UI.tab({
     }
 
     const dayLabels = new Map(); // day key -> label: every timestamp of one local day formats alike, so a repaint reuses it
+    let dayLocale;
+    let dayFormat;
 
     function dayLabelFor(key, at) {
+      const locale = window.I18n?.locale;
+      if (locale !== dayLocale) {
+        dayLocale = locale;
+        dayLabels.clear();
+        dayFormat = null;
+      }
       let label = dayLabels.get(key);
       if (label === undefined) {
-        label = dayLabelOf(at);
+        const d = new Date(Number(at));
+        try {
+          dayFormat ??= new Intl.DateTimeFormat(locale, { year: 'numeric', month: 'short', day: 'numeric' });
+          label = dayFormat.format(d);
+        } catch (_) {
+          label = d.toLocaleDateString();
+        }
         dayLabels.set(key, label);
       }
       return label;
-    }
-
-    function dayLabelOf(at) {
-      const d = new Date(Number(at));
-      try {
-        return d.toLocaleDateString(window.I18n ? window.I18n.locale : undefined, { year: 'numeric', month: 'short', day: 'numeric' });
-      } catch (_) {
-        return d.toLocaleDateString();
-      }
     }
 
     // A full-row heading before the first loaded item of a local day. Items without a usable
@@ -520,15 +525,20 @@ UI.tab({
     }
 
     function appendItems(fresh) {
-      for (const it of fresh) {
-        const key = dayKeyOf(it);
-        if (key && key !== lastDayKey) {
-          grid.append(dayHeading(it, key));
-          lastDayKey = key;
+      dayFormat = null; // Share one formatter within a pass, picking up the current time zone on the next.
+      try {
+        for (const it of fresh) {
+          const key = dayKeyOf(it);
+          if (key && key !== lastDayKey) {
+            grid.append(dayHeading(it, key));
+            lastDayKey = key;
+          }
+          const t = tile(it);
+          t.dataset.day = key;
+          grid.append(t);
         }
-        const t = tile(it);
-        t.dataset.day = key;
-        grid.append(t);
+      } finally {
+        dayFormat = null;
       }
     }
 
@@ -565,17 +575,22 @@ UI.tab({
     const daysByList = new WeakMap();
     function loadedDays() {
       if (daysByList.has(items)) return daysByList.get(items);
-      const byDay = new Map();
-      for (const it of items) {
-        const key = dayKeyOf(it);
-        if (!key) continue;
-        let g = byDay.get(key);
-        if (!g) { g = { key, label: dayLabelFor(key, it.at), ids: [] }; byDay.set(key, g); }
-        g.ids.push(it.id);
+      dayFormat = null;
+      try {
+        const byDay = new Map();
+        for (const it of items) {
+          const key = dayKeyOf(it);
+          if (!key) continue;
+          let g = byDay.get(key);
+          if (!g) { g = { key, label: dayLabelFor(key, it.at), ids: [] }; byDay.set(key, g); }
+          g.ids.push(it.id);
+        }
+        const days = [...byDay.values()].sort((a, b) => b.key.localeCompare(a.key));
+        daysByList.set(items, days);
+        return days;
+      } finally {
+        dayFormat = null;
       }
-      const days = [...byDay.values()].sort((a, b) => b.key.localeCompare(a.key));
-      daysByList.set(items, days);
-      return days;
     }
 
     function daySelection(key, days) {
@@ -756,9 +771,11 @@ UI.tab({
       clearTimeout(thumbTimer);
       thumbTimer = setTimeout(() => {
         if (!mediaReady()) return; // over Bluetooth, or gone: none
-        const ids = [...visible].filter((id) => !thumbs.has(id));
+        const onScreen = [...visible];
+        const ids = onScreen.filter((id) => !thumbs.has(id));
         // A little ahead too: the next row or two below.
-        const last = items.findIndex((x) => x.id === [...visible].pop());
+        const lastId = onScreen.at(-1);
+        const last = items.findIndex((x) => x.id === lastId);
         if (last >= 0) for (const x of items.slice(last + 1, last + 13)) if (!thumbs.has(x.id) && !ids.includes(x.id)) ids.push(x.id);
         for (const id of covers) if (!thumbs.get(id) && !ids.includes(id)) ids.push(id); // the albums' covers too, till they come
         for (const id of ids) if (!thumbs.has(id)) thumbs.set(id, '');
