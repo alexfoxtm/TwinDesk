@@ -35,7 +35,6 @@ final class BleServe: NSObject, CBPeripheralManagerDelegate {
     private let q = DispatchQueue(label: "td.blp")
     private var pm: CBPeripheralManager?
     private var ctrl: CBMutableCharacteristic?
-    private var up: CBMutableCharacteristic?
     private var down: CBMutableCharacteristic?
     private var added = false
     private var wanted = false // q: advertising asked for
@@ -84,7 +83,6 @@ final class BleServe: NSObject, CBPeripheralManagerDelegate {
             let pm = self.pm
             self.pm = nil
             self.ctrl = nil
-            self.up = nil
             self.down = nil
             pm?.delegate = nil
             pm?.stopAdvertising()
@@ -136,7 +134,7 @@ final class BleServe: NSObject, CBPeripheralManagerDelegate {
         let d = CBMutableCharacteristic(type: Ble.downId, properties: [.notify], value: nil, permissions: [])
         let s = CBMutableService(type: Self.phoneService, primary: true)
         s.characteristics = [info, c, u, d]
-        ctrl = c; up = u; down = d
+        ctrl = c; down = d
         pm.removeAllServices()
         pm.add(s)
     }

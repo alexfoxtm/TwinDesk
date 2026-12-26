@@ -15,8 +15,8 @@ the Mac gets display 2, the phone gets a new virtual display, a tablet gets noth
    real display of this computer (shown as a mirror of that display), a new virtual display (an
    extended desktop), or a mirror of the whole set. Several targets at once, each with its own WebRTC
    link. No global "the" screen-share state.
-2. **Display model.** Every device reports its displays: `{ id, name, x, y, w, h, scale, primary }`
-   in its own physical pixels, positions relative to the primary display's top-left (so negative x and
+2. **Display model.** A Mac reports its displays as `{ id, name, x, y, w, h, scale, primary }`
+   in logical pixels with a separate scale factor, positions relative to the primary display's top-left (so negative x and
    y are normal). The page draws them as boxes arranged as the OS arranges them. A virtual display is placed left, right, above or below an existing box, aligned to an
    edge, and never overlaps another box.
 3. **Compatibility.** A device that knows nothing about this keeps the one-to-one behaviour. New
@@ -24,8 +24,8 @@ the Mac gets display 2, the phone gets a new virtual display, a tablet gets noth
 
 ## Model (shared/screen-mesh.js, pure, tested)
 
-- **Display**: `{ id: string, name: string, x, y, w, h, scale, primary }`. Integers for `x, y, w, h`
-  within ±32768 (a 3-monitor PC with one at x = -1920 is valid), `w, h` ≥ 16, at most 8 displays per
+- **Display**: `{ id: string, name: string, x, y, w, h, scale, primary }`. Integer coordinates
+  `x, y` within ±32768 and `w, h` from 16 through 16384, at most 8 displays per
   device. `scale` a number in (0, 4]. Untrusted input is normalised, bad entries dropped.
 - **Arrangement**: `arrange(displays, box)` maps the union bounding box into a view of `box` pixels
   (uniform scale, origin at the minimum x and y). Returns one rectangle per display for the page.
@@ -35,31 +35,30 @@ the Mac gets display 2, the phone gets a new virtual display, a tablet gets noth
   It returns null when the spot overlaps an existing display (the page then shows the error).
   `nudge` moves a display along its edge by an offset and is validated the same way.
 - **Stream table** (per target): `{ [deviceId]: { mode, displayId?, size? } }` where `mode` is one of
-  `none`, `mirror` (a real display, `displayId` required), `virtual` (new display, `size` = [w, h], at
+  `none`, `mirror` (a real display, `displayId` required), `virtual` (new display, `size` = `{w, h}`, at
   most `VIRTUAL_LIMIT` = 1 per computer for this stream choice), and `all` (the mirror of the whole
-  arrangement, no `displayId`). `setChoice(table, deviceId, choice, knownIds)` validates the choice
+  arrangement, no `displayId`). `setChoice(table, deviceId, choice, knownIds, displays)` validates the choice
   against the displays this computer reports and against the set of connected devices.
-  `streams(table, knownIds)` returns the active streams in deterministic order, dropping targets that
+  `streams(table, knownIds, displays)` returns the active streams in deterministic order, dropping targets that
   are no longer connected. A target with no stream is not contacted at all.
 - Which device owns which display on the *receiving* side is not decided here: the receiver shows the
   stream in its own window per source device (the existing viewer), keyed by the sender's device id.
 
-## Wire additions (optional, additive)
+## Messages used by the Mac
 
-- `hello`/`welcome` may carry `displays: [ ... ]` (this device's display model, same shape as above,
-  max 8). A peer that sends none is a legacy peer: no display model, and it can only be a mirror
-  target for the default display (today's behaviour).
-- `screen.want { mode, displayId?, size? }` from the viewer to the sharer, per link: the viewer's
-  choice for this link. Legacy sharers ignore unknown types.
-- `screen.stream` / `screen.stop` as today, one WebRTC session per link, keyed by the device pair.
-- Display changes are sent as `displays {displays}` when they change (plug, unplug, rotate).
+- `layout.displays {displays, phones?}` publishes the monitor map, including updates after a display change.
+- A viewer sends `screen.policy` to indicate acceptance and `screen.ctl` to request sharing changes.
+  A Mesh viewer can send `screen.pick` with a request number and one offered display ID, slot or mode.
+  The Mac replies with `screen.pick.result` and reports the current picture in `screen.state`.
+- The Mac host sends `rtc.offer` and `stream.stop`. Role swapping maps these to `rtc2.offer` and
+  `rtc2.stop` (`shared/protocol.js`).
 
 ## Slices
 
 - (a) This document.
 - (b) `shared/screen-mesh.js` + `shared/test/screen-mesh.js`: display normalisation, arrange, place,
   overlap, the stream table. Covers this PC with three monitors (0,0 2560×1440 primary, two at x = -1920).
-- Mac: `mac/displays.js` reports the same model and `mac/stream.js` honours `screen.want`.
+- Mac: `mac/mesh/layout-sync.js` publishes the map and `mac/mesh/streams.js` handles viewer display picks.
 - Android: receiving side only (it shows a stream per source device); no display model needed.
 
 ## The sharing map (Share screen page, Multi-device)

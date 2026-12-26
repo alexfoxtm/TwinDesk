@@ -37,14 +37,16 @@ A Chromium browser's private window is never offered: its window's `mode` says i
 tab is read, so no address, title or document of it is taken. A browser whose window has no `mode`
 (or refuses it) is read as before. Safari has no scripting property for a private window (its
 dictionary on disk offers none), and Firefox is read through System Events, which doesn't say
-either: a private window in those can't be told apart, and its tab is offered like any other. On
-Android, Chrome's own markers are what the phone can see (the address bar's incognito badge, or its
+either. Safari can offer a private tab like any other. For Firefox, TwinDesk looks up the
+window title in the saved session. Without a title it tries the selected tab of the selected
+window. If the lookup yields no URL, there is no offer. On Android, Chrome's own markers are what
+the phone can see (the address bar's incognito badge, or its
 private new-tab page's icon and title); a loaded private page hides the badge, so it can't be told
 apart there either.
 
 ## Documents: Preview, Edit or Window
 
-- **Preview** (the default): a copy, kept in the cache folder (`TwinDesk ReZume` in the system's
+- **Preview** (the default): a copy, kept in the cache folder (`AlexfoxtmTwinDesk ReZume` in the system's
   temporary folder) and removed when TwinDesk quits.
 - **Edit** (ReZume › Edit documents in place, on both computers): the file itself is shared for
   the session (`shared/rzlive.js`): WebDAV over TLS with the session's certificate, which the other

@@ -1,7 +1,7 @@
-# Debug: every device of the mesh, from any computer
+# Debug: computers and Android logs in the mesh
 
-The Debug tab (Mac Multi-device) reaches every device of the mesh, connected
-here or only through another device. It shows a device's live status, turns its verbose log on for a
+The Debug tab (Mac Multi-device) can reach another computer directly or through a peer.
+For Android, only diagnostic logs are available. For computers, it shows live status, turns verbose logging on for a
 while, fetches any of its logs, takes a screenshot, runs fixed diagnostics or, while allowed, any
 command, and restarts TwinDesk there. A code agent on the same computer has the same tools through the
 MCP server in `tools/twindesk-mcp`.
@@ -167,11 +167,10 @@ owning Mac handles Debug requests through `shared/phone-debug.js` and `shared/me
 
 ## Updating through the mesh
 
-TwinDesk's own updater (`shared/updates.js`) checks the main project's GitHub releases: on start and
-every 6 hours (General › Check for updates), and installs one by itself only with *Install
-automatically* on. In Multi-device it waits for no device to be connected, which is almost never. A
-build of your own (this fork's, the same version number as the release) doesn't come from there, so
-it's sent through the mesh instead, from a computer that has the installer:
+With automatic checks on, the Mac updater (`shared/updates.js`) checks the fork’s GitHub releases
+(`alexfoxtm/TwinDesk`) shortly after startup and every 6 hours. It compares fork build numbers,
+including prereleases. *Install automatically* waits for all devices to disconnect in Multi-device.
+A computer with a local installer can also send it through the mesh.
 
 1. The file goes to the device in `put` pieces of 128 KB, 3 at a time, each acknowledged. The device
    writes them to `<userData>/mesh-update/` and checks the whole file's SHA-256 when the last piece
@@ -186,8 +185,8 @@ it's sent through the mesh instead, from a computer that has the installer:
 Rules:
 - Only while that device has *Allow any command* on, since it runs an installer.
 - Never through Bluetooth.
-- An installer of the other edition is refused unless `force`. The edition is told by `FullKVM` in the
-  file's name.
+- An installer of the other edition is refused unless `force`. The filename check matches
+  `FullKVM` or `Full-KVM`, ignoring case.
 
 `hello`'s `update`: `{kind, auto, install}`, how this copy updates and what it does with GitHub's
 releases.
@@ -221,8 +220,8 @@ folder.
 
 Tools: `mesh_devices`, `device_status`, `device_verbose`, `device_files`, `device_log`,
 `device_screenshot`, `device_diag`, `device_run`, `device_update` (`file`: an installer's path here;
-it waits up to `wait` seconds), `device_update_status` (`job`), `device_restart`. Each takes `device`,
-except `device_update_status`.
+it waits up to `wait` seconds), `device_update_status` (`job`), `device_restart`. `mesh_devices` takes no arguments.
+`device_update_status` requires `job` and accepts an optional `wait`. The other tools require `device`.
 
 ## Tests
 

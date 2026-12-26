@@ -43,7 +43,7 @@ const ready = singleFlight(load);
 - It runs `load(settings)`, the whole identity, not only the TLS part: `{ macId, macName, keyPem, certPem, fp }`. Direct and Mesh therefore share one Mac identity, and Mesh's `selfId` is `id.macId`. A second source for either field could disagree: on a first run `settings.macId` is empty until this load saves it, and `macName` is derived, not stored.
 - The flight is published before the loader runs. A loader that asks again synchronously, directly or through a listener it constructs, gets the same flight instead of starting a second decrypt. The fixture asserts that reentry.
 - The first caller starts the load; later callers share it, before or after it settles.
-- A rejection is kept. A denial is never retried in the same process: no second decrypt, no "try again with plaintext", no regeneration. `loadForStartup` reports the first failure with one dialog and one quit, and a later call returns null without either.
+- A rejection is kept. The gate never retries a failed load or regenerates the identity after a denial. `loadForStartup` reports the first failure with one dialog and one quit, and a later call returns null without either.
 - A settled success is reused; a second caller never decrypts again.
 
 ## Load rules (now)
@@ -52,24 +52,24 @@ const ready = singleFlight(load);
 
 | Profile state | Encryption | Result |
 |---|---|---|
-| `tls.json` present, decrypt works | any | Verify the certificate matches the key, remove any leftover legacy key, return with the saved fingerprint. |
-| `tls.json` present, decrypt denied | any | If a legacy key exists **and matches the saved certificate**, use it with that certificate so the fingerprint is unchanged. Otherwise throw; `tls.json` stays byte for byte, and the legacy file is kept. |
+| `tls.json` present, decrypted key matches the certificate | available | Remove any leftover legacy key and return with the saved fingerprint. |
+| `tls.json` present, decryption unavailable, denied or returns an invalid or mismatched key | any | If a legacy key exists **and matches the saved certificate**, use it with that certificate so the fingerprint is unchanged. Otherwise throw; `tls.json` stays byte for byte, and the legacy file is kept. |
 | no `tls.json`, legacy key and cert | unavailable | Use the legacy pair as is; write nothing. |
-| no `tls.json`, legacy key | available | Seal the legacy key, publish, then remove it. |
+| no `tls.json`, legacy key and matching cert | available | Seal the legacy key, publish, then remove it. |
 | no `tls.json`, legacy key, no cert | available | Make a certificate for that key, seal, publish, remove. |
 | no `tls.json`, no legacy key | available | Generate a key and certificate, seal, publish. |
 | no `tls.json`, no legacy key | unavailable | Throw. Never generate a plaintext key. |
 
 A legacy key that does not match the saved certificate is **not** a fallback. Pairing it with that certificate would advertise a fingerprint the key does not back, so `checkedIdentity` refuses it and startup is fatal: one dialog, one quit. The mismatched file is kept, not deleted, so it can be inspected.
 
-An existing `encryptedKey` is never re-sealed and an existing certificate is never replaced while its key reads. A corrupt `tls.json` is a refusal, not a reason to regenerate: regeneration would change the fingerprint.
+An existing `encryptedKey` is never re-sealed. Unparsable JSON or an invalid saved certificate stops startup. Neither triggers regeneration.
 
 ## Denial, unavailable, missing
 
 | What happened | What it means | What the design does |
 |---|---|---|
 | Keychain locked, or the person denies | The ciphertext cannot be read now | Keep `tls.json`. With a legacy key that matches the saved certificate, use it on that certificate: recoverable, startup continues with the same fingerprint. Without one, or if it does not match, show one dialog and quit: fatal. No retry. |
-| `safeStorage` encryption unavailable | No Keychain-backed seal on this system | Start a legacy identity if one exists; otherwise quit without writing a key. |
+| `safeStorage` encryption unavailable | No Keychain-backed seal on this system | Use a legacy key only with a matching certificate (the saved certificate if `tls.json` exists). Otherwise quit without writing a key. |
 | The `safeStorage` item is missing | Electron would make a new key, and the old ciphertext would not open | The decrypt fails; treat it as a denial. Do not regenerate. |
 | `tls.json` unparsable | Unknown state | Refuse, keep the file, do not overwrite. |
 
