@@ -1,9 +1,8 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // The input lane in the helper (docs/protocol.md): what shared/inputlane.js's InputLane, MoveTotals,
 // MoveApply and LaneDriven do for moves, with the same timings, so a native peer and a JS peer behave
-// alike. One thread: recv with a 1 ms timeout drives the throttle, the tail resends and the pings while
-// this side drives or is active; otherwise it sleeps until its next deadline (a ping), at most WAIT_MAX,
-// and whatever needs it sooner (a session, driving) wakes it at once (wake()).
+// alike. The receiver sleeps until the next throttle, tail resend or ping. Scheduling an earlier
+// deadline wakes it with a loopback datagram.
 // td_move runs on the event tap's thread: a short lock and a send, never a wait.
 
 use crate::wire::*;
@@ -21,7 +20,7 @@ const PING_IDLE: u64 = 1000;
 const DOWN_AFTER: u64 = 3;
 const RESEND_FOR: Duration = Duration::from_secs(3);
 const RTT_EVERY: Duration = Duration::from_secs(5);
-const FAST: Duration = Duration::from_millis(1); // driving or active: as it always was
+const WAIT_MIN: Duration = Duration::from_millis(1); // socket timeout floor
 const WAIT_MAX: Duration = Duration::from_secs(1); // idle: the longest sleep (a lost wake costs at most this)
 
 /// What the lane tells the helper (outside the lock).
@@ -88,6 +87,9 @@ pub struct Lane {
     epoch: Instant,
     pub sent: u64,
     pub received: u64,
+    armed_until: Option<Instant>,
+    #[cfg(test)]
+    wakes: u32,
     closed: bool, // close_lane(): its thread ends and its socket goes
 }
 
@@ -100,7 +102,9 @@ impl Lane {
         let loss = std::env::var("TWINDESK_LANE_LOSS").ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0);
         Lane {
             sock: None, sock4: None, v6: true, port: 0, active: false, sess: None, sink: None, loss,
-            rng: 0x9E3779B97F4A7C15 ^ (std::process::id() as u64), epoch: Instant::now(), sent: 0, received: 0, closed: false,
+            rng: 0x9E3779B97F4A7C15 ^ (std::process::id() as u64), epoch: Instant::now(), sent: 0, received: 0, armed_until: None, closed: false,
+            #[cfg(test)]
+            wakes: 0,
         }
     }
 
@@ -135,36 +139,38 @@ impl Lane {
             _ => return,
         };
         s.seq += 1;
-        let pkt = seal(&s.keys.tx, typ, s.seq, body);
+        let mut buf = [0; MAX_PACKET];
+        let pkt = seal_into(&s.keys.tx, typ, s.seq, body, &mut buf).expect("bounded lane packet");
         if self.loss > 0.0 && self.rand() < self.loss {
             return;
         }
         self.sent += 1;
-        let _ = sock.send_to(&pkt, peer);
+        let _ = sock.send_to(pkt, peer);
     }
 
-    // Driving or active: the 1 ms loop, which the throttle and the tails need.
-    fn fast(&self) -> bool {
-        self.active || self.sess.as_ref().map_or(false, |s| s.drive_route != 0)
+    fn next_deadline(&self) -> Option<Instant> {
+        let s = self.sess.as_ref()?;
+        Some(s.move_due.iter().chain(&s.move_tails).chain(&s.event_tails)
+            .copied().fold(s.next_ping, Instant::min))
     }
 
-    // How long the lane thread may sleep in recv: 1 ms while fast, else until the next deadline.
     fn wait(&self, now: Instant) -> Duration {
-        let s = match &self.sess { Some(s) => s, None => return WAIT_MAX };
-        if self.fast() {
-            return FAST;
-        }
-        let mut at = s.next_ping;
-        for t in s.move_due.iter().chain(s.move_tails.iter()).chain(s.event_tails.iter()) {
-            if *t < at {
-                at = *t;
+        self.next_deadline().map_or(WAIT_MAX, |at| at.saturating_duration_since(now).clamp(WAIT_MIN, WAIT_MAX))
+    }
+
+    // Called under the lane lock by external schedulers. tick itself always re-arms before recv.
+    fn wake_if_earlier(&mut self) {
+        if let Some(at) = self.next_deadline() {
+            if self.armed_until.map_or(true, |until| at < until) {
+                self.wake();
             }
         }
-        at.saturating_duration_since(now).clamp(FAST, WAIT_MAX)
     }
 
     // The lane thread(s) out of recv now: a byte to our own port (not a packet: open() drops it).
-    fn wake(&self) {
+    fn wake(&mut self) {
+        #[cfg(test)]
+        { self.wakes += 1; }
         for s in [&self.sock, &self.sock4].into_iter().flatten() {
             if let Ok(a) = s.local_addr() {
                 let to: SocketAddr = if a.is_ipv6() { (Ipv6Addr::LOCALHOST, a.port()).into() } else { (Ipv4Addr::LOCALHOST, a.port()).into() };
@@ -226,7 +232,11 @@ impl Lane {
         let m = match &mut self.sess {
             Some(s) => {
                 s.move_due = None;
-                match s.mv { Some(m) => { s.move_at = Some(now); s.move_tails = TAILS.iter().map(|ms| now + Duration::from_millis(*ms)).collect(); m } None => return }
+                let Some(m) = s.mv else { return };
+                s.move_at = Some(now);
+                s.move_tails.clear();
+                s.move_tails.extend(TAILS.map(|ms| now + Duration::from_millis(ms)));
+                m
             }
             None => return,
         };
@@ -272,11 +282,11 @@ impl Lane {
         }
     }
 
-    fn packet(&mut self, pkt: &[u8], from: SocketAddr, out: &mut Vec<Out>) {
+    fn packet(&mut self, pkt: &mut [u8], from: SocketAddr, out: &mut Vec<Out>) {
         let reply = self.sock_for(from);
         let (typ, body) = {
             let s = match &mut self.sess { Some(s) => s, None => return };
-            let (typ, seq, body) = match open(&s.keys.rx, pkt) { Some(p) => p, None => return };
+            let (typ, seq, body) = match open_into(&s.keys.rx, pkt) { Some(p) => p, None => return };
             if !s.win.ok(seq) {
                 return;
             }
@@ -292,7 +302,7 @@ impl Lane {
         };
         self.received += 1;
         match typ {
-            PING if body.len() == 8 => self.send(PONG, &body),
+            PING if body.len() == 8 => self.send(PONG, body),
             PONG if body.len() == 8 => {
                 let t = u64::from_le_bytes(body[..8].try_into().unwrap());
                 let rtt = (now_us(self.epoch) as f64 - t as f64) / 1000.0;
@@ -305,14 +315,14 @@ impl Lane {
                 self.set_up(true, out);
             }
             MOVE => {
-                if let Some(m) = decode_move(&body) {
+                if let Some(m) = decode_move(body) {
                     if let Some(s) = &mut self.sess {
                         s.driven_move(m, out);
                     }
                 }
             }
             EVENTS => {
-                for (es, json) in decode_events(&body) {
+                for (es, json) in decode_events(body) {
                     if let Some(j) = with_es(&json, es) {
                         out.push(Out::Event(j));
                     }
@@ -463,32 +473,50 @@ fn tune(s: socket2::Socket, is6: bool) -> UdpSocket {
         let _ = s.set_tclass_v6(0xB8);
     }
     let _ = is6; // Windows: qWAVE instead (qos.rs)
-    let _ = s.set_read_timeout(Some(FAST));
     s.into()
 }
 
 fn run(me: Shared, sock: Arc<UdpSocket>) {
     let mut buf = [0u8; 2048];
-    let mut cur = FAST;
+    let mut out = Vec::with_capacity(2); // reuse across moves, including a simultaneous lane transition
+    let mut cur = None;
+    let mut got = None;
     loop {
-        let got = sock.recv_from(&mut buf);
-        let next = with_lane(&me, |l, out| {
-            if l.closed {
-                return None;
-            }
-            if let Ok((n, from)) = got {
-                if n <= MAX_PACKET {
-                    l.packet(&buf[..n], from, out);
+        let mut l = me.lock().unwrap_or_else(|e| e.into_inner());
+        l.armed_until = None;
+        if l.closed {
+            return;
+        }
+        if let Some((n, from)) = got.take() {
+            l.packet(&mut buf[..n], from, &mut out);
+        }
+        let now = Instant::now();
+        l.tick(now, &mut out);
+        if !out.is_empty() {
+            let sink = l.sink.clone();
+            drop(l);
+            for o in out.drain(..) {
+                if let Some(sink) = &sink {
+                    sink(o);
                 }
             }
-            let now = Instant::now();
-            l.tick(now, out);
-            Some(l.wait(now))
-        });
-        let next = match next { Some(n) => n, None => return }; // closed: the socket goes with this thread
-        if next != cur && sock.set_read_timeout(Some(next)).is_ok() {
-            cur = next;
+            continue; // callbacks may have changed the timers or closed the lane
         }
+
+        // Publish the timeout under the same lock as the deadlines. A wake between unlock and
+        // recv is queued on the socket. With two sockets either receiver can service the timers.
+        let next = l.wait(now);
+        if cur != Some(next) {
+            if sock.set_read_timeout(Some(next)).is_err() {
+                drop(l);
+                std::thread::sleep(WAIT_MIN);
+                continue;
+            }
+            cur = Some(next);
+        }
+        l.armed_until = Some(now + next);
+        drop(l);
+        got = sock.recv_from(&mut buf).ok();
     }
 }
 
@@ -539,12 +567,12 @@ pub fn start_lane(id: u32, role: &str, key_hex: &str, ip: &str, port: u16) -> bo
             keys: derive_keys(&key, if role == "host" { "host" } else { "guest" }),
             peer, qos, seq: 0, win: ReplayWindow::new(), up: false, rtt_ms: -1.0, rtt_told: None, last_pong: None,
             ping_every: PING_UP, next_ping: now,
-            drive_route: 0, mn: 0, cx: 0.0, cy: 0.0, es: 0, mv: None, move_at: None, move_due: None, move_tails: vec![],
-            events: VecDeque::new(), event_tails: vec![],
+            drive_route: 0, mn: 0, cx: 0.0, cy: 0.0, es: 0, mv: None, move_at: None, move_due: None, move_tails: Vec::with_capacity(TAILS.len()),
+            events: VecDeque::new(), event_tails: Vec::with_capacity(TAILS.len()),
             d_route: 0, speed: 1.0, hold: false, held_d: (0.0, 0.0), ma_mn: 0, ma_cx: 0.0, ma_cy: 0.0, done: 0, held: None, early: None,
         });
         l.ping(now, out);
-        l.wake();
+        l.wake_if_earlier();
         true
     })
 }
@@ -580,9 +608,9 @@ pub fn active_lane(id: u32, on: bool) {
             if s.up {
                 s.ping_every = if on { PING_ACTIVE } else { PING_IDLE };
                 s.next_ping = Instant::now();
+                l.wake_if_earlier();
             }
         }
-        l.wake();
     })
 }
 
@@ -601,9 +629,6 @@ pub fn drive_reset_lane(id: u32, route: u32) {
             s.move_due = None;
             s.move_tails.clear();
         }
-        if route != 0 {
-            l.wake();
-        }
     })
 }
 
@@ -611,7 +636,7 @@ pub fn drive_reset_lane(id: u32, route: u32) {
 pub fn move_by(dx: f64, dy: f64) -> Option<(bool, Move)> {
     with(DRIVE.load(Ordering::SeqCst), |l, _| {
         let now = Instant::now();
-        let (up, m, flush_now) = {
+        let (m, flush_now) = {
             let s = l.sess.as_mut()?;
             if s.drive_route == 0 {
                 return None;
@@ -624,19 +649,17 @@ pub fn move_by(dx: f64, dy: f64) -> Option<(bool, Move)> {
                 return Some((false, m));
             }
             s.mv = Some(m);
-            let mut flush_now = false;
-            if s.move_due.is_none() {
-                match s.move_at {
-                    Some(at) if now.duration_since(at) < MOVE_GAP => s.move_due = Some(at + MOVE_GAP),
-                    _ => flush_now = true,
-                }
+            if s.move_due.is_some() {
+                return Some((true, m)); // only the totals changed
             }
-            (true, m, flush_now)
+            s.move_due = s.move_at.map(|at| at + MOVE_GAP).filter(|due| *due > now);
+            (m, s.move_due.is_none())
         };
         if flush_now {
             l.flush_move(now);
         }
-        Some((up, m))
+        l.wake_if_earlier(); // the throttle or the first tail scheduled by flush_move
+        Some((true, m))
     })
 }
 
@@ -663,14 +686,13 @@ pub fn send_event_lane(id: u32, json: &[u8], es: u32) {
                 while s.events.len() > EVENTS_KEEP {
                     s.events.pop_front();
                 }
-                s.event_tails = TAILS.iter().map(|ms| now + Duration::from_millis(*ms)).collect();
+                s.event_tails.clear();
+                s.event_tails.extend(TAILS.map(|ms| now + Duration::from_millis(ms)));
             }
             _ => return,
         }
         l.send_events();
-        if !l.fast() {
-            l.wake(); // its tails are due in 8 ms
-        }
+        l.wake_if_earlier();
     })
 }
 
@@ -771,3 +793,101 @@ pub fn hold(on: bool) { hold_lane(0, on) }
 pub fn fence_apply(route: u32, mn: u32, cx: f64, cy: f64) -> Option<(f64, f64)> { fence_apply_lane(0, route, mn, cx, cy) }
 pub fn done(es: u32) { done_lane(0, es) }
 pub fn counts() -> (u64, u64) { counts_lane(0) }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::thread::sleep;
+
+    fn until(mut ready: impl FnMut() -> bool) {
+        let start = Instant::now();
+        while !ready() {
+            assert!(start.elapsed() < Duration::from_millis(120), "receiver failed to wake or arm");
+            sleep(Duration::from_micros(100));
+        }
+    }
+
+    #[test]
+    fn sleeping_lane_throttles_resends_and_closes() {
+        let id = 71;
+        let peer = UdpSocket::bind("127.0.0.1:0").unwrap();
+        peer.set_read_timeout(Some(Duration::from_millis(100))).unwrap();
+        let keys = derive_keys(&[1; 32], "guest");
+        let recv = |expected| {
+            let mut buf = [0; MAX_PACKET];
+            let (n, from) = peer.recv_from(&mut buf).unwrap();
+            let (typ, _, body) = open(&keys.rx, &buf[..n]).unwrap();
+            assert_eq!(typ, expected);
+            (body, from)
+        };
+        assert_ne!(bind_lane(id), 0);
+        active_lane(id, true);
+        assert!(start_lane(id, "host", &"01".repeat(32), "127.0.0.1", peer.local_addr().unwrap().port()));
+        let (ping, addr) = recv(PING);
+        peer.send_to(&seal(&keys.tx, PONG, 1, &ping), addr).unwrap();
+        recv(PING); // the transition to up pings immediately
+        drive_reset_lane(id, 1);
+        let armed_for = |ms| with(id, |l, _| l.armed_until.is_some_and(|t| t > Instant::now() + Duration::from_millis(ms)));
+        until(|| armed_for(200));
+        sleep(Duration::from_millis(20));
+
+        let start = Instant::now();
+        assert!(move_by(1.0, 0.0).unwrap().0);
+        assert!(move_by(1.0, 0.0).unwrap().0);
+        for (mn, earliest_ms) in [(1, 0), (2, 2), (2, 10), (2, 26)] {
+            let m = decode_move(&recv(MOVE).0).unwrap();
+            let elapsed = start.elapsed();
+            assert_eq!(m.mn, mn);
+            assert!(elapsed >= Duration::from_millis(earliest_ms) && elapsed < Duration::from_millis(100));
+        }
+        until(|| armed_for(100));
+        send_event_lane(id, b"{}", 1);
+        for _ in 0..3 {
+            recv(EVENTS);
+        }
+
+        let wakes = || with(id, |l, _| l.wakes);
+        let before = wakes();
+        for _ in 0..64 {
+            assert!(move_by(1.0, 0.0).unwrap().0);
+            sleep(MOVE_GAP);
+        }
+        let extra = wakes() - before;
+        assert!(extra <= 3, "{extra} wakes during 64 moves at 2 ms intervals");
+        close_lane(id);
+
+        // A fresh, sessionless lane sleeps for a full second. Its last Arc goes with run().
+        assert_ne!(bind_lane(id), 0);
+        let weak = Arc::downgrade(&lane(id));
+        until(|| armed_for(900));
+        close_lane(id);
+        until(|| weak.upgrade().is_none());
+    }
+
+    #[test]
+    fn malformed_packets_do_not_consume_the_replay_slot() {
+        let id = 72;
+        let peer = UdpSocket::bind("127.0.0.1:0").unwrap();
+        assert_ne!(bind_lane(id), 0);
+        assert!(start_lane(id, "host", &"02".repeat(32), "127.0.0.1", peer.local_addr().unwrap().port()));
+        let keys = derive_keys(&[2; 32], "guest");
+        let pkt = seal(&keys.tx, MOVE, 1, &[0; MOVE_BODY]);
+        with(id, |l, out| {
+            let from = l.sess.as_ref().unwrap().peer;
+            let mut bad = pkt.clone();
+            bad[HDR] ^= 1;
+            l.packet(&mut bad, from, out);
+            for len in 0..pkt.len() {
+                l.packet(&mut pkt[..len].to_vec(), from, out);
+            }
+            let mut big = seal(&keys.tx, MOVE, 1, &[0; MAX_PACKET - HDR - TAG + 1]);
+            l.packet(&mut big, from, out);
+            assert_eq!(l.received, 0);
+            l.packet(&mut pkt.clone(), from, out);
+            assert_eq!(l.received, 1);
+            l.packet(&mut pkt.clone(), from, out);
+            assert_eq!(l.received, 1);
+        });
+        close_lane(id);
+    }
+}
