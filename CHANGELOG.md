@@ -1,5 +1,33 @@
 # Changelog
 
+## [TwinDesk fork 3.3.4 (228)](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-228)
+
+### Fixed
+
+- #220 Mac updater: About no longer shows "Up to date" when a check or install error is active; install and browser-download failures resurface the update banner even if previously dismissed (via monotonic `installErrorSeq`), keep skipped releases hidden, and report download failures clearly (#340, #368).
+- #265 Mac accent: Multi-device (Mesh) now subscribes to live macOS accent-colour changes (`AppleColorPreferencesChangedNotification`), Phone View uses CSS `AccentColor` instead of fixed `#0a84ff`, and source CSS accent scanning has zero exemptions (#337, #372).
+- #292 Mac & Web focus rings: Direct, Mesh (`control-pages.css`), and TwinDesk Web (`web/app.css`) replace `outline: none` + `box-shadow`-only rings with solid CSS outlines and `@media (forced-colors: active)` fallbacks while keeping selected clipboard row contrast (#341, #371).
+- #227 #226 Android Material 3 & accessibility: filled buttons, layout picker, outgoing SMS bubble, media play button, Deck zone badge/chips/symbol picker use Material 3 `primary`/`onPrimary` contrast pairs; Settings section Back uses a 48 dp `IconButton`; small German shortcut tiles auto-hyphenate instead of clipping (#336, #342, #361, #367).
+- #335 Android TV: option focus borders and About screen RTL/LTR focus outlines clear text cleanly without clipping (#338, #361).
+- #327 Android tests: restored the previously skipped Android test (#339).
+- iOS security & file safety: external LAN and Tailscale `twindesk://pair` deep links require confirmation and verify `macId == expectedId` on `pair.ok` (#354); USB cable listener (TCP 47820) is restricted to loopback (#344); `Files.adopt` copies `Documents/` instead of moving user originals and guards `FileHandle` close/write races (#345); `Peer.swift` reserves destinations atomically, guards single-writer `PUT` and instance identity, and strips NUL/control bytes (#347); `Hub.swift` `fs*` and `Drop.swift` harden path containment, symlinks, and atomic `renamex_np` (#366).
+- Android & Android TV security & concurrency: external `twindesk://pair?ts=` deep links require confirmation (#349); `Dav.kt`, `FsBrowse.kt`, and `Drop.kt` enforce canonical symlink containment and non-following safe delete/copy (#357, #369, #370); `Peer.kt` drains batches on disconnect, enforces single-writer `PUT`, detects short reads, and fixes `get()`/`inOffer()`/`moved()` races (#348, #364); Android TV `Files.kt` defers `park()`/`drop()` until fast-file `pull()` exits (#353); Android TV `Phones.kt` rate-limits pairing failures and synchronizes pairing/session state (#355).
+- Mac, Shared & Web security & reliability: `WebHub` enforces `notifs`/`muted` and `control` permissions (#350, #360); `rezume.js` / `rzlive.js` gate live mounts, enforce symlink/sidecar caps and atomic `PUT` staging (#356, #360); `foldershare.js`, `drive-link.js`, and `ios-ddi.js` stage temp files exclusively (`wx`/`0o600`), open reads with `O_NOFOLLOW`, and reject dangling symlink targets (#362, #363); `mac-helper` serializes `Deck.handle`, snapshots `NSWorkspace`/`NSScreen` on the main thread, and handles non-contiguous `CMBlockBuffer` NALUs (#343, #359); Mesh brackets IPv6 Tailscale `wss://` URLs and forwards file-resume `have`/`rangeRecv` while preventing `fx2` double-decrement (#346, #358); `tetherrelay.js` guards port-0/malformed UDP and advances packet framing before callbacks (#352); Google Messages `Pairing.swift` forwards `"attachment"` commands and events (#351).
+
+### Changed
+
+- Removed adversarially verified dead code and retired Windows/Linux host shims (`mac/console-lock.js`, `mac/permission-reset.js`, `SoundSet`/`FileDropSet`, `shared/mpris.js`, dead host branches in `pcmedia.js`/`mediapos.js`, `install-runbook-172.md`) while keeping peer OS values and guards intact (#365).
+- Build & test tooling: `tools/build/local-check.py` disables Gradle VFS watching (`-Dorg.gradle.vfs.watch=false`) so warm daemons stop pinning worktree FDs, runs sandboxed pure-interpreter `--plan-check` commands without blocking on Apple locks, and executes isolated checks across 4 parallel workers (#373).
+- This cut is fork build 228. The marketing version stays 3.3.4. The Android phone `versionCode` is 100228.
+
+### Known issues
+
+- Device proofs for #220, #227, #236, #270, #272, #321, and #326 run on installed build 228 and are recorded on each issue.
+- Owner aesthetic decisions (#293) remain open.
+- The Mac signature is Apple Development, not Developer ID.
+
+---
+
 ## [TwinDesk fork 3.3.4 (225)](https://github.com/alexfoxtm/TwinDesk/releases/tag/v3.3.4-225)
 
 ### Fixed
