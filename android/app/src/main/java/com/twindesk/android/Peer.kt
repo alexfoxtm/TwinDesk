@@ -1101,23 +1101,10 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
             JSONObject().put("ok", true).put("n", uris.size)
         }
         "fs.list" -> need("files") ?: fs.list(m)
-        "fs.save" -> {
-            if (need("files") != null) need("files")!!
-            else {
-                val root = android.os.Environment.getExternalStorageDirectory()
-                val paths = m.optJSONArray("paths") ?: JSONArray()
-                val items = ArrayList<Files.Item>()
-                for (i in 0 until paths.length()) {
-                    val parts = paths.optString(i).split('/').filter { it.isNotEmpty() && it != "." }
-                    if (parts.isEmpty() || parts.any { it == ".." }) continue
-                    val f = java.io.File(root, parts.joinToString("/"))
-                    if (!f.canonicalPath.startsWith(root.canonicalPath + "/")) continue
-                    val base = f.parentFile ?: root
-                    f.walkTopDown().filter { it.isFile }.take(10000 - items.size).forEach { x -> items += Files.Item(Uri.fromFile(x), x.name, x.length(), x.relativeTo(base).invariantSeparatorsPath) }
-                }
-                if (items.isNotEmpty()) sendFiles(items)
-                JSONObject().put("ok", true).put("n", items.size)
-            }
+        "fs.save" -> need("files") ?: run {
+            val items = fs.saveItems(m.optJSONArray("paths"))
+            if (items.isNotEmpty()) sendFiles(items)
+            JSONObject().put("ok", true).put("n", items.size)
         }
         "screen.start" -> {
             val port = m.optInt("udpPort", 0)
