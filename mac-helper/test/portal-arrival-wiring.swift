@@ -33,7 +33,7 @@ final class WindowGrab {
   var upPending = false
   func take(keepUp: Bool) -> Int { 0 }
   func tryGrab(at p: CGPoint, flags: UInt64) -> Bool { false }
-  func up() {}
+  func up() -> Bool { false }
   func move(to p: CGPoint) {}
 }
 
@@ -55,6 +55,32 @@ enum Shake { static func feed(_ dx: Double, _ dy: Double) {} }
 
 // InputSourceShortcut.shouldSwitch(heldKinds:) links against InputSources.selectableCount().
 enum InputSources { static func selectableCount() -> Int { 2 } }
+
+// A private workspace and a controllable WindowServer response. No real apps change Space.
+final class NSWorkspace {
+  static let shared = NSWorkspace()
+  static let didActivateApplicationNotification = AppKit.NSWorkspace.didActivateApplicationNotification
+  static let activeSpaceDidChangeNotification = AppKit.NSWorkspace.activeSpaceDidChangeNotification
+  let notificationCenter = NotificationCenter()
+  let lock = NSLock()
+  var pid: Int32 = 1
+  var frontmostApplication: (processIdentifier: Int32, bundleIdentifier: String)? {
+    lock.withLock { (pid, "test") }
+  }
+  var frame = CGRect.zero
+  var hold: DispatchSemaphore?
+  let read = DispatchSemaphore(value: 0)
+}
+
+func CGWindowListCopyWindowInfo(_ options: CGWindowListOption, _ id: CGWindowID) -> CFArray? {
+  precondition(!Thread.isMainThread, "window enumeration on the event tap")
+  let ws = NSWorkspace.shared
+  let (frame, hold) = ws.lock.withLock { (ws.frame, ws.hold) }
+  ws.read.signal()
+  if let hold { precondition(hold.wait(timeout: .now() + 2) == .success) }
+  return [[kCGWindowOwnerPID as String: Int32(1), kCGWindowLayer as String: 0,
+           kCGWindowBounds as String: frame.dictionaryRepresentation] as [String: Any]] as CFArray
+}
 
 // ---- Harness ----
 
@@ -111,8 +137,74 @@ struct PortalArrivalWiring {
 #else
     direct()
 #endif
+    fullscreen()
     if failures > 0 { exit(1) }
     print("portal arrival wiring: ok")
+  }
+
+  static func fullscreen() {
+    let ws = NSWorkspace.shared
+    let d = Screens.displays().max { $0.maxX < $1.maxX }!
+    let center = CGPoint(x: d.midX, y: d.midY)
+    let e = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: center, mouseButton: .left)!
+    e.setDoubleValueField(.mouseEventDeltaX, value: 1)
+    func move() { _ = c.handle(.mouseMoved, e) }
+    func read() { precondition(ws.read.wait(timeout: .now() + 2) == .success, "missing refresh") }
+    func allowed() {
+      for _ in 0..<200 where FullscreenGuard.active() { sleep(0.002) }
+      expect(!FullscreenGuard.active(), "windowed front app should release the edge")
+    }
+#if MULTI
+    c.configure(sides: ["right"], resistance: 1000, edgeEnabled: true, keyboard: true,
+                dragFiles: true, hotkey: "AltRight", cooldown: 0)
+#else
+    c.configure(side: "right", resistance: 1000, edgeEnabled: true, keyboard: true,
+                dragFiles: true, hotkey: "AltRight", cooldown: 0)
+#endif
+    c.stayFullscreen = true
+    move()
+    expect(ws.read.wait(timeout: .now() + 0.03) == .timedOut, "center motion must not refresh")
+    e.location.x = d.maxX - 10
+    move()
+    read()
+    allowed()
+
+    // Switching Spaces during a stalled query must retire the previous app's answer.
+    let hold = DispatchSemaphore(value: 0)
+    ws.lock.withLock { ws.hold = hold }
+    ws.notificationCenter.post(name: NSWorkspace.didActivateApplicationNotification, object: nil)
+    read()
+    ws.lock.withLock { ws.frame = d; ws.hold = nil }
+    ws.notificationCenter.post(name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+    move()
+    expect(FullscreenGuard.active(), "do not cross while the new Space is unknown")
+    hold.signal()
+    read()
+    sleep(0.02)
+    expect(FullscreenGuard.active(), "fullscreen Space must hold the edge")
+    ws.lock.withLock { ws.pid = 2 }
+    ws.notificationCenter.post(name: NSWorkspace.didActivateApplicationNotification, object: nil)
+    read()
+    allowed() // Cmd+Tab, same fullscreen window behind the new app
+    ws.lock.withLock { ws.pid = 1; ws.frame = d.insetBy(dx: 0, dy: 12) }
+    ws.notificationCenter.post(name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+    read()
+    allowed()
+
+    for fullscreen in [true, false] {
+      ws.lock.withLock { ws.frame = fullscreen ? d : .zero }
+      sleep(0.32)
+      move()
+      read()
+      if fullscreen {
+        sleep(0.02)
+        expect(FullscreenGuard.active(), "borderless fullscreen without a Space change")
+      } else { allowed() }
+    }
+    c.stayFullscreen = false
+    ws.notificationCenter.post(name: NSWorkspace.didActivateApplicationNotification, object: nil)
+    move()
+    expect(ws.read.wait(timeout: .now() + 0.03) == .timedOut, "disabled guard must stay idle")
   }
 
 #if MULTI

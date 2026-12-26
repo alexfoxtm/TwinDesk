@@ -72,7 +72,9 @@ final class Capture {
   private var cfgKeyboard = true    // capture the keyboard when crossing at the edge
   private var dragFiles = true      // carry file drags across the edge (drag.policy, both sides)
   var crossingModifier = ""         // empty: the normal edge needs no held modifier
-  var stayFullscreen = false        // #373: the pointer stays while an app is fullscreen (FullscreenGuard.swift)
+  var stayFullscreen = false {
+    didSet { if stayFullscreen != oldValue { FullscreenGuard.setEnabled(stayFullscreen) } }
+  }
   var returnRequiresModifier = false // false for an older driver without modifier-state support
   var remoteCrossingFlags: CGEventFlags = []
   /// True from an accepted v1 portal take until the driver's first post-accept modifier snapshot.
@@ -244,6 +246,7 @@ final class Capture {
       log("event tap failed: Accessibility / Input Monitoring not granted?")
       return false
     }
+    _ = Screens.displays() // register for display changes and warm the geometry before the first event
     tap = t
     CFRunLoopAddSource(CFRunLoopGetMain(), CFMachPortCreateRunLoopSource(nil, t, 0), .commonModes)
     CGEvent.tapEnable(tap: t, enable: true)
@@ -459,8 +462,8 @@ final class Capture {
   }
 
   private static func stop(_ portal: PortalReturn) -> PortalReturnStop? {
-    guard CGDisplayIsActive(portal.display) != 0 else { return nil }
-    return PortalReturnStop(display: CGDisplayBounds(portal.display), side: portal.side, range: portal.from...portal.to)
+    guard let rect = Screens.bounds(of: portal.display) else { return nil }
+    return PortalReturnStop(display: rect, side: portal.side, range: portal.from...portal.to)
   }
 
   func warp(_ p: CGPoint) {
@@ -806,18 +809,15 @@ final class Capture {
     return Screens.offset(p, side: side)
   }
 
-  private func portalIsActive(_ portal: Portal) -> Bool {
-    guard CGDisplayIsActive(portal.display) != 0 else { return false }
-    if let target = portal.localTarget {
-      return target.display != portal.display && CGDisplayIsActive(target.display) != 0
-    }
-    return true
+  private func portalBounds(_ portal: Portal) -> CGRect? {
+    if let target = portal.localTarget,
+       target.display == portal.display || !Screens.isActive(target.display) { return nil }
+    return Screens.bounds(of: portal.display)
   }
 
   private func portalCovers(_ p: CGPoint, side: String) -> Bool {
     portals.contains { portal in
-      guard portal.side == side, portalIsActive(portal) else { return false }
-      let rect = CGDisplayBounds(portal.display)
+      guard portal.side == side, let rect = portalBounds(portal) else { return false }
       guard rect.contains(p) else { return false }
       let vertical = side == "left" || side == "right"
       let length = vertical ? rect.height : rect.width
@@ -830,8 +830,7 @@ final class Capture {
   private func portalCrossing(_ event: CGEvent, dx: Double, dy: Double, previous: CGPoint?) -> (id: String, side: String, offset: Double, pin: CGPoint?, sourceRange: ClosedRange<Double>, localTarget: PortalTarget?)? {
     let p = event.location
     for portal in portals {
-      guard portalIsActive(portal) else { portalPush.removeValue(forKey: portal.id); continue }
-      let rect = CGDisplayBounds(portal.display)
+      guard let rect = portalBounds(portal) else { portalPush.removeValue(forKey: portal.id); continue }
       let vertical = portal.side == "left" || portal.side == "right"
       let coord = vertical ? p.y : p.x
       let origin = vertical ? rect.minY : rect.minX
@@ -843,6 +842,8 @@ final class Capture {
          let hit = portalSharedEdgeHit(from: previous, to: p, display: rect, side: portal.side,
                                        range: portal.from...portal.to, displays: Screens.displays()) {
         portalPush.removeValue(forKey: portal.id)
+        // A fast move can jump the entire proximity band onto the next display.
+        if stayFullscreen && FullscreenGuard.active() { return nil }
         return (portal.id, portal.side, hit.offset, hit.pin, portal.from...portal.to, portal.localTarget)
       }
       guard rect.contains(p), length > 0 else { portalPush.removeValue(forKey: portal.id); continue }
@@ -867,9 +868,9 @@ final class Capture {
                                        sourceRange: ClosedRange<Double>, localTarget: PortalTarget?),
                                at location: CGPoint, flags: CGEventFlags) -> Bool {
     if let target = hit.localTarget {
-      guard CGDisplayIsActive(target.display) != 0,
+      guard let targetRect = Screens.bounds(of: target.display),
             let to = portalLocalDestination(offset: hit.offset, sourceRange: hit.sourceRange,
-                                            targetDisplay: CGDisplayBounds(target.display),
+                                            targetDisplay: targetRect,
                                             targetSide: target.side, targetRange: target.from...target.to) else {
         return false
       }
@@ -1196,8 +1197,28 @@ final class Capture {
     return true
   }
 
-  private func crossingAllowed(_ flags: CGEventFlags) -> Bool {
-    if stayFullscreen && FullscreenGuard.active() { // an app is fullscreen here: the pointer stays (#373)
+  // Warm the snapshot on approach, including shortcut portals on shared display seams.
+  private func nearCrossing(_ p: CGPoint) -> Bool {
+    let margin: CGFloat = 32
+#if MULTI
+    if sides.contains(where: { Screens.isOuterEdge(p, side: $0, margin: margin) }) { return true }
+#else
+    if Screens.isOuterEdge(p, side: side, margin: margin) { return true }
+#endif
+    return portals.contains { portal in
+      guard let d = portalBounds(portal), d.contains(p) else { return false }
+      switch portal.side {
+      case "right": return p.x >= d.maxX - margin
+      case "left": return p.x <= d.minX + margin
+      case "bottom": return p.y >= d.maxY - margin
+      default: return p.y <= d.minY + margin
+      }
+    }
+  }
+
+  private func crossingAllowed(_ flags: CGEventFlags, at point: CGPoint? = nil) -> Bool {
+    if stayFullscreen, let point, nearCrossing(point), FullscreenGuard.active() {
+      portalPush.removeAll()
 #if MULTI
       edgeBy.removeAll()
 #else
@@ -1268,7 +1289,8 @@ final class Capture {
 #if MULTI
     if type != .mouseMoved { updateReturnPosition(e.location) }
 #endif
-    let allowed = !capturing && edgeEnabled ? crossingAllowed(e.flags) : true
+    let moving = type == .mouseMoved || (type == .leftMouseDragged && dragFiles)
+    let allowed = !capturing && edgeEnabled ? crossingAllowed(e.flags, at: moving ? e.location : nil) : true
     // A local file drag moves the pointer like a mouse move (which checkReturn counts): count its
     // inward travel once per event, so dragging back through the edge is not held to the full guard
     // window. It never starts a portal.
@@ -1308,14 +1330,15 @@ final class Capture {
     if type == .mouseMoved {
       // The system's own button state: counting downs and ups here stuck at 1 when the tap missed
       // an up (disabled by a timeout meanwhile), and nothing crossed again until a restart.
-#if MULTI
       let previous = lastPortalPoint.flatMap { now() - $0.at <= 0.25 ? $0.point : nil }
       lastPortalPoint = (e.location, now())
-      if !capturing, edgeEnabled, allowed, !portals.isEmpty, NSEvent.pressedMouseButtons == 0,
-         let hit = portalCrossing(e, dx: dx, dy: dy, previous: previous) {
+      let canCross = !capturing && edgeEnabled && allowed
+      let buttonsUp = canCross && NSEvent.pressedMouseButtons == 0
+      if buttonsUp, !portals.isEmpty, let hit = portalCrossing(e, dx: dx, dy: dy, previous: previous) {
         return handlePortalHit(hit, at: e.location, flags: e.flags)
       }
-      if !capturing, edgeEnabled, allowed, NSEvent.pressedMouseButtons == 0 || grab.grabbing,
+#if MULTI
+      if canCross, buttonsUp || grab.grabbing,
          let hit = edgeCrossing(e.location, dx: dx, dy: dy) {
         startCapture(mouse: true, keyboard: cfgKeyboard, side: hit.side) // capture first, so no motion leaks
         Flash.shared.leave(at: e.location, side: hit.side)
@@ -1326,15 +1349,9 @@ final class Capture {
         return true
       }
 #else
-      let previous = lastPortalPoint.flatMap { now() - $0.at <= 0.25 ? $0.point : nil }
-      lastPortalPoint = (e.location, now())
-      if !capturing, edgeEnabled, allowed, !portals.isEmpty, NSEvent.pressedMouseButtons == 0,
-         let hit = portalCrossing(e, dx: dx, dy: dy, previous: previous) {
-        return handlePortalHit(hit, at: e.location, flags: e.flags)
-      }
       // A portal owns its range: the automatic path must not bypass its shortcut.
       if portalCovers(e.location, side: side) { checkReturn(e.location, dx: dx, dy: dy, flags: e.flags); return false }
-      if !capturing, edgeEnabled, allowed, NSEvent.pressedMouseButtons == 0 || grab.grabbing,
+      if canCross, buttonsUp || grab.grabbing,
          let off = push(&edge, e.location, dx, dy, side, resistance, edgeZones) {
         startCapture(mouse: true, keyboard: cfgKeyboard, side: side) // capture first, so no motion leaks
         Flash.shared.leave(at: e.location, side: side)
