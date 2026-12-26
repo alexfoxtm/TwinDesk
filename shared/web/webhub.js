@@ -170,7 +170,7 @@ function publishUpload(part, dest, cb) {
 }
 
 class WebHub extends EventEmitter {
-  #tokens;
+  #tokens = new WeakMap();
   constructor(opts) {
     super();
     Object.assign(this, opts);
@@ -261,20 +261,20 @@ class WebHub extends EventEmitter {
   }
 
   _byToken(t) {
-    if (t && typeof t === 'object') t = t.headers['x-twindesk-token'] || new URL(t.url, 'http://x').searchParams.get('t');
+    if (t && typeof t === 'object' && t.headers) t = t.headers['x-twindesk-token'] || new URL(t.url, 'http://x').searchParams.get('t');
     if (typeof t !== 'string' || t.length !== 40) return null;
-    // Keep bearer tokens out of the device records written to disk. Pair and forget
-    // invalidate this index; a changed secret also requires fresh tokens.
-    if (this.#tokens?.secret !== this.secret) {
-      const byToken = new Map();
-      for (const dev of this.devices) {
-        const token = this._token(dev);
-        byToken.set(token, { dev, expected: Buffer.from(token) });
+    const input = Buffer.from(t);
+    let match = null;
+    // Cache only the derivation. Always scan the current devices, even after a match.
+    for (const dev of this.devices) {
+      let cached = this.#tokens.get(dev);
+      if (!cached || cached.secret !== this.secret || cached.id !== dev.id || cached.keyHash !== dev.keyHash) {
+        cached = { secret: this.secret, id: dev.id, keyHash: dev.keyHash, expected: Buffer.from(this._token(dev)) };
+        this.#tokens.set(dev, cached);
       }
-      this.#tokens = { secret: this.secret, byToken };
+      if (input.length === cached.expected.length && crypto.timingSafeEqual(cached.expected, input)) match = dev;
     }
-    const match = this.#tokens.byToken.get(t);
-    return match && crypto.timingSafeEqual(match.expected, Buffer.from(t)) ? match.dev : null;
+    return match;
   }
 
   // A Host header (or an Origin's host) that names this computer: one of its addresses, its .local
@@ -787,7 +787,6 @@ class WebHub extends EventEmitter {
         };
         dev.allow = this.allow(null); // what settings.web says for new devices, kept for this one from now on
         this.devices.push(dev);
-        this.#tokens = null;
         this._rotate(); // each code (and its QR code) pairs one device: the window shows the next one
         this._saveDevices();
         this.say(`${dev.name} is paired`, 'It can open TwinDesk on this computer from now on.');
@@ -1465,7 +1464,6 @@ class WebHub extends EventEmitter {
     if (!dev) return;
     if (tell) this._send(id, { t: 'forgotten' });
     this.devices = this.devices.filter((d) => d.id !== id);
-    this.#tokens = null;
     this._saveDevices();
     this.chats.delete(id);
     fs.rm(this._chatFile(id), { force: true }, () => {});

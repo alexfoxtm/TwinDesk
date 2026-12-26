@@ -141,7 +141,7 @@ function sendFiles() {
   ws.close();
 }
 
-// Warm the index before pairing. Old credentials must stop working on rotation or forget.
+// Warm the cache before pairing. Old credentials must stop working on rotation or forget.
 function tokens() {
   const hub = hubWith({ getCfg: () => ({ on: true }), say() {} });
   const first = hub.devices[0];
@@ -153,13 +153,20 @@ function tokens() {
   const token = hub._token(dev);
   assert.ok(hub._byToken({ headers: { 'x-twindesk-token': token } }) === dev);
   assert.ok(hub._byToken(old) === first);
-  assert.strictEqual(hub._byToken(token.slice(0, -1) + (token.endsWith('0') ? '1' : '0')), null);
+  const invalid = token.slice(0, -1) + (token.endsWith('0') ? '1' : '0');
+  assert.strictEqual(hub._byToken(Buffer.from(token)), null);
   assert.strictEqual(hub._byToken('é'.repeat(40)), null);
   const equal = crypto.timingSafeEqual;
   const hmac = crypto.createHmac;
   try {
     crypto.createHmac = () => assert.fail('a warm lookup recomputed a token');
-    assert.ok(hub._byToken({ headers: {}, url: '/?t=' + token }) === dev);
+    let comparisons = 0;
+    crypto.timingSafeEqual = (a, b) => { comparisons++; return equal(a, b); };
+    for (const [input, expected] of [[invalid, null], [old, first], [{ headers: {}, url: '/?t=' + token }, dev]]) {
+      comparisons = 0;
+      assert.ok(hub._byToken(input) === expected);
+      assert.strictEqual(comparisons, hub.devices.length, 'every lookup must compare with every device');
+    }
     crypto.timingSafeEqual = () => false;
     assert.strictEqual(hub._byToken(token), null, 'a failed comparison must deny a matching entry');
   } finally {
@@ -177,11 +184,34 @@ function tokens() {
   assert.ok(hub._byToken(hub._token(first)) === first);
 }
 
+// Direct edits to the public device list must take effect even after a lookup.
+function tokenMutations() {
+  const hub = hubWith();
+  const first = hub.devices[0];
+  const old = hub._token(first);
+  assert.ok(hub._byToken(old) === first);
+  hub.devices.splice(0, 1);
+  assert.strictEqual(hub._byToken(old), null);
+  const dev = { id: 'other', keyHash: first.keyHash };
+  hub.devices.push(dev);
+  let token = hub._token(dev);
+  assert.ok(hub._byToken(token) === dev);
+  for (const field of ['keyHash', 'id']) {
+    dev[field] = crypto.randomBytes(32).toString('hex');
+    assert.strictEqual(hub._byToken(token), null);
+    token = hub._token(dev);
+    assert.ok(hub._byToken(token) === dev);
+  }
+  hub.devices = [{ ...dev }];
+  assert.ok(hub._byToken(token) === hub.devices[0]);
+}
+
 try {
   secondWindow();
   reopen();
   sendFiles();
   tokens();
+  tokenMutations();
   console.log('web-windows: window sessions, file batches and token lifetime verified');
 } finally {
   for (const ws of sockets) ws.close();
