@@ -32,7 +32,7 @@ function fixture(kind = 'app', { screenOS, actualRail = false, ipad = false, win
   };
   const element = (hidden = true) => ({
     hidden, style: {}, dataset: {}, children: [], classList: { add() {}, toggle() {} },
-    setAttribute() {}, addEventListener(_name, fn) { this.click = fn; },
+    setAttribute() {}, addEventListener(name, fn) { this[name] = fn; },
     append(...children) { this.moveChildren(children, false); },
     prepend(...children) { this.moveChildren(children, true); },
     appendChild(child) { this.append(child); return child; },
@@ -135,6 +135,42 @@ function fixture(kind = 'app', { screenOS, actualRail = false, ipad = false, win
   return { recv, config, frame, canvas, decoders, sent, painted, blanks, pushed, statusKeys, previewDraws, pointers, nodes, body, toolbar, status: nodes.status, events, controls, rail, advance,
     record(on) { recording = on; }, output(f) { decoders.at(-1).callbacks.output(f); } };
 }
+
+test('pinch keeps its anchor and last-event deadline, releases once on blur or unload, and leaves IME input alone', () => {
+  const f = fixture('screen');
+  let reads = 0;
+  const rect = f.canvas.getBoundingClientRect;
+  f.canvas.getBoundingClientRect = () => { reads++; return rect(); };
+  const wheel = (x) => f.pointers.get('wheel')({ ctrlKey: true, deltaY: -1, clientX: x, clientY: 300, preventDefault() {} });
+  const touches = () => f.sent.filter((m) => m.t === 'touch');
+  wheel(150);
+  f.advance(150);
+  wheel(210);
+  f.advance(159);
+  assert.equal(reads, 1);
+  assert.deepEqual(touches().map((m) => m.action), [0, 0, 2, 2, 2, 2]);
+  assert.equal(touches()[4].x + touches()[5].x, 100);
+  f.advance(1);
+  assert.deepEqual(touches().slice(-2), touches().slice(4, 6).map((m) => ({ ...m, action: 1 })));
+
+  wheel(60);
+  f.events.get('blur')();
+  assert.deepEqual(touches().slice(-2).map((m) => [m.action, m.pointer]), [[1, 0], [1, 1]]);
+  assert.equal(f.sent.filter((m) => m.t === 'key' && !m.down).length, 8);
+  const ime = f.body.children.find((n) => n.compositionend);
+  let focused = false;
+  ime.focus = () => { focused = true; };
+  f.events.get('focus')();
+  assert.ok(focused);
+  f.sent.length = 0;
+  f.events.get('keydown')({ type: 'keydown', isComposing: true, preventDefault() { assert.fail('IME intercepted'); } });
+  ime.compositionend({ data: '漢' });
+  assert.deepEqual(f.sent, [{ t: 'text', text: '漢' }]);
+  wheel(90);
+  f.events.get('beforeunload')();
+  f.advance(500);
+  assert.deepEqual(touches().map((m) => m.action), [0, 0, 2, 2, 1, 1]);
+});
 
 test('moving the navigation buttons leaves the closed-frame guard active', () => {
   const f = fixture('screen', { windowControls: 'bottom' });

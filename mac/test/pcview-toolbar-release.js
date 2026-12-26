@@ -50,10 +50,25 @@ Object.assign(window, {
   TDViewerPen: { recent: () => false, attach() {} },
   pcview: { on: (fn) => { push = fn; }, send: (m) => sent.push(m), state() {}, ctl() {}, ready() {} },
 });
-class RTCPeerConnection { async setRemoteDescription() { return new Promise(() => {}); } close() {} }
+let now = 0, timeout, scheduled = 0, generating = false, finishIce;
+const intervals = new Set();
+window.FrameGen = class {
+  start() { generating = true; }
+  stop() { generating = false; }
+};
+class RTCPeerConnection {
+  async setRemoteDescription() {}
+  getTransceivers() { return []; }
+  async createAnswer() { return { sdp: 'answer' }; }
+  async setLocalDescription(m) { this.localDescription = m; }
+  addIceCandidate() { return new Promise((resolve) => { finishIce = resolve; }); }
+  close() {}
+}
 vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'pcview-renderer.js'), 'utf8'), {
   window, document, location: { search: '' }, URLSearchParams, RTCPeerConnection, MediaStream: class {},
-  setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0, clearInterval() {}, console,
+  HTMLVideoElement: class { requestVideoFrameCallback() {} }, performance: { now: () => now },
+  setTimeout(fn, ms) { timeout = { fn, ms }; scheduled++; return timeout; }, clearTimeout() {},
+  setInterval(fn) { intervals.add(fn); return fn; }, clearInterval(fn) { intervals.delete(fn); }, console,
 });
 push({ t: 'offer', session: 1, input: true, sdp: 'x', volume: 1 });
 
@@ -80,4 +95,40 @@ assert.deepStrictEqual(buttons(), [[P.T.IN_DOWN, LEFT]]);
 button.fire('mouseup', toolbar);
 assert.deepStrictEqual(buttons(), [[P.T.IN_UP, LEFT]]);
 
-console.log('pcview-toolbar-release: passed');
+// Raw mouse events on a toolbar button extend its deadline without going to the PC.
+for (now = 0; now < 1000; now++) button.fire('mousemove', toolbar);
+assert.equal(scheduled, 1);
+assert.equal(sent.length, 0);
+now = 2000;
+timeout.fn();
+assert.equal(timeout.ms, 999);
+assert.ok(bar.classList.contains('show'));
+now = 2999;
+timeout.fn();
+assert.ok(!bar.classList.contains('show'));
+
+require('node:test').test('only a live screen polls stats and Stop retires frame generation even during ICE', async () => {
+  const flush = () => new Promise((resolve) => setImmediate(resolve));
+  await flush();
+  assert.equal(intervals.size, 0, 'app window has no stats consumer');
+  const offer = { t: 'offer', session: 2, input: true, sdp: 'x', volume: 1, framegen: true, stats: true };
+  push(offer);
+  await flush();
+  assert.equal(intervals.size, 1);
+  assert.ok(generating);
+  video.fire('mousedown', picture);
+  push({ t: 'stop' });
+  push({ t: 'pacing', framegen: true });
+  assert.deepStrictEqual(buttons(), [[P.T.IN_DOWN, LEFT], [P.T.IN_UP, LEFT]]);
+  assert.equal(intervals.size, 0);
+  assert.ok(!generating);
+  push({ ...offer, session: 3 });
+  push({ t: P.T.RTC2_ICE, session: 3, candidate: 'ice' });
+  await flush();
+  assert.ok(generating);
+  push({ t: 'stop' });
+  finishIce();
+  await flush();
+  assert.equal(intervals.size, 0, 'late ICE completion must not restart polling');
+  assert.ok(!generating);
+});

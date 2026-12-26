@@ -151,6 +151,7 @@ test('a replaced socket cannot forward ICE; the live one can', () => {
   view.show();
   server.emit(`t:${T.RTC2_OFFER}`, { session: 'live', kind: 'screen', sdp: 'x' }, live, live.ws);
   ready(view);
+  assert.equal(view.win.sent.find((m) => m.t === 'offer').stats, true);
   view.win.sent.length = 0;
 
   const stale = context('old');
