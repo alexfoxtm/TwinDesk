@@ -125,7 +125,8 @@ enum Apps {
   /// `popup` with their `layer` (an open menu is on 101, a floating panel on 3), front to back
   /// as the window server lists them.
   static func windows(pids: Set<Int>, popups: Bool = false) -> [[String: Any]] {
-    let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
+    // Keep CG's dictionaries intact so filtering doesn't bridge every field of every window.
+    let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [NSDictionary]) ?? []
     return list.compactMap { w in
       let layer = w[kCGWindowLayer as String] as? Int ?? -1
       guard let pid = w[kCGWindowOwnerPID as String] as? Int, pids.contains(pid),
@@ -170,7 +171,7 @@ enum Apps {
   /// On-screen normal window for `wid` (layer 0, larger than 40 pt), from the window list.
   /// `owners` is the main-thread `NSWorkspace` pid snapshot `windows` used to filter with.
   private static func cgWindow(wid: Int, owners: Set<Int>) -> (pid: Int, frame: CGRect)? {
-    let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
+    let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [NSDictionary]) ?? []
     for w in list {
       guard (w[kCGWindowNumber as String] as? Int) == wid, (w[kCGWindowLayer as String] as? Int ?? -1) == 0,
             let pid = w[kCGWindowOwnerPID as String] as? Int, owners.contains(pid),

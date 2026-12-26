@@ -572,7 +572,7 @@ func handle(_ line: String) {
     // Frontmost normal window under a global point (for "drop here"): owner, title, bounds.
     let pt = CGPoint(x: num("x", 0), y: num("y", 0))
     helperWorkQueue.async {
-      let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
+      let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [NSDictionary]) ?? []
       for w in list where (w[kCGWindowLayer as String] as? Int) == 0 {
         guard let b = w[kCGWindowBounds as String] as? [String: Double],
               CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0, height: b["Height"] ?? 0).contains(pt) else { continue }
