@@ -138,8 +138,9 @@ func tr(_ text: String, _ vars: [String: Any] = [:]) -> String {
         let nameStart = j
         while j < scalars.endIndex, placeholderWord(scalars[j]) { j = scalars.index(after: j) }
         if j > nameStart, j < scalars.endIndex, scalars[j] == "}" {
-            if let v = vars[String(s[nameStart..<j])] { out.append(plain(v)) } else { out.append(contentsOf: s[i...j]) }
-            i = scalars.index(after: j)
+            let next = scalars.index(after: j)
+            if let v = vars[String(s[nameStart..<j])] { out.append(plain(v)) } else { out.append(contentsOf: s[i..<next]) }
+            i = next
         } else {
             out.append("{")
             i = scalars.index(after: i)

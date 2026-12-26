@@ -103,11 +103,14 @@ let samples: [(String, [String: Any])] = [
     ("{name\u{200D}}", ["name": "X"]),
     ("{name\u{200D}}", ["name\u{200D}": "J"]),
     ("{e\u{301}}", ["e\u{301}": "Y"]),
+    ("{a}\u{0301}", ["b": "X"]),
+    ("{a}\u{200D}x", ["b": "X"]),
+    ("{a}\u{FE0F}", ["b": "X"]),
     ("From {from} · {file}", ["from": "שלום", "file": "a\u{301}.txt"]),
 ]
 for (s, v) in samples {
     let a = oldTr(s, v), b = tr(s, v)
-    precondition(a == b, "tr \(s) [\(a)] [\(b)]")
+    precondition(a == b && a.utf8.elementsEqual(b.utf8), "tr \(s) [\(a)] [\(b)]")
 }
 precondition(tr("camera|Back") == "Back")
 precondition(tr("{name}", [:]) == "{name}")
