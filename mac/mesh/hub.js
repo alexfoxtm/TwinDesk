@@ -313,7 +313,7 @@ class Hub extends EventEmitter {
     const out = [];
     const indirect = new Map();
     if (this.mesh) for (const k of this.mesh.known()) if (!k.direct && !this.forgotten.has(k.id)) indirect.set(k.id, k);
-    const viaNames = (k) => k.via.map((v) => (this.mesh.get(v) && this.mesh.get(v).name) || v);
+    const viaNames = (k) => k.via.map((v) => this.mesh.get(v)?.name || v);
     for (const id of ids) {
       const s = this.sessions.get(id);
       const up = !!s && s.connected;
@@ -336,10 +336,10 @@ class Hub extends EventEmitter {
       });
     }
     // Everyone else of the mesh: devices only a connected device reaches (their roster `members`).
-    if (this.mesh) {
+    if (indirect.size) {
       const shown = new Set(out.map((x) => x.id));
-      for (const k of this.mesh.known()) {
-        if (k.direct || k.id === this.device.id || shown.has(k.id) || this.forgotten.has(k.id)) continue;
+      for (const k of indirect.values()) {
+        if (k.id === this.device.id || shown.has(k.id)) continue;
         const via = viaNames(k);
         out.push({
           id: k.id, name: k.name, os: k.os || P.OS.WIN, state: 'via', rtt: null, address: '', role: 'guest',
