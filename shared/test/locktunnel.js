@@ -174,9 +174,12 @@ async function mainPath() {
     const signed = spawnSync('/usr/bin/codesign', ['--verify', '--strict', '-R=identifier "com.apple.screensharing.daemon" and anchor apple', DAEMON], { encoding: 'utf8', timeout: 3000 });
     assert.strictEqual(signed.status, 0, signed.stderr);
   }
-  const users = [{ kCGSSessionOnConsoleKey: true, kCGSSessionUserIDKey: 502, kCGSessionLoginDoneKey: true, CGSSessionScreenIsLocked: true }];
+  const session = { kCGSSessionOnConsoleKey: true, kCGSSessionUserIDKey: 502, kCGSessionLoginDoneKey: true };
   for (const envelope of ['IOConsoleUsers', '0.IOConsoleUsers']) {
-    assert.strictEqual(await readLocked(async (file, args) => file === '/usr/sbin/ioreg' ? 'disposable plist' : args[1] === envelope ? JSON.stringify(users) : null, 502), true);
+    for (const locked of [true, false, undefined]) {
+      const users = JSON.stringify([{ ...session, CGSSessionScreenIsLocked: locked }]);
+      assert.strictEqual(await readLocked(async (file, args) => file === '/usr/sbin/ioreg' ? 'disposable plist' : args[1] === envelope ? users : null, 502), locked === true);
+    }
   }
   await wireCase(true, 30);
   const screenEvents = new EventEmitter();
@@ -326,6 +329,13 @@ async function failurePath() {
   }
   assert.strictEqual(lockedConsole([{ kCGSSessionOnConsoleKey: false, kCGSSessionUserIDKey: 502, CGSSessionScreenIsLocked: true }], 502), false);
   assert.strictEqual(await readLocked(async () => null, 502), null, 'a failed lock read must remain unknown');
+  for (const output of [null, 'not-json', '{"not":"users"}']) {
+    assert.strictEqual(await readLocked(async (file) => file.endsWith('ioreg') ? 'disposable plist' : output, 502), null);
+  }
+  const session = { kCGSSessionOnConsoleKey: true, kCGSSessionUserIDKey: 502, kCGSessionLoginDoneKey: true, CGSSessionScreenIsLocked: true };
+  for (const users of [null, [], [session, session], [{ ...session, kCGSessionLoginDoneKey: false }], [{ ...session, CGSSessionScreenIsLocked: 'false' }]]) {
+    assert.strictEqual(lockedConsole(users, 502), false, 'only a single logged-in session with a true lock flag qualifies');
+  }
   assert.strictEqual(lockedConsole([{ kCGSSessionOnConsoleKey: true, kCGSSessionUserIDKey: 501, kCGSessionLoginDoneKey: true, CGSSessionScreenIsLocked: true }], 502), false);
   for (const choice of [2, 1, 0]) {
     const gate = new ArdGate();

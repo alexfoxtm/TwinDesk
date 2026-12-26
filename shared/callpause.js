@@ -1,8 +1,7 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // Calls › Pause what plays here (settings.hub.callPause): a phone call ringing or under way pauses
-// what plays on this computer (shared/web/pcmedia.js: macOS Now Playing, Windows' media session,
-// Linux MPRIS, else the Play/Pause key), and the call ending plays it again, only if it was this
-// that paused it (music you paused yourself stays paused).
+// what plays on this computer (shared/web/pcmedia.js: macOS Now Playing or the Play/Pause key).
+// When the call ends, it resumes only what it paused.
 // Notifications that sounded hold the same pause for a moment: one set of holds means a
 // notification ending never plays what a call is still holding, and a call ending never plays what
 // a notification still holds.
