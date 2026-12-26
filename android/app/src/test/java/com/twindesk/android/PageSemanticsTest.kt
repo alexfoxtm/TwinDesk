@@ -6,7 +6,6 @@
 // must not be cut off. The list of what it found before the fixes is in receipt.md.
 package com.twindesk.android
 
-import android.os.Looper
 import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
@@ -14,7 +13,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.ViewRootForTest
-import androidx.compose.ui.platform.createLifecycleAwareWindowRecomposer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
@@ -26,7 +24,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -144,71 +141,63 @@ class PageSemanticsTest {
         return out
     }
 
-    @OptIn(androidx.compose.ui.InternalComposeUiApi::class)
+    private lateinit var activity: ComponentActivity
+    private lateinit var draw: (Long) -> Unit
+
     private fun withApp(core: Core, tab: String, fontScale: Float, click: String? = null, check: (List<SemanticsNode>) -> Unit) {
         MainActivity.openTab.value = tab
-        val frames = androidx.compose.runtime.BroadcastFrameClock()
-        val main = shadowOf(Looper.getMainLooper())
-        val factory = androidx.compose.ui.platform.WindowRecomposerFactory {
-            it.createLifecycleAwareWindowRecomposer(kotlinx.coroutines.Dispatchers.Main.immediate + frames)
-        }
-        androidx.compose.ui.platform.WindowRecomposerPolicy.withFactory(factory) {
-            Robolectric.buildActivity(ComponentActivity::class.java).setup().use { controller ->
-                val activity = controller.get()
-                val compose = ComposeView(activity).apply {
-                    setContent {
-                        val density = LocalDensity.current
-                        CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale)) {
-                            Theme { App(core, 0, mutableStateOf(0)) }
-                        }
-                    }
+        val compose = ComposeView(activity)
+        try {
+            compose.setContent {
+                val density = LocalDensity.current
+                CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale)) {
+                    Theme { App(core, 0, mutableStateOf(0)) }
                 }
-                activity.setContentView(compose)
-                controller.visible()
-                compose.createComposition()
-                val root = compose.getChildAt(0) as ViewRootForTest
-                fun frame() {
-                    androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
-                    main.idleFor(java.time.Duration.ofMillis(16))
-                    frames.sendFrame(android.os.SystemClock.uptimeMillis() * 1_000_000L)
-                    main.idle()
-                    compose.measure(
-                        View.MeasureSpec.makeMeasureSpec(360, View.MeasureSpec.EXACTLY),
-                        View.MeasureSpec.makeMeasureSpec(6000, View.MeasureSpec.EXACTLY),
-                    )
-                    compose.layout(0, 0, 360, 6000)
-                    root.measureAndLayoutForTest()
-                }
-                fun nodes(): List<SemanticsNode> {
-                    val all = mutableListOf<SemanticsNode>()
-                    fun collect(node: SemanticsNode) {
-                        all += node
-                        node.children.forEach(::collect)
-                    }
-                    collect(root.semanticsOwner.rootSemanticsNode)
-                    return all
-                }
-                frame()
-                if (click != null) {
-                    // Open a page's own editor: what it shows only then is checked too. Try each node
-                    // with that text, fresh after every try, until the editor it opens shows Done.
-                    var opened = false
-                    val tried = mutableSetOf<Int>()
-                    while (!opened) {
-                        val candidate = nodes().firstOrNull { n ->
-                            n.id !in tried &&
-                                n.config.getOrNull(SemanticsProperties.Text)?.any { it.text == click } == true &&
-                                n.config.contains(SemanticsActions.OnClick)
-                        } ?: break
-                        tried += candidate.id
-                        candidate.config.get(SemanticsActions.OnClick).action?.invoke()
-                        frame()
-                        opened = nodes().any { n -> n.config.getOrNull(SemanticsProperties.Text)?.any { it.text == "Done" } == true }
-                    }
-                    assertTrue("the $click editor did not open", opened)
-                }
-                check(nodes())
             }
+            activity.setContentView(compose)
+            val root = compose.getChildAt(0) as ViewRootForTest
+            fun frame() {
+                draw(16)
+                compose.measure(
+                    View.MeasureSpec.makeMeasureSpec(360, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(6000, View.MeasureSpec.EXACTLY),
+                )
+                compose.layout(0, 0, 360, 6000)
+                root.measureAndLayoutForTest()
+            }
+            fun nodes(): List<SemanticsNode> {
+                val all = mutableListOf<SemanticsNode>()
+                fun collect(node: SemanticsNode) {
+                    all += node
+                    node.children.forEach(::collect)
+                }
+                collect(root.semanticsOwner.rootSemanticsNode)
+                return all
+            }
+            frame()
+            if (click != null) {
+                // Open a page's own editor: what it shows only then is checked too. Try each node
+                // with that text, fresh after every try, until the editor it opens shows Done.
+                var opened = false
+                val tried = mutableSetOf<Int>()
+                while (!opened) {
+                    val candidate = nodes().firstOrNull { n ->
+                        n.id !in tried &&
+                            n.config.getOrNull(SemanticsProperties.Text)?.any { it.text == click } == true &&
+                            n.config.contains(SemanticsActions.OnClick)
+                    } ?: break
+                    tried += candidate.id
+                    candidate.config.get(SemanticsActions.OnClick).action?.invoke()
+                    frame()
+                    opened = nodes().any { n -> n.config.getOrNull(SemanticsProperties.Text)?.any { it.text == "Done" } == true }
+                }
+                assertTrue("the $click editor did not open", opened)
+            }
+            val pageNodes = nodes()
+            assertTrue("$tab has no controls", pageNodes.any { it.config.contains(SemanticsActions.OnClick) })
+            check(pageNodes)
+        } finally {
+            compose.disposeComposition()
         }
     }
 
@@ -217,7 +206,15 @@ class PageSemanticsTest {
         val instance = Core::class.java.getDeclaredField("instance").apply { isAccessible = true }
         instance.set(null, core)
         try {
-            block(core)
+            // Keep one window and frame clock per sweep. Every page gets a new App
+            // composition so navigation and rememberSaveable state start from scratch.
+            withOwnRecomposer { frame ->
+                draw = frame
+                Robolectric.buildActivity(ComponentActivity::class.java).setup().use { controller ->
+                    activity = controller.get()
+                    block(core)
+                }
+            }
         } finally {
             instance.set(null, null)
             core.bg.shutdownNow()

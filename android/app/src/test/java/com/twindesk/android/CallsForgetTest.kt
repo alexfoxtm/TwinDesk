@@ -37,8 +37,9 @@ class CallsForgetTest {
             assertEquals("nothing is forgotten at first", 0, forgotten)
             click(rows, "Forget")
             assertEquals("the row's Forget only asks", 0, forgotten)
-            assertTrue("the confirmation is shown", dialogNodes().any { texts(it).contains("Forget") })
-            click(dialogNodes(), "Cancel")
+            val confirmation = dialogNodes()
+            assertTrue("the confirmation is shown", confirmation.any { texts(it).contains("Forget") })
+            click(confirmation, "Cancel")
             assertEquals("Cancel keeps the pairing", 0, forgotten)
             click(rows, "Forget")
             click(dialogNodes(), "Forget")
@@ -58,7 +59,6 @@ class CallsForgetTest {
 
     // The dialog is its own window: its Compose content is read from the dialog's decor view.
     private fun dialogNodes(): List<SemanticsNode> {
-        pump()
         val dialog = checkNotNull(ShadowDialog.getLatestDialog()) { "no dialog is shown" }
         val decor = checkNotNull(dialog.window).decorView
         repeat(2) {
@@ -97,8 +97,6 @@ class CallsForgetTest {
                 val activity = controller.get()
                 val compose = ComposeView(activity).apply { setContent { content() } }
                 activity.setContentView(compose)
-                controller.visible()
-                compose.createComposition()
                 frame(16)
                 compose.measure(
                     View.MeasureSpec.makeMeasureSpec(800, View.MeasureSpec.EXACTLY),

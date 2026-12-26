@@ -1,16 +1,17 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // Store's lock order: the store monitor first, widgetPairLock second. A v3.3.4-168 list has no
-// lifetime ids, so reading it backfills under the store lock. One thread keeps reading that list
+// lifetime ids, so reading it backfills under the store lock. One thread reads that list
 // through widgetPair while another writes a saved pair: holding widgetPairLock while reading
 // hosts() deadlocks them.
 package com.twindesk.android
 
 import android.content.Context
-import java.util.concurrent.CountDownLatch
+import java.lang.management.ManagementFactory
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import org.json.JSONArray
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -39,24 +40,29 @@ class StoreLockOrderTest {
         val noLifetime = JSONArray().put(released.json()).toString()
         prefs.edit().putString("hosts", noLifetime).putString("widget.pair.mac", "rev").commit()
         val store = Store(app)
-        val done = CountDownLatch(2)
-        val rounds = 20_000
-        val widget = Thread({
-            repeat(rounds) { store.widgetPair("mac", "rev") }
-            done.countDown()
-        }, "widget-read").apply { isDaemon = true }
-        val pair = Thread({
-            repeat(rounds) { i ->
-                // A record without a lifetime, as the released app left it, so the read backfills.
-                prefs.edit().putString("hosts", noLifetime).commit()
-                store.putHost(Host("mac", "Mac", "mac", "192.0.2.2", 47800, "fp", "token-$i", 0))
+        val read = FutureTask { store.widgetPair("mac", "rev") }
+        val widget = Thread(read, "widget-read").apply { isDaemon = true }
+        val threads = ManagementFactory.getThreadMXBean()
+        val write = FutureTask {
+            synchronized(store) {
+                // Force the overlap that repeated preference rewrites used to leave to chance:
+                // widgetPair must be waiting for this writer's Store monitor during backfill.
+                widget.start()
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                while (true) {
+                    val info = threads.getThreadInfo(widget.id)
+                    if (info?.lockOwnerId == Thread.currentThread().id &&
+                        info.lockInfo?.identityHashCode == System.identityHashCode(store)) break
+                    assertTrue("widgetPair did not block on Store", widget.isAlive && System.nanoTime() < deadline)
+                    Thread.yield()
+                }
+                // An inverted reader would hold widgetPairLock here, deadlocking putHost.
+                store.putHost(Host("mac", "Mac", "mac", "192.0.2.2", 47800, "fp", "token-new", 0))
             }
-            done.countDown()
-        }, "pair-write").apply { isDaemon = true }
-
-        widget.start()
-        pair.start()
-
-        assertTrue("widgetPair and putHost deadlocked", done.await(120, TimeUnit.SECONDS))
+        }
+        Thread(write, "pair-write").apply { isDaemon = true }.start()
+        write.get(10, TimeUnit.SECONDS)
+        assertNull(read.get(5, TimeUnit.SECONDS))
+        assertEquals("token-new", store.hosts().single().token)
     }
 }

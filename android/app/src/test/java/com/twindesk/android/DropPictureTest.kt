@@ -33,7 +33,7 @@ import java.util.concurrent.ExecutorService
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class DropPictureTest {
     @Test fun pictureOverTheLimitIsPostedAsASmallerJpeg() = withCore { core ->
-        val png = noisePng(1500, 1500)
+        val png = picture
         assertTrue("fixture must exceed the limit", png.size > Drop.MAX_FILE)
         val source = File(core.ctx.cacheDir, "camera.png").apply { writeBytes(png) }
         core.drop.postFiles("*", listOf(Uri.fromFile(source)))
@@ -92,7 +92,7 @@ class DropPictureTest {
     }
 
     @Test fun jpegStepsTheSideDownUntilItFits() {
-        val png = noisePng(1500, 1500)
+        val png = picture
         val whole = requireNotNull(Drop.jpeg(png, Int.MAX_VALUE)).size
         val tight = whole * 85 / 100 // 1500 px doesn't fit; the 1296 px step does
         val out = requireNotNull(Drop.jpeg(png, tight))
@@ -152,7 +152,7 @@ class DropPictureTest {
 
     @Test fun aLongPictureNameKeepsItsJpgEnding() = withCore { core ->
         val stem = "a".repeat(198)
-        val source = File(core.ctx.cacheDir, "$stem.png").apply { writeBytes(noisePng(1500, 1500)) }
+        val source = File(core.ctx.cacheDir, "$stem.png").apply { writeBytes(picture) }
         assertTrue(source.length() > Drop.MAX_FILE)
         core.drop.postFiles("*", listOf(Uri.fromFile(source)))
         waitUntil { core.drop.view().any { it.file != null } }
@@ -163,7 +163,7 @@ class DropPictureTest {
     }
 
     @Test fun aLongPictureNameKeepsOnlyAWholeEmojiBeforeJpg() = withCore { core ->
-        val png = noisePng(1500, 1500)
+        val png = picture
         assertTrue(png.size > Drop.MAX_FILE)
         val emoji = "\uD83D\uDE00"
         val fits = "a".repeat(194) + emoji
@@ -178,7 +178,7 @@ class DropPictureTest {
 
     @Test fun aPictureStemReducedToDotsKeepsItsJpgSeparator() = withCore { core ->
         val stem = " " + ".".repeat(194) + "\uD83D\uDE00"
-        val source = File(core.ctx.cacheDir, "$stem.png").apply { writeBytes(noisePng(1500, 1500)) }
+        val source = File(core.ctx.cacheDir, "$stem.png").apply { writeBytes(picture) }
         assertTrue(source.length() > Drop.MAX_FILE)
         core.drop.postFiles("*", listOf(Uri.fromFile(source)))
         waitUntil { core.drop.view().any { it.file != null } }
@@ -188,7 +188,7 @@ class DropPictureTest {
     // The unit runtime's BitmapFactory has no TIFF codec, so the read path can only be tested up to the
     // decision that admits a file to Drop.jpeg: a TIFF over 5 MB must be a picture, not refused as too large.
     @Test fun tiffOverTheLimitIsAdmittedAsAPictureThoughThisRuntimeCannotDecodeIt() {
-        val tiff = noiseTiff(1500, 1500)
+        val tiff = scan
         assertTrue("fixture must exceed the limit", tiff.size > Drop.MAX_FILE)
         assertTrue("fixture must stay within the picture cap", tiff.size <= 64 * 1024 * 1024)
         assertNull("this runtime cannot decode TIFF, so only admission is asserted", Drop.jpeg(tiff, Int.MAX_VALUE))
@@ -202,7 +202,7 @@ class DropPictureTest {
     @Test fun aGenericProviderMimeAdmitsAnInRangeTiffThatThenKeepsTheTooLargeNote() = withCore { core ->
         shadowOf(MimeTypeMap.getSingleton()).addExtensionMimeTypeMapping("tiff", "image/tiff")
         val authority = "com.twindesk.test.genericmime"
-        val tiff = noiseTiff(1500, 1500)
+        val tiff = scan
         assertTrue("fixture must exceed the limit", tiff.size > Drop.MAX_FILE)
         val files = mapOf(
             "scan.tiff" to File(core.ctx.cacheDir, "scan.tiff").apply { writeBytes(tiff) },
@@ -307,45 +307,52 @@ class DropPictureTest {
         assertTrue(core.drop.view().none { it.file != null })
     }
 
-    private fun noisePng(w: Int, h: Int): ByteArray {
-        val rnd = Random(1)
-        val px = IntArray(w * h) { 0xFF000000.toInt() or rnd.nextInt(0x1000000) }
-        val bmp = Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
-        return ByteArrayOutputStream().also { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
-    }
+    // Only the seeded source bytes are shared. Each case still writes its own files
+    // and exercises the real native decoders and JPEG encoder.
+    private companion object {
+        val picture by lazy { noisePng(1500, 1500) }
+        val scan by lazy { noiseTiff(1500, 1500) }
 
-    // An uncompressed 8-bit RGB TIFF: header, one IFD of the tags a scanner writes, then the pixels.
-    private fun noiseTiff(w: Int, h: Int): ByteArray {
-        val rnd = Random(1)
-        val pixels = ByteArray(w * h * 3) { rnd.nextInt(256).toByte() }
-        val bitsAt = 8 + 2 + 12 * 12 + 4
-        val xResAt = bitsAt + 6
-        val yResAt = xResAt + 8
-        val stripAt = yResAt + 8
-        val out = ByteArrayOutputStream()
-        fun u16(v: Int) { out.write(v and 0xFF); out.write((v ushr 8) and 0xFF) }
-        fun u32(v: Int) { u16(v and 0xFFFF); u16((v ushr 16) and 0xFFFF) }
-        out.write('I'.code); out.write('I'.code); u16(42); u32(8)
-        u16(12)
-        fun entry(tag: Int, type: Int, count: Int, value: Int) { u16(tag); u16(type); u32(count); u32(value) }
-        entry(256, 4, 1, w) // ImageWidth
-        entry(257, 4, 1, h) // ImageLength
-        entry(258, 3, 3, bitsAt) // BitsPerSample
-        entry(259, 3, 1, 1) // Compression: none
-        entry(262, 3, 1, 2) // PhotometricInterpretation: RGB
-        entry(273, 4, 1, stripAt) // StripOffsets
-        entry(277, 3, 1, 3) // SamplesPerPixel
-        entry(278, 4, 1, h) // RowsPerStrip
-        entry(279, 4, 1, pixels.size) // StripByteCounts
-        entry(282, 5, 1, xResAt) // XResolution
-        entry(283, 5, 1, yResAt) // YResolution
-        entry(284, 3, 1, 1) // PlanarConfiguration: chunky
-        u32(0) // no next IFD
-        u16(8); u16(8); u16(8) // BitsPerSample
-        u32(72); u32(1) // XResolution
-        u32(72); u32(1) // YResolution
-        out.write(pixels)
-        return out.toByteArray()
+        private fun noisePng(w: Int, h: Int): ByteArray {
+            val rnd = Random(1)
+            val px = IntArray(w * h) { 0xFF000000.toInt() or rnd.nextInt(0x1000000) }
+            val bmp = Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
+            return ByteArrayOutputStream().also { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+        }
+
+        // An uncompressed 8-bit RGB TIFF: header, one IFD of the tags a scanner writes, then the pixels.
+        private fun noiseTiff(w: Int, h: Int): ByteArray {
+            val rnd = Random(1)
+            val pixels = ByteArray(w * h * 3) { rnd.nextInt(256).toByte() }
+            val bitsAt = 8 + 2 + 12 * 12 + 4
+            val xResAt = bitsAt + 6
+            val yResAt = xResAt + 8
+            val stripAt = yResAt + 8
+            val out = ByteArrayOutputStream()
+            fun u16(v: Int) { out.write(v and 0xFF); out.write((v ushr 8) and 0xFF) }
+            fun u32(v: Int) { u16(v and 0xFFFF); u16((v ushr 16) and 0xFFFF) }
+            out.write('I'.code); out.write('I'.code); u16(42); u32(8)
+            u16(12)
+            fun entry(tag: Int, type: Int, count: Int, value: Int) { u16(tag); u16(type); u32(count); u32(value) }
+            entry(256, 4, 1, w) // ImageWidth
+            entry(257, 4, 1, h) // ImageLength
+            entry(258, 3, 3, bitsAt) // BitsPerSample
+            entry(259, 3, 1, 1) // Compression: none
+            entry(262, 3, 1, 2) // PhotometricInterpretation: RGB
+            entry(273, 4, 1, stripAt) // StripOffsets
+            entry(277, 3, 1, 3) // SamplesPerPixel
+            entry(278, 4, 1, h) // RowsPerStrip
+            entry(279, 4, 1, pixels.size) // StripByteCounts
+            entry(282, 5, 1, xResAt) // XResolution
+            entry(283, 5, 1, yResAt) // YResolution
+            entry(284, 3, 1, 1) // PlanarConfiguration: chunky
+            u32(0) // no next IFD
+            u16(8); u16(8); u16(8) // BitsPerSample
+            u32(72); u32(1) // XResolution
+            u32(72); u32(1) // YResolution
+            out.write(pixels)
+            return out.toByteArray()
+        }
     }
 
     private fun waitUntil(check: () -> Boolean) {
