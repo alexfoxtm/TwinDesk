@@ -309,10 +309,10 @@ class Stream extends EventEmitter {
     return true;
   }
 
-  _scopedMode() {
+  _scopedMode(target) {
     if (this.choice?.headlessMirror) return 'mirror';
     if (this.choice?.mode === 'virtual') return 'extend';
-    if (this.getSettings().sharing.on && this._target()?.virtual) return 'extend';
+    if (this.getSettings().sharing.on && (target === undefined ? this._target() : target)?.virtual) return 'extend';
     return 'mirror';
   }
 
@@ -395,13 +395,16 @@ class Stream extends EventEmitter {
   }
 
   screenView(input) {
-    const mode = this._scopedMode();
+    // One screen.state describes one inventory, including a missing extra display.
+    const target = this.choice?.headlessMirror && !this.choice.extra ? null : this._target();
+    const mode = this._scopedMode(target);
     const sharing = this.getSettings().sharing;
+    const available = this.choice?.mode !== 'none' && (!this.choice?.extra || !!target);
     return {
       t: P.T.SCREEN_STATE,
-      on: this._sharing() && this.choice?.mode !== 'none' && (!this.choice?.extra || !!this._target()),
-      mode: this.choice?.headlessMirror ? 'mirror' : this._target()?.virtual ? 'extend' : 'mirror',
-      remote: sharing.remote !== false && this.choice?.mode !== 'none' && (!this.choice?.extra || !!this._target()),
+      on: this._sharing() && available,
+      mode: !this.choice?.headlessMirror && target?.virtual ? 'extend' : 'mirror',
+      remote: sharing.remote !== false && available,
       modes: [mode],
       extendFill: true, // as the selected device's screen.state (mesh/main.js): slot 0 takes this pane, in place
       input,

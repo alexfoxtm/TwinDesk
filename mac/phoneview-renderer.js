@@ -396,15 +396,23 @@
     for (let i = 0; i < n; i++) { f[i * 2] = l[i]; f[i * 2 + 1] = r[i]; }
     play(f);
   };
+  function audioBytes(b64) {
+    if (typeof b64 === 'string' && typeof Uint8Array.fromBase64 === 'function') {
+      try { return Uint8Array.fromBase64(b64); }
+      catch (e) { if (!(e instanceof SyntaxError)) throw e; } // let atob report malformed packets as before
+    }
+    const bin = atob(b64);
+    const u8 = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+    return u8;
+  }
   api.on('netaudio', (m) => {
     if (!player) {
       if (!startAudio.started) startAudio.started = startAudio().catch((e) => console.warn('audio', e.message));
       return;
     }
     for (const b64 of m.p) {
-      const bin = atob(b64);
-      const u8 = new Uint8Array(bin.length);
-      for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+      const u8 = audioBytes(b64);
       if (m.codec === 'pcm') {
         const s16 = new Int16Array(u8.buffer, 0, u8.byteLength >> 1);
         const f = new Float32Array(s16.length);
