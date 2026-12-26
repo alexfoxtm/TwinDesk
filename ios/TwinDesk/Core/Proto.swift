@@ -136,7 +136,12 @@ func decodeJSON(_ s: String) -> JSON? {
 }
 
 extension Dictionary where Key == String, Value == Any {
-    func str(_ k: String, max: Int = 500) -> String { String(((self[k] as? String) ?? "").prefix(max)) }
+    func str(_ k: String, max: Int = 500) -> String {
+        let value = (self[k] as? String) ?? ""
+        // UTF-8 byte count bounds the character count without walking a whole clipboard payload.
+        if value.isContiguousUTF8 && value.utf8.count <= max { return value }
+        return String(value.prefix(max))
+    }
     func int(_ k: String, _ def: Int = 0) -> Int { (self[k] as? NSNumber)?.intValue ?? def }
     func int64(_ k: String, _ def: Int64 = 0) -> Int64 { (self[k] as? NSNumber)?.int64Value ?? def }
     func bool(_ k: String) -> Bool { (self[k] as? NSNumber)?.boolValue ?? false }
@@ -145,7 +150,17 @@ extension Dictionary where Key == String, Value == Any {
 }
 
 extension Data {
-    var hex: String { map { String(format: "%02x", $0) }.joined() }
+    private static let hexDigits = Array("0123456789abcdef".utf8)
+
+    var hex: String {
+        var bytes = [UInt8]()
+        bytes.reserveCapacity(count * 2)
+        for byte in self {
+            bytes.append(Self.hexDigits[Int(byte >> 4)])
+            bytes.append(Self.hexDigits[Int(byte & 15)])
+        }
+        return String(decoding: bytes, as: UTF8.self)
+    }
 
     init(hex: String) {
         let s = hex.count % 2 == 0 ? hex : "0" + hex
