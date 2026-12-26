@@ -41,8 +41,16 @@ class Phones(private val tv: Tv) : PeerServer.Handler {
         @Volatile var allowed = false // and so did this TV
         val at = System.currentTimeMillis()
     }
-    @Volatile var pairing: PairReq? = null; private set
+    @Volatile var pairing: PairReq? = null
+        private set(value) {
+            field = value
+            if (ws == null) scheduleTickLocked()
+        }
     @Volatile private var ws: PeerServer.Ws? = null
+        set(value) {
+            field = value
+            if (pairing == null) scheduleTickLocked()
+        }
     @Volatile var name = ""; private set
     @Volatile var id = ""; private set
     val connected get() = ws != null
@@ -55,15 +63,18 @@ class Phones(private val tv: Tv) : PeerServer.Handler {
     fun start() {
         if (server.running) return
         if (!server.start()) Log.w("TwinDeskTV", "phones: can't host")
-        main.removeCallbacks(tick)
-        main.postDelayed(tick, 1000)
     }
 
     // Only when nothing needs it: no phone, no pairing.
     fun stop() {
         synchronized(lock) { if (ws != null || pairing != null) return }
-        main.removeCallbacks(tick)
         server.stop()
+    }
+
+    // Both setters run under lock. Keep the existing deadline when the other activity is live.
+    private fun scheduleTickLocked() {
+        main.removeCallbacks(tick)
+        if (ws != null || pairing != null) main.postDelayed(tick, 1000)
     }
 
     private val tick: Runnable = object : Runnable {
@@ -88,7 +99,7 @@ class Phones(private val tv: Tv) : PeerServer.Handler {
                 fail(timedOut.ws, Proto.E.PAIR_TIMEOUT, "Pairing timed out")
                 notifyChanged()
             }
-            if (server.running) main.postDelayed(this, 1000)
+            synchronized(lock) { scheduleTickLocked() }
         }
     }
 

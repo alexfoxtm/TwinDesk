@@ -5,7 +5,9 @@ package com.twindesk.tv
 
 import android.app.Application
 import android.content.Context
+import android.os.Handler
 import android.os.Looper
+import android.os.Message
 import com.twindesk.android.PeerServer
 import com.twindesk.android.Proto
 import com.twindesk.android.hex
@@ -24,9 +26,11 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.ByteArrayOutputStream
 import java.net.InetAddress
+import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.ExecutorService
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
 @RunWith(RobolectricTestRunner::class)
@@ -106,6 +110,42 @@ class PhonesPairingTest {
             "token" to token,
             "name" to name,
         ).toString()
+
+    @Test fun idleHostingAndActiveTicks() = withPhones { app, _, phones ->
+        val looper = shadowOf(Looper.getMainLooper())
+        val tick = phones.get("tick") as Runnable
+        var ticks = 0
+        val handler = object : Handler(Looper.getMainLooper()) {
+            override fun dispatchMessage(msg: Message) {
+                if (msg.callback === tick) ticks++
+                super.dispatchMessage(msg)
+            }
+        }
+        phones.put("main", handler)
+        phones.start()
+        // Stand in for a listening server when Android Keystore is unavailable.
+        if (!phones.server.running) phones.server.put("server", ServerSocket())
+        looper.idleFor(60, TimeUnit.SECONDS)
+        println("idle TV ticks in 60 s=$ticks")
+        assertEquals(0, ticks)
+        val pending = peerSocket()
+        phones.onText(pending, pairStartMsg("new", "a".repeat(32)))
+        assertTrue(handler.hasCallbacks(tick))
+        looper.idleFor(1, TimeUnit.SECONDS)
+        assertEquals(1, ticks)
+        assertTrue(handler.hasCallbacks(tick))
+        phones.onText(pending, msg(Proto.T.PAIR_CANCEL).toString())
+        assertFalse(handler.hasCallbacks(tick))
+
+        val active = peerSocket()
+        seedGuests(app, "phone" to ("Phone" to "token"))
+        phones.onText(active, helloMsg("phone", "token"))
+        assertTrue(handler.hasCallbacks(tick))
+        looper.idleFor(2, TimeUnit.SECONDS)
+        assertEquals(2, active.sentMessages().count { it.optString("t") == Proto.T.PING })
+        phones.onClose(active)
+        assertFalse(handler.hasCallbacks(tick))
+    }
 
     @Test
     fun secondPairStartOnSameSocketIsRejectedAndFiveFailuresTriggerLockout() = withPhones { app, _, phones ->

@@ -2,10 +2,13 @@
 // What the TV remembers: its identity, the computers it paired with and its two settings.
 package com.twindesk.tv
 
+import android.content.ContentResolver
 import android.content.Context
+import android.database.ContentObserver
 import android.os.Build
 import android.provider.Settings
 import com.twindesk.android.Proto
+import java.util.concurrent.ConcurrentHashMap
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -38,23 +41,73 @@ class Store(private val ctx: Context) {
     }
 
     // The TV's name as people know it (Settings › Device preferences › About › Device name).
+    private val resolver by lazy { ctx.applicationContext.contentResolver }
     val deviceName: String
-        get() = (if (Build.VERSION.SDK_INT >= 25) Settings.Global.getString(ctx.contentResolver, Settings.Global.DEVICE_NAME) else null)?.takeIf { it.isNotBlank() }
-            ?: Build.MODEL
+        get() = if (Build.VERSION.SDK_INT < 25) Build.MODEL else SystemName.get(resolver)
 
-    @Synchronized fun hosts(): List<Host> = runCatching {
-        val a = JSONArray(prefs.getString("hosts", "[]"))
-        (0 until a.length()).mapNotNull { runCatching { Host.from(a.getJSONObject(it)) }.getOrNull() }
+    // Observe the system name once for the application.
+    private object SystemName : ContentObserver(null) {
+        private var observed: ContentResolver? = null
+        private var cached: String? = null
+
+        @Synchronized override fun onChange(selfChange: Boolean) { cached = null }
+
+        @Synchronized fun get(resolver: ContentResolver): String {
+            if (observed === resolver) cached?.let { return it }
+            else {
+                try {
+                    resolver.registerContentObserver(Settings.Global.getUriFor(Settings.Global.DEVICE_NAME), false, this)
+                    observed = resolver
+                } catch (_: SecurityException) {
+                    resolver.unregisterContentObserver(this)
+                    return read(resolver)
+                }
+            }
+            return read(resolver).also { cached = it }
+        }
+
+        private fun read(resolver: ContentResolver) =
+            Settings.Global.getString(resolver, Settings.Global.DEVICE_NAME)?.takeIf { it.isNotBlank() }
+                ?: Build.MODEL
+    }
+
+    // Most callers need only the first match. Copy each host once per returned list,
+    // so edits survive a second traversal of that list but never reach the cache.
+    private class HostSnapshot(private val source: List<Host>) {
+        fun forRead(): List<Host> = object : AbstractList<Host>() {
+            private val copies = arrayOfNulls<Host>(source.size)
+            override val size get() = copies.size
+            override fun get(index: Int): Host = synchronized(copies) {
+                copies[index] ?: source[index].copy().also { copies[index] = it }
+            }
+        }
+    }
+
+    // A concurrent read can publish after invalidation. Always check the exact stored JSON.
+    private class CachedHosts(val raw: String, val snapshot: HostSnapshot)
+    private val cachedHosts = ConcurrentHashMap<String, CachedHosts>()
+
+    fun hosts(): List<Host> = runCatching {
+        val raw = prefs.getString("hosts", "[]") ?: "[]"
+        val cached = cachedHosts["hosts"]?.takeIf { it.raw == raw } ?: run {
+            val a = JSONArray(raw)
+            val list = (0 until a.length()).mapNotNull { runCatching { Host.from(a.getJSONObject(it)) }.getOrNull() }
+            CachedHosts(raw, HostSnapshot(list)).also { cachedHosts["hosts"] = it }
+        }
+        cached.snapshot.forRead()
     }.getOrDefault(emptyList())
 
     // The newest first: the one Connect goes to when the app opens.
     @Synchronized fun putHost(h: Host) {
         val list = listOf(h) + hosts().filter { it.id != h.id }
+        cachedHosts.remove("hosts")
         prefs.edit().putString("hosts", JSONArray(list.take(10).map { it.json() }).toString()).apply()
     }
 
     @Synchronized fun forgetHost(id: String) {
-        prefs.edit().putString("hosts", JSONArray(hosts().filter { it.id != id }.map { it.json() }).toString()).apply()
+        val kept = hosts().filter { it.id != id }
+        cachedHosts.remove("hosts")
+        prefs.edit().putString("hosts", JSONArray(kept.map { it.json() }).toString()).apply()
     }
 
     // The computer's sound here (audio m2w): on, as a TV is a speaker; the computer still decides to send it.

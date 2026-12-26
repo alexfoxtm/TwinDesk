@@ -2,11 +2,14 @@
 // What the phone remembers: its identity, the computers it paired with (hosts) and its settings.
 package com.twindesk.android
 
+import android.content.ContentResolver
 import android.content.Context
+import android.database.ContentObserver
 import android.os.Build
 import android.provider.Settings
 import com.twindesk.android.embedded.EmbeddedNetwork
 import com.twindesk.android.embedded.stableNode
+import java.util.concurrent.ConcurrentHashMap
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -80,45 +83,97 @@ class Store(private val ctx: Context) {
     // The phone's own name as people know it (Settings › About › Device name). Some phones (MIUI)
     // leave that as the model number ("M2010J19CG") and keep the real one ("POCO M3") as the
     // Bluetooth name and the marketing name.
+    private val resolver by lazy { ctx.applicationContext.contentResolver }
     val deviceName: String
         get() = prefs.getString("deviceName", null)?.takeIf { it.isNotBlank() }
-            ?: Settings.Global.getString(ctx.contentResolver, Settings.Global.DEVICE_NAME)?.takeIf { it.isNotBlank() && it != Build.MODEL }
-            ?: runCatching { Settings.Secure.getString(ctx.contentResolver, "bluetooth_name") }.getOrNull()?.takeIf { it.isNotBlank() }
-            ?: marketName()
-            ?: Build.MODEL
+            ?: SystemName.get(resolver)
 
-    private fun marketName(): String? = runCatching {
-        val sp = Class.forName("android.os.SystemProperties")
-        val get = sp.getMethod("get", String::class.java)
-        listOf("ro.product.marketname", "ro.product.vendor.marketname", "ro.config.marketing_name")
-            .map { get.invoke(null, it) as String }.firstOrNull { it.isNotBlank() }
-    }.getOrNull()
+    // One observer for the application, including short-lived widget stores.
+    private object SystemName : ContentObserver(null) {
+        private var observed: ContentResolver? = null
+        private var cached: String? = null
+
+        @Synchronized override fun onChange(selfChange: Boolean) { cached = null }
+
+        @Synchronized fun get(resolver: ContentResolver): String {
+            if (observed === resolver) cached?.let { return it }
+            else {
+                try {
+                    resolver.registerContentObserver(Settings.Global.getUriFor(Settings.Global.DEVICE_NAME), false, this)
+                    resolver.registerContentObserver(Settings.Secure.getUriFor("bluetooth_name"), false, this)
+                    observed = resolver
+                } catch (_: SecurityException) {
+                    resolver.unregisterContentObserver(this)
+                    return read(resolver)
+                }
+            }
+            return read(resolver).also { cached = it }
+        }
+
+        private fun read(resolver: ContentResolver) =
+            Settings.Global.getString(resolver, Settings.Global.DEVICE_NAME)?.takeIf { it.isNotBlank() && it != Build.MODEL }
+                ?: runCatching { Settings.Secure.getString(resolver, "bluetooth_name") }.getOrNull()?.takeIf { it.isNotBlank() }
+                ?: marketName()
+                ?: Build.MODEL
+
+        private fun marketName(): String? = runCatching {
+            val sp = Class.forName("android.os.SystemProperties")
+            val get = sp.getMethod("get", String::class.java)
+            listOf("ro.product.marketname", "ro.product.vendor.marketname", "ro.config.marketing_name")
+                .map { get.invoke(null, it) as String }.firstOrNull { it.isNotBlank() }
+        }.getOrNull()
+    }
 
     fun setDeviceName(name: String) = prefs.edit().putString("deviceName", name.trim().take(64)).apply()
 
-    // key: "hosts" (computers), or "peerHosts" (phones this one connects to, Peer.kt).
-    // A record saved by an older version has no lifetime id: it gets one here, saved before it is
-    // used, so the same pairing keeps the same id on every read.
-    fun hosts(key: String = "hosts"): List<Host> = try {
-        val a = JSONArray(prefs.getString(key, "[]"))
-        val list = (0 until a.length()).map { Host.from(a.getJSONObject(it)) }
-        if (list.none { it.pairLifetime.isEmpty() }) list
-        else synchronized(this) {
-            // Re-read under the lock: another reader may have saved them meanwhile, and one record
-            // must not get two lifetimes.
-            val b = JSONArray(prefs.getString(key, "[]"))
-            var made = false
-            val saved = (0 until b.length()).map {
-                val h = Host.from(b.getJSONObject(it))
-                if (h.pairLifetime.isEmpty()) { h.pairLifetime = Proto.randomHex(16); made = true }
-                h
+    // Most callers need only the first match. Copy each host once per returned list,
+    // so edits survive a second traversal of that list but never reach the cache.
+    private class HostSnapshot(private val source: List<Host>) {
+        fun forRead(): List<Host> = object : AbstractList<Host>() {
+            private val copies = arrayOfNulls<Host>(source.size)
+            override val size get() = copies.size
+            override fun get(index: Int): Host = synchronized(copies) {
+                copies[index] ?: source[index].copy().also { copies[index] = it }
             }
-            // Committed, not applied: the id must be on disk before an entry is converted to it.
-            if (made) prefs.edit().putString(key, jsonArray(saved.map { it.json() }).toString()).commit()
-            saved
         }
+    }
+
+    // A concurrent read can publish after invalidation. Always check the exact stored JSON.
+    private class CachedHosts(val raw: String, val snapshot: HostSnapshot)
+    private val cachedHosts = ConcurrentHashMap<String, CachedHosts>()
+
+    // Network callbacks may hold the EmbeddedNetwork monitor while stopEmbedded holds Store.
+    fun hosts(key: String = "hosts"): List<Host> = try {
+        val raw = prefs.getString(key, "[]") ?: "[]"
+        val cached = cachedHosts[key]?.takeIf { it.raw == raw } ?: run {
+            val list = decodeHosts(raw)
+            if (list.any { it.pairLifetime.isEmpty() }) backfillHosts(key)
+            else CachedHosts(raw, HostSnapshot(list))
+        }.also { cachedHosts[key] = it }
+        cached.snapshot.forRead()
     } catch (e: Exception) {
         emptyList()
+    }
+
+    private fun decodeHosts(raw: String): List<Host> {
+        val a = JSONArray(raw)
+        return (0 until a.length()).map {
+            Host.from(a.getJSONObject(it)).apply {
+                if (tail.isNotEmpty()) tail = java.util.Collections.unmodifiableList(tail)
+            }
+        }
+    }
+
+    private fun backfillHosts(key: String): CachedHosts = synchronized(this) {
+        // Another reader may already have assigned lifetimes, or a writer replaced the list.
+        val raw = prefs.getString(key, "[]") ?: "[]"
+        val list = decodeHosts(raw)
+        if (list.none { it.pairLifetime.isEmpty() }) return@synchronized CachedHosts(raw, HostSnapshot(list))
+        for (h in list) if (h.pairLifetime.isEmpty()) h.pairLifetime = Proto.randomHex(16)
+        val encoded = jsonArray(list.map { it.json() }).toString()
+        cachedHosts.remove(key)
+        prefs.edit().putString(key, encoded).commit()
+        CachedHosts(encoded, HostSnapshot(list))
     }
 
     internal fun savedPair(host: Host, key: String = "hosts"): Host? =
@@ -138,7 +193,7 @@ class Store(private val ctx: Context) {
     @Synchronized
     fun saveHosts(list: List<Host>, key: String = "hosts") {
         val encoded = jsonArray(list.map { it.json() }).toString()
-        // hosts() takes the store lock: read it before widgetPairLock (see the order there).
+        // hosts() can take the store lock for backfill: read it before widgetPairLock (see the order there).
         val old = if (key == "hosts") hosts(key) else emptyList()
         synchronized(widgetPairLock) {
             val edit = prefs.edit().putString(key, encoded)
@@ -152,6 +207,7 @@ class Store(private val ctx: Context) {
                         }) edit.remove(widgetPairKey(h.id))
                 }
             }
+            cachedHosts.remove(key)
             edit.apply()
         }
     }
@@ -160,7 +216,7 @@ class Store(private val ctx: Context) {
     // saved pair. Renames and route/address updates keep it.
     internal fun bindWidgetPair(host: Host): String? {
         if (host.fp.isBlank() || host.token.isBlank()) return null
-        // hosts() takes the store lock: read it before widgetPairLock (see the order there).
+        // hosts() can take the store lock for backfill: read it before widgetPairLock (see the order there).
         if (hosts().none { it.sameWidgetPair(host) }) return null
         return synchronized(widgetPairLock) {
             val key = widgetPairKey(host.id)
@@ -169,7 +225,7 @@ class Store(private val ctx: Context) {
     }
 
     internal fun widgetPair(id: String, revision: String): Host? {
-        // hosts() takes the store lock: read it before widgetPairLock (see the order there).
+        // hosts() can take the store lock for backfill: read it before widgetPairLock (see the order there).
         val host = hosts().firstOrNull { it.id == id && it.os == "mac" && it.fp.isNotBlank() && it.token.isNotBlank() }
         return synchronized(widgetPairLock) {
             if (prefs.getString(widgetPairKey(id), null) != revision) null else host
@@ -182,7 +238,7 @@ class Store(private val ctx: Context) {
     companion object {
         private const val PREFS = "twindesk"
         private const val PROFILE_APPS_REVISION = "profileApps.revision"
-        // Lock order for the whole file: the store monitor (hosts(), saveHosts() and their
+        // Lock order for the whole file: the store monitor (backfillHosts(), saveHosts() and their
         // @Synchronized callers) first, widgetPairLock second. No path may take the store lock
         // while it already holds widgetPairLock.
         private val widgetPairLock = Any()
