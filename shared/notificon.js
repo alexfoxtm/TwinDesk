@@ -22,7 +22,7 @@ class IconsOut {
       this.sessions.set(session, sent);
       if (this.sessions.size > 32) this.sessions.delete(this.sessions.keys().next().value);
     }
-    if (!valid(icon) || sent.has(app)) return undefined;
+    if (sent.has(app) || !valid(icon)) return undefined;
     sent.add(app);
     if (sent.size > 200) sent.delete(sent.values().next().value); // one bounded set per device session
     return icon;

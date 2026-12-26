@@ -15,6 +15,17 @@ const { ClipQueue, MeshClipQueue, itemsOf } = require('../clipqueue.js');
   assert.ok(!q.add('y'.repeat(300 * 1024)), 'over maxKB');
   assert.deepStrictEqual(itemsOf({ items: [{ text: 'ok', at: 1 }, { text: 5 }, null, { text: '' }] }).map((x) => x.text), ['ok']);
 
+  // Four distinct UTF-8 copies fill exactly 1 MiB. A repeat moves without costing extra.
+  q.clear();
+  const full = ['a', 'b', 'c', 'd'].map((id) => id + '文'.repeat((P.CLIP_MAX_BYTES - 1) / 3));
+  for (const copy of full) assert.ok(q.add(copy));
+  assert.ok(q.add(full[0]));
+  assert.strictEqual(q.size, 4);
+  assert.ok(q.add('!'));
+  const wire = q.take().items;
+  assert.deepStrictEqual(wire.map((x) => x.text[0]), ['c', 'd', 'a', '!']);
+  for (const item of wire) assert.deepStrictEqual(Object.keys(item), ['text', 'at']);
+
   // mesh
   let text = 'before';
   const connected = new Set(['A', 'B']);
@@ -48,6 +59,17 @@ const { ClipQueue, MeshClipQueue, itemsOf } = require('../clipqueue.js');
   m.policy('B', { accept: true, queue: true });
   assert.deepStrictEqual(sent.map(([id, x]) => [id, x.t, x.items.map((i) => i.text)]), [['B', P.T.CLIP_QUEUE, ['one', 'two']]]);
   assert.strictEqual(m.size, 0);
+
+  // A failed send restores byte accounting too. Both small copies must make room.
+  const retry = m.queues.get('B');
+  retry.add('one'); retry.add('two');
+  const send = clip.bus.send;
+  clip.bus.send = () => false;
+  m.policy('B', { accept: true, queue: true });
+  assert.strictEqual(m.size, 2);
+  clip.bus.send = send;
+  for (const copy of full) retry.add(copy);
+  assert.deepStrictEqual(retry.take().items.map((x) => x.text[0]), ['a', 'b', 'c', 'd']);
   // receiving
   await m.receive({ items: [{ text: 'r1', at: 5 }, { text: 'r2', at: 6 }] }, 'B');
   assert.deepStrictEqual(history.map((h) => [h.dir, h.t, h.from, h.at]), [['in', 'r1', 'dev-B', 5], ['in', 'r2', 'dev-B', 6]]);

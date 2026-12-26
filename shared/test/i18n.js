@@ -55,6 +55,7 @@ assert.strictEqual(zh.t('hello', { name: '电脑 A' }), '你好，电脑 A');
 assert.strictEqual(zh.t('missing'), 'English fallback');
 assert.strictEqual(zh.t('empty'), 'English empty');
 assert.strictEqual(zh.t('Untranslated text'), 'Untranslated text');
+assert.strictEqual(zh.t(0), '0', 'a fallback without variables still returns a string');
 assert.strictEqual(zh.t('hello'), '你好，{name}');
 assert.strictEqual(zh.t('hello', { name: '$& {name} <script>' }), '你好，$& {name} <script>');
 assert.strictEqual(zh.t('{value}', { value: 0 }), '0');
