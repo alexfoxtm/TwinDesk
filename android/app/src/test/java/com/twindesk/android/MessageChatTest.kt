@@ -135,6 +135,38 @@ class MessageChatTest {
         ShadowContentResolver.registerProviderInternal(authority, fixture)
     }
 
+    @Test fun aPageKeepsSmsFirstOnTiesAndOnlyReadsVisibleMmsDetails() {
+        val core = core()
+        val service = Messages(core.hub, core)
+        val lookups = mutableListOf<String>()
+        provider("sms") { _, cols -> MatrixCursor(cols).apply {
+            addRow(arrayOf<Any>(1, "", "first", 100000L, 2, 7))
+        } }
+        provider("mms") { uri, cols ->
+            MatrixCursor(cols).apply {
+                when (uri.lastPathSegment) {
+                    null -> {
+                        addRow(arrayOf<Any>(2, 100L, 1, 7))
+                        addRow(arrayOf<Any>(3, 99L, 1, 7))
+                    }
+                    else -> lookups.add(uri.path!!)
+                }
+            }
+        }
+        try {
+            val page = service.thread(JSONObject().put("id", "7").put("n", 2))
+            val items = page.getJSONArray("items")
+            assertTrue(page.getBoolean("more"))
+            assertEquals(listOf("s1", "m2"), (0 until items.length()).map { items.getJSONObject(it).getString("id") })
+            assertFalse(items.getJSONObject(1).has("thread"))
+            assertEquals(listOf("/part", "/2/addr"), lookups)
+        } finally {
+            (core.link.read("exec") as java.util.concurrent.ExecutorService).shutdownNow()
+            core.bg.shutdownNow()
+            core.timers.shutdownNow()
+        }
+    }
+
     @Test fun fallbackMmsScanUsesOnlyTheIncomingSenderForOneToOneIdentity() {
         val core = core()
         val service = Messages(core.hub, core)
@@ -147,8 +179,12 @@ class MessageChatTest {
         provider("mms") { uri, cols ->
             MatrixCursor(cols).apply {
                 when (uri.lastPathSegment) {
-                    null -> addRow(arrayOf(7, 8, 100, 1, 1))
+                    null -> {
+                        addRow(arrayOf(7, 8, 100, 1, 1))
+                        addRow(arrayOf(9, 10, 99, 1, 1))
+                    }
                     "addr" -> {
+                        assertEquals("off-page thread resolved", "/8/addr", uri.path)
                         if (includeFrom) addRow(arrayOf<Any>(sender, 137))
                         addRow(arrayOf<Any>(own, 151))
                         if (group) addRow(arrayOf<Any>("+12025550102", 151))
@@ -156,7 +192,7 @@ class MessageChatTest {
                 }
             }
         }
-        fun row() = service.threads(10, "US").getJSONObject(0)
+        fun row() = service.threads(1, "US").getJSONObject(0)
         assertTrue(row().optString("e164") == sender)
         group = true
         val grouped = row()
