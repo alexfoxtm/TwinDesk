@@ -40,6 +40,7 @@ jobs:
       - name: Shared tests
         env:
           SUITE_DIR: shared/test
+          SUITE_EXTRA: mac/test/displays-headless.js
           SUITE_EXCLUDE: >-
             movebench.js tdfast-interop.js inputlane-mesh-native.js i18n-mac-window.js
             i18n-player-window.js i18n-hud-window.js i18n-callpop-window.js kinds-mac-window.js
@@ -63,6 +64,7 @@ jobs:
                          if os.path.basename(f) not in exclude)
           if not files:
               raise SystemExit('No test files found')
+          files.extend(os.environ.get('SUITE_EXTRA', '').split())
           alone = [f for f in files if os.path.basename(f) in serial]
           failed = 0
           with ThreadPoolExecutor(max_workers=4) as pool:
@@ -207,7 +209,7 @@ jobs:
           SUITE_EXCLUDE: >-
             fork-identity.js fork-links.js fork-isolation.js fork-ssh-isolation.test.js
             input-pen.js phoneview-minimized.js phoneview-fold.js menu-bar-title.test.js
-            direct-pairing.test.js mirror-toolbar-electron.js wake-watch.js
+            direct-pairing.test.js displays-headless.js mirror-toolbar-electron.js wake-watch.js
           # Keep the probed port free between a failed dial and the host binding it again.
           SUITE_SERIAL: link-takeover.test.js
         run: *node-suites
