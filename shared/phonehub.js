@@ -58,9 +58,11 @@ const ANSWERS = {
 };
 // A path on the phone, relative to its shared storage: no '..', no empty or odd segments.
 const phonePath = (v) => {
-  if (typeof v !== 'string' || v.length > 1000) return null;
+  if (typeof v !== 'string' || v.length > 1000 || /[\u0000-\u001f]/.test(v)) return null;
+  // Most selections already have no empty, "." or ".." segments.
+  if (!/(?:^|\/)\.{0,2}(?:\/|$)/.test(v)) return v;
   const parts = v.split('/').filter((p) => p !== '' && p !== '.');
-  if (parts.some((p) => p === '..' || /[\u0000-\u001f]/.test(p))) return null;
+  if (parts.includes('..')) return null;
   return parts.join('/');
 };
 const fileName = (v) => (typeof v === 'string' && v.trim() && v.length <= 255 && !/[/\u0000-\u001f]/.test(v) && v.trim() !== '.' && v.trim() !== '..' ? v.trim() : '');

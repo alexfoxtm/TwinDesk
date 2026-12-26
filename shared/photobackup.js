@@ -188,11 +188,16 @@ function rowPath(row, file, part = false) {
   } catch { return false; }
 }
 
-function b64(s) {
-  if (typeof s !== 'string' || s.length === 0 || s.length > Math.ceil(CHUNK / 3) * 4 || s.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(s)) return null;
-  const buf = Buffer.from(s, 'base64');
-  if (!buf.length) return null;
-  return buf;
+function b64(s, flight) {
+  if (typeof s !== 'string' || s.length === 0 || s.length > Math.ceil(CHUNK / 3) * 4 || s.length % 4 !== 0 || !/^[A-Za-z0-9+/=]+$/.test(s)) return null;
+  // Scan the alphabet in one pass without backtracking over a whole chunk for padding.
+  const pad = s.indexOf('=');
+  const padding = pad < 0 ? 0 : s.length - pad;
+  if (padding > 2 || (padding === 2 && !s.endsWith('='))) return null;
+  // Only reuse full chunks. Both the write and hash consume the bytes synchronously.
+  if (s.length / 4 * 3 - padding !== CHUNK) return Buffer.from(s, 'base64');
+  const buf = flight.chunk ??= Buffer.allocUnsafe(CHUNK);
+  return buf.write(s, 'base64') === CHUNK ? buf : null;
 }
 
 class Ledger {
@@ -635,8 +640,8 @@ class Mac {
     if (!f || f.phase !== 'body' || msg.req !== f.req) return;
     if (!this.live(conn) || this.why() || f.idleUntil <= this.now()) { this.failItem('stop'); return; }
     if (!this._echo(msg, f) || msg.seq !== f.seq) { this.failItem('echo'); return; }
-    const buf = b64(msg.data);
-    if (!buf || buf.length > CHUNK || f.got + buf.length > f.size) { this.failItem('checksum'); return; }
+    const buf = b64(msg.data, f);
+    if (!buf || !buf.length || buf.length > CHUNK || f.got + buf.length > f.size) { this.failItem('checksum'); return; }
     try {
       fs.writeFileSync(f.fd, buf);
       f.hash.update(buf);
