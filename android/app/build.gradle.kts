@@ -142,9 +142,25 @@ val buildEmbeddedNetwork = tasks.register<BuildEmbeddedNetwork>("buildEmbeddedNe
     notices.set(embeddedNetworkOutput.map { it.dir("assets") })
 }
 
+// Gradle includes task options in taskNames. Accept only explicit host tests and their filters.
+val requested = gradle.startParameter.taskNames
+val hostTest = Regex("(?::?app:)?test(Standard|Full|Fdroid)(Debug|Release)UnitTest")
+val hostTestsOnly = requested.isNotEmpty() && requested.indices.all { i ->
+    val arg = requested[i]
+    when {
+        i == 0 -> hostTest.matches(arg)
+        requested[i - 1] == "--tests" -> arg.isNotBlank() && !arg.startsWith("-") && ':' !in arg
+        arg == "--tests" -> i < requested.lastIndex
+        else -> hostTest.matches(arg)
+    }
+}
+
 androidComponents.onVariants { variant ->
     variant.sources.jniLibs?.addGeneratedSourceDirectory(buildEmbeddedNetwork, BuildEmbeddedNetwork::libraries)
-    variant.sources.assets?.addGeneratedSourceDirectory(buildEmbeddedNetwork, BuildEmbeddedNetwork::notices)
+    // Robolectric merges assets, but needs neither the native network nor its generated notices.
+    if (!hostTestsOnly) {
+        variant.sources.assets?.addGeneratedSourceDirectory(buildEmbeddedNetwork, BuildEmbeddedNetwork::notices)
+    }
 }
 
 dependencies {
