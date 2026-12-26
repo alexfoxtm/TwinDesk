@@ -15,7 +15,6 @@
 import Foundation
 import Darwin
 import UIKit
-import Photos
 import Network
 
 final class Peer: NSObject, LinkEvents, PeerServerHandler {
