@@ -104,14 +104,26 @@ const iconOf = (p) => new Promise((resolve) => {
 const mdfind = (name) => new Promise((resolve) => {
   const q = 'kMDItemFSName == "' + name.replace(/["\\*]/g, '\\$&') + '"c';
   execFile('/usr/bin/mdfind', [q], { timeout: 3000, maxBuffer: 1 << 20 }, (err, out) => {
-    const hits = err ? [] : String(out).split('\n').filter((p) => p.startsWith('/')).slice(0, 20);
+    if (err) return resolve(null);
+    const hits = [];
+    for (const [, p] of String(out).matchAll(/(?:^|\n)(\/[^\n]*)/g)) {
+      hits.push(p);
+      if (hits.length === 20) break;
+    }
     if (hits.length <= 1) return resolve(hits[0] || null);
     execFile('/usr/bin/mdls', ['-raw', '-name', 'kMDItemLastUsedDate', ...hits], { timeout: 3000 }, (e2, o2) => {
       const used = e2 ? [] : String(o2).split('\0');
       const at = (i) => Date.parse(String(used[i] || '').replace(/ \+0000$/, ' GMT')) || 0;
       const mt = (p) => { try { return fs.statSync(p).mtimeMs; } catch (_) { return 0; } };
-      const order = hits.map((p, i) => ({ p, u: at(i), m: mt(p) })).filter((h) => h.m).sort((a, b) => (b.u - a.u) || (b.m - a.m));
-      resolve(order.length ? order[0].p : null);
+      // Once a file exists, only ties on last use can beat it. Keep Spotlight order on equal mtimes.
+      const order = hits.map((p, i) => ({ p, u: at(i) })).sort((a, b) => b.u - a.u);
+      let best = null;
+      for (const { p, u } of order) {
+        if (best && u < best.u) break;
+        const m = mt(p);
+        if (m && (!best || m > best.m)) best = { p, u, m };
+      }
+      resolve(best && best.p);
     });
   });
 });
