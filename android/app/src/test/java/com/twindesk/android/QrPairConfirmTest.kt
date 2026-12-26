@@ -48,7 +48,9 @@ class QrPairConfirmTest {
     private val instance = Core::class.java.getDeclaredField("instance").apply { isAccessible = true }
     private val lane = core.link.read("exec") as ExecutorService
     // A computer that answers: without one connectQr stops before pairing and the deny cases prove nothing.
-    private val computer = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
+    // Embedded offers use their own port and never need a listening socket.
+    private val listener = lazy { ServerSocket(0, 50, InetAddress.getByName("127.0.0.1")) }
+    private val computer by listener
     private val ui = shadowOf(Looper.getMainLooper())
 
     @Before fun install() {
@@ -65,7 +67,7 @@ class QrPairConfirmTest {
         lane.shutdownNow()
         core.bg.shutdownNow()
         core.timers.shutdownNow()
-        computer.close()
+        if (listener.isInitialized()) computer.close()
     }
 
     private fun link(id: String = "unknown", name: String = "Studio Mac", addrs: String = "127.0.0.1"): Uri =

@@ -29,9 +29,11 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.experimental.LazyApplication
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], manifest = Config.NONE, qualifiers = "w800dp-h1000dp-mdpi")
+@LazyApplication(LazyApplication.LazyLoad.ON)
 class M3ComponentsTest {
     @Test
     fun settingsSwitchRowIsOneNamedSwitchNodeThatToggles() {

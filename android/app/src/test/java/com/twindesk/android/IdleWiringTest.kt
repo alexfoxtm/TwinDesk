@@ -51,6 +51,8 @@ import java.time.Duration
 import java.lang.reflect.Proxy
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.ScheduledThreadPoolExecutor
+import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
@@ -725,9 +727,27 @@ class IdleWiringTest {
         }
     }
 
+    // A return tick can enqueue its own reconciliation on the other worker.
+    // Wake after each completed task, including tasks that finish before we start waiting.
+    private val completed = Semaphore(0)
+
+    private fun returnCore(): Core = core().also { core ->
+        val timers = core.timers as ScheduledThreadPoolExecutor
+        timers.shutdownNow()
+        core.write("timers", object : ScheduledThreadPoolExecutor(timers.corePoolSize, timers.threadFactory) {
+            override fun afterExecute(task: Runnable, failure: Throwable?) {
+                super.afterExecute(task, failure)
+                completed.release()
+            }
+        })
+    }
+
     private fun awaitCondition(condition: () -> Boolean) {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
-        while (!condition() && System.nanoTime() < deadline) Thread.sleep(5)
+        while (!condition()) {
+            val remaining = deadline - System.nanoTime()
+            if (remaining <= 0 || !completed.tryAcquire(remaining, TimeUnit.NANOSECONDS)) break
+        }
         assertTrue(condition())
     }
 
@@ -756,7 +776,7 @@ class IdleWiringTest {
     }
 
     @Test fun returnTimerRearmsAfterItFires() {
-        val core = core()
+        val core = returnCore()
         core.write("started", true)
         core.store.setFlag("ble", false)
         val host = rememberHost(core)
@@ -764,14 +784,19 @@ class IdleWiringTest {
         core.discovery.found[host.id] = Found(host.id, "Mac", "mac", host.address, host.port, host.fp, 0, false)
         try {
             core.changed()
-            awaitCondition { (core.read("returnTimer") as? ScheduledFuture<*>)?.getDelay(TimeUnit.MILLISECONDS)?.let { it > 1_000 } == true }
+            val lock = checkNotNull(core.read("timerLock"))
+            awaitCondition {
+                synchronized(lock) {
+                    (core.read("returnTimer") as? ScheduledFuture<*>)?.getDelay(TimeUnit.MILLISECONDS)?.let { it > 1_000 } == true
+                }
+            }
         } finally {
             core.timers.shutdownNow()
         }
     }
 
     @Test fun lanChangeRunsReturnImmediatelyDespiteExistingBackoff() {
-        val core = core()
+        val core = returnCore()
         core.write("started", true)
         core.store.setFlag("ble", false)
         val host = rememberHost(core)
@@ -787,7 +812,7 @@ class IdleWiringTest {
     }
 
     @Test fun mobileReturnCutsAwayBackoffWithFullTunnelVpnPresent() {
-        val core = core()
+        val core = returnCore()
         val discovery = core.discovery
         discovery.write("running", true)
         val callback = discovery.read("networkWatch") as ConnectivityManager.NetworkCallback

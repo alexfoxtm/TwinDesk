@@ -49,6 +49,7 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
 
@@ -57,9 +58,11 @@ import org.robolectric.shadows.ShadowDialog
 class FoldLayoutTest {
     @Test
     fun viewerAndEditorStayMountedAndHomeNavigationMovesAcrossPanes() {
-        checkPaneLayout(home = false)
-        checkPaneLayout(home = true)
-        checkPaneLayout(remote = true)
+        Robolectric.buildActivity(ComponentActivity::class.java).setup().use { controller ->
+            checkPaneLayout(controller, home = false)
+            checkPaneLayout(controller, home = true)
+            checkPaneLayout(controller, remote = true)
+        }
     }
 
     @Test
@@ -160,10 +163,10 @@ class FoldLayoutTest {
         }
     }
 
-    private fun checkPaneLayout(home: Boolean = false, remote: Boolean = false) {
+    private fun checkPaneLayout(controller: ActivityController<ComponentActivity>, home: Boolean = false, remote: Boolean = false) {
         val hinge = mutableStateOf<WindowHinge?>(null)
-        Robolectric.buildActivity(ComponentActivity::class.java).setup().use { controller ->
-            val activity = controller.get()
+        // Only the window is shared. Each pane gets its own views, state and composition.
+        controller.get().let { activity ->
             val web = WebView(activity)
             val toolbar = View(activity)
             val editor = EditText(activity).apply { setText("fixture-account"); isSingleLine = true }

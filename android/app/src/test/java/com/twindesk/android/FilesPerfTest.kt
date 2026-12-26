@@ -36,7 +36,11 @@ class FilesPerfTest {
             Nio.setLastModifiedTime(dir.toPath(), stamp)
             assertEquals("photo 2.jpg", reserve(dir).name)
             assertThrows(IOException::class.java) { reserve(dir) }
-        } finally { dir.deleteRecursively() }
+        } finally {
+            // This fixture is flat. Avoid stat and directory probes for all 10,000 files.
+            dir.listFiles()?.forEach { it.delete() }
+            if (!dir.delete()) dir.deleteRecursively()
+        }
     }
 
     @Test fun racersNeverReplaceASiblingOrFollowALink() {

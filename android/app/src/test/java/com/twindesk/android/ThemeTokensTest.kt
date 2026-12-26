@@ -16,6 +16,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import java.io.File
@@ -30,24 +31,30 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.experimental.LazyApplication
 import org.robolectric.util.ReflectionHelpers
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], manifest = Config.NONE)
+@LazyApplication(LazyApplication.LazyLoad.ON)
 class ThemeTokensTest {
     private fun settle() = shadowOf(android.os.Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
 
-    private fun withCompose(content: @Composable () -> Unit, check: () -> Unit) {
+    private fun withWindow(block: (ComponentActivity) -> Unit) {
         Robolectric.buildActivity(ComponentActivity::class.java).setup().use { activity ->
             // The app's window setup, so the bar appearance starts where the phone's theme puts it.
             activity.get().enableEdgeToEdge()
             // Robolectric leaves the window GONE even after it has focus.
             val info = ReflectionHelpers.getField<Any>(activity.get().window.decorView, "mAttachInfo")
             ReflectionHelpers.setField(info, "mWindowVisibility", View.VISIBLE)
-            activity.get().setContent(content = content)
-            settle()
-            check()
+            block(activity.get())
         }
+    }
+
+    private fun withCompose(content: @Composable () -> Unit, check: () -> Unit) = withWindow { activity ->
+        activity.setContent(content = content)
+        settle()
+        check()
     }
 
     private fun contrast(a: Color, b: Color): Double {
@@ -59,11 +66,11 @@ class ThemeTokensTest {
     // White on the light accents was about 2:1. onPrimary must come from the scheme, so every
     // selectable accent keeps body text readable in both themes, while the app's own drawing keeps
     // the accent the person picked.
-    @Test fun schemePairsReadableAndPalAccentStaysThePickedAccent() {
+    @Test fun schemePairsReadableAndPalAccentStaysThePickedAccent() = withWindow { activity ->
         try {
             for (theme in listOf("light", "dark")) {
                 for (accent in Look.ACCENTS) {
-                    val (s, p) = themeAt(accent, theme)
+                    val (s, p) = themeAt(activity, accent, theme)
                     val name = "$theme accent ${accent.toString(16)}"
                     val ratio = contrast(s.onPrimary, s.primary)
                     assertTrue("$name is $ratio:1", ratio >= 4.5)
@@ -107,13 +114,17 @@ class ThemeTokensTest {
         checkPair("Symbol picker", deck.substringAfter("val auto = icon.isEmpty()").substringBefore("OutlinedTextField("), fills = 2, labels = 2)
     }
 
-    private fun themeAt(accent: Long, theme: String): Pair<ColorScheme, Palette> {
+    private fun themeAt(activity: ComponentActivity, accent: Long, theme: String): Pair<ColorScheme, Palette> {
         Look.load(RuntimeEnvironment.getApplication())
         Look.theme = theme
         Look.accent = accent
         var scheme: ColorScheme? = null
         var palette: Palette? = null
-        withCompose({ Theme { scheme = MaterialTheme.colorScheme; palette = pal } }) {}
+        val view = ComposeView(activity)
+        view.setContent { Theme { scheme = MaterialTheme.colorScheme; palette = pal } }
+        activity.setContentView(view)
+        settle()
+        view.disposeComposition()
         return scheme!! to palette!!
     }
 
