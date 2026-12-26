@@ -2,7 +2,7 @@
 # TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 # Builds mac-helper with swiftc directly (SwiftPM's manifest API is broken in the installed
 # Command Line Tools). Pass x64 or arm64 to cross-build; without an argument, use the host.
-# Output: .build/release/macshare-helper, macshare-dockstub and macshare-calls
+# Builds both Direct and Multi-device helpers and their companion binaries in .build/release/.
 set -e
 cd "$(dirname "$0")"
 mkdir -p .build/release
