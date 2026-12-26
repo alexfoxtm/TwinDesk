@@ -326,6 +326,12 @@ trap 'exit 129' HUP
 exact_checkout || die 'checkout changed while waiting for the compile slot'
 [ "$platform" != mac-only ] || mac_only_guard
 
+# TV only shares phone sources and web assets. It never uses the embedded network cache.
+if [ "$platform" = tv ]; then
+  (cd android-tv && ./gradlew assembleDebug) 8>&- 9>&-
+  exit 0
+fi
+
 # Two concurrent candidates must not share a network cache: they would cross-contaminate and
 # could delete each other's on exit. Without an explicit cache, each run gets its own under the
 # compile slot's scratch root, keyed by commit and pid, and removes only that one.
@@ -354,7 +360,6 @@ fi
 
 case "$platform" in
   android) (cd android && ./gradlew assembleStandardDebug assembleFullDebug) 8>&- 9>&-;;
-  tv) (cd android-tv && ./gradlew assembleDebug) 8>&- 9>&-;;
   ios) (unset BUILD_NUMBER VERSION; bash ios/build.sh) 8>&- 9>&-;;
   mac)
     bash mac/fork-install.sh --no-install 8>&- 9>&-
