@@ -65,7 +65,7 @@ class SpaceSwitch {
   }
 
   handle(msg, ctx) {
-    let captured = null;
+    let captured;
     try { captured = S.viewToken(this.targetFor(ctx)); } catch (_) { captured = null; }
     return this._one(msg, ctx, this.authorize(ctx), captured);
   }
@@ -258,7 +258,7 @@ class SpaceLook {
     const finish = (look) => {
       if (ticket !== this.ticket) return;
       let retry = false;
-      let now = null;
+      let now;
       let stale = typeof still === 'function' && !still();
       if (!stale && fence) {
         try { now = view(); } catch (_) { now = undefined; }

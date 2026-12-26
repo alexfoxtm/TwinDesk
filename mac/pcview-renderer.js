@@ -79,9 +79,7 @@ function stopFrameGen() {
 }
 
 // Toolbar: the other computer's screen.state decides what it shows.
-let remote = null;
 function showRemote(r) {
-  remote = r;
   // An older computer says nothing: the bar keeps only this window's own (Frame generation, Keep
   // on top, Full screen).
   bar.classList.remove('hidden');

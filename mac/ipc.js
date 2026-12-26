@@ -2,7 +2,7 @@
 // Actions from the control window (and the menu bar): validate, save settings, apply.
 'use strict';
 
-const { ipcMain, shell, app, screen, dialog, clipboard, Menu, systemPreferences } = require('electron');
+const { ipcMain, shell, app, dialog, clipboard, Menu, systemPreferences } = require('electron');
 const { pathToFileURL } = require('node:url');
 const P = require('../shared/protocol.js');
 const CL = require('../shared/cursorlock.js');

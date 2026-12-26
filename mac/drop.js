@@ -1164,7 +1164,7 @@ class Drop extends EventEmitter {
     }
     const folder = segs.length > 1 ? segs[0] : '';
     let top, topKey, key, staged;
-    let rec = null, resume = null;
+    let rec, resume;
     try {
       checkReservedDirectory(b.dir, b.reserved);
       if (!b.dirReady) {
@@ -1750,7 +1750,7 @@ class Drop extends EventEmitter {
 
   _loadKept() {
     const dir = this._keptRoot();
-    let names = [];
+    let names;
     try { names = fs.readdirSync(dir); } catch (_) { return; } // nothing kept before
     const now = Date.now();
     for (const name of names) {
@@ -1814,7 +1814,7 @@ class Drop extends EventEmitter {
     const use = (dir) => { try { used.add(directoryKey(dir)); } catch { /* gone */ } };
     for (const stage of stagingDirs.values()) use(stage.dir);
     for (const v of this.kept.values()) for (const rec of v.files?.values() || []) if (rec.tmp) use(path.dirname(rec.tmp));
-    let names = [];
+    let names;
     try { names = fs.readdirSync(root); } catch { return 0; }
     let n = 0;
     for (const name of names) {
@@ -1843,7 +1843,7 @@ class Drop extends EventEmitter {
     let n = 0;
     for (let i = 0; i < dirs.length; i++) {
       const { dir, depth } = dirs[i];
-      let entries = [];
+      let entries;
       try {
         if (await fs.promises.realpath(dir) !== dir) continue; // it became a link meanwhile
         entries = await fs.promises.readdir(dir, { withFileTypes: true });

@@ -15,7 +15,7 @@ UI.tab({
   master: { label: I18n.t('Keyboard sharing'), get: (s) => s.kvm && s.kvm.keyboard, set: (v) => UI.api.setKvm({ keyboard: v }) },
   badge: (s) => (s.kvm && s.kvm.keyboard ? 'on' : ''),
   build(body) {
-    const { el, api } = UI;
+    const { api } = UI;
     const status = UI.note('info', '', { literal: true });
     // The hotkey itself (double-tap: cursor sharing on or off) is on the Mouse page. Here only its use for
     // the keyboard alone, one-to-one: in Multi-device the keyboard follows the selected device.

@@ -52,11 +52,6 @@ UI.tab({
       { value: 50, label: t('50 items') }, { value: 100, label: t('100 items') },
     ], (v) => set({ historySize: Number(v) }));
 
-    const peerRow = (label, hint, controls) => {
-      const r = UI.row(label, hint, controls);
-      r.label.dataset.peer = label;
-      return r;
-    };
     // While away (shared/clipqueue.js): copies made with the other device gone go to its Recent
     // when it's back; only live copies change what it pastes, unless Put the latest is on there.
     const queue = UI.switch((v) => set({ queue: v }), { label: t('Queue copies while away') });

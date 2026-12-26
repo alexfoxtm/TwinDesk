@@ -157,7 +157,7 @@ function create({
 
   // Restore every saved profile, including same-name replacements. Keep unreadable backups for recovery.
   async function restore(backup) {
-    let names = [];
+    let names;
     try { names = await fs.readdir(backup); } catch (error) { if (error.code === 'ENOENT') return true; throw error; }
     let ok = true;
     for (const name of names.filter((n) => n.endsWith('.mobileprovision'))) {
@@ -190,7 +190,7 @@ function create({
 
   // Backups left by an interrupted run go back first.
   async function recover() {
-    let names = [];
+    let names;
     try { names = await fs.readdir(path.dirname(profileDir)); } catch { return true; }
     let ok = true;
     for (const name of names.filter((n) => n.startsWith(BACKUP_PREFIX))) ok = await restore(path.join(path.dirname(profileDir), name)) && ok;
@@ -267,13 +267,13 @@ function create({
       }
       if (current.length) log('backed up TwinDesk profiles before renewal');
 
-      let output = '';
+      let output;
       let code = 0;
       let exit = null;
       let signal2 = null;
       let truncated = false;
-      let stdout = '';
-      let stderr = '';
+      let stdout;
+      let stderr;
       let commandFailed = false;
       try {
         const r = await exec('/usr/bin/xcrun', args(path.join(work, 'project'), udid), { signal, timeout: 300000, maxBuffer: 16 * 1024 * 1024 });
