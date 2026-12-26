@@ -25,6 +25,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest import mock
@@ -711,6 +712,52 @@ class Gate(unittest.TestCase):
                                                 'TWINDESK_COMPILE_SLOT')])
         self.assertFalse(os.path.exists(self.env['TWINDESK_COMPILE_SLOT']))
 
+    def test_only_proven_interpreter_plan_checks_bypass_the_locks(self):
+        self.write('check.py', 'assert 1 + 1 == 2\n')
+        self.write('caught.py', "import subprocess\ntry: subprocess.run(['/usr/bin/true'])\n"
+                   "except OSError: pass\n")
+        self.sha = self.commit('python check')
+        args = ('--base', self.sha, '--plan-check', 'node shared/test/pure.js',
+                '--plan-check', 'python3 check.py', '--plan-check', 'node shared/test/actor.js',
+                '--plan-check', 'python3 caught.py')
+        with open(self.env['TWINDESK_XCODE_LOCK'], 'a') as holder:
+            fcntl.flock(holder, fcntl.LOCK_EX)
+            code, out = self.gate(*args)
+        self.assertEqual(code, 2, out)
+        for name in ('plan-check-1', 'plan-check-2'):
+            step = self.step(name)
+            self.assertEqual((step.get('isolated'), step['locks'], step['outcome']),
+                             (True, [], 'pass'), step)
+        self.assertEqual(self.step('plan-check-3')['outcome'], 'environment')
+        self.assertEqual(self.step('plan-check-4')['outcome'], 'environment')
+        self.assertFalse(os.path.exists(self.seen))
+        code, out = self.gate(*args, env={'TWINDESK_ISOLATION': 'off'})
+        self.assertEqual(code, 0, out)
+        for name in ('plan-check-1', 'plan-check-2', 'plan-check-3', 'plan-check-4'):
+            self.assertEqual(len(self.step(name)['locks']), 3)
+
+    def test_sandbox_attempts_overlap_but_logs_and_retries_stay_in_order(self):
+        barrier = threading.Barrier(2, timeout=5)
+
+        def attempt(iso, argv, cwd, seconds, log, survivors):
+            barrier.wait()
+            log.write(('trial ' + argv[-1] + '\n').encode())
+            return (1 if argv[-1].endswith('actor.js') else 0), []
+
+        with mock.patch.dict(os.environ, self.env, clear=True), \
+                mock.patch.object(LC.Isolation, 'works', return_value=True), \
+                mock.patch.object(LC.Isolation, 'run', attempt), contextlib.redirect_stdout(io.StringIO()):
+            code = LC.execute(LC.parse_args(self.command()[2:]), time.monotonic())
+        self.assertEqual(code, 0)
+        actor, pure = self.receipt()['steps'][-2:]
+        self.assertEqual((actor['name'], actor['locks']),
+                         ('shared/test/actor.js', [self.env['TWINDESK_XCODE_LOCK']]))
+        self.assertTrue(pure['isolated'])
+        with open(self.receipt()['log']) as log:
+            text = log.read()
+        self.assertLess(text.index('trial shared/test/actor.js'), text.index('running under its lock'))
+        self.assertLess(text.index('running under its lock'), text.index('trial shared/test/pure.js'))
+
     def test_no_lock_is_held_while_another_is_waited_for(self):
         def free(path):
             with open(path, 'a') as handle:
@@ -764,7 +811,8 @@ class Gate(unittest.TestCase):
         code, out = self.gate()
         self.assertEqual(code, 0, out)
         with open(args) as handle:
-            self.assertEqual(handle.read().strip(), '--no-daemon --offline --no-build-cache --rerun-tasks '
+            self.assertEqual(handle.read().strip(), '-Dorg.gradle.vfs.watch=false --offline '
+                             '--no-build-cache --rerun-tasks '
                              ':app:testFullDebugUnitTest --tests *FooTest')
         self.assertIn(self.env['TWINDESK_GRADLE_LOCK'], self.step('gradle-android')['locks'])
 
@@ -1034,6 +1082,13 @@ class Tree(unittest.TestCase):
         self.assertEqual(LC.locks_for("spawnSync('bash', [x])"), ['xcode'])
         self.assertEqual(LC.locks_for('./gradlew test'), ['gradle'])
         self.assertEqual(LC.locks_for('gradlew; xcodebuild'), ['xcode', 'gradle'])
+        self.assertEqual(LC.locks_for('node shared/test/tetherrelay.js', sandbox=True), [])
+        for command in ('swiftc main.swift', 'python3 ios/test/run-usb-loopback.py',
+                        'node test.js && swift build', 'node test.js "$(make)"', 'node test.js | cat'):
+            self.assertIn('xcode', LC.locks_for(command, sandbox=True), command)
+        steps, _ = LC.plan_steps(ROOT, [], [], 'fast', [
+            'cd android-tv && ./gradlew --no-build-cache --rerun-tasks test'])
+        self.assertIn('-Dorg.gradle.vfs.watch=false', steps[-1].env['GRADLE_OPTS'])
 
     def test_every_swift_fixture_has_a_recipe_or_a_runner(self):
         runners = ''.join(LC.read(ROOT, f) for f in self.tracked
