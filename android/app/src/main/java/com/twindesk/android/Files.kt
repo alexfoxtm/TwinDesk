@@ -21,6 +21,7 @@ import android.app.DownloadManager
 import android.content.ContentValues
 import android.content.Intent
 import android.net.Uri
+import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
@@ -36,6 +37,7 @@ import org.json.JSONObject
 import java.io.File
 import java.io.IOException
 import java.io.OutputStream
+import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.util.Base64
 import java.util.UUID
@@ -730,7 +732,12 @@ class Files(core: Core) : Feature(core) {
                     .also { it.channel = ch; it.fileKey = reservedKey }
             }
             inc.host = hostId
-            if (prior != null) inc.proposed = Fx2.propose(size, hashesAt(size, prior.complete) { readerOf(prior.uri, prior.file) })
+            if (prior != null) {
+                val hashes = readFile(prior.uri, prior.file, emptyList()) { ch ->
+                    FileResume.hashes(ch, size, prior.complete)
+                }
+                inc.proposed = Fx2.propose(size, hashes)
+            }
             incoming[id] = inc
             reserved = null
             val resume = inc.proposed
@@ -748,37 +755,18 @@ class Files(core: Core) : Feature(core) {
         }
     }
 
-    // Reads a file of ours at offsets: (the thing to close, its channel).
-    private fun readerOf(uri: Uri?, file: File?): Pair<java.io.Closeable, java.nio.channels.FileChannel>? = try {
-        if (uri != null) {
-            val pfd = core.ctx.contentResolver.openFileDescriptor(uri, "r") ?: return null
-            pfd to java.io.FileInputStream(pfd.fileDescriptor).channel
-        } else {
-            val raf = java.io.RandomAccessFile(file!!, "r")
-            raf to raf.channel
-        }
-    } catch (e: Exception) { null }
-
-    // The hashes of `count` leading ranges, read at their offsets from an open file.
-    private fun hashesAt(size: Long, count: Int, open: () -> Pair<java.io.Closeable, java.nio.channels.FileChannel>?): List<String> {
-        if (count <= 0) return emptyList()
-        val (close, ch) = open() ?: return emptyList()
-        try {
-            return Fx2.hashes(size, count) { off, b, len ->
-                val bb = java.nio.ByteBuffer.wrap(b, 0, len)
-                var done = 0
-                while (bb.hasRemaining()) {
-                    val n = ch.read(bb, off + done)
-                    if (n < 0) break
-                    done += n
+    // One descriptor for size and all positional reads. Close it even if channel setup fails.
+    private inline fun <T> readFile(uri: Uri?, file: File?, fallback: T, read: (java.nio.channels.FileChannel) -> T): T {
+        return try {
+            if (uri != null) {
+                val pfd = core.ctx.contentResolver.openFileDescriptor(uri, "r") ?: return fallback
+                pfd.use { descriptor ->
+                    java.io.FileInputStream(descriptor.fileDescriptor).use { read(it.channel) }
                 }
-                done
+            } else {
+                file?.inputStream()?.use { read(it.channel) } ?: fallback
             }
-        } catch (e: Exception) {
-            return emptyList()
-        } finally {
-            runCatching { close.close() }
-        }
+        } catch (e: Exception) { fallback }
     }
 
     private fun chunk(m: JSONObject) {
@@ -789,7 +777,10 @@ class Files(core: Core) : Feature(core) {
             if (m.optInt("seq") != f.seq++ || f.got + data.size > f.size) return abort(f.id, "out of order", true)
             // A proposal the computer did not confirm starts over: its first byte repeats from 0.
             if (f.proposed != null && f.resumeOff == 0L) f.proposed = null
-            writeAt(f, data, data.size)
+            if (f.kept) {
+                val ch = f.channel ?: positional(f).also { f.channel = it.first; f.writer = it.second }.first
+                FileResume.write(ch, ByteBuffer.wrap(data), f.got, data.size)
+            } else f.out.write(data, 0, data.size)
             f.hash.update(data)
             f.got += data.size
             awake.touch()
@@ -797,16 +788,6 @@ class Files(core: Core) : Feature(core) {
         } catch (e: Exception) {
             abort(f.id, e.message ?: "write failed", true)
         }
-    }
-
-    // Writes at the file's current position: the offer's stream, or our own descriptor for a kept
-    // file (the stream it opened is left where the cut-off transfer stopped).
-    private fun writeAt(f: Incoming, buf: ByteArray, n: Int) {
-        if (!f.kept) { f.out.write(buf, 0, n); return }
-        val ch = f.channel ?: positional(f).also { f.channel = it.first; f.writer = it.second }.first
-        val bb = java.nio.ByteBuffer.wrap(buf, 0, n)
-        var pos = f.got
-        while (bb.hasRemaining()) pos += ch.write(bb, pos)
     }
 
     // file.resume {id, off}: the computer checked the ranges we proposed and starts at off. Off is a
@@ -819,34 +800,10 @@ class Files(core: Core) : Feature(core) {
         val k = ranges.indexOfFirst { it.off >= off }
         if (off <= 0 || k < 1 || k > proposed.size || ranges.getOrNull(k)?.off != off) { f.proposed = null; return }
         // The kept prefix goes into the whole-file digest too (file.end's sha256 is of the whole file).
-        if (!hashPrefix(f, off)) { f.hash.reset(); f.proposed = null; return }
+        val seeded = readFile(f.uri, f.file, false) { FileResume.hashPrefix(it, f.hash, off) }
+        if (!seeded) { f.hash.reset(); f.proposed = null; return }
         f.resumeOff = off
         f.got = off
-    }
-
-    // Feeds the bytes before `off` into the whole-file digest; false when the file is short.
-    private fun hashPrefix(f: Incoming, off: Long): Boolean {
-        val (close, ch) = readerOf(f.uri, f.file) ?: return false
-        try {
-            val buf = ByteArray(256 * 1024)
-            var pos = 0L
-            while (pos < off) {
-                val bb = java.nio.ByteBuffer.wrap(buf, 0, minOf(buf.size.toLong(), off - pos).toInt())
-                var n = 0
-                while (bb.hasRemaining()) {
-                    val r = ch.read(bb, pos + n)
-                    if (r < 0) return false
-                    n += r
-                }
-                f.hash.update(buf, 0, n)
-                pos += n
-            }
-            return true
-        } catch (e: Exception) {
-            return false
-        } finally {
-            runCatching { close.close() }
-        }
     }
 
     private fun end(m: JSONObject) {
@@ -955,6 +912,8 @@ class Files(core: Core) : Feature(core) {
     // The file stays open for the same computer, relative path and size.
     private fun keep(f: Incoming) {
         incoming.remove(f.id)
+        f.stop?.invoke()
+        runCatching { f.writer?.close() } // only the original offer stream is kept
         val key = keptKey(f.host, f.rel, f.size)
         val old = kept.put(key, Kept(f.host, f.rel, f.size, f.out, f.uri, f.file, f.fileKey, completeOf(f), System.currentTimeMillis()))
         if (old != null) closeKept(old)
@@ -1011,16 +970,20 @@ class Files(core: Core) : Feature(core) {
                 if (res.code != 200) { res.close(); throw IOException("HTTP ${res.code}") }
                 res.body.byteStream()
             }
-            run {
-                body.use { s ->
-                    val buf = ByteArray(256 * 1024)
+            body.use { s ->
+                // A restarted pull owns its positional writer until this worker exits, even on cancel.
+                val writer = if (f.kept) positional(f) else null
+                writer?.second.use {
+                    val buf = ByteArray(FileResume.BUFFER_BYTES)
+                    val view = ByteBuffer.wrap(buf)
                     while (true) {
                         val n = s.read(buf)
                         if (n < 0) break
                         if (incoming[f.id] !== f) throw IOException("cancelled")
                         if (f.got + n > f.size) throw IOException("more than offered")
                         wrote = true
-                        writeAt(f, buf, n)
+                        if (writer != null) FileResume.write(writer.first, view, f.got, n)
+                        else f.out.write(buf, 0, n)
                         f.hash.update(buf, 0, n)
                         f.got += n
                         unsent += n
@@ -1060,7 +1023,13 @@ class Files(core: Core) : Feature(core) {
     private fun positional(f: Incoming): Pair<java.nio.channels.FileChannel, java.io.Closeable> {
         if (f.uri != null) {
             val pfd = core.ctx.contentResolver.openFileDescriptor(f.uri, "rw") ?: throw IOException("can’t open it")
-            return java.io.FileOutputStream(pfd.fileDescriptor).channel to pfd
+            try {
+                val stream = ParcelFileDescriptor.AutoCloseOutputStream(pfd)
+                return stream.channel to stream
+            } catch (e: Exception) {
+                pfd.close()
+                throw e
+            }
         }
         // The offer's own channel: never open the path again, which would bring back a cancelled file.
         // Nothing to close here: end() and abort() close it.
@@ -1110,15 +1079,16 @@ class Files(core: Core) : Feature(core) {
                         res.body.byteStream()
                     }
                     body.use { s ->
-                        val buf = ByteArray(256 * 1024)
+                        val buf = ByteArray(FileResume.BUFFER_BYTES)
+                        val view = ByteBuffer.wrap(buf)
                         var unsent = 0L
                         while (true) {
                             val n = s.read(buf)
                             if (n < 0) break
                             if (incoming[f.id] !== f || dead.get()) throw IOException("cancelled")
                             if (n > left) throw IOException("more than offered")
-                            val bb = java.nio.ByteBuffer.wrap(buf, 0, n)
-                            while (bb.hasRemaining()) pos += ch.write(bb, pos)
+                            FileResume.write(ch, view, pos, n)
+                            pos += n
                             md.update(buf, 0, n)
                             left -= n
                             got.addAndGet(n.toLong())
@@ -1601,27 +1571,9 @@ class Files(core: Core) : Feature(core) {
         val proposed = f.resume ?: return 0L to emptyList()
         f.resume = null
         var local = -1L
-        var ours: List<String> = emptyList()
-        val open = readerOf(f.uri, null)
-        if (open != null) {
-            val (close, ch) = open
-            try {
-                local = runCatching { ch.size() }.getOrDefault(-1L)
-                if (local == f.size) {
-                    ours = Fx2.hashes(f.size, proposed.size) { off, b, len ->
-                        val bb = java.nio.ByteBuffer.wrap(b, 0, len)
-                        var done = 0
-                        while (bb.hasRemaining()) {
-                            val n = ch.read(bb, off + done)
-                            if (n < 0) break
-                            done += n
-                        }
-                        done
-                    }
-                }
-            } finally {
-                runCatching { close.close() }
-            }
+        val ours = readFile(f.uri, null, emptyList()) { ch ->
+            local = ch.size()
+            if (local == f.size) FileResume.hashes(ch, f.size, proposed.size) else emptyList()
         }
         val off = Fx2.resumeOffset(size = f.size, local = local, proposed = proposed, ours = ours)
         f.off = off
