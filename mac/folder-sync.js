@@ -28,14 +28,14 @@ function segments(rel) {
 
 // Two names are the same entry on a case-insensitive or normalization-insensitive
 // volume. Compare that way before creating anything new.
-function sameName(a, b) {
-  return a.normalize('NFC').toLowerCase() === b.normalize('NFC').toLowerCase();
-}
+const nameKey = (name) => name.normalize('NFC').toLowerCase();
+const sameName = (a, b) => nameKey(a) === nameKey(b);
 
 function collision(dir, name) {
   let entries;
   try { entries = fs.readdirSync(dir); } catch { return null; }
-  return entries.find((entry) => entry !== name && sameName(entry, name)) || null;
+  const key = nameKey(name);
+  return entries.find((entry) => entry !== name && nameKey(entry) === key) || null;
 }
 
 function identity(stat) {
