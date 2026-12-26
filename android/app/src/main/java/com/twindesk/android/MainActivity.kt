@@ -2655,7 +2655,7 @@ private fun SettingsList(sections: List<SettingsSection>, pick: (String) -> Unit
 private fun SectionHead(title: String, back: () -> Unit) {
     androidx.activity.compose.BackHandler(onBack = back)
     Row(Modifier.fillMaxWidth().padding(end = Space.s16, top = Space.s8, bottom = Space.s8), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(40.dp).clip(androidx.compose.foundation.shape.CircleShape).clickable(onClick = back), contentAlignment = Alignment.Center) {
+        IconButton(onClick = back) {
             Icon(Ico.left, tr("Back"), tint = pal.accent, modifier = Modifier.size(20.dp))
         }
         Text(title, color = pal.text, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
