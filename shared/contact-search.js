@@ -11,12 +11,18 @@
     if (!/\p{Script=Han}/u.test(literal)) return false;
 
     readings ??= loadReadings();
-    const syllables = Array.from(literal, (character) => readings.get(character) || character);
-    const initials = syllables.map((syllable) => Array.from(syllable)[0]).join('');
+    const syllables = [];
+    let initials = '', full = '';
+    for (const character of literal) {
+      const reading = readings.get(character);
+      syllables.push(reading || character);
+      // Keep the whole code point for a character without a pinyin reading.
+      initials += reading ? reading[0] : character;
+      full += reading || character;
+    }
     if (initials.includes(term)) return true;
 
     // Start at a character boundary and allow a partly typed final syllable.
-    const full = syllables.join('');
     let offset = 0;
     for (const syllable of syllables) {
       if (full.startsWith(term, offset)) return true;
