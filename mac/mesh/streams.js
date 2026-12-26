@@ -144,7 +144,13 @@ class StreamSet extends EventEmitter {
   }
 
   extrasOf(id) {
-    return [...(this.extras.get(id) || new Map())].filter(([, x]) => x.choice && x.choice.mode === 'mirror').map(([ch, x]) => ({ ch, choice: x.choice, stream: x }));
+    const map = this.extras.size && this.extras.get(id);
+    if (!map) return [];
+    const out = [];
+    for (const [ch, stream] of map) {
+      if (stream.choice?.mode === 'mirror') out.push({ ch, choice: stream.choice, stream });
+    }
+    return out;
   }
 
   _syncScopedScreen(st) {

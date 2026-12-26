@@ -288,12 +288,12 @@ class Kvm extends EventEmitter {
 
   // ---- cursor portals ----
 
-  _myDisplays() {
-    return (this.layoutSync.allDisplays && this.layoutSync.allDisplays()[this.layoutSync.selfId]) || [];
+  _myDisplays(displays = this.layoutSync.allDisplays?.()) {
+    return displays?.[this.layoutSync.selfId] || [];
   }
 
-  _theirDisplays(id) {
-    return (this.layoutSync.allDisplays && this.layoutSync.allDisplays()[id]) || [];
+  _theirDisplays(id, displays = this.layoutSync.allDisplays?.()) {
+    return displays?.[id] || [];
   }
 
   // The computers a portal may lead to: connected, not a phone.
@@ -317,7 +317,9 @@ class Kvm extends EventEmitter {
     this.portalIds = new Map();
     const k = this.cfg;
     if (!k.portalsOn || this.helperPortalVersion !== PORTAL_VERSION || !k.mouse || (this.locked && this.mode === 'home')) return [];
-    const mine = this._myDisplays();
+    // allDisplays polls Electron and every connected phone. Share one snapshot within this pass.
+    const displays = this.layoutSync.allDisplays?.() || {};
+    const mine = this._myDisplays(displays);
     const out = [];
     const add = (peer, local, theirs, rules) => {
       for (const rule of rules) {
@@ -334,7 +336,7 @@ class Kvm extends EventEmitter {
     };
     for (const id of this._portalPeers()) {
       if (!this._canDriveTo(id)) continue;
-      add(id, false, this._theirDisplays(id), this.rulesFor(id));
+      add(id, false, this._theirDisplays(id, displays), this.rulesFor(id));
     }
     if (this.helperLocalPortals && this.linked && this.mode === 'home') {
       add(Portals.LOCAL_PEER, true, mine, this.rulesFor(Portals.LOCAL_PEER));
@@ -343,11 +345,12 @@ class Kvm extends EventEmitter {
   }
 
   portalView() {
-    const mine = this._myDisplays();
+    const displays = this.layoutSync.allDisplays?.() || {};
+    const mine = this._myDisplays(displays);
     const localRules = this.rulesFor(Portals.LOCAL_PEER);
     const peers = this._portalPeers().map((id) => {
       const sess = this._session(id);
-      return { id, name: (sess && sess.displayName && sess.displayName()) || id, os: this._peerOs(id), displays: this._theirDisplays(id), rules: this.rulesFor(id) };
+      return { id, name: (sess && sess.displayName && sess.displayName()) || id, os: this._peerOs(id), displays: this._theirDisplays(id, displays), rules: this.rulesFor(id) };
     });
     if (this.helperLocalPortals && (mine.length >= 2 || localRules.length > 0)) {
       peers.push({ id: Portals.LOCAL_PEER, name: 'This Mac', os: P.OS.MAC, local: true, displays: mine, rules: localRules, reservedSources: this._remotePortalSources() });
@@ -367,12 +370,15 @@ class Kvm extends EventEmitter {
     if (local && !this.helperLocalPortals) return false;
     const rules = Portals.normalize(value, { local });
     if (!rules || typeof id !== 'string' || (!local && !this._portalPeers().includes(id)) || this.mode !== 'home') return false;
-    const mine = this._myDisplays(), theirs = local ? mine : this._theirDisplays(id);
-    const previous = this.rulesFor(id);
+    const displays = this.layoutSync.allDisplays?.() || {};
+    const mine = this._myDisplays(displays), theirs = local ? mine : this._theirDisplays(id, displays);
+    // Normalization guarantees unique IDs. Only the matching rule can be unchanged.
+    const previous = new Map(this.rulesFor(id).map((rule) => [rule.id, rule]));
     const reserved = local ? this._remotePortalSources() : this.rulesFor(Portals.LOCAL_PEER).map((r) => r.source);
     for (const rule of rules) {
       // Previously saved rules with disconnected displays may still be kept or removed.
-      if (previous.some((p) => JSON.stringify(p) === JSON.stringify(rule))) continue;
+      const saved = previous.get(rule.id);
+      if (saved && JSON.stringify(saved) === JSON.stringify(rule)) continue;
       if (!(local ? Portals.usableLocal(mine, rule) : Portals.usableSource(mine, rule) && Portals.usableTarget(theirs, rule.target))) return false;
       if (reserved.some((source) => Portals.overlaps(source, rule.source))) return false;
     }
