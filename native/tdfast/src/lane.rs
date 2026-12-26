@@ -6,7 +6,7 @@
 // td_move runs on the event tap's thread: a short lock and a send, never a wait.
 
 use crate::wire::*;
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::io::Write;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -60,7 +60,7 @@ struct Session {
     move_at: Option<Instant>,
     move_due: Option<Instant>,
     move_tails: Vec<Instant>,
-    events: VecDeque<(u32, Vec<u8>)>,
+    events: Vec<(u32, Vec<u8>)>,
     event_tails: Vec<Instant>,
     // driven
     d_route: u32,
@@ -247,7 +247,7 @@ impl Lane {
     fn send_events(&mut self) {
         let Some(s) = &mut self.sess else { return };
         let mut buf = [0; MAX_PACKET - HDR - TAG];
-        if let Some(body) = encode_events_into(s.events.make_contiguous(), &mut buf) {
+        if let Some(body) = encode_events_into(&s.events, &mut buf) {
             self.send(EVENTS, body);
         }
     }
@@ -572,7 +572,7 @@ pub fn start_lane(id: u32, role: &str, key_hex: &str, ip: &str, port: u16) -> bo
             peer, qos, seq: 0, win: ReplayWindow::new(), up: false, rtt_ms: -1.0, rtt_told: None, last_pong: None,
             ping_every: PING_UP, next_ping: now,
             drive_route: 0, mn: 0, cx: 0.0, cy: 0.0, es: 0, mv: None, move_at: None, move_due: None, move_tails: Vec::with_capacity(TAILS.len()),
-            events: VecDeque::new(), event_tails: Vec::with_capacity(TAILS.len()),
+            events: Vec::new(), event_tails: Vec::with_capacity(TAILS.len()),
             d_route: 0, speed: 1.0, hold: false, held_d: (0.0, 0.0), ma_mn: 0, ma_cx: 0.0, ma_cy: 0.0, done: 0, held: None, early: None,
         });
         l.ping(now, out);
@@ -677,6 +677,19 @@ pub fn fence() -> Option<(u32, Move)> {
     })
 }
 
+// Keep the resend history contiguous and reuse the oldest payload once full.
+fn remember_event(events: &mut Vec<(u32, Vec<u8>)>, es: u32, json: &[u8]) {
+    if events.len() == EVENTS_KEEP {
+        events.rotate_left(1);
+        let (seq, bytes) = &mut events[EVENTS_KEEP - 1];
+        *seq = es;
+        bytes.clear();
+        bytes.extend_from_slice(json);
+    } else {
+        events.push((es, json.to_vec()));
+    }
+}
+
 /// An event (its JSON without es; es from fence()) on the lane, with the few before it.
 pub fn send_event_lane(id: u32, json: &[u8], es: u32) {
     with(id, |l, _| {
@@ -686,10 +699,7 @@ pub fn send_event_lane(id: u32, json: &[u8], es: u32) {
         let now = Instant::now();
         match &mut l.sess {
             Some(s) if s.up => {
-                s.events.push_back((es, json.to_vec()));
-                while s.events.len() > EVENTS_KEEP {
-                    s.events.pop_front();
-                }
+                remember_event(&mut s.events, es, json);
                 s.event_tails.clear();
                 s.event_tails.extend(TAILS.map(|ms| now + Duration::from_millis(ms)));
             }
@@ -802,6 +812,20 @@ pub fn counts() -> (u64, u64) { counts_lane(0) }
 mod tests {
     use super::*;
     use std::thread::sleep;
+
+    #[test]
+    fn resend_history_reuses_storage_without_sending_stale_bytes() {
+        let mut events = Vec::new();
+        let wheel = br#"{"t":"k.wh"}"#;
+        for es in 1..=4 {
+            remember_event(&mut events, es, wheel);
+        }
+        let oldest = events[0].1.as_ptr();
+        remember_event(&mut events, 5, b"{}");
+        assert_eq!(events[3].1.as_ptr(), oldest);
+        let expected = [(2, wheel.to_vec()), (3, wheel.to_vec()), (4, wheel.to_vec()), (5, b"{}".to_vec())];
+        assert_eq!(encode_events(&events), encode_events(&expected));
+    }
 
     #[test]
     fn event_sequence_preserves_callback_bytes() {

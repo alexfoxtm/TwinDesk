@@ -51,6 +51,22 @@ func Call(request string) string {
 	return defaultEngine.call(request)
 }
 
+// EncodeDesktopReply writes the stdio envelope and its reply in one pass.
+// The mobile ABI still needs Call's standalone JSON string.
+func EncodeDesktopReply(out *json.Encoder, id uint64, raw string) error {
+	var response struct {
+		ID    uint64 `json:"id"`
+		Reply reply  `json:"reply"`
+	}
+	response.ID = id
+	if req, ok := decodeRequest(raw); ok {
+		response.Reply = defaultEngine.dispatch(req)
+	} else {
+		response.Reply = failed("bad-request")
+	}
+	return out.Encode(&response)
+}
+
 type request struct {
 	Op          string `json:"op"`
 	Dir         string `json:"dir"`

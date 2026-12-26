@@ -17,6 +17,35 @@ import (
 	"tailscale.com/types/key"
 )
 
+func TestDesktopReply(t *testing.T) {
+	const id = ^uint64(0)
+	var buf bytes.Buffer
+	out := json.NewEncoder(&buf)
+	for _, raw := range []string{`{"op":"status"}`, `{"op":3}`} {
+		legacy := func() {
+			buf.Reset()
+			if err := out.Encode(struct {
+				ID    uint64          `json:"id"`
+				Reply json.RawMessage `json:"reply"`
+			}{id, json.RawMessage(Call(raw))}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		direct := func() {
+			buf.Reset()
+			if err := EncodeDesktopReply(out, id, raw); err != nil {
+				t.Fatal(err)
+			}
+		}
+		before := testing.AllocsPerRun(100, legacy)
+		want := buf.String()
+		after := testing.AllocsPerRun(100, direct)
+		if buf.String() != want || after >= before {
+			t.Fatalf("reply %q, want %q; allocations %v -> %v", buf.String(), want, before, after)
+		}
+	}
+}
+
 // Use the real LocalClient decoder with fixed LocalAPI responses, without
 // timing the backend's own work to assemble and encode the peer map.
 type statusTransport struct{ full, self []byte }
