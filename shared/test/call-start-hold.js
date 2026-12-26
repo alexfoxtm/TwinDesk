@@ -1,7 +1,7 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // Once the call's sound has reached this computer, the 1.2-second call-start timer must not
 // pull it back after the person moves it to the phone (handset/speaker picker closes the voice
-// link before the timer fires). Uses the real PhoneHub timer with a fake helper.
+// link before the timer fires). Runs PhoneHub timers on a test clock with a fake helper.
 // Run: node shared/test/call-start-hold.js
 'use strict';
 
@@ -9,8 +9,7 @@ const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const { PhoneHub } = require('../phonehub.js');
 const P = require('../protocol.js');
-
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const { mock } = require('node:test');
 
 class FakeAudio extends EventEmitter {
   constructor() {
@@ -58,7 +57,13 @@ function fixture() {
   };
 }
 
+async function advance(ms) {
+  mock.timers.tick(ms);
+  await new Promise(resolve => setImmediate(resolve));
+}
+
 (async () => {
+  mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
   // The sound reaches here, then the person picks handset/speaker before the timer fires:
   // the timer must not send here again.
   {
@@ -69,7 +74,7 @@ function fixture() {
     assert.strictEqual(hub.hadHere, true, 'the startup timer remembers audio that reached here');
     fake.setHere(false); // the handset/speaker picker closes the link, sending nothing
     assert.strictEqual(hub.audio.view.here, false);
-    await sleep(1400);
+    await advance(1400);
     assert.deepStrictEqual(fake.sent, [], 'no startup here after a phone-side close');
   }
 
@@ -79,7 +84,7 @@ function fixture() {
     offhook();
     hub.act({ do: 'audio', a: 'phone' });
     assert.deepStrictEqual(fake.sent, ['phone'], 'Sound on the phone sends phone once');
-    await sleep(1400);
+    await advance(1400);
     assert.deepStrictEqual(fake.sent, ['phone'], 'no startup here after an intentional move');
   }
 
@@ -87,7 +92,7 @@ function fixture() {
   {
     const { fake, offhook } = fixture();
     offhook();
-    await sleep(1400);
+    await advance(1400);
     assert.deepStrictEqual(fake.sent, ['here'], 'a new call sends here once');
   }
 
@@ -95,10 +100,10 @@ function fixture() {
   {
     const { hub, fake, offhook } = fixture();
     offhook();
-    await sleep(100);
+    await advance(100);
     offhook({ number: '+15550100' });
     assert.strictEqual(hub.call.number, '+15550100');
-    await sleep(1400);
+    await advance(1400);
     assert.deepStrictEqual(fake.sent, ['here'], 'the number arriving does not cancel the pull');
   }
 
@@ -109,7 +114,7 @@ function fixture() {
     fake.setHere(true);
     offhook({ number: '+15550100' });
     fake.setHere(false);
-    await sleep(1400);
+    await advance(1400);
     assert.deepStrictEqual(fake.sent, [], 'no here when the sound was already here');
   }
 
@@ -121,7 +126,7 @@ function fixture() {
     fake.setHere(false);
     idle();
     offhook();
-    await sleep(1400);
+    await advance(1400);
     assert.deepStrictEqual(fake.sent, ['here'], 'the next call still sends here');
   }
 
@@ -130,11 +135,11 @@ function fixture() {
     const { fake, offhook, idle } = fixture();
     offhook();
     idle();
-    await sleep(600);
+    await advance(600);
     offhook();
-    await sleep(900);
+    await advance(900);
     assert.deepStrictEqual(fake.sent, [], 'the ended call\'s timer is stale');
-    await sleep(600);
+    await advance(600);
     assert.deepStrictEqual(fake.sent, ['here'], 'the next call\'s own timer sends here');
   }
 
@@ -144,13 +149,13 @@ function fixture() {
     offhook();
     server.emit('closed', ctx);
     server.emit('client', ctx);
-    await sleep(600);
+    await advance(600);
     offhook();
-    await sleep(900);
+    await advance(900);
     assert.deepStrictEqual(fake.sent, [], 'the earlier session\'s timer is stale');
-    await sleep(600);
+    await advance(600);
     assert.deepStrictEqual(fake.sent, ['here'], 'the new session\'s timer sends here');
   }
 
   console.log('call-start-hold ok');
-})().catch((err) => { console.error(err); process.exitCode = 1; });
+})().catch((err) => { console.error(err); process.exitCode = 1; }).finally(() => mock.timers.reset());

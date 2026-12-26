@@ -23,7 +23,18 @@ Module._load = function (request) {
 const { Displays } = require('../displays');
 const streams = [require('../stream').Stream, require('../mesh/stream').Stream];
 Module._load = originalLoad;
-const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+// Let the helper and capture promises settle between timer callbacks. The display
+// debounce (300 ms) and capture retries (200 ms) can each schedule the next one.
+function clock(t) {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  return async ms => {
+    await new Promise(resolve => setImmediate(resolve));
+    for (let left = ms; left > 0; left -= 100) {
+      t.mock.timers.tick(Math.min(left, 100));
+      await new Promise(resolve => setImmediate(resolve));
+    }
+  };
+}
 const display = id => ({ id, label: 'Display', size: { width: 1920, height: 1080 }, bounds: { x: 0, y: 0, width: 1920, height: 1080 }, scaleFactor: 1 });
 function setup(request) {
   const helper = new EventEmitter();
@@ -40,7 +51,8 @@ function makeStream(Type, displays, settings) {
 }
 function cleanup(displays) { clearTimeout(displays.changeTimer); clearTimeout(displays.sourceProbeTimer); clearTimeout(displays.fallbackStableTimer); screen.removeAllListeners(); }
 
-test('last monitor removal creates a temporary exact capture target and restores the saved display', async () => {
+test('last monitor removal creates a temporary exact capture target and restores the saved display', async t => {
+  const wait = clock(t);
   for (const Type of streams) {
     all = [display(1)]; sources = [{ id: 'screen:1', display_id: '1' }]; permission = 'granted';
     let creates = 0, destroys = 0;
@@ -90,7 +102,8 @@ test('last monitor removal creates a temporary exact capture target and restores
 
 });
 
-test('fallback failure is bounded and Stop during creation releases it without starting capture', async () => {
+test('fallback failure is bounded and Stop during creation releases it without starting capture', async t => {
+  const wait = clock(t);
   all = []; sources = []; permission = 'granted';
   let cycles = 0;
   const cycle = setup(async command => {
@@ -139,7 +152,9 @@ test('fallback failure is bounded and Stop during creation releases it without s
     const d = new EventEmitter(); d.target = () => ({ id: 1, pixelWidth: 1920, pixelHeight: 1080 });
     d.list = () => [{ id: 1 }];
     const { stream, sent } = makeStream(Type, d, { sharing: { on: true } });
-    await stream.restart('missing source');
+    const restart = stream.restart('missing source');
+    await wait(1000); // five 200 ms retries before giving up on this source
+    await restart;
     assert.equal(sent.some(m => m.channel === 'start'), false, 'never capture another display');
     assert.equal(stream.awaitingDisplay, true);
     assert.equal(stream.retryTimer == null || stream.retryTimer._destroyed, true, 'wait for display change instead of retrying');

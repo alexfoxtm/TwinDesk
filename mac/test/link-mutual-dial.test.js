@@ -12,7 +12,7 @@ const { once } = require('node:events');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { test } = require('node:test');
+const { describe, test } = require('node:test');
 
 // The files engine and the input lane are not this test's subject.
 process.env.TWINDESK_NO_FX2 = '1';
@@ -101,24 +101,28 @@ async function settled(lo, hi, what) {
   assert.deepEqual([lo.events.length, hi.events.length], seen, `${what}: no session came or went`);
 }
 
-for (const lag of [0, 5, 20, 60]) {
-  for (const offset of [0, 1, lag, -lag, 2 * lag + 3, -2 * lag - 3]) {
-    test(`dials ${offset} ms apart over a ${lag} ms path end with one session`, async (t) => {
-      await Promise.all(Array.from({ length: 8 }, async (_, i) => {
-        const { lo, hi, end } = await desk(t, { lag });
-        lo.link._scheduleReconnect(Math.max(0, -offset));
-        hi.link._scheduleReconnect(Math.max(0, offset));
-        await settled(lo, hi, `run ${i}`);
-        assert.ok(lo.standbys <= 1 && hi.standbys <= 1, 'nobody goes round again');
-        for (const n of [lo, hi]) {
-          const last = n.events[n.events.length - 1];
-          assert.equal(last, n.link.ctx ? '+host' : '+guest', 'features last heard of the session that is up');
-        }
-        end();
-      }));
-    });
+// Overlap the observation windows, keeping the real delays and all eight runs
+// per offset. At most 32 desks, below the 39 already used by the takeover case.
+describe('mutual dial offsets', { concurrency: 4 }, () => {
+  for (const lag of [0, 5, 20, 60]) {
+    for (const offset of [0, 1, lag, -lag, 2 * lag + 3, -2 * lag - 3]) {
+      test(`dials ${offset} ms apart over a ${lag} ms path end with one session`, async (t) => {
+        await Promise.all(Array.from({ length: 8 }, async (_, i) => {
+          const { lo, hi, end } = await desk(t, { lag });
+          lo.link._scheduleReconnect(Math.max(0, -offset));
+          hi.link._scheduleReconnect(Math.max(0, offset));
+          await settled(lo, hi, `run ${i}`);
+          assert.ok(lo.standbys <= 1 && hi.standbys <= 1, 'nobody goes round again');
+          for (const n of [lo, hi]) {
+            const last = n.events[n.events.length - 1];
+            assert.equal(last, n.link.ctx ? '+host' : '+guest', 'features last heard of the session that is up');
+          }
+          end();
+        }));
+      });
+    }
   }
-}
+});
 
 test('the smaller id keeps its dial, and ends the other one without an error', async (t) => {
   const { lo, hi } = await desk(t, { lag: 20 });
