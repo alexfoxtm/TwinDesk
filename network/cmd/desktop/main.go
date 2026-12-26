@@ -22,11 +22,7 @@ func main() {
 		if json.Unmarshal(in.Bytes(), &call) != nil || call.ID == 0 {
 			continue
 		}
-		reply := struct {
-			ID    uint64          `json:"id"`
-			Reply json.RawMessage `json:"reply"`
-		}{call.ID, json.RawMessage(engine.Call(string(call.Request)))}
-		if out.Encode(reply) != nil {
+		if engine.EncodeDesktopReply(out, call.ID, string(call.Request)) != nil {
 			break
 		}
 	}
