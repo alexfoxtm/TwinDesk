@@ -367,34 +367,35 @@
       function widgetFace(tl, n) {
         const a = tl.action;
         const head = (title) => el('span', { class: 'deck-w-head' }, [Icons.svg(M.iconOf(tl), 16), el('span', { text: title })]);
-        const rows = (list, max) => el('span', { class: 'deck-w-rows' }, list.slice(0, max));
         const max = tl.h * 2 + (tl.h > 1 ? 1 : 0);
+        // Limit the filtered list before building DOM for rows that won't fit.
+        const rows = (list, row) => el('span', { class: 'deck-w-rows' }, list.slice(0, max).map(row));
         if (a.what === 'mixer') {
           const list = (dev && dev.mix) || [];
-          n.replaceChildren(head(t('Volume mixer')), list.length ? rows(list.map((x) => {
+          n.replaceChildren(head(t('Volume mixer')), list.length ? rows(list, (x) => {
             const bar = el('span', { class: 'deck-tile-bar' }, [el('span')]);
             bar.firstChild.style.width = `${Math.round((x.muted ? 0 : x.level) * 100)}%`;
             return el('span', { class: `deck-w-row${x.muted ? ' off' : ''}` }, [el('span', { class: 'deck-w-name', text: x.name }), bar]);
-          }), max) : el('span', { class: 'deck-tile-sub', text: t('No app is playing sound') }));
+          }) : el('span', { class: 'deck-tile-sub', text: t('No app is playing sound') }));
           return true;
         }
         if (a.what === 'agents') {
           const list = ((dev && dev.agents && dev.agents.sessions) || []).filter((x) => !a.tool || x.tool === a.tool);
-          n.replaceChildren(head(a.tool ? AGENT[a.tool] : t('Coding agents')), list.length ? rows(list.map((x) => el('span', { class: 'deck-w-row' }, [
+          n.replaceChildren(head(a.tool ? AGENT[a.tool] : t('Coding agents')), list.length ? rows(list, (x) => el('span', { class: 'deck-w-row' }, [
             el('span', { class: `deck-w-dot ${x.state}` }),
             el('span', { class: 'deck-w-name', text: x.title || x.project || AGENT[x.tool] }),
             el('span', { class: 'deck-w-meta', text: `${x.project && x.title ? `${x.project}, ` : ''}${t(STATE[x.state])}` }),
-          ])), max) : el('span', { class: 'deck-tile-sub', text: t('No sessions in the last 6 hours') }));
+          ])) : el('span', { class: 'deck-tile-sub', text: t('No sessions in the last 6 hours') }));
           return true;
         }
         if (a.what === 'quota') {
           const list = ((dev && dev.agents && dev.agents.usage) || []).filter((x) => !a.tool || x.tool === a.tool);
-          n.replaceChildren(head(t('Agent usage')), list.length ? rows(list.map((x) => {
+          n.replaceChildren(head(t('Agent usage')), list.length ? rows(list, (x) => {
             const kids = [el('span', { class: 'deck-w-name', text: `${AGENT[x.tool]}, ${t(x.label)}` }),
               el('span', { class: 'deck-w-meta', text: x.limited ? t('Limit reached, resets in {time}', { time: dur(x.left) }) : x.left != null ? t('Resets in {time}', { time: dur(x.left) }) : '' })];
             if (x.used != null) { const bar = el('span', { class: 'deck-tile-bar' }, [el('span')]); bar.firstChild.style.width = `${Math.round(x.used * 100)}%`; kids.push(bar); }
             return el('span', { class: `deck-w-row${x.limited ? ' bad' : ''}` }, kids);
-          }), max) : el('span', { class: 'deck-tile-sub', text: t('No usage window open') }));
+          }) : el('span', { class: 'deck-tile-sub', text: t('No usage window open') }));
           return true;
         }
         if (a.what === 'build') {

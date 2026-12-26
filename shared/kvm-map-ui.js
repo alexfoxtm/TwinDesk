@@ -64,8 +64,12 @@
       const { mine, theirs } = lists();
       const known = data.theirs.length > 0;
       const v = drag ? drag.view : viewOf(mine, theirs);
-      box.setAttribute('viewBox', `${v.x} ${v.y} ${v.w} ${v.h}`);
-      while (box.firstChild) box.removeChild(box.firstChild);
+      // During a drag the view and our displays stay put. A host update replaces
+      // data, so even a move to the same snapped position paints the new displays.
+      const keepMine = drag && drag.painted === data;
+      if (!keepMine) box.setAttribute('viewBox', `${v.x} ${v.y} ${v.w} ${v.h}`);
+      const first = keepMine ? 1 : 0;
+      while (box.children[first]) box.removeChild(box.children[first]);
       const unit = Math.max(v.w, v.h) / 100; // about 1 % of the view
 
       const draw = (list, off, cls, numbers) => {
@@ -81,7 +85,7 @@
         }
         return g;
       };
-      draw(mine, { x: 0, y: 0 }, 'kvm-map-mine', data.mine.length > 0);
+      if (!keepMine) draw(mine, { x: 0, y: 0 }, 'kvm-map-mine', data.mine.length > 0);
       const off = G.placement(mine, theirs, { side, along });
       draw(theirs, off, `kvm-map-theirs${known ? '' : ' placeholder'}${drag ? ' dragging' : ''}`, known).addEventListener('pointerdown', start);
 
@@ -95,6 +99,7 @@
           line.setAttribute('class', 'kvm-map-touch');
         }
       }
+      if (drag) drag.painted = data;
     }
 
     function point(e) {
@@ -131,6 +136,7 @@
       let along = vert ? y - mb.y : x - mb.x;
       if (data.theirs.length) along = G.snap(mine, theirs, side, along);
       else along = Math.round(Math.min(Math.max(along, -(vert ? tb.h : tb.w) + G.MIN_TOUCH), (vert ? mb.h : mb.w) - G.MIN_TOUCH));
+      if (drag.painted === data && side === drag.side && along === drag.along) return;
       drag.side = side;
       drag.along = along;
       render(side, along);
