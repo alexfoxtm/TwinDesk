@@ -35,7 +35,7 @@ final class Remote: Feature {
     func setControllerOn(_ on: Bool) { core.store.setFlag("remote.controller", on); watchControllers(); core.changed() }
     var controllerName: String? { controller?.vendorName ?? (controller != nil ? "Controller" : nil) }
 
-    func padKey(_ id: String) -> String { (overrides()[id] as? String) ?? Self.defaults[id] ?? "" }
+    private func padKey(_ id: String, in mapping: JSON) -> String { (mapping[id] as? String) ?? Self.defaults[id] ?? "" }
     func setPad(_ id: String, _ code: String) {
         guard Self.controls.contains(where: { $0.0 == id }), Self.keys.contains(where: { $0.0 == code }) else { return }
         var o = overrides()
@@ -56,8 +56,9 @@ final class Remote: Feature {
     func pad(b: Int, lx: Double, ly: Double, rx: Double, ry: Double, lt: Double, rt: Double) {}
 
     func opts() -> JSON {
+        let mapping = overrides()
         var pads: JSON = [:]
-        for (id, _) in Self.controls { pads[id] = padKey(id) }
+        for (id, _) in Self.controls { pads[id] = padKey(id, in: mapping) }
         return msg("opts", ["mode": mode, "name": core.host?.name ?? tr("the computer"), "me": core.store.deviceName, "connected": core.connected,
                             "os": core.host?.os ?? "", "ble": false, "speed": speed, "tap": tapClick, "flip": flipScroll, "smooth": smooth, "pad": pads,
                             "layout": layout(), "bt": false, "btName": "",
@@ -155,11 +156,13 @@ final class Remote: Feature {
             "back": g.buttonOptions?.isPressed ?? false, "start": g.buttonMenu.isPressed,
             "l3": g.leftThumbstickButton?.isPressed ?? false, "r3": g.rightThumbstickButton?.isPressed ?? false,
         ]
-        for (id, on) in want {
-            let code = padKey(id)
+        // Stick motion often changes no keys. Decode the mapping only on the first transition.
+        lazy var mapping = overrides()
+        for (id, on) in want where on != held.contains(id) {
+            let code = padKey(id, in: mapping)
             guard !code.isEmpty else { continue }
-            if on && !held.contains(id) { held.insert(id); press(code, true) }
-            else if !on && held.contains(id) { held.remove(id); press(code, false) }
+            if on { held.insert(id) } else { held.remove(id) }
+            press(code, on)
         }
         let rx = Double(g.rightThumbstick.xAxis.value), ry = Double(-g.rightThumbstick.yAxis.value)
         if abs(rx) > 0.15 || abs(ry) > 0.15 { startAim() }
@@ -171,7 +174,8 @@ final class Remote: Feature {
     }
 
     private func releaseHeld() {
-        for id in held { let c = padKey(id); if !c.isEmpty { press(c, false) } }
+        lazy var mapping = overrides()
+        for id in held { let c = padKey(id, in: mapping); if !c.isEmpty { press(c, false) } }
         held.removeAll()
         if core.connected && controller != nil { core.send(msg("remote.release")) }
     }

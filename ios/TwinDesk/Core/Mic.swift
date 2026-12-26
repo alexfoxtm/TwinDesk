@@ -134,7 +134,8 @@ final class Mic: Feature {
         while pending.count >= size {
             var p: [String] = []
             for i in 0..<Self.perMessage {
-                p.append(pending.subdata(in: (i * Self.packet)..<((i + 1) * Self.packet)).base64EncodedString())
+                let start = i * Self.packet
+                p.append(pending[start..<(start + Self.packet)].base64EncodedString())
             }
             pending.removeSubrange(0..<size)
             _ = core.send(["t": Proto.T.phoneMic, "codec": "pcm", "p": p])

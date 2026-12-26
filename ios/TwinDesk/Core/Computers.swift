@@ -63,7 +63,7 @@ final class Computers: Feature {
         var ids = Set<String>()
         var next: [Device] = []
         for member in list {
-            guard let id = member["id"] as? String, id.range(of: #"^[A-Za-z0-9_.:-]{1,64}\z"#, options: .regularExpression) != nil,
+            guard let id = member["id"] as? String, DropPolicy.isID(id),
                   ids.insert(id).inserted, let name = member["name"] as? String,
                   !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                   name.count <= 100, name.rangeOfCharacter(from: .controlCharacters) == nil else { return true }
