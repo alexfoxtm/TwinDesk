@@ -166,6 +166,28 @@ class LsOptions(
     var log: (String) -> Unit = {}, // what went wrong, for the app's log: never file contents or tokens
 )
 
+// UTF-8 width of the platform encoder: an unpaired surrogate is one '?' byte.
+internal fun utf8Bytes(s: String): Int {
+    var n = 0
+    var i = 0
+    val len = s.length
+    while (i < len) {
+        val c = s[i].code
+        when {
+            c <= 0x7f -> n += 1
+            c <= 0x7ff -> n += 2
+            c < 0xd800 || c > 0xdfff -> n += 3
+            i + 1 < len && c <= 0xdbff && s[i + 1].code in 0xdc00..0xdfff -> {
+                n += 4
+                i++
+            }
+            else -> n += 1
+        }
+        i++
+    }
+    return n
+}
+
 // Shared with Files. Count whole code points up to the byte budget, using the platform
 // encoder's replacement width for an isolated surrogate.
 internal fun utf8Prefix(s: String, max: Int, end: Int = s.length): String {
@@ -176,7 +198,7 @@ internal fun utf8Prefix(s: String, max: Int, end: Int = s.length): String {
         left -= when {
             cp < 0x80 -> 1
             cp < 0x800 -> 2
-            cp in 0xd800..0xdfff -> s.substring(i, i + 1).toByteArray().size
+            cp in 0xd800..0xdfff -> 1
             cp < 0x10000 -> 3
             else -> 4
         }
@@ -244,7 +266,7 @@ object Ls {
         return a == 10 || a == 127 || (a == 172 && c in 16..31) || (a == 192 && c == 168) || (a == 169 && c == 254) || (a == 100 && c in 64..127)
     }
 
-    private fun utf8(s: String) = s.toByteArray(Charsets.UTF_8).size
+    private fun utf8(s: String) = utf8Bytes(s)
 
     // One path segment as it may be stored on a phone or a computer.
     fun cleanSegment(raw: String): String {

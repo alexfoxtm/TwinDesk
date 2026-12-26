@@ -1936,10 +1936,10 @@ internal fun wholeChars(s: String): String {
 // The callers check for "." and ".." before the cut, and "..", spaces and a letter are cut to "..", so what
 // the cut leaves is checked here too. One that fits isn't: it is as the caller checked it.
 internal fun cutName(name: String): String {
-    if (name.length <= 200 && name.toByteArray().size <= FILE_NAME_BYTES) return name
+    if (name.length <= 200 && utf8Bytes(name) <= FILE_NAME_BYTES) return name
     val dot = name.lastIndexOf('.')
     val ext = if (dot > 0 && name.length - dot <= 16) name.substring(dot) else ""
-    val cut = (utf8Prefix(name, Ls.MAX_NAME_BYTES - ext.toByteArray().size, name.length - ext.length) + ext).trimEnd()
+    val cut = (utf8Prefix(name, Ls.MAX_NAME_BYTES - utf8Bytes(ext), name.length - ext.length) + ext).trimEnd()
     return if (cut.isEmpty() || cut == "." || cut == "..") "file" else cut
 }
 
