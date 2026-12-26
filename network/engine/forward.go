@@ -11,7 +11,6 @@ import (
 	"net/netip"
 	"slices"
 	"strconv"
-	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -299,7 +298,7 @@ func (n *node) forwardHost(session *serveSession, t *tunnel, incoming net.Conn) 
 		return
 	}
 	host := who.Node.Hostinfo.Hostname()
-	if !hostName.MatchString(host) || strings.HasPrefix(host, "twindesk-mac-") {
+	if role, _, _, ok := parseInstallationName(host); !ok || role == "mac" {
 		return
 	}
 	st, err := n.local.StatusWithoutPeers(ctx)
@@ -373,10 +372,14 @@ func sameOwner(st *ipnstate.Status, user tailcfg.UserID) bool {
 }
 
 func eligibleMac(peer *ipnstate.PeerStatus) bool {
-	return peer != nil && peer.InNetworkMap && !peer.Expired &&
-		!peer.ShareeNode && !peer.PublicKey.IsZero() &&
-		(peer.Tags == nil || peer.Tags.Len() == 0) &&
-		strings.HasPrefix(peer.HostName, "twindesk-mac-") && hostName.MatchString(peer.HostName)
+	if peer == nil || !peer.InNetworkMap || peer.Expired || peer.ShareeNode || peer.PublicKey.IsZero() {
+		return false
+	}
+	if peer.Tags != nil && peer.Tags.Len() != 0 {
+		return false
+	}
+	role, _, _, ok := parseInstallationName(peer.HostName)
+	return ok && role == "mac"
 }
 
 func pickTarget(st *ipnstate.Status, id tailcfg.StableNodeID) (target, bool) {

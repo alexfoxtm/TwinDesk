@@ -35,7 +35,6 @@ var (
 	lockPollInterval = 25 * time.Millisecond
 )
 
-var hostName = regexp.MustCompile(`^twindesk-(mac|ipad|android)-(?:([a-z0-9](?:[a-z0-9-]{0,26}[a-z0-9])?)-)?([0-9a-f]{16})$`)
 var deviceLabelSeparator = regexp.MustCompile(`[^a-z0-9]+`)
 
 type installation struct {
@@ -213,6 +212,69 @@ func validatedDeviceLabel(name string) string {
 	return rest[:end]
 }
 
+// parseInstallationName matches
+// twindesk-(mac|ipad|android)-[label-] + 16 lowercase hex digits.
+// The label, when present, is 1 to 28 characters: ends are [a-z0-9], the middle may contain hyphens.
+func parseInstallationName(name string) (role, label, suffix string, ok bool) {
+	const prefix = "twindesk-"
+	if !strings.HasPrefix(name, prefix) {
+		return "", "", "", false
+	}
+	rest := name[len(prefix):]
+	switch {
+	case strings.HasPrefix(rest, "android-"):
+		role, rest = "android", rest[len("android-"):]
+	case strings.HasPrefix(rest, "ipad-"):
+		role, rest = "ipad", rest[len("ipad-"):]
+	case strings.HasPrefix(rest, "mac-"):
+		role, rest = "mac", rest[len("mac-"):]
+	default:
+		return "", "", "", false
+	}
+	if len(rest) < 16 || !hex16(rest[len(rest)-16:]) {
+		return "", "", "", false
+	}
+	suffix = rest[len(rest)-16:]
+	labelPart := rest[:len(rest)-16]
+	if len(labelPart) == 0 {
+		return role, "", suffix, true
+	}
+	if labelPart[len(labelPart)-1] != '-' || !validInstallationLabel(labelPart[:len(labelPart)-1]) {
+		return "", "", "", false
+	}
+	return role, labelPart[:len(labelPart)-1], suffix, true
+}
+
+func hex16(s string) bool {
+	if len(s) != 16 {
+		return false
+	}
+	for i := 0; i < 16; i++ {
+		c := s[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+func validInstallationLabel(label string) bool {
+	n := len(label)
+	if n < 1 || n > maxDeviceLabel || !installAlnum(label[0]) || !installAlnum(label[n-1]) {
+		return false
+	}
+	for i := 1; i < n-1; i++ {
+		if c := label[i]; c != '-' && !installAlnum(c) {
+			return false
+		}
+	}
+	return true
+}
+
+func installAlnum(c byte) bool {
+	return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z')
+}
+
 func (i installation) profileIdentity(root *os.Root, create bool, label string) (string, error) {
 	info, err := root.Lstat(identityName)
 	if errors.Is(err, fs.ErrNotExist) && create {
@@ -234,12 +296,12 @@ func (i installation) profileIdentity(root *os.Root, create bool, label string) 
 		return "", err
 	}
 	name := string(value)
-	parts := hostName.FindStringSubmatch(name)
-	if parts == nil || parts[1] != i.role {
+	role, existing, suffix, ok := parseInstallationName(name)
+	if !ok || role != i.role {
 		return "", errors.New("profile identity role mismatch")
 	}
-	if create && label != "" && parts[2] == "" {
-		return i.writeIdentity(root, label, parts[3])
+	if create && label != "" && existing == "" {
+		return i.writeIdentity(root, label, suffix)
 	}
 	return name, nil
 }

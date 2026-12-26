@@ -15,7 +15,6 @@ import (
 	"sync"
 	"time"
 
-	"twindesk.local/embedded/mobileif"
 	"tailscale.com/client/local"
 	"tailscale.com/control/controlclient"
 	"tailscale.com/feature/buildfeatures"
@@ -32,6 +31,7 @@ import (
 	"tailscale.com/types/logid"
 	"tailscale.com/types/persist"
 	"tailscale.com/wgengine/netstack"
+	"twindesk.local/embedded/mobileif"
 )
 
 const (
@@ -54,17 +54,30 @@ func Call(request string) string {
 // EncodeDesktopReply writes the stdio envelope and its reply in one pass.
 // The mobile ABI still needs Call's standalone JSON string.
 func EncodeDesktopReply(out *json.Encoder, id uint64, raw string) error {
-	var response struct {
-		ID    uint64 `json:"id"`
-		Reply reply  `json:"reply"`
+	bp := getReplyBuf()
+	buf := appendReply((*bp)[:0], desktopReply(raw))
+	err := out.Encode(struct {
+		ID    uint64          `json:"id"`
+		Reply json.RawMessage `json:"reply"`
+	}{ID: id, Reply: buf})
+	putReplyBuf(bp, buf)
+	return err
+}
+
+func desktopReply(raw string) reply {
+	if raw == `{"op":"status"}` {
+		return defaultEngine.dispatch(request{Op: "status"})
 	}
-	response.ID = id
-	if req, ok := decodeRequest(raw); ok {
-		response.Reply = defaultEngine.dispatch(req)
-	} else {
-		response.Reply = failed("bad-request")
+	// Reject a value of the wrong JSON type before Unmarshal. Call still
+	// decodes through encoding/json, so this only shortens the stdio path.
+	if len(raw) > maxRequest || requestDecodeFails(raw) {
+		return failed("bad-request")
 	}
-	return out.Encode(&response)
+	var req request
+	if json.Unmarshal([]byte(raw), &req) != nil {
+		return failed("bad-request")
+	}
+	return defaultEngine.dispatch(req)
 }
 
 type request struct {
@@ -132,10 +145,7 @@ func (e *engine) call(raw string) string {
 	if !ok {
 		return `{"ok":false,"error":"bad-request"}`
 	}
-	// Give the encoder an addressable reply so it needn't copy the whole struct.
-	result := e.dispatch(req)
-	data, _ := json.Marshal(&result)
-	return string(data)
+	return marshalReply(e.dispatch(req))
 }
 
 func decodeRequest(raw string) (request, bool) {
@@ -147,6 +157,244 @@ func decodeRequest(raw string) (request, bool) {
 	var req request
 	ok := len(raw) <= maxRequest && json.Unmarshal([]byte(raw), &req) == nil
 	return req, ok
+}
+
+// requestDecodeFails reports that raw cannot decode into request.
+// A false result means the caller should use encoding/json.
+func requestDecodeFails(raw string) bool {
+	i := skipJSONSpace(raw, 0)
+	if i >= len(raw) {
+		return true
+	}
+	if raw[i] != '{' {
+		return raw[i] != 'n'
+	}
+	i++
+	for {
+		i = skipJSONSpace(raw, i)
+		if i >= len(raw) {
+			return true
+		}
+		if raw[i] == '}' {
+			return skipJSONSpace(raw, i+1) != len(raw)
+		}
+		key, next, clean := skipJSONString(raw, i)
+		if next < 0 {
+			return true
+		}
+		i = skipJSONSpace(raw, next)
+		if i >= len(raw) || raw[i] != ':' {
+			return true
+		}
+		i = skipJSONSpace(raw, i+1)
+		kind, next := skipJSONValue(raw, i)
+		if next < 0 {
+			return true
+		}
+		if clean && requestFieldRejects(key, kind) {
+			return true
+		}
+		i = skipJSONSpace(raw, next)
+		if i >= len(raw) {
+			return true
+		}
+		switch raw[i] {
+		case ',':
+			i++
+		case '}':
+			return skipJSONSpace(raw, i+1) != len(raw)
+		default:
+			return true
+		}
+	}
+}
+
+func requestFieldRejects(key string, kind byte) bool {
+	stringBad := kind != 's' && kind != '0'
+	intBad := kind != 'd' && kind != '0'
+	switch {
+	case strings.EqualFold(key, "op"), strings.EqualFold(key, "dir"), strings.EqualFold(key, "role"),
+		strings.EqualFold(key, "displayName"), strings.EqualFold(key, "peer"),
+		strings.EqualFold(key, "handle"), strings.EqualFold(key, "generation"):
+		return stringBad
+	case strings.EqualFold(key, "port"), strings.EqualFold(key, "sourcePort"):
+		return intBad
+	default:
+		return false
+	}
+}
+
+func skipJSONSpace(s string, i int) int {
+	for i < len(s) {
+		switch s[i] {
+		case ' ', '\n', '\r', '\t':
+			i++
+		default:
+			return i
+		}
+	}
+	return i
+}
+
+// skipJSONString returns the raw contents, the index after the quote, and
+// whether those contents have no escapes. next is -1 when the string is invalid.
+func skipJSONString(s string, i int) (string, int, bool) {
+	if i >= len(s) || s[i] != '"' {
+		return "", -1, false
+	}
+	i++
+	start := i
+	clean := true
+	for i < len(s) {
+		switch s[i] {
+		case '"':
+			return s[start:i], i + 1, clean
+		case '\\':
+			clean = false
+			i++
+			if i >= len(s) {
+				return "", -1, false
+			}
+			if s[i] == 'u' {
+				if i+4 >= len(s) {
+					return "", -1, false
+				}
+				i += 5
+				continue
+			}
+			i++
+		default:
+			if s[i] < 0x20 {
+				return "", -1, false
+			}
+			i++
+		}
+	}
+	return "", -1, false
+}
+
+// skipJSONValue returns the value class and the index after it.
+// Classes are s string, 0 null, d integer, f other number, b bool, o object, a array.
+// next is -1 when the value is not valid JSON.
+func skipJSONValue(s string, i int) (byte, int) {
+	if i >= len(s) {
+		return 0, -1
+	}
+	switch s[i] {
+	case '"':
+		_, next, _ := skipJSONString(s, i)
+		return 's', next
+	case 'n':
+		if strings.HasPrefix(s[i:], "null") {
+			return '0', i + 4
+		}
+	case 't':
+		if strings.HasPrefix(s[i:], "true") {
+			return 'b', i + 4
+		}
+	case 'f':
+		if strings.HasPrefix(s[i:], "false") {
+			return 'b', i + 5
+		}
+	case '{':
+		next := skipJSONContainer(s, i)
+		return 'o', next
+	case '[':
+		next := skipJSONContainer(s, i)
+		return 'a', next
+	default:
+		next, integer := skipJSONNumber(s, i)
+		if next < 0 {
+			return 0, -1
+		}
+		if integer {
+			return 'd', next
+		}
+		return 'f', next
+	}
+	return 0, -1
+}
+
+func skipJSONContainer(s string, i int) int {
+	if i >= len(s) || (s[i] != '{' && s[i] != '[') {
+		return -1
+	}
+	open, close := s[i], byte('}')
+	if open == '[' {
+		close = ']'
+	}
+	depth := 0
+	inString := false
+	escaped := false
+	for ; i < len(s); i++ {
+		c := s[i]
+		if inString {
+			if escaped {
+				escaped = false
+				continue
+			}
+			switch c {
+			case '\\':
+				escaped = true
+			case '"':
+				inString = false
+			}
+			continue
+		}
+		switch c {
+		case '"':
+			inString = true
+		case open:
+			depth++
+		case close:
+			depth--
+			if depth == 0 {
+				return i + 1
+			}
+		}
+	}
+	return -1
+}
+
+func skipJSONNumber(s string, i int) (int, bool) {
+	integer := true
+	if i < len(s) && s[i] == '-' {
+		i++
+	}
+	if i >= len(s) || s[i] < '0' || s[i] > '9' {
+		return -1, false
+	}
+	if s[i] == '0' {
+		i++
+	} else {
+		for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+			i++
+		}
+	}
+	if i < len(s) && s[i] == '.' {
+		integer = false
+		i++
+		if i >= len(s) || s[i] < '0' || s[i] > '9' {
+			return -1, false
+		}
+		for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+			i++
+		}
+	}
+	if i < len(s) && (s[i] == 'e' || s[i] == 'E') {
+		integer = false
+		i++
+		if i < len(s) && (s[i] == '+' || s[i] == '-') {
+			i++
+		}
+		if i >= len(s) || s[i] < '0' || s[i] > '9' {
+			return -1, false
+		}
+		for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+			i++
+		}
+	}
+	return i, integer
 }
 
 func (e *engine) dispatch(req request) reply {

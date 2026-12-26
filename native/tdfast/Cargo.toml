@@ -21,6 +21,10 @@ windows-sys = { version = "0.59", features = ["Win32_Networking_WinSock", "Win32
 [dev-dependencies]
 serde_json = "1"
 
+[[bench]]
+name = "hot"
+harness = false
+
 [profile.release]
 opt-level = 3
 lto = true
