@@ -109,13 +109,22 @@ class SendSet extends EventEmitter {
   }
 
   get view() {
-    const views = this.units.map((f) => f.view);
-    const sending = views.flatMap((v) => v.sending).slice(0, 5);
+    const sending = [], outBatches = [];
+    let sendingMore = 0;
+    for (const f of this.units) {
+      const v = f.view;
+      sendingMore += v.sendingMore;
+      for (const file of v.sending) {
+        if (sending.length < 5) sending.push(file);
+        else sendingMore++;
+      }
+      for (const batch of v.outBatches) outBatches.push(batch);
+    }
     return {
       peerDrag: this.peerDrag,
       sending,
-      sendingMore: views.reduce((n, v) => n + v.sendingMore, 0) + Math.max(0, views.reduce((n, v) => n + v.sending.length, 0) - sending.length),
-      outBatches: views.flatMap((v) => v.outBatches),
+      sendingMore,
+      outBatches,
       outbox: this.outbox.view,
       outboxPeer: this.outbox.last ? this.outbox.last.name : '',
       sent: this.recent,
