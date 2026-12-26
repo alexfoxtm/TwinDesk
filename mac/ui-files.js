@@ -295,8 +295,15 @@ UI.tab({
     body.append(sections);
     if (UI.shelfTabNew) UI.shelfTabNew(body, I18n.t('File Shelf')); // New until the tab is opened
 
-    let key = '';
-    let progressKey = '';
+    // State pushes carry fresh arrays. Compare the fields used by the table before
+    // copying and sorting them, including changes that share a millisecond.
+    const sameHistory = (items, prev) => items.length === prev.length && items.every((r, i) => {
+      const p = prev[i];
+      return r.at === p.at && r.name === p.name && r.ok === p.ok && r.path === p.path &&
+        r.where === p.where && r.error === p.error;
+    });
+    let history = null;
+    let progressLines = [], progressLocale;
     return (s) => {
       sharedState = s;
       const sharedHide = !api.manageSharedFolders || !Array.isArray(s.sharedFolderShares);
@@ -351,9 +358,6 @@ UI.tab({
       // A batch of one shows its file; of several, its item count. Two rows can read the same,
       // so each Pause's accessible name adds its place among the pausable rows when it does.
       const outFile = (b) => (b.items > 1 ? I18n.t('{count} items', { count: b.items }) : b.name);
-      const pausable = outB.filter((b) => b.canPause);
-      const pausableLabels = ordinalLabels(pausable.map(outFile), I18n.t);
-      const pauseLabel = new Map(pausable.map((b, i) => [b.id, pausableLabels[i]]));
       const out = outB.reduce((a, b) => [a[0] + b.sent, a[1] + b.bytes], f.sending.reduce((a, r) => [a[0] + r.sent, a[1] + r.size], [0, 0]));
       const outCount = f.sending.length + (f.sendingMore || 0) + outB.reduce((n, b) => n + b.left, 0);
       if (sendBar.hidden !== !outCount) sendBar.hidden = !outCount;
@@ -406,45 +410,75 @@ UI.tab({
         ...(f.receivingMore ? [I18n.t('{count} more files waiting', { count: f.receivingMore })] : []),
         ...outB.map((b) => {
           const file = outFile(b);
-          return { text: I18n.t('Sending {file} to {name} · {percent} %', { file, name: pc, percent: pctOf(b.sent, b.bytes) }), pause: b.canPause ? b.id : '', file, label: pauseLabel.get(b.id) || file };
+          const text = I18n.t('Sending {file} to {name} · {percent} %', { file, name: pc, percent: pctOf(b.sent, b.bytes) });
+          return b.canPause && b.id ? { text, pause: b.id, file } : text;
         }),
         ...f.sending.map((r) => I18n.t('Sending {file}  {progress}%', { file: r.name, progress: pctOf(r.sent, r.size) })),
         ...(f.sendingMore ? [I18n.t('{count} more files waiting', { count: f.sendingMore })] : []),
       ];
-      const pk = lines.map((l) => (typeof l === 'string' ? l : l.text + l.pause)).join('\n');
-      if (pk !== progressKey) {
-        progressKey = pk;
-        // A progress update rebuilds these rows. Keep the keyboard focus on the Pause button of
-        // the same batch, and never move it to another transfer when that batch is gone.
+      // Plain progress notes can change in place. Rebuild controls only when their
+      // rows change, and only then disambiguate the spoken names in display order.
+      if (progressLocale === I18n.locale && lines.length === progressLines.length && lines.every((l, i) => {
+        const old = progressLines[i];
+        return typeof l === 'string' ? typeof old === 'string'
+          : l.pause === old.pause && l.file === old.file && l.text === old.text;
+      })) {
+        lines.forEach((l, i) => {
+          if (typeof l === 'string' && l !== progressLines[i]) progress.children[i].textContent = l;
+        });
+      } else {
+        const labels = ordinalLabels(lines.filter((l) => typeof l !== 'string').map((l) => l.file), I18n.t);
+        let labelIndex = 0;
+        // Keep focus on the same batch's Pause, never on another transfer.
         const wasOn = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.pauseBatch : '';
         const pauses = new Map();
         // A Send files batch has Pause: the rest waits under Waiting to send.
         progress.replaceChildren(...lines.map((l) => {
-          if (typeof l === 'string' || !l.pause) return UI.note('info', typeof l === 'string' ? l : l.text, { literal: true });
+          if (typeof l === 'string') return UI.note('info', l, { literal: true });
           const pause = UI.button(I18n.t('Pause'), () => api.pauseSend(l.pause), 'small');
           // Every Pause reads the same; the row's file (or its place among equal ones) names it.
-          pause.setAttribute('aria-label', `${I18n.t('Pause')}: ${I18n.t('Sending {file}', { file: l.label })}`);
+          pause.setAttribute('aria-label', `${I18n.t('Pause')}: ${I18n.t('Sending {file}', { file: labels[labelIndex++] })}`);
           pause.dataset.pauseBatch = l.pause;
           pauses.set(l.pause, pause);
           return UI.row(l.text, '', [pause], { literal: true });
         }));
         if (wasOn && pauses.has(wasOn)) pauses.get(wasOn).focus({ preventScroll: true });
       }
-      const items = [...f.recent.map((r) => ({ ...r, dir: 'in' })), ...f.sent.map((r) => ({ ...r, dir: 'out' }))].sort((a, b) => b.at - a.at).slice(0, 30);
-      const k = JSON.stringify(items.map((r) => r.at)) + Math.floor(Date.now() / 15000);
-      if (k === key) return;
-      key = k;
+      progressLines = lines;
+      progressLocale = I18n.locale;
+
+      const tick = Math.floor(Date.now() / 15000);
+      if (history && history.pc === pc && history.locale === I18n.locale &&
+          sameHistory(f.recent, history.recent) && sameHistory(f.sent, history.sent)) {
+        // A clock tick changes only the age, never the row or its focused Show button.
+        if (tick !== history.tick) {
+          for (const { hint, where, at } of history.hints) {
+            const text = `${where}, ${UI.ago(at)}`;
+            if (hint.textContent !== text) hint.textContent = text;
+          }
+          history.tick = tick;
+        }
+        return;
+      }
+      const recent = f.recent.map((r, index) => ({ ...r, dir: 'in', index }));
+      const sent = f.sent.map((r) => ({ ...r, dir: 'out' }));
+      const items = [...recent, ...sent].sort((a, b) => b.at - a.at).slice(0, 30);
+      const hints = [];
       // A rebuild must not move the keyboard: the row that had it gets it back, by identity.
-      const activeKey = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.histKey || '' : '';
+      const active = document.activeElement;
+      const activeRow = active?.closest('.hist-item');
+      const activeKey = activeRow?.parentNode === list ? activeRow.dataset.histKey : '';
       const rows = items.map((r) => {
         const where = r.ok ? (r.dir === 'in' ? tilde(r.path) : r.where || pc) : I18n.t('Failed: {error}', { error: r.error });
         const show = r.dir === 'in' && r.ok
-          ? UI.button(I18n.t('Show'), () => api.revealDrop(f.recent.indexOf(f.recent.find((x) => x.at === r.at))), 'small') : null;
+          ? UI.button(I18n.t('Show'), () => api.revealDrop(r.index), 'small') : null;
+        const hint = el('div', { class: 'hint', text: `${where}, ${UI.ago(r.at)}` });
+        hints.push({ hint, where, at: r.at });
         const row = el('div', { class: 'hist-item', attrs: { role: 'row' } }, [
           el('span', { class: `hist-dir ${r.dir}`, attrs: { role: 'cell', 'aria-hidden': 'true' }, title: UI.fill(r.dir === 'out' ? I18n.t('Sent to {name}') : I18n.t('From {name}')) }, [UI.icon(r.dir === 'out' ? 'up' : 'down')]),
           el('div', { class: 'hist-text', attrs: { role: 'cell' } }, [
             el('div', { class: 'hist-preview', text: r.name }),
-            el('div', { class: 'hint', text: `${where}, ${UI.ago(r.at)}` }),
+            hint,
           ]),
           el('span', { attrs: { role: 'cell' } }, [show]),
         ]);
@@ -455,12 +489,11 @@ UI.tab({
         row.addEventListener('keydown', (e) => histKeyDown(e, row));
         return row;
       });
-      for (let i = 0; i < rows.length; i++) rows[i].tabIndex = rows[i].dataset.histKey === activeKey || (!activeKey && i === 0) ? 0 : -1;
+      const again = activeKey && rows.find((r) => r.dataset.histKey === activeKey);
+      for (const row of rows) row.tabIndex = row === (again || rows[0]) ? 0 : -1;
       list.replaceChildren(listHead, ...(rows.length ? rows : [UI.row(I18n.t('Nothing yet'), '')]));
-      if (activeKey) {
-        const again = histRows().find((r) => r.dataset.histKey === activeKey);
-        if (again) again.focus();
-      }
+      history = { recent, sent, pc, locale: I18n.locale, tick, hints };
+      if (again) (active === activeRow ? again : again.querySelector('.btn') || again).focus({ preventScroll: true });
     };
   },
 });
