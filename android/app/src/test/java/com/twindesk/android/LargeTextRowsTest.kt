@@ -29,6 +29,7 @@ import androidx.compose.ui.text.style.Hyphens
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -44,6 +45,11 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [35], manifest = Config.NONE, qualifiers = "w360dp-h800dp-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE) // real text widths, as on the device
 class LargeTextRowsTest {
+    // Reuse the window within one test, with a fresh composition for each measurement.
+    private val controller by lazy { Robolectric.buildActivity(ComponentActivity::class.java).setup() }
+
+    @After fun closeWindow() = controller.close()
+
     private class Line(val box: Rect, val layout: TextLayoutResult) {
         // A line left out, or an ellipsis. Not the width: that differs by a rounded pixel in a centred label.
         val cut get() = layout.didOverflowHeight || (0 until layout.lineCount).any { layout.isLineEllipsized(it) }
@@ -166,18 +172,15 @@ class LargeTextRowsTest {
     }
 
     private fun texts(fontScale: Float, content: @Composable () -> Unit, width: Int = 360, check: ((String) -> Line) -> Unit) {
-        Robolectric.buildActivity(ComponentActivity::class.java).setup().use { controller ->
-            val activity = controller.get()
-            val compose = ComposeView(activity).apply {
-                setContent {
-                    CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
-                        Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) { content() }
-                    }
+        val activity = controller.get()
+        val compose = ComposeView(activity)
+        try {
+            compose.setContent {
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+                    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) { content() }
                 }
             }
             activity.setContentView(compose)
-            controller.visible()
-            compose.createComposition()
             shadowOf(Looper.getMainLooper()).idle()
             val density = activity.resources.displayMetrics.density // 2: at 1 the glyph widths round to whole dp
             val w = (width * density).toInt()
@@ -194,6 +197,8 @@ class LargeTextRowsTest {
             }
             walk((compose.getChildAt(0) as ViewRootForTest).semanticsOwner.unmergedRootSemanticsNode)
             check { found.getValue(it) }
+        } finally {
+            compose.disposeComposition()
         }
     }
 }

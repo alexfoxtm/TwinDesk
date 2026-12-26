@@ -53,8 +53,6 @@ class DeckEditorSemanticsTest {
                     setContent { Theme { Column(Modifier.fillMaxSize()) { DeckEditor(core, core.deck) } } }
                 }
                 activity.setContentView(compose)
-                controller.visible()
-                compose.createComposition()
                 fun layout() {
                     frame(16)
                     compose.measure(
@@ -68,12 +66,17 @@ class DeckEditorSemanticsTest {
                 repeat(3) { layout() }
 
                 val findings = mutableListOf<String>()
-                findings += check("Deck editor", nodes(compose))
+                val controls = nodes(compose)
+                findings += check("Deck editor", controls)
 
-                val tile = nodes(compose).first { hasText(it, "Saved fixture tile") && it.config.getOrNull(SemanticsActions.OnClick) != null }
+                val tile = controls.first { hasText(it, "Saved fixture tile") && it.config.getOrNull(SemanticsActions.OnClick) != null }
                 assertTrue("the tile opens its editor", tile.config[SemanticsActions.OnClick].action?.invoke() == true)
-                repeat(5) { frame(40) }
+                for (attempt in 1..5) {
+                    frame(40)
+                    if (ShadowDialog.getLatestDialog()?.isShowing == true) break
+                }
                 val dialog = checkNotNull(ShadowDialog.getLatestDialog()) { "the tile editor did not open" }
+                assertTrue("the tile editor is showing", dialog.isShowing)
                 val editor = checkNotNull(dialog.window).decorView
                 repeat(3) {
                     editor.forceLayout()
@@ -84,7 +87,9 @@ class DeckEditorSemanticsTest {
                     editor.layout(0, 0, 800, 1000)
                     frame(16)
                 }
-                findings += check("Tile editor", nodes(editor))
+                val editorNodes = nodes(editor)
+                assertTrue("the tile editor has controls", editorNodes.any { it.config.contains(SemanticsActions.OnClick) })
+                findings += check("Tile editor", editorNodes)
                 assertTrue("controls TalkBack cannot use:\n" + findings.joinToString("\n"), findings.isEmpty())
             }
         }

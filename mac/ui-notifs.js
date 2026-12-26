@@ -173,7 +173,9 @@ UI.tab({
       settings: [batCard],
     });
 
-    let key = '';
+    let appsLocale;
+    let mutedKey = '';
+    let switches;
     return (s) => {
       const n = s.notifs;
       batSw.set(!!(n && n.batteryAlerts));
@@ -208,16 +210,24 @@ UI.tab({
       recvRow.setHint(n.receive && n.shown ? I18n.t('{count} shown', { count: n.shown }) : (n.style === 'none' ? I18n.t('In Recent only, no pop-ups') : n.style === 'twindesk' ? I18n.t('In TwinDesk’s own pop-ups') : I18n.t('As native notifications, from TwinDesk')));
       void p;
 
-      const k = JSON.stringify([n.apps.map((a) => a.app), n.muted]);
-      if (k === key) return;
-      key = k;
-      apps.replaceChildren(...(n.apps.length
-        ? n.apps.map((a) => {
-          const sw = UI.switch((v) => api.muteNotifApp({ app: a.app, muted: !v }), { label: I18n.t('Send {app}', { app: a.appName }) });
-          sw.set(!(n.muted || []).includes(a.app));
-          return UI.row(a.appName, '', [sw], { literal: true });
-        })
-        : [UI.row(I18n.t('No notifications yet'), I18n.t('Apps show up here after their first notification'))]));
+      // A mute update should leave the keyboard on the same switch.
+      const sameApps = switches && appsLocale === I18n.locale && switches.length === n.apps.length
+        && switches.every(({ app, appName }, i) => app === n.apps[i].app && appName === n.apps[i].appName);
+      const mute = JSON.stringify(n.muted || []);
+      if (sameApps && mute === mutedKey) return;
+      if (!sameApps) {
+        switches = n.apps.map(({ app, appName }) => {
+          const sw = UI.switch((v) => api.muteNotifApp({ app, muted: !v }), { label: I18n.t('Send {app}', { app: appName }) });
+          return { app, appName, sw };
+        });
+        apps.replaceChildren(...(switches.length
+          ? switches.map(({ appName, sw }) => UI.row(appName, '', [sw], { literal: true }))
+          : [UI.row(I18n.t('No notifications yet'), I18n.t('Apps show up here after their first notification'))]));
+        appsLocale = I18n.locale;
+      }
+      const muted = new Set(n.muted || []);
+      for (const { app, sw } of switches) sw.set(!muted.has(app));
+      mutedKey = mute;
     };
   },
 });

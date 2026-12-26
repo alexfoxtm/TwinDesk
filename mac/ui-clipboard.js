@@ -128,7 +128,7 @@ UI.tab({
       return a ? a.kind || 'link' : '';
     };
     const openLabel = (kind) => t({ link: 'Open', mail: 'Email', call: 'Call' }[kind] || 'Open');
-    const whoLabel = (h, s) => (UI.clipRecipientLabel ? UI.clipRecipientLabel(h, UI.peer(s).name) : (h.from || ''));
+    const whoLabel = (h, peerName) => (UI.clipRecipientLabel ? UI.clipRecipientLabel(h, peerName) : (h.from || ''));
     const previewOf = (h) => (h.image
       ? `${t(h.image.shot ? 'Screenshot' : 'Picture')}, ${h.image.w} × ${h.image.h}`
       : ((h.text || '').trim() || t('(whitespace)')));
@@ -159,9 +159,11 @@ UI.tab({
       bubbles.parentNode.append(table);
     }
 
-    function sorted(items, s) {
+    function sorted(items, peerName) {
       const list = items.slice();
-      const text = (h) => (sort.key === 'from' ? whoLabel(h, s) : sort.key === 'text' ? (h.image ? previewOf(h) : (h.text || '')) : '');
+      // Format each recipient once per sort, including translated multi-device lists.
+      const labels = sort.key === 'from' ? new Map(items.map((h) => [h, whoLabel(h, peerName)])) : null;
+      const text = (h) => (labels ? labels.get(h) : h.image ? previewOf(h) : (h.text || ''));
       list.sort((a, b) => {
         let x;
         let y;
@@ -184,7 +186,7 @@ UI.tab({
       return b;
     }
 
-    function rowFor(h, s, pinLimit) {
+    function rowFor(h, peerName, pinLimit) {
       const id = h.historyId;
       const row = el('div', {
         class: `clip-tr clip-row${h.pinned ? ' pinned' : ''}`,
@@ -195,7 +197,7 @@ UI.tab({
       const sizeAttrs = h.size ? { role: 'gridcell' } : { role: 'gridcell', 'aria-label': t('No size') };
       row.append(
         el('div', { class: 'clip-td clip-from', attrs: { role: 'gridcell' } }, [
-          el('span', { class: 'clip-who', text: whoLabel(h, s) }),
+          el('span', { class: 'clip-who', text: whoLabel(h, peerName) }),
           el('span', { class: 'clip-when', text: (UI.ago && UI.ago(h.at)) || '', title: dateTitle(h.at) }),
         ]),
         el('div', { class: `clip-td clip-text${h.image ? ' hint' : ''}`, attrs: { role: 'gridcell' } }, [
@@ -227,12 +229,18 @@ UI.tab({
       return row;
     }
 
+    function markSelected(id, on) {
+      const row = rowsById.get(id)?.row;
+      if (!row) return;
+      row.setAttribute('aria-selected', String(on));
+      row.setAttribute('tabindex', on ? '0' : '-1');
+    }
+
     function select(id, focus = true) {
-      selectedId = id;
-      for (const [rowId, { row }] of rowsById) {
-        const on = rowId === id;
-        row.setAttribute('aria-selected', String(on));
-        row.setAttribute('tabindex', on ? '0' : '-1');
+      if (id !== selectedId) {
+        markSelected(selectedId, false);
+        selectedId = id;
+        markSelected(id, true);
       }
       const row = rowsById.get(id)?.row;
       if (focus && row && row.focus) row.focus();
@@ -268,7 +276,7 @@ UI.tab({
       }
       if (!changed) return;
       paintedSort = sort;
-      const list = sorted(items, s);
+      const list = sorted(items, peerName);
       orderIds = list.map((h) => h.historyId);
       const previous = selectedId;
       if (selectedId == null || !next.has(selectedId)) selectedId = orderIds.length ? orderIds[0] : null;
@@ -278,7 +286,7 @@ UI.tab({
       const nodes = list.map((h) => {
         const entry = next.get(h.historyId);
         if (!entry.row) {
-          entry.row = rowFor(h, s, pinLimit);
+          entry.row = rowFor(h, peerName, pinLimit);
           entry.when = entry.row.querySelector('.clip-when');
         }
         return entry.row;
@@ -294,7 +302,7 @@ UI.tab({
         }
       }
       rowsById = next;
-      if (previous !== selectedId && previous != null) select(selectedId, false);
+      if (previous !== selectedId && previous != null) markSelected(selectedId, true);
       if (keep != null && document.activeElement !== active) {
         const row = rowsById.get(Number(keep))?.row;
         const action = active.dataset.clipAction;
