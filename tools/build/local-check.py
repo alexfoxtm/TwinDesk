@@ -71,6 +71,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 REPO = 'alexfoxtm/TwinDesk'
@@ -228,6 +229,12 @@ TAP_NAME = re.compile(r'\s*(?:# Subtest:.*|ok \d+ - (?:[^#\\]|\\.)*)')
 MISSING_WS = re.compile(r'(?i)(\bno |cannot find module |\bskip )\W?ws\b|mac/node_modules')
 ISOLATED_LIMIT = 60
 ISOLATED_WORKERS = 4
+# LocalSend binds its discovery port and the relay reserves a port before spawning (as in CI).
+SERIAL_NODE = {'shared/test/localsend.js', 'shared/test/relay.js'}
+# Start the longest real-time socket and timeout suites first, without changing report order.
+TIEBREAK = 'mac/mesh/test/mesh-tiebreak.test.js'
+LONG_NODE = {TIEBREAK, 'mac/mesh/test/streams.test.js', 'mac/test/link-takeover.test.js',
+             'shared/test/meshdebug.test.js'}
 
 # Loaded into every sandboxed Node. The kernel already refuses the program; this records the
 # attempt, so a test that swallows the refusal is not counted as proven.
@@ -1032,7 +1039,9 @@ SandboxAttempt = namedtuple('SandboxAttempt', 'code attempts seconds output surv
 def sandbox_attempt(step, context):
     """Each worker has private output. Only the main thread logs results or retries under locks."""
     started = time.monotonic()
-    seconds = min(context['deadline'] - started, step.timeout, ISOLATED_LIMIT)
+    # The real reconnect windows in this suite take ~93s. A 60s trial always runs it twice.
+    limit = step.timeout if step.name == TIEBREAK else ISOLATED_LIMIT
+    seconds = min(context['deadline'] - started, step.timeout, limit)
     with tempfile.TemporaryFile(dir=context['scratch']) as output:
         code, attempts, step_survivors = None, [], []
         ran = seconds > 0
@@ -1046,9 +1055,24 @@ def sandbox_attempt(step, context):
 
 
 def sandbox_batches(steps, context):
-    """Join each batch before any locked fallback. Explicit plan commands stay in sequence."""
+    """Refill free workers until a serial step. Drain before logging or retrying under locks."""
     def parallel(step):
-        return bool(context['isolation'] and step.isolate and not step.slot)
+        return bool(context['isolation'] and step.isolate and not step.slot
+                    and step.name not in SERIAL_NODE)
+
+    stopped = threading.Event()
+
+    def attempt(step):
+        if stopped.is_set():
+            return None
+        try:
+            result = sandbox_attempt(step, context)
+        except BaseException:
+            stopped.set()
+            raise
+        if result.survivors or not result.ran:
+            stopped.set()
+        return result
 
     if context['survivors']:  # The sandbox probe failed cleanup.
         return
@@ -1058,9 +1082,18 @@ def sandbox_batches(steps, context):
                 for step in group:
                     yield step, None
                 continue
-            while batch := list(itertools.islice(group, ISOLATED_WORKERS)):
-                attempts = list(pool.map(lambda step: sandbox_attempt(step, context), batch))
-                yield from zip(batch, attempts)
+            batch = list(group)
+            order = sorted(batch, key=lambda step: step.name not in LONG_NODE)
+            attempts = dict(zip(order, pool.map(attempt, order)))
+            # A later worker's cleanup failure must block even the first step's locked retry.
+            for step in batch:
+                if attempts[step] is not None:
+                    context['survivors'].extend(attempts[step].survivors)
+            for step in batch:
+                if attempts[step] is not None:
+                    yield step, attempts[step]
+            if stopped.is_set():
+                return
 
 
 def run_step(step, context, attempt=None):
@@ -1097,18 +1130,21 @@ def run_step(step, context, attempt=None):
 
     survivors = context['survivors']
     if step.isolate and context['isolation']:
-        attempt = attempt or sandbox_attempt(step, context)
+        if attempt is None:
+            attempt = sandbox_attempt(step, context)
+            survivors.extend(attempt.survivors)
         code, attempts, record['seconds'] = attempt.code, attempt.attempts, attempt.seconds
         log.write(attempt.output)
         output = attempt.output.decode('utf-8', 'replace')
-        survivors.extend(attempt.survivors)
-        if not survivors and code == 0 and not attempts and not skip_lines(output):
+        if not attempt.survivors and code == 0 and not attempts and not skip_lines(output):
             record['isolated'] = True
             return finish('pass', code=0)
         if survivors or time.monotonic() >= deadline:
             context['excerpts'].append([step.name] + [sanitize(l) for l in output.splitlines()[-39:]])
+            if attempt.survivors:
+                return finish('environment', 'cleanup: survived: ' + ', '.join(attempt.survivors))
             if survivors:
-                return finish('environment', 'cleanup: survived: ' + ', '.join(survivors))
+                return finish('environment', 'retry blocked by another sandbox cleanup failure')
             if context['starved']:
                 return finish('environment', 'out of time after a shared lock wait')
             return finish('timeout', 'timed out')
@@ -1384,7 +1420,8 @@ def check(run, deadline, paths):
             waited = record['wait_seconds']
             run.say('%-11s %6.1fs %s%s' % (record['outcome'], record['seconds'], record['name'],
                                           ' (waited %.1fs for locks)' % waited if waited else ''))
-            if run.survivors:
+            # Report already completed sandbox attempts. No more commands may start.
+            if run.survivors and (attempt is None or record['locks']):
                 break
 
         interrupt_point()
