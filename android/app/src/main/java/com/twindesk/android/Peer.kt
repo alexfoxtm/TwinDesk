@@ -572,8 +572,10 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
     private fun ended() {
         Log.i("TwinDesk", "peer: session with $peerName ended")
         endedAt = System.currentTimeMillis()
-        role = ""
-        session = Any() // after role and before the files below: sendFiles relies on that order
+        synchronized(fileLock) {
+            role = ""
+            session = Any() // after role and before the files below: sendFiles and inOffer rely on that order
+        }
         synchronized(recentActivity) { recentActivity.clear() }
         key = ""
         peerCaps = null
@@ -583,7 +585,13 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
         for (id in inFiles.keys.toList()) inFailed(id)
         for (id in outFiles.keys.toList()) outDone(id, false)
         for (b in batches.values.toList()) {
-            if (batches.remove(b.id, b)) Notify.cancelFiles(ctx, b.key)
+            synchronized(b) {
+                if (!b.closed) {
+                    b.closed = true
+                    batches.remove(b.id, b)
+                    Notify.cancelFiles(ctx, b.key)
+                }
+            }
         }
         PeerScreen.stopAll(this)
         hosting()
@@ -672,7 +680,7 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
             "tv.state" -> { tvInput = m.optBoolean("input", true); core.changed() }
             "clip" -> clipIn(m)
             "notif" -> notifIn(m)
-            "f.offer" -> work.execute { inOffer(m) }
+            "f.offer" -> { val mine = session; work.execute { inOffer(m, mine) } }
             "f.accept" -> outAccepted(m.optString("id"))
             "f.pull" -> Unit
             "f.done" -> outDone(m.optString("id"), m.optBoolean("ok"))
@@ -792,11 +800,12 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
         val claimed = AtomicBoolean(false)
     }
     class Batch(val id: String, val count: Int, val bytes: Long, val up: Boolean, val name: String) {
-        var done = 0; var ok = true; var moved = 0L; var last = 0L
+        var done = 0; var ok = true; @Volatile var moved = 0L; var last = 0L; var closed = false
         val key = (id.hashCode() and 0x7fff) or (if (up) 0x8000 else 0)
         var only: Pair<Uri, String>? = null
         var owner = ""
     }
+    private val fileLock = Any()
     private val outFiles = ConcurrentHashMap<String, OutFile>()
     private val inFiles = ConcurrentHashMap<String, InFile>()
     private val batches = ConcurrentHashMap<String, Batch>()
@@ -867,17 +876,28 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
         finished(f.batch, ok, null)
     }
 
-    private fun inOffer(m: JSONObject) {
+    private fun inOffer(m: JSONObject) = inOffer(m, session)
+
+    private fun inOffer(m: JSONObject, mine: Any) {
+        if (session !== mine) return
         val id = m.optString("id")
         val size = m.optLong("size", -1)
         if (id.isEmpty() || inFiles.containsKey(id)) return
-        if (size < 0 || size > Proto.FILE_MAX_BYTES) { send(msg("f.cancel", "id" to id)); return }
+        if (size < 0 || size > Proto.FILE_MAX_BYTES) {
+            if (session === mine) send(msg("f.cancel", "id" to id))
+            return
+        }
         val rel = m.optString("rel").ifEmpty { m.optString("name") }.split('/').filter { it.isNotEmpty() }.map(::clean)
-        if (rel.isEmpty()) { send(msg("f.cancel", "id" to id)); return }
+        if (rel.isEmpty()) {
+            if (session === mine) send(msg("f.cancel", "id" to id))
+            return
+        }
         val batchId = m.optString("batch").ifEmpty { id }
-        val b = batches.getOrPut(batchId) { Batch(batchId, m.optInt("count", 1).coerceIn(1, 100_000), m.optLong("bytes", size), false, if (m.optInt("count", 1) == 1) rel.last() else Files.plural(m.optInt("count", 1), "item")).apply { owner = peerId } }
+        val count = m.optInt("count", 1).coerceIn(1, 100_000)
+        val totalBytes = m.optLong("bytes", size)
+        val name = rel.last()
+        val batchName = if (count == 1) name else Files.plural(count, "item")
         try {
-            val name = rel.last()
             val values = ContentValues().apply {
                 put(MediaStore.Downloads.DISPLAY_NAME, name)
                 put(MediaStore.Downloads.MIME_TYPE, Files.mimeOf(name))
@@ -888,14 +908,37 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
             // The row is pending and hidden until its stream is published: no stream, no row.
             val out = try { ctx.contentResolver.openOutputStream(uri)!! } catch (e: Exception) { runCatching { ctx.contentResolver.delete(uri, null, null) }; throw e }
             val f = InFile(id, name, size, batchId, uri, out)
-            inFiles[id] = f
+            val isGuest: Boolean
+            val registered = synchronized(fileLock) {
+                if (session !== mine || inFiles.containsKey(id)) {
+                    isGuest = false
+                    false
+                } else {
+                    batches.getOrPut(batchId) { Batch(batchId, count, totalBytes, false, batchName).apply { owner = peerId } }
+                    inFiles[id] = f
+                    isGuest = role == "guest"
+                    true
+                }
+            }
+            if (!registered) {
+                runCatching { out.close() }
+                runCatching { ctx.contentResolver.delete(uri, null, null) }
+                return
+            }
+            if (session !== mine) return
             send(msg("f.accept", "id" to id))
-            if (role == "guest") xfer.execute { get(f) }
+            if (isGuest) xfer.execute { get(f) }
             else if (size == 0L) work.execute { inFinish(f) }
         } catch (e: Exception) {
             Log.w("TwinDesk", "peer: offer: ${e.message}")
-            send(msg("f.cancel", "id" to id))
-            finished(b.id, false, null)
+            val failBatch = synchronized(fileLock) {
+                if (session !== mine) null
+                else batches.getOrPut(batchId) { Batch(batchId, count, totalBytes, false, batchName).apply { owner = peerId } }.id
+            }
+            if (failBatch != null) {
+                if (session === mine) send(msg("f.cancel", "id" to id))
+                finished(failBatch, false, null)
+            }
         }
     }
 
@@ -912,7 +955,10 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
                 receive(f, r.body.byteStream())
             }
         }.onFailure { Log.w("TwinDesk", "peer: fetch ${f.name}: ${it.message}") }.isSuccess
-        if (ok) inFinish(f) else { send(msg("f.cancel", "id" to f.id)); inFailed(f.id) }
+        if (ok) inFinish(f) else if (inFiles.remove(f.id, f)) {
+            send(msg("f.cancel", "id" to f.id))
+            failInFile(f)
+        }
     }
 
     private fun receive(f: InFile, s: InputStream) {
@@ -958,29 +1004,39 @@ class Peer(val core: Core) : PeerServer.Handler, Link.Events {
 
     private fun moved(batch: String, n: Long) {
         val b = batches[batch] ?: return
-        b.moved += n
-        val now = System.currentTimeMillis()
-        if (now - b.last < 400) return
-        b.last = now
-        Notify.files(ctx, b.key, if (b.up) tr("Sending {file} to {name}", "file" to b.name, "name" to peerName) else tr("Receiving {file} from {name}", "file" to b.name, "name" to peerName), "${Files.pct(b.moved, b.bytes)}%", Files.pct(b.moved, b.bytes), null, up = b.up)
-        core.changed()
+        val notified = synchronized(b) {
+            if (b.closed) return
+            b.moved += n
+            val now = System.currentTimeMillis()
+            if (now - b.last < 400) false
+            else {
+                b.last = now
+                Notify.files(ctx, b.key, if (b.up) tr("Sending {file} to {name}", "file" to b.name, "name" to peerName) else tr("Receiving {file} from {name}", "file" to b.name, "name" to peerName), "${Files.pct(b.moved, b.bytes)}%", Files.pct(b.moved, b.bytes), null, up = b.up)
+                true
+            }
+        }
+        if (notified) core.changed()
     }
 
     private fun finished(batch: String, ok: Boolean, placed: Pair<Uri, String>?) {
         val b = batches[batch] ?: return
+        val recordOk: Boolean
         synchronized(b) {
+            if (b.closed) return
             b.done++
             if (!ok) b.ok = false
             if (placed != null && b.count == 1) b.only = placed
             if (b.done < b.count) return
+            b.closed = true
+            batches.remove(batch, b)
+            recordOk = b.ok
+            if (b.up) Notify.files(ctx, b.key, if (b.ok) tr("Sent {file}", "file" to b.name) else tr("Not everything arrived"), tr("On {name}", "name" to peerName), null, null, up = true)
+            else {
+                val open = b.only?.let { Notify.viewIntent(it.first, it.second) } ?: Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                Notify.files(ctx, b.key, if (b.ok) tr("{what} from {from}", "what" to b.name, "from" to peerName) else tr("Some files didn’t arrive from {from}", "from" to peerName), if (b.ok) tr("In Downloads › TwinDesk. Tap to open.") else tr("{what} is incomplete", "what" to b.name), null, open)
+            }
         }
-        if (!batches.remove(batch, b)) return
-        if (b.ok) recordActivity(b.owner, "file", tr(if (b.up) "Sent {file}" else "Received {file}", "file" to b.name))
-        if (b.up) Notify.files(ctx, b.key, if (b.ok) tr("Sent {file}", "file" to b.name) else tr("Not everything arrived"), tr("On {name}", "name" to peerName), null, null, up = true)
-        else {
-            val open = b.only?.let { Notify.viewIntent(it.first, it.second) } ?: Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            Notify.files(ctx, b.key, if (b.ok) tr("{what} from {from}", "what" to b.name, "from" to peerName) else tr("Some files didn’t arrive from {from}", "from" to peerName), if (b.ok) tr("In Downloads › TwinDesk. Tap to open.") else tr("{what} is incomplete", "what" to b.name), null, open)
-        }
+        if (recordOk) recordActivity(b.owner, "file", tr(if (b.up) "Sent {file}" else "Received {file}", "file" to b.name))
         core.changed()
     }
 
