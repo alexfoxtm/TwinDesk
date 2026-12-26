@@ -21,7 +21,11 @@ final class Mirror: Feature {
     private static let pickerSeconds: TimeInterval = 30 // the existing window for the system picker
 
     private var listener: NWListener?
-    private var ext: NWConnection? // the broadcast extension, while it shares
+    private var ext: NWConnection? // main: control and lifecycle
+    // Only io touches the reader, its buffer and the packet caches. Stop and replacement
+    // synchronously retire it before returning. io never waits on main.
+    private var reader: NWConnection?
+    private var head = 0
     private var rx = Data()
     struct Request: Identifiable {
         let id = UUID()
@@ -49,6 +53,7 @@ final class Mirror: Feature {
     private func owns(_ session: UUID) -> Bool {
         core.link.q.sync { core.link.sessionID == session }
     }
+    private var connecting: NWConnection? // io only: cancelled even before .ready
     private var upload: NWConnection? // io only: the stream to the computer, while it goes
     private var uploadGen = 0 // main: which stream is current (an old one's end restarts nothing)
     private var inflight = 0 // io only: bytes handed to the connection, not sent yet
@@ -56,7 +61,11 @@ final class Mirror: Feature {
     private let io = DispatchQueue(label: "td.mirror")
     private var sessionPacket: Data? // the size packet: first in every new request
     private var configPacket: Data? // SPS/PPS: next, so the window can decode from the first frame
-    var peerTap: ((Data) -> Void)? // a phone watching (Peer.swift): every packet, as it comes
+    private var tap: ((Data) -> Void)? // io: PeerScreenOut queues each packet on its own queue
+    var peerTap: ((Data) -> Void)? {
+        get { io.sync { tap } }
+        set { io.sync { tap = newValue } }
+    }
     // Share was tapped and iOS's sheet is up (it takes the app out of focus): the session stays on
     // Wi-Fi meanwhile (Core.networkBusy), so the picture has a way once the broadcast starts.
     private static var now: DispatchTime { .now() }
@@ -125,21 +134,22 @@ final class Mirror: Feature {
         clearAcceptance()
         ext?.cancel()
         ext = c
-        rx = Data()
+        resetReader(c)
         c.stateUpdateHandler = { [weak self] st in
             switch st {
             case .failed, .cancelled: DispatchQueue.main.async { if self?.ext === c { self?.extGone() } }
             default: break
             }
         }
-        c.start(queue: .main)
+        c.start(queue: io)
         sharing = true
         if asking { Notifier.shared.cancel("share") }
         asking = false
         startUntil = DispatchTime(uptimeNanoseconds: 0)
         sendExt(["ack": 1]) // the extension knows the app has it (else it ends the broadcast, never recording for nothing)
         Background.shared.apply() // the app stays up while it relays the screen
-        read(c)
+        // Queue any upload replacement before the new reader can deliver packets.
+        defer { io.async { self.read(c) } }
         core.changed()
         // A phone holds the session (Peer, phone to phone: no computer then): the screen goes to it,
         // once it asks (screen.start) or at once if it asked before Share Screen was started.
@@ -198,31 +208,59 @@ final class Mirror: Feature {
         DispatchQueue.main.asyncAfter(deadline: .now() + 15, execute: w)
     }
 
+    private func resetReader(_ c: NWConnection?) {
+        io.sync {
+            reader = c
+            rx = Data()
+            head = 0
+            sessionPacket = nil
+            configPacket = nil
+        }
+    }
+
     private func read(_ c: NWConnection) {
+        guard reader === c else { return }
         c.receive(minimumIncompleteLength: 1, maximumLength: 1 << 20) { [weak self] data, _, done, err in
-            guard let self = self, self.ext === c else { return }
-            if let d = data { self.rx.append(d); self.parse() }
-            if done || err != nil { self.extGone(); return }
+            guard let self, self.reader === c else { return }
+            if let data { self.rx.append(data) }
+            if !self.parse(c) || done || err != nil {
+                DispatchQueue.main.async { if self.ext === c { self.extGone() } }
+                return
+            }
             self.read(c)
         }
     }
 
-    private func parse() {
-        while rx.count >= 5 {
-            let s = rx.startIndex
+    // io: slices share the burst. Compact only after draining all complete frames.
+    private func parse(_ c: NWConnection) -> Bool {
+        while rx.count - head >= 5 {
+            let s = head
             let n = Int(rx[s + 1]) << 24 | Int(rx[s + 2]) << 16 | Int(rx[s + 3]) << 8 | Int(rx[s + 4])
-            guard rx.count >= 5 + n else { return }
+            guard n <= PeerServer.maxPayload else { return false }
+            guard rx.count - s >= 5 + n else { break }
             let type = rx[s]
-            let body = rx.subdata(in: (s + 5)..<(s + 5 + n))
-            rx = rx.subdata(in: (s + 5 + n)..<rx.endIndex)
+            head += 5 + n
+            let body = rx[(s + 5)..<head]
             if type == 2 { packet(body); continue }
             guard type == 1, let m = (try? JSONSerialization.jsonObject(with: body)) as? JSON else { continue }
-            if m["stopped"] != nil { extGone(); return }
+            if m["stopped"] != nil { return false }
             if m["hello"] != nil {
-                size = (m.int("w"), m.int("h"), m.int("sw"), m.int("sh"))
-                sendState()
+                let size = (m.int("w"), m.int("h"), m.int("sw"), m.int("sh"))
+                DispatchQueue.main.async {
+                    guard self.ext === c else { return }
+                    self.size = size
+                    self.sendState()
+                }
             }
         }
+        if head == rx.count {
+            rx.removeAll(keepingCapacity: true)
+            head = 0
+        } else if head >= 65536 && head * 2 >= rx.count {
+            rx.removeSubrange(0..<head)
+            head = 0
+        }
+        return true
     }
 
     private func extGone() {
@@ -235,6 +273,7 @@ final class Mirror: Feature {
         Background.shared.apply()
         ext?.cancel()
         ext = nil
+        resetReader(nil)
         size = nil
         endUpload()
         if let request {
@@ -434,17 +473,18 @@ final class Mirror: Feature {
         let gen = uploadGen
         let head = "POST /twindesk/mirror HTTP/1.1\r\nHost: \(host):\(port)\r\nContent-Type: application/octet-stream\r\n"
             + "x-twindesk-mirror: \(request.key)\r\nTransfer-Encoding: chunked\r\n\r\n"
-        let first = [sessionPacket, configPacket].compactMap { $0 }
         c.stateUpdateHandler = { [weak self] st in
             guard let self = self else { return }
             switch st {
             case .ready:
+                guard self.connecting === c else { return }
+                self.connecting = nil
                 c.send(content: Data(head.utf8), completion: .contentProcessed { _ in })
                 self.upload = c
                 self.inflight = 0
                 self.skipToKey = true // from a keyframe on (the extension is asked for one)
-                for p in first { self.chunk(c, p) }
-                DispatchQueue.main.async { self.sendExt(["sync": 1]) }
+                for p in [self.sessionPacket, self.configPacket].compactMap({ $0 }) { self.chunk(c, p) }
+                DispatchQueue.main.async { if self.uploadGen == gen { self.sendExt(["sync": 1]) } }
                 self.drain(c, gen)
             case .failed(let e):
                 NSLog("TwinDesk: screen stream: %@", e.localizedDescription)
@@ -454,7 +494,10 @@ final class Mirror: Feature {
             default: break
             }
         }
-        c.start(queue: io)
+        io.async {
+            self.connecting = c
+            c.start(queue: self.io)
+        }
     }
 
     // The computer's answer: read and dropped; its end is the stream's.
@@ -467,7 +510,9 @@ final class Mirror: Feature {
 
     // io: gone (the computer closed it, the network dropped). Still sharing and still wanted: again.
     private func uploadEnded(_ c: NWConnection, _ gen: Int) {
-        if upload === c { upload = nil }
+        if connecting === c { connecting = nil }
+        else if upload === c { upload = nil }
+        else { return }
         DispatchQueue.main.async {
             guard gen == self.uploadGen else { return }
             NSLog("TwinDesk: screen stream ended")
@@ -480,6 +525,8 @@ final class Mirror: Feature {
     private func endUpload() {
         uploadGen += 1
         io.async {
+            self.connecting?.cancel()
+            self.connecting = nil
             guard let c = self.upload else { return }
             self.upload = nil
             c.send(content: Data("0\r\n\r\n".utf8), completion: .contentProcessed { _ in c.cancel() })
@@ -494,27 +541,31 @@ final class Mirror: Feature {
         d.append(contentsOf: [13, 10])
         let n = d.count
         inflight += n
-        c.send(content: d, completion: .contentProcessed { [weak self] _ in self?.io.async { self?.inflight -= n } })
+        c.send(content: d, completion: .contentProcessed { [weak self] _ in
+            guard let self, self.upload === c else { return }
+            self.inflight -= n
+        })
     }
 
-    // A packet from the extension: kept if it's the size or SPS/PPS, then on to the computer.
+    // io: keep independent copies only for the two long-lived decoder headers.
     private func packet(_ p: Data) {
         guard p.count >= 12 else { return }
-        peerTap?(p)
+        tap?(p)
         let b = p[p.startIndex]
-        if b & 0x80 != 0 { sessionPacket = p; configPacket = nil }
-        else if b & 0x40 != 0 { configPacket = p } // bit 62: config
-        io.async {
-            guard let c = self.upload else { return }
-            let special = b & 0xC0 != 0 // the size or SPS/PPS: always
-            let key = b & 0x20 != 0 // bit 61: a keyframe
-            // Behind by more than ~2 s of picture: frames dropped until a keyframe (asked for now).
-            if !special && self.inflight > 4 << 20 {
-                if !self.skipToKey { self.skipToKey = true; DispatchQueue.main.async { self.sendExt(["sync": 1]) } }
-                return
+        if b & 0x80 != 0 { sessionPacket = Data(p); configPacket = nil }
+        else if b & 0x40 != 0 { configPacket = Data(p) }
+        guard let c = upload else { return }
+        let special = b & 0xC0 != 0 // the size or SPS/PPS: always
+        let key = b & 0x20 != 0 // bit 61: a keyframe
+        // Behind by more than ~2 s of picture: frames dropped until a keyframe (asked for now).
+        if !special && inflight > 4 << 20 {
+            if !skipToKey, let reader {
+                skipToKey = true
+                DispatchQueue.main.async { if self.ext === reader { self.sendExt(["sync": 1]) } }
             }
-            if !special && self.skipToKey { if key { self.skipToKey = false } else { return } }
-            self.chunk(c, p)
+            return
         }
+        if !special && skipToKey { if key { skipToKey = false } else { return } }
+        chunk(c, p)
     }
 }

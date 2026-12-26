@@ -82,7 +82,9 @@ final class PeerServer {
     final class Conn {
         let c: NWConnection
         let q: DispatchQueue
-        var buf = Data()
+        private var buf = Data()
+        private var head = 0
+        var available: Int { buf.count - head }
         var address: String {
             if case .hostPort(let h, _) = c.endpoint {
                 switch h {
@@ -96,12 +98,23 @@ final class PeerServer {
         }
         init(_ c: NWConnection, _ q: DispatchQueue) { self.c = c; self.q = q }
 
-        // At least n bytes in buf (false: it closed first).
+        // Compact at a read boundary, after the caller has drained the burst.
+        private func compact() {
+            if head == buf.count {
+                buf.removeAll(keepingCapacity: true)
+                head = 0
+            } else if head >= 65536 && head * 2 >= buf.count {
+                buf.removeSubrange(0..<head)
+                head = 0
+            }
+        }
+
         func need(_ n: Int, _ done: @escaping (Bool) -> Void) {
-            if buf.count >= n { return done(true) }
-            c.receive(minimumIncompleteLength: 1, maximumLength: max(65536, n - buf.count)) { d, _, end, err in
-                if let d = d { self.buf.append(d) }
-                if self.buf.count >= n { return done(true) }
+            if available >= n { return done(true) }
+            compact()
+            c.receive(minimumIncompleteLength: 1, maximumLength: max(65536, n - available)) { d, _, end, err in
+                if let d { self.buf.append(d) }
+                if self.available >= n { return done(true) }
                 if end || err != nil { return done(false) }
                 self.need(n, done)
             }
@@ -109,37 +122,71 @@ final class PeerServer {
 
         // Some bytes: what's in buf, else what comes next (nil: closed).
         func some(_ max: Int, _ done: @escaping (Data?) -> Void) {
-            if !buf.isEmpty {
-                let n = min(max, buf.count)
-                let d = Data(buf.prefix(n))
-                buf = Data(buf.dropFirst(n))
-                return done(d)
-            }
+            if available > 0 { return done(take(min(max, available))) }
+            compact()
             c.receive(minimumIncompleteLength: 1, maximumLength: max) { d, _, end, err in
-                if let d = d, !d.isEmpty { return done(d) }
+                if let d, !d.isEmpty { return done(d) }
                 done(end || err != nil ? nil : Data())
             }
         }
 
         func take(_ n: Int) -> Data {
-            let d = Data(buf.prefix(n))
-            buf = Data(buf.dropFirst(n))
-            return d
+            let start = head
+            head += n
+            return buf[start..<head]
         }
 
-        // Up to "\r\n\r\n" (at most 16 KB).
-        func head(_ done: @escaping (String?) -> Void) {
-            if let r = buf.range(of: Data("\r\n\r\n".utf8)) {
-                let h = String(decoding: buf[buf.startIndex..<r.lowerBound], as: UTF8.self)
-                buf = Data(buf[r.upperBound...])
-                return done(h)
+        // Keep the overlap for a split delimiter, relative to the unread bytes so
+        // compaction between receives cannot invalidate the search position.
+        func through(_ delimiter: Data, from: Int = 0, _ done: @escaping (String?) -> Void) {
+            if let r = buf.range(of: delimiter, in: (head + from)..<buf.endIndex) {
+                guard r.lowerBound - head <= 16384 else { return done(nil) }
+                let text = String(decoding: buf[head..<r.lowerBound], as: UTF8.self)
+                head = r.upperBound
+                return done(text)
             }
-            if buf.count > 16384 { return done(nil) }
-            c.receive(minimumIncompleteLength: 1, maximumLength: 16384) { d, _, end, err in
-                if let d = d { self.buf.append(d) }
-                if self.buf.range(of: Data("\r\n\r\n".utf8)) == nil, end || err != nil { return done(nil) }
-                self.head(done)
+            guard available < 16384 + delimiter.count else { return done(nil) }
+            let resume = max(0, available - delimiter.count + 1)
+            need(available + 1) { ok in
+                if ok { self.through(delimiter, from: resume, done) } else { done(nil) }
             }
+        }
+
+        // Leave the entire header pending until the mask and payload are complete.
+        // A nil result needs more bytes. An impossible length closes the connection.
+        func nextFrame(remaining: Int) throws -> (fin: Bool, op: UInt8, data: Data)? {
+            guard available >= 2 else { return nil }
+            let first = buf[head], second = buf[head + 1]
+            let masked = second & 0x80 != 0
+            let short = Int(second & 0x7f)
+            let extra = short == 126 ? 2 : short == 127 ? 8 : 0
+            guard available >= 2 + extra else { return nil }
+            var len = short
+            if extra > 0 {
+                len = 0
+                for i in 0..<extra { len = len << 8 | Int(buf[head + 2 + i]) }
+            }
+            guard len >= 0, len <= remaining else { throw URLError(.dataLengthExceedsMaximum) }
+            let start = head + 2 + extra + (masked ? 4 : 0)
+            guard buf.count >= start + len else { return nil }
+            if masked && len > 0 {
+                buf.withUnsafeMutableBytes { (bytes: UnsafeMutableRawBufferPointer) in
+                    let mask = UInt64(bytes.loadUnaligned(fromByteOffset: start - 4, as: UInt32.self))
+                    let repeated = mask | (mask << 32)
+                    var i = 0
+                    while i + 8 <= len {
+                        let word = bytes.loadUnaligned(fromByteOffset: start + i, as: UInt64.self)
+                        bytes.storeBytes(of: word ^ repeated, toByteOffset: start + i, as: UInt64.self)
+                        i += 8
+                    }
+                    while i < len {
+                        bytes[start + i] ^= bytes[start - 4 + (i & 3)]
+                        i += 1
+                    }
+                }
+            }
+            head = start + len
+            return (first & 0x80 != 0, first & 0x0f, buf[start..<head])
         }
 
         func write(_ d: Data, _ done: ((Bool) -> Void)? = nil) {
@@ -153,7 +200,7 @@ final class PeerServer {
         let conn = Conn(c, q)
         c.stateUpdateHandler = { st in if case .failed = st { c.cancel() } }
         c.start(queue: q)
-        conn.head { [weak self] h in
+        conn.through(Data("\r\n\r\n".utf8)) { [weak self] h in
             guard let self = self, let h = h else { return conn.close() }
             var lines = h.components(separatedBy: "\r\n")
             let first = lines.removeFirst().split(separator: " ")
@@ -196,13 +243,17 @@ final class PeerServer {
         private func next(_ cb: @escaping (Data?, Bool) -> Void) {
             if done { return cb(nil, false) }
             if left == 0 && chunked { return chunkSize(cb) }
+            guard left > 0 else { return cb(nil, true) }
             conn.some(Int(min(left, 1 << 20))) { d in
                 guard let d = d else { return cb(nil, true) }
                 if d.isEmpty { return self.next(cb) }
                 self.left -= Int64(d.count)
                 if self.left == 0 && !self.chunked { self.done = true }
                 if self.left == 0 && self.chunked { // the chunk's CRLF
-                    self.conn.need(2) { ok in _ = self.conn.take(2); ok ? cb(d, false) : cb(nil, true) }
+                    self.conn.need(2) { ok in
+                        guard ok, self.conn.take(2) == Data("\r\n".utf8) else { return cb(nil, true) }
+                        cb(d, false)
+                    }
                     return
                 }
                 cb(d, false)
@@ -211,18 +262,21 @@ final class PeerServer {
 
         private func chunkSize(_ cb: @escaping (Data?, Bool) -> Void) {
             func line(_ got: @escaping (String?) -> Void) {
-                if let i = conn.buf.range(of: Data("\r\n".utf8)) {
-                    let s = String(decoding: conn.buf[conn.buf.startIndex..<i.lowerBound], as: UTF8.self)
-                    conn.buf = Data(conn.buf[i.upperBound...])
-                    return got(s)
-                }
-                conn.need(conn.buf.count + 1) { ok in ok ? line(got) : got(nil) }
+                conn.through(Data("\r\n".utf8), got)
             }
             line { s in
                 guard let s = s else { return cb(nil, true) }
-                let n = Int64(s.split(separator: ";").first.map { String($0).trimmingCharacters(in: .whitespaces) } ?? "", radix: 16) ?? 0
+                guard let size = s.split(separator: ";", omittingEmptySubsequences: false).first,
+                      let n = Int64(size.trimmingCharacters(in: .whitespaces), radix: 16), n >= 0 else { return cb(nil, true) }
                 if n == 0 {
-                    func trailers() { line { t in if let t = t, !t.isEmpty { trailers() } else { self.done = true; cb(nil, false) } } }
+                    func trailers() {
+                        line { t in
+                            guard let t else { return cb(nil, true) }
+                            if !t.isEmpty { return trailers() }
+                            self.done = true
+                            cb(nil, false)
+                        }
+                    }
                     return trailers()
                 }
                 self.left = n
@@ -301,44 +355,29 @@ final class PeerServer {
         var ended = false
         func end() { if !ended { ended = true; gone() } }
         func frame() {
-            conn.need(2) { ok in
-                guard ok else { return end() }
-                let b = conn.take(2)
-                let fin = b[0] & 0x80 != 0, op = b[0] & 0x0f, masked = b[1] & 0x80 != 0
-                let l7 = Int(b[1] & 0x7f)
-                let extra = l7 == 126 ? 2 : l7 == 127 ? 8 : 0
-                conn.need(extra + (masked ? 4 : 0)) { ok in
-                    guard ok else { return end() }
-                    var len = l7
-                    if extra > 0 { len = conn.take(extra).reduce(0) { $0 << 8 | Int($1) } }
-                    guard len >= 0, len <= Self.maxPayload, msg.count + len <= Self.maxPayload else { return end() }
-                    let mask = masked ? [UInt8](conn.take(4)) : []
-                    conn.need(len) { ok in
-                        guard ok else { return end() }
-                        var data = [UInt8](conn.take(len))
-                        if !mask.isEmpty { for i in data.indices { data[i] ^= mask[i & 3] } }
-                        ws.lastRx = Date()
-                        switch op {
-                        case 0x8: ws.close(); return end()
-                        case 0x9: ws.frame(0xA, Data(data))
-                        case 0xA: break
-                        case 0x0, 0x1, 0x2:
-                            if op != 0 { msg = Data(); msgOp = op }
-                            msg.append(contentsOf: data)
-                            if fin {
-                                if msgOp == 1, let h = self.handler {
-                                    let text = String(decoding: msg, as: UTF8.self)
-                                    DispatchQueue.main.async { h.wsText(ws, text) }
-                                }
-                                msg = Data()
-                                msgOp = 0
+            do {
+                while let (fin, op, data) = try conn.nextFrame(remaining: Self.maxPayload - msg.count) {
+                    ws.lastRx = Date()
+                    switch op {
+                    case 0x8: ws.close(); return end()
+                    case 0x9: ws.frame(0xA, data)
+                    case 0xA: break
+                    case 0x0, 0x1, 0x2:
+                        if op != 0 { msg = Data(); msgOp = op }
+                        if !fin || !msg.isEmpty { msg.append(data) }
+                        if fin {
+                            if msgOp == 1, let h = self.handler {
+                                let text = String(decoding: msg.isEmpty ? data : msg, as: UTF8.self)
+                                DispatchQueue.main.async { h.wsText(ws, text) }
                             }
-                        default: return end()
+                            msg = Data()
+                            msgOp = 0
                         }
-                        frame()
+                    default: return end()
                     }
                 }
-            }
+            } catch { return end() }
+            conn.need(conn.available + 1) { ok in ok ? frame() : end() }
         }
         frame()
     }

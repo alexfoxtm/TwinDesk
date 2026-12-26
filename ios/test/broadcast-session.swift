@@ -237,6 +237,26 @@ struct BroadcastSessionFixture {
             return cond()
         }
 
+        // A non-aligned second NAL and a PTS with flag bits set exercise the full
+        // wire layout. A truncated NAL must never emit a partial frame.
+        if let sb = encodedSample(.zero), let block = CMSampleBufferGetDataBuffer(sb) {
+            func framed(_ avcc: [UInt8]) -> Data? {
+                let result = avcc.withUnsafeBytes {
+                    CMBlockBufferReplaceDataBytes(with: $0.baseAddress!, blockBuffer: block,
+                                                  offsetIntoDestination: 0, dataLength: avcc.count)
+                }
+                precondition(result == noErr)
+                return SampleHandler.videoFrame(block, key: true, pts: 0xE102030405060708)
+            }
+            check(CMBlockBufferAppendMemoryBlock(block, memoryBlock: nil, length: 3,
+                  blockAllocator: kCFAllocatorDefault, customBlockSource: nil, offsetToData: 0,
+                  dataLength: 3, flags: 0) == noErr, "extend AVCC block")
+            let wire = framed([0, 0, 0, 1, 0x06, 0, 0, 0, 2, 0x65, 0x33])
+            check(wire == frame(2, Data([0x21, 2, 3, 4, 5, 6, 7, 8, 0, 0, 0, 11,
+                                        0, 0, 0, 1, 0x06, 0, 0, 0, 1, 0x65, 0x33])), "IDR wire bytes")
+            check(framed([0, 0, 0, 1, 0x06, 0, 0, 0, 3, 0x65, 0x33]) == nil, "truncated AVCC")
+        } else { check(false, "create AVCC block") }
+
         let app = AppPeer()
         do { try app.start() } catch {
             FileHandle.standardError.write(Data("broadcast-session: cannot listen on 47832: \(error)\n".utf8))
