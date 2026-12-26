@@ -179,6 +179,8 @@ async function race(name, body) {
     releaseOne();
     await warm;
     assert.strictEqual(f.installs.length, 1);
+    const failure = f.u.view;
+    assert.strictEqual(failure.installErrorSeq, 1);
     f.failOnce();
     const one = f.u.install();
     const two = f.u.install();
@@ -191,6 +193,8 @@ async function race(name, body) {
     assert.strictEqual(settled, true, 'both installs finished');
     await both;
     assert.strictEqual(f.installs.length, 2, 'the installer is dispatched once per transaction');
+    assert.strictEqual(f.u.view.installError, failure.installError);
+    assert.strictEqual(f.u.view.installErrorSeq, 2, 'joined retries publish one new failure');
   });
 
   // Regresses a refresh of A while its final hash is pending. Automatic B used to start, then A's

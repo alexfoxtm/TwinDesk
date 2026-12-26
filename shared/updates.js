@@ -300,6 +300,7 @@ class Updates {
       stage: '',
       progress: 0,
       installError: '',
+      installErrorSeq: 0,
       store: this.store,
     };
     this.file = '';
@@ -510,6 +511,7 @@ class Updates {
       this.log('update failed:', message);
       if (this.browserAttempt !== attempt || this.operation || this.status.stage === 'installing') return;
       attempt.error = message;
+      this.status.installErrorSeq++;
       this.onChange();
     }
   }
@@ -689,6 +691,7 @@ class Updates {
     );
     if (changedOffer) this.status.installError = '';
     if (changedOffer || 'stage' in fields) this.browserAttempt = null;
+    if (fields.installError) this.status.installErrorSeq++;
     Object.assign(this.status, fields);
     this.onChange();
   }
