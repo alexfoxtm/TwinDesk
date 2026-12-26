@@ -45,7 +45,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate, LaptopPowerAle
         n.userInfo = info
         if sound { n.sound = .default }
         if let t = thread { n.threadIdentifier = t }
-        if #available(iOS 15.0, *) { n.interruptionLevel = sound ? .active : .passive }
+        n.interruptionLevel = sound ? .active : .passive
         c.add(UNNotificationRequest(identifier: id, content: n, trigger: nil))
     }
 
@@ -127,7 +127,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate, LaptopPowerAle
         n.userInfo = ["laptop.owner": String(owner)]
         n.threadIdentifier = Self.laptopID
         if sound { n.sound = .default }
-        if #available(iOS 15.0, *) { n.interruptionLevel = .active }
+        n.interruptionLevel = .active
         // The center's answer, not the request: a rejected submission must not consume the
         // discharge. LaptopPower still checks the owner before latching.
         c.add(UNNotificationRequest(identifier: Self.laptopID, content: n, trigger: nil)) { error in
