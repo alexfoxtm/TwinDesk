@@ -109,6 +109,7 @@ let refreshBlePace = () => {};
 let dropRoom = null;
 let sharedFolderSettings = null;
 let tray = null;
+let trayKey = '';
 let appMenuKey = '';
 let lockKey = null; // the cursor lock key at home (shared/cursorlock.js)
 let jumpKeys = null; // jump shortcuts at home (shared/jumpkeys.js)
@@ -434,16 +435,17 @@ let sharingBy = ''; // the device whose screen.ctl started our sharing ('' = thi
 // To every connected device (each may watch this Mac's screen; the facade told the selected one only), once
 // per device and change.
 function sendScreenState() {
-  if (!svc || !hub) {
+  const ids = svc && hub && hub.bus.connectedIds();
+  if (svc && hub && !settings.sharing.on) sharingBy = '';
+  // No recipients: forget the last delivery before enumerating any displays.
+  if (!ids?.length) {
     screenStateKey = '';
     screenStateSockets.clear();
     return;
   }
-  if (!settings.sharing.on) sharingBy = '';
   // by: who asked for it. Only that device's Monitor 2 opens by itself; the others' would watch too, and
   // the picture went to whichever answered (a Monitor 2 on every computer of the mesh opened).
   const msg = { t: P.T.SCREEN_STATE, on: !!settings.sharing.on, mode: displayMode(), remote: settings.sharing.remote !== false, modes: ['extend', 'mirror'], extendFill: true, by: sharingBy };
-  const ids = hub.bus.connectedIds();
   // Displays & desktops (#264), per device: the read covers every display (it never opens Mission Control
   // nor changes a desktop, mac-helper Spaces.swift); each device's spaces and desktops are for the display
   // that device is shown. New viewers also get the targets they may assign to themselves.
@@ -752,7 +754,7 @@ function sendMenu(cmd) {
   else send();
 }
 
-function applyAppMenu(model) {
+function applyAppMenu(model, foundIds) {
   const template = appMenu.build(model, {
     isPackaged: app.isPackaged,
     about: () => goTab('about'),
@@ -763,10 +765,11 @@ function applyAppMenu(model) {
     openLogs: () => require('../../shared/applog.js').open(),
     send: sendMenu,
   });
-  const key = JSON.stringify(template);
+  // A different nearby device can have the same label. JSON omits its click handler.
+  const key = JSON.stringify([template, foundIds]);
   if (key === appMenuKey) return;
-  appMenuKey = key;
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+  appMenuKey = key;
 }
 
 // Settings (#238): its own window, opened with Command-comma, one per run. The pane is remembered
@@ -796,8 +799,16 @@ function updateTray() {
   const name = c ? c.name : t('the other computer');
   const k = settings.kvm;
   const where = svc?.kvm?.mode; // kvm.view also builds the window's portal list
-  tray.setToolTip(c ? `TwinDesk Fork: ${c.name}` : 'TwinDesk Fork');
   const found = (state.found || []).filter((d) => !c || d.id !== c.id);
+  const mode = settings.sharing.on && displayMode();
+  // Unrelated pushes must not close an open menu. Include the targets as well as their labels.
+  const key = JSON.stringify([c && [c.id, c.name, c.os, c.rttMs], id.macName, where, k.linked,
+    svc?.kvm?.locked, settings.keys.lockKeys, k.keyboard, k.driveOther, k.beDriven, settings.app.hud,
+    settings.sharing.on, mode, svc?.pcView.isOpen, settings.clipboard.enabled, settings.audio.send,
+    settings.files.dragEdge, settings.files.shortcuts, settings.files.copyKeys, settings.files.pasteKeys,
+    found.map((d) => [d.id, d.name, d.os]), updates && updates.status.available && updates.status.latest]);
+  if (key === trayKey) return;
+  tray.setToolTip(c ? `TwinDesk Fork: ${c.name}` : 'TwinDesk Fork');
   const other = c ? name : t('Other Computer');
   const model = {
     off: modulesAtStart, // General › Modules: menus of modules that are off aren't there
@@ -813,8 +824,8 @@ function updateTray() {
     popup: { checked: settings.app.hud !== false, set: (on) => actions.setApp({ hud: on }) },
     screen: [
       { label: t('Share Screen'), checked: settings.sharing.on, set: (on) => actions.setSharing(on) }, // in the mode picked here
-      { label: t('Extend'), checked: !!settings.sharing.on && displayMode() === 'extend', set: (on) => shareAs(on ? 'extend' : null) },
-      { label: t('Mirror'), checked: !!settings.sharing.on && displayMode() === 'mirror', set: (on) => shareAs(on ? 'mirror' : null) },
+      { label: t('Extend'), checked: mode === 'extend', set: (on) => shareAs(on ? 'extend' : null) },
+      { label: t('Mirror'), checked: mode === 'mirror', set: (on) => shareAs(on ? 'mirror' : null) },
       { sep: true },
       { label: t('Receive Screen'), checked: svc && svc.pcView.isOpen, set: (on) => (on ? actions.showPcView() : actions.closePcView()) },
     ],
@@ -833,8 +844,16 @@ function updateTray() {
     log: () => require('../../shared/applog.js').open(),
     quit: () => app.quit(),
   };
+  // Electron toggles a checkbox before the action can refuse or defer it.
+  // Reconcile both menus on the next push even if the settings stayed the same.
+  for (const item of [...Object.values(model), ...model.screen]) {
+    if (!item?.set) continue;
+    const set = item.set;
+    item.set = (on) => { trayKey = appMenuKey = ''; set(on); };
+  }
   tray.setContextMenu(Menu.buildFromTemplate(trayMenu.template(model)));
-  applyAppMenu(model);
+  applyAppMenu(model, found.map((d) => d.id));
+  trayKey = key;
 }
 
 app.whenReady().then(() => {
