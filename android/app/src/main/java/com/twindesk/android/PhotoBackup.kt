@@ -1082,7 +1082,6 @@ class PhotoBackup(core: Core) : Feature(core) {
         private const val ACK_MS = 60_000L
         private const val CAMERA = "DCIM/Camera/%"
         private const val SEP = "\u001f"
-        private val UNSAFE_NAME = Regex("[\\u0000-\\u001f<>:\"|?*]")
         private val SHA = Regex("^[0-9a-f]{64}$")
 
         private fun token(s: String) = s.length in 1..64 && s.all { it.isLetterOrDigit() || it == '.' || it == '_' || it == '-' }
@@ -1094,11 +1093,12 @@ class PhotoBackup(core: Core) : Feature(core) {
             return vol + SEP + ver + SEP + id
         }
 
-        private fun safeName(name: String): String {
-            var s = name.replace('\\', '/')
-            val slash = s.lastIndexOf('/')
-            if (slash >= 0) s = s.substring(slash + 1)
-            s = s.replace(UNSAFE_NAME, "").trim().trimStart('.')
+        private fun unsafeNameChar(c: Char) = c < ' ' || c in "<>:\"|?*"
+
+        internal fun safeName(name: String): String {
+            val leaf = name.substring(maxOf(name.lastIndexOf('/'), name.lastIndexOf('\\')) + 1)
+            val clean = if (leaf.any(::unsafeNameChar)) leaf.filterNot(::unsafeNameChar) else leaf
+            var s = clean.trim().trimStart('.')
             if (s.length > 120) {
                 val dot = s.lastIndexOf('.')
                 val ext = if (dot >= 0) s.substring(dot).take(12) else ""
