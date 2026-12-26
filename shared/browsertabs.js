@@ -1,8 +1,6 @@
 // TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE.
 // The address of the tab a browser window shows, from the browser's own files, for ReZume
-// (shared/rezume.js) where the window itself doesn't say it (Linux without the accessibility bus,
-// Firefox on the Mac, a Windows browser UI Automation can't read). Nothing to allow: the files are
-// the person's own.
+// (shared/rezume.js) where the window itself doesn't say it, as with Firefox on the Mac.
 //   Firefox: its session (sessionstore-backups/recovery.jsonlz4, mozLz4, written every 15 s): the
 //   tab whose title the window shows, else the selected tab of the selected window.
 //   Chromium browsers (Chrome, Edge, Brave, Vivaldi, Opera, Arc): the most recent page in History
@@ -14,32 +12,25 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const home = os.homedir();
-const plat = process.platform;
-const local = process.env.LOCALAPPDATA || path.join(home, 'AppData', 'Local');
-const roaming = process.env.APPDATA || path.join(home, 'AppData', 'Roaming');
-const macSupport = path.join(home, 'Library', 'Application Support');
-const xdgConfig = process.env.XDG_CONFIG_HOME || path.join(home, '.config');
+const macSupport = path.join(os.homedir(), 'Library', 'Application Support');
 
 // app (exe name, bundle id or window class) → where its profiles are, by browser.
 const BROWSERS = [
   { re: /firefox|org\.mozilla|^navigator$|librewolf|waterfox|zen/i, family: 'firefox',
-    roots: { win32: [path.join(roaming, 'Mozilla', 'Firefox', 'Profiles'), path.join(roaming, 'librewolf', 'Profiles'), path.join(roaming, 'zen', 'Profiles')],
-      darwin: [path.join(macSupport, 'Firefox', 'Profiles'), path.join(macSupport, 'zen', 'Profiles')],
-      linux: [path.join(home, '.mozilla', 'firefox'), path.join(home, 'snap', 'firefox', 'common', '.mozilla', 'firefox'), path.join(home, '.var', 'app', 'org.mozilla.firefox', '.mozilla', 'firefox'), path.join(home, '.librewolf')] } },
+    roots: [path.join(macSupport, 'Firefox', 'Profiles'), path.join(macSupport, 'zen', 'Profiles')] },
   { re: /msedge|microsoft[-.]?edge|edgemac/i, family: 'chromium',
-    roots: { win32: [path.join(local, 'Microsoft', 'Edge', 'User Data')], darwin: [path.join(macSupport, 'Microsoft Edge')], linux: [path.join(xdgConfig, 'microsoft-edge')] } },
+    roots: [path.join(macSupport, 'Microsoft Edge')] },
   { re: /brave/i, family: 'chromium',
-    roots: { win32: [path.join(local, 'BraveSoftware', 'Brave-Browser', 'User Data')], darwin: [path.join(macSupport, 'BraveSoftware', 'Brave-Browser')], linux: [path.join(xdgConfig, 'BraveSoftware', 'Brave-Browser'), path.join(home, '.var', 'app', 'com.brave.Browser', 'config', 'BraveSoftware', 'Brave-Browser')] } },
+    roots: [path.join(macSupport, 'BraveSoftware', 'Brave-Browser')] },
   { re: /vivaldi/i, family: 'chromium',
-    roots: { win32: [path.join(local, 'Vivaldi', 'User Data')], darwin: [path.join(macSupport, 'Vivaldi')], linux: [path.join(xdgConfig, 'vivaldi')] } },
+    roots: [path.join(macSupport, 'Vivaldi')] },
   { re: /opera/i, family: 'chromium', single: true,
-    roots: { win32: [path.join(roaming, 'Opera Software', 'Opera Stable')], darwin: [path.join(macSupport, 'com.operasoftware.Opera')], linux: [path.join(xdgConfig, 'opera')] } },
-  { re: /thebrowser|^arc$/i, family: 'chromium', roots: { darwin: [path.join(macSupport, 'Arc', 'User Data')], win32: [] , linux: [] } },
+    roots: [path.join(macSupport, 'com.operasoftware.Opera')] },
+  { re: /thebrowser|^arc$/i, family: 'chromium', roots: [path.join(macSupport, 'Arc', 'User Data')] },
   { re: /chromium/i, family: 'chromium',
-    roots: { win32: [path.join(local, 'Chromium', 'User Data')], darwin: [path.join(macSupport, 'Chromium')], linux: [path.join(xdgConfig, 'chromium'), path.join(home, 'snap', 'chromium', 'common', 'chromium'), path.join(home, '.var', 'app', 'org.chromium.Chromium', 'config', 'chromium')] } },
+    roots: [path.join(macSupport, 'Chromium')] },
   { re: /chrome/i, family: 'chromium',
-    roots: { win32: [path.join(local, 'Google', 'Chrome', 'User Data')], darwin: [path.join(macSupport, 'Google', 'Chrome')], linux: [path.join(xdgConfig, 'google-chrome'), path.join(home, '.var', 'app', 'com.google.Chrome', 'config', 'google-chrome')] } },
+    roots: [path.join(macSupport, 'Google', 'Chrome')] },
 ];
 
 const browserOf = (app) => BROWSERS.find((b) => b.re.test(String(app || ''))) || null;
@@ -127,9 +118,8 @@ function firefoxTab(roots, windowTitle) {
 
 let crCache = { file: '', at: 0, rows: [] };
 function chromiumRows(b) {
-  const roots = b.roots[plat] || [];
   const files = [];
-  for (const r of roots) {
+  for (const r of b.roots) {
     if (b.single) files.push(path.join(r, 'History'));
     else for (const prof of dirs(r)) files.push(path.join(prof, 'History'));
   }
@@ -157,7 +147,7 @@ function tabOf(app, windowTitle) {
   const b = browserOf(app);
   if (!b) return null;
   try {
-    if (b.family === 'firefox') return firefoxTab(b.roots[plat] || [], windowTitle);
+    if (b.family === 'firefox') return firefoxTab(b.roots, windowTitle);
     const row = chromiumRows(b).find((r) => titleMatches(windowTitle, r.title));
     return row ? { url: row.url, title: row.title } : null;
   } catch (e) {

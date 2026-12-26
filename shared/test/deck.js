@@ -356,38 +356,23 @@ const fakeSys = {
   assert.strictEqual(calls[3][0], 'frame', 'Mac maximize: the whole display');
   assert.strictEqual(calls.length, 4, 'nothing else');
   fakeSys.wins = realWins;
-  // Windows: a program matched to the Start menu app that starts it, nothing else.
-  const opened = [];
-  const wd = new Deck({ platform: 'win', server: new EventEmitter(), load: () => null, save: () => {}, helper: fakeHelper, onChange: () => {},
-    sys: { ...fakeSys, apps: async () => [{ id: '{6D809377-6AF0-444B-8957-A3773F02200E}\\Google\\Chrome\\Application\\chrome.exe', name: 'Chrome' }, { id: 'Microsoft.WindowsCalculator_8wekyb3d8bbwe!App', name: 'Calculator' }], openApp: async (id) => opened.push(id) } });
-  await wd._launch('C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe');
-  await wd._launch('Microsoft.WindowsCalculator_8wekyb3d8bbwe!App');
-  await assert.rejects(wd._launch('C:\\Users\\me\\evil.exe'));
-  assert.deepStrictEqual(opened, ['{6D809377-6AF0-444B-8957-A3773F02200E}\\Google\\Chrome\\Application\\chrome.exe', 'Microsoft.WindowsCalculator_8wekyb3d8bbwe!App']);
-  wd.shutdown();
 
   server.emit('closed');
   assert.deepStrictEqual(d.view().surface, []);
   assert.ok(changed > 0);
   for (const x of [...Deck.all]) x.shutdown();
 
-  // The rule: no command lines from the Deck, and nothing started on Windows but through the helper.
+  // The Deck never runs commands. System actions go through the Mac helper.
   const src = fs.readFileSync(path.join(__dirname, '..', 'deck-sys.js'), 'utf8') + fs.readFileSync(path.join(__dirname, '..', 'deck.js'), 'utf8');
   assert.ok(!/powershell|cmd\.exe|rundll32|wscript|cscript|mshta|reg\.exe|osascript|ExecutionPolicy|EncodedCommand|Add-Type/i.test(src), 'no shells or script hosts');
-  const sysSrc = fs.readFileSync(path.join(__dirname, '..', 'deck-sys.js'), 'utf8');
-  assert.ok(!/child_process/.test(fs.readFileSync(path.join(__dirname, '..', 'deck.js'), 'utf8')), 'the engine starts nothing');
-  assert.deepStrictEqual(sysSrc.match(/require\('child_process'\)/g), ["require('child_process')"]);
-  assert.strictEqual((sysSrc.match(/cp\.\w+/g) || []).join(), 'cp.execFile', 'only execFile, once, in run(): no shell, no spawn');
-  assert.ok(/shell:\s*false/.test(sysSrc), 'Linux tools run directly');
-  // run() is only reached on Linux: every call to it sits behind a Linux check in its method.
-  const winMac = sys('win', { helper: { request: async (c) => { throw new Error('helper: ' + c); } }, press: () => {} });
-  const ran = [];
-  require('child_process').execFile = (...a) => { ran.push(a[0]); a[a.length - 1](new Error('no')); };
-  for (const m of ['audio', 'bt', 'bright', 'state']) await winMac[m]().catch(() => {});
-  await winMac.volume({ level: 0.5 }).catch(() => {});
-  await winMac.sys('lock').catch(() => {});
-  await winMac.setBright('', 0.5).catch(() => {});
-  assert.deepStrictEqual(ran, [], 'Windows: nothing started, all through the helper');
+  assert.ok(!/child_process/.test(src), 'neither the engine nor its system layer starts a process');
+  const requests = [];
+  const mac = sys('mac', { helper: { request: async (cmd) => { requests.push(cmd); } }, press: () => {} });
+  for (const m of ['audio', 'bt', 'bright', 'state']) await mac[m]();
+  await mac.volume({ level: 0.5 });
+  await mac.sys('lock');
+  await mac.setBright('', 0.5);
+  assert.deepStrictEqual(requests, ['deckAudio', 'deckBt', 'deckBright', 'deckState', 'deckVolume', 'deckSys', 'deckBrightSet']);
 
   console.log('deck: ok');
 })().catch((e) => { console.error(e); process.exit(1); });

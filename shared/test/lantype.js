@@ -15,13 +15,12 @@ assert.strictEqual(ifaceFor('192.168.1.200', ifs), 'enp3s0');
 assert.strictEqual(ifaceFor('::ffff:10.0.4.4', ifs), 'wlan0');
 assert.strictEqual(ifaceFor('8.8.8.8', ifs), ''); // routed, not on a subnet here
 assert.strictEqual(ifaceFor('ble:aa:bb', ifs), ''); // Bluetooth
-assert.strictEqual(kindOf('Ethernet 2', 'win32'), 'Ethernet');
-assert.strictEqual(kindOf('Wi-Fi', 'win32'), 'Wi-Fi');
-assert.strictEqual(kindOf('WLAN', 'win32'), 'Wi-Fi');
-assert.strictEqual(kindOf('vEthernet (WSL)', 'win32'), 'Ethernet');
-assert.strictEqual(kindOf('', 'win32'), '');
-// Windows in Chinese names its adapters 以太网 / 以太网 3 and WLAN / 无线局域网: the cable was shown as Wi-Fi.
-assert.strictEqual(kindOf('以太网 3', 'win32'), 'Ethernet');
-assert.strictEqual(kindOf('以太网', 'win32'), 'Ethernet');
-assert.strictEqual(kindOf('无线局域网', 'win32'), 'Wi-Fi');
+const cp = require('child_process');
+const original = cp.execFile;
+try {
+  cp.execFile = (cmd, args, opts, done) => done(null, 'Hardware Port: Wi-Fi\nDevice: en0\nHardware Port: USB Ethernet\nDevice: en1\n');
+  assert.strictEqual(kindOf('en0'), 'Wi-Fi');
+  assert.strictEqual(kindOf('en1'), 'Ethernet');
+  assert.strictEqual(kindOf(''), '');
+} finally { cp.execFile = original; }
 console.log('lantype: ok');
