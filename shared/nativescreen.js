@@ -46,21 +46,25 @@ const live = new Map(); // key -> NativeScreen, while it waits for or takes its 
 // (System Settings › AirDrop & Handoff › AirPlay Receiver, listed under the Mac's name), opened
 // there when it's off, and the phone says to turn it on (want.airplayOff).
 let macAir = null;
-let macAirOff = false;
-function macAirplay() {
-  const { execFileSync, execFile } = require('child_process');
-  macAirOff = parseInt(require('os').release(), 10) < 21; // before macOS 12 (Darwin 21): no receiver to turn on
+async function macAirplay(current) {
+  const { execFile } = require('child_process');
+  const read = (file, args) => new Promise((resolve, reject) => {
+    execFile(file, args, { encoding: 'utf8', timeout: 2000 }, (error, stdout) => {
+      if (error) reject(error);
+      else resolve(stdout.trim());
+    });
+  });
+  let airplayOff = parseInt(require('os').release(), 10) < 21; // before macOS 12: no receiver to turn on
   try {
-    const on = execFileSync('defaults', ['read', 'com.apple.controlcenter', 'AirplayRecieverEnabled'], { encoding: 'utf8', timeout: 2000 }).trim();
-    if (on === '0') {
-      macAirOff = true;
+    const on = await read('defaults', ['read', 'com.apple.controlcenter', 'AirplayRecieverEnabled']);
+    if (on === '0' && current()) {
+      airplayOff = true;
       execFile('open', ['x-apple.systempreferences:com.apple.AirDrop-Handoff-Settings.extension'], () => {});
     }
   } catch (_) { /* never set: on (macOS's default) */ }
-  if (macAir == null) {
-    try { macAir = execFileSync('scutil', ['--get', 'ComputerName'], { encoding: 'utf8', timeout: 2000 }).trim(); } catch (_) { macAir = require('os').hostname().replace(/\.local$/, ''); }
-  }
-  return macAir;
+  // Share the name lookup between simultaneous windows. Receiver state is per request.
+  macAir ??= read('scutil', ['--get', 'ComputerName']).catch(() => require('os').hostname().replace(/\.local$/, ''));
+  return { airplay: await macAir, airplayOff };
 }
 
 class NativeScreen extends EventEmitter {
@@ -95,25 +99,39 @@ class NativeScreen extends EventEmitter {
       return Promise.reject(error);
     }
     live.set(this.secret, this);
-    let airplay = '';
-    macAirOff = false;
-    if (c.os === 'ios') {
-      try { airplay = NativeScreen.airplay ? NativeScreen.airplay() : process.platform === 'darwin' ? macAirplay() : ''; } catch (_) { airplay = ''; }
-    }
     return new Promise((resolve, reject) => {
       this._started = { resolve, reject };
-      this._timer = setTimeout(() => {
-        if (this.owns) this._send({ t: T.PHONE_MIRROR_WANT, on: false, key: this.secret });
-        this._fail(err('Start wasn’t tapped on the phone'));
-      }, START_MS);
-      const sent = this._send({
-        t: T.PHONE_MIRROR_WANT, on: true, key: this.secret,
-        maxSize: this.opts.maxSize || 0, bitrate: this.opts.videoBitRate || 8000000, fps: this.opts.maxFps || 60,
-        ...(airplay ? { airplay: String(airplay).slice(0, 100) } : {}),
-        ...(airplay && macAirOff ? { airplayOff: true } : {}),
-      });
-      if (this.owns && sent === false) this._fail(err('the connection closed'));
+      this._request(c).catch((e) => this._fail(e));
     });
+  }
+
+  async _request(c) {
+    let airplay = '', airplayOff = false;
+    if (c.os === 'ios') {
+      const current = () => {
+        const phone = this.server.current;
+        return phone?.os === 'ios' && phone.transport !== 'ble' && (this.owns ? this.owns() : phone === c);
+      };
+      try {
+        if (NativeScreen.airplay) airplay = NativeScreen.airplay();
+        else if (process.platform === 'darwin') {
+          ({ airplay, airplayOff } = await macAirplay(() => !this.closed && current()));
+        }
+      } catch (_) { /* offer native mirroring without AirPlay */ }
+      if (!this._started) return; // stopped while probing
+      if (!current()) throw err('the connection closed');
+    }
+    this._timer = setTimeout(() => {
+      if (this.owns) this._send({ t: T.PHONE_MIRROR_WANT, on: false, key: this.secret });
+      this._fail(err('Start wasn’t tapped on the phone'));
+    }, START_MS);
+    const sent = this._send({
+      t: T.PHONE_MIRROR_WANT, on: true, key: this.secret,
+      maxSize: this.opts.maxSize || 0, bitrate: this.opts.videoBitRate || 8000000, fps: this.opts.maxFps || 60,
+      ...(airplay ? { airplay: String(airplay).slice(0, 100) } : {}),
+      ...(airplay && airplayOff ? { airplayOff: true } : {}),
+    });
+    if (this.owns && sent === false) this._fail(err('the connection closed'));
   }
 
   _fail(e) {
@@ -156,38 +174,43 @@ class NativeScreen extends EventEmitter {
   _stream(req, res, routeCurrent) {
     if (this.req) this.req.destroy(); // a newer one replaces it
     this.req = req;
-    let buf = Buffer.alloc(0);
-    let need = 12;
-    let head = null;
+    const hdrBuf = Buffer.allocUnsafe(12);
+    let hdrPos = 0, framePos = 0;
+    let frameBuf = null, ptsFlags;
     req.on('data', (chunk) => {
       if (this.closed || this.req !== req || (this.owns && !this.owns()) ||
           (routeCurrent && !routeCurrent())) return req.destroy();
-      buf = buf.length ? Buffer.concat([buf, chunk]) : chunk;
-      while (buf.length >= need) {
-        if (!head) {
-          const h = buf.subarray(0, 12);
-          buf = buf.subarray(12);
-          if (h[0] & 0x80) {
-            const w = h.readUInt32BE(4);
-            const ht = h.readUInt32BE(8);
-            const size = screenSize(w, ht);
+      let off = 0;
+      while (off < chunk.length) {
+        if (!frameBuf) {
+          const take = Math.min(hdrBuf.length - hdrPos, chunk.length - off);
+          chunk.copy(hdrBuf, hdrPos, off, off + take);
+          off += take;
+          hdrPos += take;
+          if (hdrPos < hdrBuf.length) return;
+          hdrPos = 0;
+          if (hdrBuf[0] & 0x80) {
+            const size = screenSize(hdrBuf.readUInt32BE(4), hdrBuf.readUInt32BE(8));
             if (size) {
               this.packetSized = true;
               this._size(size);
             }
             continue;
           }
-          const size = h.readUInt32BE(8);
+          const size = hdrBuf.readUInt32BE(8);
           if (size > MAX_FRAME) return req.destroy();
-          head = { ptsFlags: h.readBigUInt64BE(0), size };
-          need = size;
-          continue;
+          ptsFlags = hdrBuf.readBigUInt64BE(0);
+          frameBuf = Buffer.allocUnsafe(size);
+          framePos = 0;
         }
-        const data = Buffer.from(buf.subarray(0, head.size)); // own copy: it goes to the window
-        buf = buf.subarray(head.size);
-        const f = head.ptsFlags;
-        head = null;
-        need = 12;
+        const take = Math.min(frameBuf.length - framePos, chunk.length - off);
+        chunk.copy(frameBuf, framePos, off, off + take);
+        off += take;
+        framePos += take;
+        if (framePos < frameBuf.length) return;
+        const data = frameBuf; // the window owns this complete frame
+        const f = ptsFlags;
+        frameBuf = null;
         this.emit('video', { config: !!(f & (1n << 62n)), key: !!(f & (1n << 61n)), pts: Number(f & ((1n << 61n) - 1n)), data });
       }
     });
