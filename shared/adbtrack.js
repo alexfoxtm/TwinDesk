@@ -17,8 +17,17 @@ const RETRY_MS = 5000;
 // "serial\tstate\n…" → [{serial, state}]
 // Split at the tab: an mDNS serial can have spaces ("adb-R5CT-x (2)._adb-tls-connect._tcp").
 function parse(text) {
-  return String(text).split('\n').map((l) => l.replace(/\r$/, '').split('\t')).filter((p) => p.length >= 2 && p[0].trim())
-    .map(([serial, state]) => ({ serial: serial.trim(), state: state.trim().split(/\s+/)[0] }));
+  const list = [];
+  for (const line of String(text).split('\n')) {
+    const tab = line.indexOf('\t');
+    if (tab < 1) continue;
+    const serial = line.slice(0, tab).trim();
+    if (!serial) continue;
+    const next = line.indexOf('\t', tab + 1);
+    const state = line.slice(tab + 1, next < 0 ? line.length : next).match(/\S+/);
+    list.push({ serial, state: state ? state[0] : '' });
+  }
+  return list;
 }
 
 // An adb host request: 4 hex digits of length, then the text.

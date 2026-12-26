@@ -702,9 +702,11 @@
       return a.length === b.length && nodeCrypto.timingSafeEqual(a, b);
     };
 
-    // Clipboard text that may be sent (UTF-8 size limit).
+    // UTF-8 takes 1–3 bytes per UTF-16 unit (4 per pair, 3 for a lone surrogate).
+    // Only strings between those bounds need a byte count.
     P.clipAllowed = (text) =>
-      typeof text === 'string' && Buffer.byteLength(text, 'utf8') <= P.CLIP_MAX_BYTES;
+      typeof text === 'string' && text.length <= P.CLIP_MAX_BYTES &&
+      (text.length * 3 <= P.CLIP_MAX_BYTES || Buffer.byteLength(text, 'utf8') <= P.CLIP_MAX_BYTES);
   }
 
   // Dev: TWINDESK_PING_MS pings the session more often, for finer RTT numbers

@@ -100,11 +100,16 @@ function clearCache(dir) {
 }
 
 function normalize(h) {
+  return settings(h, true);
+}
+
+function settings(h, includeRecords) {
   const out = { ...DEFAULTS };
   for (const k of Object.keys(DEFAULTS)) if (h && typeof h[k] === 'boolean') out[k] = h[k];
   // Multi-device: one shortcut for Send to (shared/jumpkeys.js valid(): 2 to 4 keys), local only.
   out.key = h && typeof h.key === 'string' && J.valid(h.key) ? h.key : '';
-  for (const k of Object.values(LISTS)) out[k] = records(h && h[k]);
+  // The view fills these slots with icon rows. Avoid building and sorting the lists twice.
+  for (const k of Object.values(LISTS)) out[k] = includeRecords ? records(h && h[k]) : undefined;
   // Multi-device: the device ReZume is with ({id, at}: when it was picked; shared/rezume-solo.js), or null.
   const w = h && h.with;
   out.with = w && typeof w.id === 'string' && w.id && w.id.length <= 64 ? { id: w.id, at: Number.isFinite(w.at) ? w.at : 0 } : null;
@@ -804,7 +809,7 @@ class ReZume extends EventEmitter {
     const i = this.incoming;
     const o = this.out;
     return {
-      ...normalize(c),
+      ...settings(c, false),
       windowApps: this._rows('windows'),
       fileApps: this._rows('files'),
       windowsHere: !!this.window && this._win('canSend') !== false, // this computer can send its windows
