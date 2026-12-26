@@ -1373,15 +1373,16 @@ struct DeckWindowSpace: View {
     // minimized windows; below, only when the picked app has more than one window, its windows.
     @ViewBuilder
     private func bar(_ c: Ctx, width: CGFloat) -> some View {
+        let showing = c.showing
         let mins = c.minWins
-        let itemW = min(96, max(62, width / CGFloat(max(1, c.showing.count + mins.count))))
+        let itemW = min(96, max(62, width / CGFloat(max(1, showing.count + mins.count))))
         let iconS = min(58, max(38, itemW * 0.62))
         let windows = (c.one?["windows"] as? [JSON]) ?? []
         VStack(alignment: .leading, spacing: 4) {
             if c.apps.isEmpty { Text(tr("No windows open")).font(.footnote).foregroundStyle(.secondary).padding(8) }
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 4) {
-                    ForEach(c.showing.indices, id: \.self) { i in appItem(c.showing[i], c, itemW, iconS, win: nil) }
+                    ForEach(showing.indices, id: \.self) { i in appItem(showing[i], c, itemW, iconS, win: nil) }
                     if !mins.isEmpty {
                         Rectangle().fill(Color.secondary.opacity(0.4)).frame(width: 1, height: iconS + 14).padding(.horizontal, 6)
                         ForEach(mins.indices, id: \.self) { i in appItem(mins[i].0, c, itemW, iconS, win: mins[i].1) }
@@ -1390,11 +1391,12 @@ struct DeckWindowSpace: View {
             }
             .scrollDisabled(drag != nil)
             if let one = c.one, windows.count > 1 {
+                let selectedID = windowOf(one, c.front)?.int64("wid")
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
                         ForEach(windows.indices, id: \.self) { i in
                             let x = windows[i]
-                            let on = x.int64("wid") == windowOf(one, c.front)?.int64("wid")
+                            let on = x.int64("wid") == selectedID
                             chip(x.str("title", max: 40).isEmpty ? tr("Window") : x.str("title", max: 40), on) { pref[one.str("key")] = x.int64("wid") }
                                 .opacity(x.bool("min") && !on ? 0.5 : 1)
                         }

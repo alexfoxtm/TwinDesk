@@ -17,6 +17,7 @@ struct HistoryView: View {
         let all = clip ? core.history.clip() : core.history.notifs()
         let t = q.trimmingCharacters(in: .whitespaces)
         let list = t.isEmpty ? all : all.filter { e in [e.text, e.title, e.app].contains { $0.localizedCaseInsensitiveContains(t) } }
+        let dates = HistoryDates()
         List {
             Section {
                 if list.isEmpty {
@@ -32,7 +33,7 @@ struct HistoryView: View {
                             Text(e.text).font(clip ? .body : .subheadline).foregroundStyle(clip ? TDColor.text : .secondary).lineLimit(3)
                         }
                         Text((clip ? (e.dir == "in" ? tr("From {name}", ["name": name]) : tr("To {name}", ["name": name])) + " · " : "")
-                             + ago(e.at) + (copyable ? tr(" · tap to copy") : ""))
+                             + dates.ago(e.at) + (copyable ? tr(" · tap to copy") : ""))
                             .font(.caption).foregroundStyle(.tertiary)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -60,11 +61,20 @@ struct HistoryView: View {
             ToolbarItem(placement: .destructiveAction) { if !all.isEmpty { Button(tr("Clear"), role: .destructive) { core.history.clear(what) } } }
         }
     }
+}
 
-    private func ago(_ at: Double) -> String {
-        let f = RelativeDateTimeFormatter()
-        f.unitsStyle = .short
-        return f.localizedString(for: Date(timeIntervalSince1970: at), relativeTo: Date())
+// Share the formatter only within this render. Each row still reads the clock when it appears.
+@MainActor private final class HistoryDates {
+    private let formatter = RelativeDateTimeFormatter()
+
+    init() {
+        formatter.unitsStyle = .short
+        formatter.locale = .autoupdatingCurrent
+        formatter.calendar = .autoupdatingCurrent
+    }
+
+    func ago(_ at: Double) -> String {
+        formatter.localizedString(for: Date(timeIntervalSince1970: at), relativeTo: Date())
     }
 }
 
