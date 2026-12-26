@@ -38,6 +38,8 @@ class Drop(core: Core) : Feature(core) {
         const val DEL = "drop.del"
         const val WHO = "drop.who"
         const val ACK = "drop.ack"
+        private val MESSAGE_TYPES = setOf(HI, MSGS, MSG, DEL, WHO, ACK)
+        private val MEMBER_OS = setOf("mac", "win", "linux", "android", "ios", "ipados")
         const val MAX_FILE = 5 * 1024 * 1024
         const val MAX_TEXT = 8000
         private const val KEEP = 300
@@ -335,7 +337,7 @@ class Drop(core: Core) : Feature(core) {
     override fun onMessage(t: String, m: JSONObject): Boolean = onMessage(t, m, null)
 
     fun onMessage(t: String, m: JSONObject, incoming: Link.TrustedRoute?): Boolean {
-        if (t !in setOf(HI, MSGS, MSG, DEL, WHO, ACK)) return false
+        if (t !in MESSAGE_TYPES) return false
         val owner = owner() ?: return true
         if (incoming == null || !owner.route.matches(incoming.marker, incoming.id, incoming.fp) || !current(owner)) return true
         when (t) {
@@ -369,7 +371,7 @@ class Drop(core: Core) : Feature(core) {
                     val name = item.opt("name") as? String ?: return true
                     val os = item.opt("os") as? String ?: return true
                     if (!ID.matches(id) || id == me || !ids.add(id) || name.isBlank() ||
-                        name.length > 128 || name.any { it.isISOControl() } || os !in setOf("mac", "win", "linux", "android", "ios", "ipados")) return true
+                        name.length > 128 || name.any { it.isISOControl() } || os !in MEMBER_OS) return true
                     list.add(Member(id, name, os, item.optBoolean("online")))
                 }
                 synchronized(this) { if (current(owner)) members = list }
