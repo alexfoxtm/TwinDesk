@@ -262,8 +262,9 @@ Editing the layout from the phone, the phone as an extra monitor, binary file ch
 
 ## The phone in the mesh (Android)
 
-While Overview or the share sheet is open, `MeshMgr.kt` sends `mesh.ask` to the connected computer
-and reads the computer list from `mesh.view`. Android ignores `mesh.intro.grant`.
+While Overview is open, `MeshMgr.kt` sends `mesh.ask` to the connected computer and reads the
+computer list from `mesh.view`; the share sheet reads `files.targets` via `Files.kt`. Android
+ignores `mesh.intro.grant`.
 
 ## A phone's files for another computer
 
