@@ -65,6 +65,13 @@
   }
   UI.arrangeHold(nav);
 
+  // Group membership is fixed at startup. Visibility still follows the current device.
+  const gapTabs = new Map();
+  for (const v of views.values()) if (v.gap) {
+    if (!gapTabs.has(v.gap)) gapTabs.set(v.gap, []);
+    gapTabs.get(v.gap).push(v.navBtn);
+  }
+
   function buildPage(def) {
     const page = el('section', { class: 'page', id: `page-${def.id}`, hidden: true, attrs: { role: 'tabpanel' } });
     const h1Text = el('span', { text: tr(def.heading || def.title) });
@@ -232,7 +239,8 @@
         if (description && v.descEl.textContent !== description) v.descEl.textContent = description;
         const hide = UI.tourPeek === v.def.id ? false : UI.webDev ? !v.def.web && !UI.WEB_KEEP.includes(v.def.id)
           : !!v.def.web || !!(v.def.hidden && v.def.hidden(s));
-        if (v.navBtn.parentElement) v.navBtn.parentElement.hidden = hide;
+        const row = v.navBtn.parentElement;
+        if (row && row.hidden !== hide) row.hidden = hide;
         // Hidden for the device now in session: its version of this page (shared/ui-kinds.js), else the start.
         if (hide && current === v && UI.tourPeek !== v.def.id) {
           if (v === origin?.source) show('connection', false); // a late selection cannot choose a different device page
@@ -245,9 +253,11 @@
     });
     sidebarPart(() => {
       // A group with every tab hidden takes its gap with it.
-      for (const v of views.values()) if (v.gap) v.gap.hidden = [...views.values()].every((x) => x.gap !== v.gap || !x.navBtn.parentElement || x.navBtn.parentElement.hidden);
-      const wdFirst = views.get('wd-overview'); // a web device's pages start the list: no gap above them
-      if (wdFirst && wdFirst.gap) wdFirst.gap.hidden = wdFirst.gap.hidden || !!UI.webDev;
+      const webGap = UI.webDev && views.get('wd-overview')?.gap; // no gap above the first web page
+      for (const [gap, tabs] of gapTabs) {
+        const hide = gap === webGap || tabs.every((btn) => !btn.parentElement || btn.parentElement.hidden);
+        if (gap.hidden !== hide) gap.hidden = hide;
+      }
       UI.meshRest(nav, views, s, computerPageVisible, openComputerPage);
     });
     sidebarPart(() => {
@@ -255,8 +265,10 @@
       for (const v of views.values()) {
         let b = v.def.badge ? v.def.badge(s) : v.def.phase ? `P${v.def.phase}` : '';
         if (b === 'on' && !linked(s) && !FeatureArt.FREE.includes(v.def.id)) b = 'warn'; // on, but nothing connected: it waits (yellow), it isn't working
-        v.stateEl.className = `state${b === 'on' ? ' on' : b === 'warn' ? ' warn' : ''}`;
-        v.stateEl.textContent = b === 'on' || b === 'warn' ? '' : tr(b || '');
+        const cls = `state${b === 'on' ? ' on' : b === 'warn' ? ' warn' : ''}`;
+        const text = b === 'on' || b === 'warn' ? '' : tr(b || '');
+        if (v.stateEl.className !== cls) v.stateEl.className = cls;
+        if (v.stateEl.textContent !== text) v.stateEl.textContent = text;
       }
     });
   }

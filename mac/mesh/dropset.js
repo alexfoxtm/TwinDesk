@@ -112,14 +112,25 @@ class DropSet extends EventEmitter {
   }
 
   get view() {
-    const views = this.units.map((d) => d.view);
-    const receiving = views.flatMap((v) => v.receiving).slice(0, 5);
+    const units = this.units;
+    const receiving = [], inBatches = [];
+    let receivingMore = 0, defaultFolder;
+    for (let i = 0; i < units.length; i++) {
+      const v = units[i].view;
+      if (i === 0) defaultFolder = v.defaultFolder;
+      receivingMore += v.receivingMore;
+      for (const file of v.receiving) {
+        if (receiving.length < 5) receiving.push(file);
+        else receivingMore++;
+      }
+      for (const batch of v.inBatches) inBatches.push(batch);
+    }
     return {
       receiving,
-      receivingMore: views.reduce((n, v) => n + v.receivingMore, 0) + Math.max(0, views.reduce((n, v) => n + v.receiving.length, 0) - receiving.length),
-      inBatches: views.flatMap((v) => v.inBatches),
+      receivingMore,
+      inBatches,
       recent: this.recent,
-      defaultFolder: views.length ? views[0].defaultFolder : require('path').join(require('os').homedir(), 'Downloads'),
+      defaultFolder: units.length ? defaultFolder : require('path').join(require('os').homedir(), 'Downloads'),
     };
   }
 }
