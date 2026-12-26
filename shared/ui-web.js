@@ -323,8 +323,18 @@
       const D = UI.deviceParts;
       const shortcuts = D.tilesCard(tr('Shortcuts'), { key: 'web.shortcuts', standard: { rows: 1,
         items: [{ id: 'files', s: 's' }, { id: 'p.wd-share', s: 's' }, { id: 'p.wd-drop', s: 's' }, { id: 'p.wd-clipboard', s: 's' }] } });
-      const webPages = (s) => UI.tabs.filter((x) => x.web && x.id !== 'wd-overview' && !x.navHidden)
-        .sort((x, y) => (x.order ?? 50) - (y.order ?? 50)).map((x) => D.pageTile(x.id, s)).filter(Boolean);
+      // pageTile builds a fresh SVG. Keep the page shortcuts while their labels, icons and availability match.
+      let pagesKey = '', pages;
+      const webPages = (s) => {
+        const tabs = UI.tabs.filter((x) => x.web && x.id !== 'wd-overview' && !x.navHidden)
+          .sort((x, y) => (x.order ?? 50) - (y.order ?? 50));
+        const key = JSON.stringify(tabs.map((x) => [x.id, tr(x.title), x.icon, x.color, !(x.hidden && x.hidden(s))]));
+        if (key !== pagesKey) {
+          pages = tabs.map((x) => D.pageTile(x.id, s)).filter(Boolean);
+          pagesKey = key;
+        }
+        return pages;
+      };
 
       // Drop and Send files on the left; the clipboard on the right.
       const dropList = el('div', { class: 'history web-ov-drop' });
@@ -357,7 +367,7 @@
         forgetRow = UI.row(tr('Forget this device'), tr('Removes the pairing on both devices, with its messages and file list. Connecting again requires a new pairing code.'), [UI.button(tr('Forget'), () => UI.webDev && api().webForget(UI.webDev), 'small')]),
       ]);
       body.append(hero, shortcuts.el, lower, pairCard);
-      const fact = (k, v) => (v ? [el('dt', { text: k }), el('dd', { text: v })] : []);
+      let factsKey = '';
       const tablet = (d) => /ipad|tablet|tab\b|pad/i.test(`${d.model || ''} ${d.os || ''}`);
       let dropKey = '';
       return (s) => {
@@ -404,13 +414,19 @@
         if (document.activeElement !== nameIn) nameIn.value = d.name;
         const alt = d.alerts || {};
         const notes = d.push ? [alt.clip && tr('Clipboard'), alt.drop && tr('Messages'), alt.files && tr('Files'), alt.notifs && tr('Notifications')].filter(Boolean).join(', ') || tr('None') : tr('Off');
-        facts.replaceChildren(
-          ...fact(tr('Address'), d.ip),
-          ...fact(tr('Connection'), d.online ? [d.link === 'USB-C' ? 'USB-C' : d.link ? tr(d.link) : '', d.secure ? tr('Secure') : tr('Not secure')].filter(Boolean).join(', ') : tr('Offline')),
-          ...fact(tr('Alerts'), notes),
-          ...fact(tr('Now'), d.watching ? (d.watching.mode === 'extend' ? tr('Extended screen') : tr('Mirroring screen')) : d.remote ? tr('Remote') : ''),
-          ...fact(tr('Paired'), d.pairedAt ? new Date(d.pairedAt).toLocaleDateString() : ''),
-        );
+        // Compare the displayed facts, including the translated labels and local pairing date.
+        const rows = [
+          [tr('Address'), d.ip],
+          [tr('Connection'), d.online ? [d.link === 'USB-C' ? 'USB-C' : d.link ? tr(d.link) : '', d.secure ? tr('Secure') : tr('Not secure')].filter(Boolean).join(', ') : tr('Offline')],
+          [tr('Alerts'), notes],
+          [tr('Now'), d.watching ? (d.watching.mode === 'extend' ? tr('Extended screen') : tr('Mirroring screen')) : d.remote ? tr('Remote') : ''],
+          [tr('Paired'), d.pairedAt ? new Date(d.pairedAt).toLocaleDateString() : ''],
+        ].filter(([, value]) => value);
+        const next = JSON.stringify(rows);
+        if (next !== factsKey) {
+          facts.replaceChildren(...rows.flatMap(([label, value]) => [el('dt', { text: label }), el('dd', { text: value })]));
+          factsKey = next;
+        }
       };
     },
   });
@@ -747,7 +763,6 @@
         const paths = api().pathsOf ? api().pathsOf(e.dataTransfer.files) : [];
         if (paths.length && UI.webDev) api().webSendFiles({ id: UI.webDev, paths, kind: 'drop' });
       });
-      const clock = (at) => (UI.clock ? UI.clock(at) : new Date(at).toLocaleString());
       let key = '';
       return (s) => {
         const d = UI.webDevOf(s);
@@ -759,6 +774,8 @@
         key = k;
         empty.hidden = chat.length > 0;
         const nodes = [];
+        const formats = {};
+        const clock = (at) => (UI.clock ? UI.clock(at, formats) : new Date(at).toLocaleString());
         let lastDay = '';
         for (const x of chat) {
           const day = new Date(x.at).toDateString();
