@@ -63,7 +63,9 @@ class ViewerQuickToolsTest {
     private fun saved(vararg off: String) = { key: String, default: Boolean -> if (key in off) false else default }
     private fun allowed(vararg off: String) = ViewerQuickTools.allowed(saved(*off))
     private fun used(row: QuickRow, labels: Map<String, Float>): Float {
-        val groups = row.inline.map { it.id in ViewerQuickTools.scalePresets }.distinct().size
+        val presets = row.inline.any { it.id in ViewerQuickTools.scalePresets }
+        val desktops = row.inline.any { it.id !in ViewerQuickTools.scalePresets }
+        val groups = (if (presets) 1 else 0) + (if (desktops) 1 else 0)
         return row.inline.sumOf { (labels[it.id] ?: ViewerQuickTools.TOOL_DP).toDouble() }.toFloat() +
             ViewerQuickTools.GROUP_GAP_DP * (if (groups == 0) 0 else groups + 1)
     }
@@ -112,8 +114,10 @@ class ViewerQuickToolsTest {
         val large = row(unfolded, wide)
         assertEquals(listOf("fill", "fit", "actual"), large.inline.map { it.id })
         assertTrue(large.spacesInMenu)
+        val line = tools()
+        val onRow = allowed()
         for (labels in listOf(english, german, wide)) for (buttons in 3..5) for (pane in 260..1100) {
-            val r = row(pane.toFloat(), labels, buttons)
+            val r = row(pane.toFloat(), labels, buttons, line, onRow)
             val room = ViewerQuickTools.room(pane.toFloat(), buttons)
             assertTrue("pane $pane, $buttons buttons", used(r, labels) <= maxOf(room, 0f))
             // Nothing is lost: what is not on the row is in a menu.
@@ -197,12 +201,15 @@ class ViewerQuickToolsTest {
     fun everySavedSetStaysInsideTheRowAndLosesNothing() {
         val sets = listOf(allowed(), allowed(ViewerQuickTools.BAR_PRESETS), allowed(ViewerQuickTools.BAR_DESKTOPS),
             allowed(ViewerQuickTools.BAR_PRESETS, ViewerQuickTools.BAR_DESKTOPS))
+        val line = tools()
+        val groups = listOf(ViewerQuickTools.GROUP_SCALE, ViewerQuickTools.GROUP_SPACES)
+        val desktops = listOf("prev", "next")
         for (onRow in sets) for (labels in listOf(english, german, wide)) for (buttons in 3..5) for (pane in 260..1100) {
-            val r = row(pane.toFloat(), labels, buttons, onRow = onRow)
+            val r = row(pane.toFloat(), labels, buttons, line, onRow)
             val room = ViewerQuickTools.room(pane.toFloat(), buttons)
             assertTrue("pane $pane, $buttons buttons", used(r, labels) <= maxOf(room, 0f))
-            for (group in listOf(ViewerQuickTools.GROUP_SCALE, ViewerQuickTools.GROUP_SPACES)) {
-                val ids = if (group == ViewerQuickTools.GROUP_SCALE) ViewerQuickTools.scalePresets else listOf("prev", "next")
+            for (group in groups) {
+                val ids = if (group == ViewerQuickTools.GROUP_SCALE) ViewerQuickTools.scalePresets else desktops
                 val inline = r.inline.any { it.id in ids }
                 val inMenu = if (group == ViewerQuickTools.GROUP_SCALE) r.scaleInMenu else r.spacesInMenu
                 // Present in tools(): exactly one of the row and its menu, never neither and never both.

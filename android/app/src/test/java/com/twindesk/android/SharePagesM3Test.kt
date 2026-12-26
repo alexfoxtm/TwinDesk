@@ -11,24 +11,25 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SharePagesM3Test {
-    // Every page in #233's area, and the shared card only those pages show (HistoryCard).
-    private fun pages(): List<Pair<String, String>> {
-        val main = File(appDir(), "src/main/java/com/twindesk/android/MainActivity.kt").readText()
-        return listOf(
+    @Test
+    fun sharePagesUseTheMaterial3Rows() {
+        // Every page in #233's area, and the shared card only those pages show (HistoryCard).
+        val dir = File(appDir(), "src/main/java/com/twindesk/android")
+        val main = File(dir, "MainActivity.kt").readText()
+        val drop = File(dir, "DropPage.kt").readText()
+        val activity = File(dir, "ActivityPage.kt").readText()
+        val history = File(dir, "HistoryView.kt").readText()
+        fun pages() = listOf(
             "ReZume" to section(main, "private fun RezumePage(", "\n@Composable\nprivate fun RemotePage"),
             "Clipboard" to section(main, "private fun ClipboardPage(", "\n@Composable\nprivate fun NotificationsPage"),
             "Notifications" to section(main, "private fun NotificationsPage(", "\n// Silence together"),
             "Silence together" to section(main, "private fun SilenceCard(", "\n// ---- Files ----"),
             "Files" to section(main, "private fun FilesPage(", "\n// Files waiting to go"),
             "Waiting to send" to section(main, "private fun WaitingToSend(", "\n// ---- Sound ----"),
-            "Drop" to File(appDir(), "src/main/java/com/twindesk/android/DropPage.kt").readText(),
-            "Activity" to File(appDir(), "src/main/java/com/twindesk/android/ActivityPage.kt").readText(),
-            "History card" to section(File(appDir(), "src/main/java/com/twindesk/android/HistoryView.kt").readText(), "fun HistoryCard(", null),
+            "Drop" to drop,
+            "Activity" to activity,
+            "History card" to section(history, "fun HistoryCard(", null),
         )
-    }
-
-    @Test
-    fun sharePagesUseTheMaterial3Rows() {
         for ((name, body) in pages()) {
             assertFalse(
                 "$name still draws a Mac card, row or switch",
