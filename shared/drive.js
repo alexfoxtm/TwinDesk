@@ -55,12 +55,10 @@ const WATCH_DEBOUNCE_MS = 1500;
 const SAVE_MS = 1000;
 
 // Never synced: system clutter, office lock files, unfinished downloads, our own temp folder.
-const IGNORE = [
-  /^\.twindesk$/, /^\.DS_Store$/, /^\._/, /^Thumbs\.db$/i, /^desktop\.ini$/i, /^Icon\r$/,
-  /^~\$/, /^\.~lock\..*#$/, /\.(crdownload|part|partial|download)$/i, /^\.Trash/, /^\$RECYCLE\.BIN$/i,
-  /^System Volume Information$/i, /^\.fseventsd$/, /^\.Spotlight-V100$/,
-];
-const ignored = (name) => IGNORE.some((r) => r.test(name));
+// Check each path component once per case policy. Sidecars, Office and Trash use prefixes.
+const IGNORE = /^(?:\.twindesk$|\.DS_Store$|\._|Icon\r$|~\$|\.~lock\..*#$|\.Trash|\.fseventsd$|\.Spotlight-V100$)/;
+const IGNORE_ICASE = /^(?:Thumbs\.db|desktop\.ini|\$RECYCLE\.BIN|System Volume Information)$|\.(?:crdownload|part|partial|download)$/i;
+const ignored = (name) => IGNORE.test(name) || IGNORE_ICASE.test(name);
 
 // Names Windows can't hold (the file stays on the devices that can, and is listed as skipped here).
 const WIN_BAD = /[<>:"|?*\u0000-\u001f]|[. ]$/;
@@ -114,7 +112,14 @@ function cleanV(v) {
 // 'eq', 'gt' (a newer), 'lt' (b newer) or 'cc' (concurrent: a conflict).
 function cmp(a, b) {
   let gt = false, lt = false;
-  for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
+  // Visit the union without building a Set for every file in the remote index.
+  for (const k of Object.keys(a)) {
+    const x = a[k] || 0, y = b[k] || 0;
+    if (x > y) gt = true;
+    else if (x < y) lt = true;
+  }
+  for (const k of Object.keys(b)) {
+    if (Object.prototype.propertyIsEnumerable.call(a, k)) continue;
     const x = a[k] || 0, y = b[k] || 0;
     if (x > y) gt = true;
     else if (x < y) lt = true;
@@ -549,7 +554,10 @@ class Drive extends EventEmitter {
 
   // Everything, for a device that just connected.
   entries() {
-    return [...this.index.values()].filter((e) => !this.skipped.has(e.p));
+    if (!this.skipped.size) return [...this.index.values()];
+    const entries = [];
+    for (const e of this.index.values()) if (!this.skipped.has(e.p)) entries.push(e);
+    return entries;
   }
 
   // Where this index is: {e: epoch, n: the last change's number}.
