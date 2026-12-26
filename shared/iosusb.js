@@ -167,35 +167,42 @@ class IosUsbScreen extends EventEmitter {
 
   // scrcpy's packets, as shared/nativescreen.js reads them.
   _read(stream) {
-    let buf = Buffer.alloc(0);
-    let need = 12;
-    let head = null;
+    const header = Buffer.allocUnsafe(12);
+    let used = 0;
+    let frame = null;
+    let ptsFlags;
     stream.on('data', (chunk) => {
-      buf = buf.length ? Buffer.concat([buf, chunk]) : chunk;
-      while (buf.length >= need) {
-        if (!head) {
-          const h = buf.subarray(0, 12);
-          buf = buf.subarray(12);
-          if (h[0] & 0x80) {
-            const w = h.readUInt32BE(4);
-            const ht = h.readUInt32BE(8);
+      let off = 0;
+      while (off < chunk.length) {
+        if (!frame) {
+          const n = chunk.copy(header, used, off);
+          off += n;
+          used += n;
+          if (used < header.length) return;
+          used = 0;
+          if (header[0] & 0x80) {
+            const w = header.readUInt32BE(4);
+            const ht = header.readUInt32BE(8);
             if (w > 0 && ht > 0 && w < 16384 && ht < 16384) {
               this.size = { width: w, height: ht };
               this.emit('size', this.size);
             }
             continue;
           }
-          const size = h.readUInt32BE(8);
+          const size = header.readUInt32BE(8);
           if (size > MAX_FRAME) return this.stop();
-          head = { ptsFlags: h.readBigUInt64BE(0), size };
-          need = size;
-          continue;
+          ptsFlags = header.readBigUInt64BE(0);
+          frame = Buffer.allocUnsafe(size);
         }
-        const data = Buffer.from(buf.subarray(0, head.size));
-        buf = buf.subarray(head.size);
-        const f = head.ptsFlags;
-        head = null;
-        need = 12;
+        // Fill the viewer's own buffer once, even for a keyframe split across many reads.
+        const n = chunk.copy(frame, used, off);
+        off += n;
+        used += n;
+        if (used < frame.length) return;
+        const data = frame;
+        const f = ptsFlags;
+        frame = null;
+        used = 0;
         const config = !!(f & (1n << 62n));
         if (config) this.config = data; // the latest parameter sets: a viewer that comes later starts with them (shared/phone-relay.js)
         this.emit('video', { config, key: !!(f & (1n << 61n)), pts: Number(f & ((1n << 61n) - 1n)), data });
