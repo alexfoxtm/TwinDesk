@@ -88,7 +88,11 @@ android {
     // The sharing tests build payloads at the protocol cap (MirrorDrag, base64 and JSON copies of
     // them), which need well over the default 512m worker heap; without this a later class can
     // run out of memory even though each test passes on its own.
-    testOptions.unitTests.all { it.maxHeapSize = "2g" }
+    testOptions.unitTests.all {
+        it.maxHeapSize = "2g"
+        // Overlap independent test classes, but bound the cost of duplicating Robolectric sandboxes.
+        it.maxParallelForks = (Runtime.getRuntime().availableProcessors() / 4).coerceIn(1, 3)
+    }
     buildFeatures {
         compose = true
         buildConfig = true
