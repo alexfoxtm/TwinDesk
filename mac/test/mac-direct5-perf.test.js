@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const fs = require('node:fs');
 const Module = require('node:module');
-const { test } = require('node:test');
+const { after, test } = require('node:test');
 const vm = require('node:vm');
 const P = require('../../shared/protocol');
 const { Phone } = require('../phone');
@@ -15,16 +15,18 @@ const screen = new EventEmitter();
 let text;
 const load = Module._load;
 let Displays, Clipboard;
+Module._load = function (name) {
+  if (name === 'electron') return { screen, clipboard: { readText: () => text } };
+  return load.apply(this, arguments);
+};
 try {
-  Module._load = function (name) {
-    if (name === 'electron') return { screen, clipboard: { readText: () => text } };
-    return load.apply(this, arguments);
-  };
   ({ Displays } = require('../displays'));
   ({ Clipboard } = require('../clipboard'));
-} finally {
+} catch (err) {
   Module._load = load;
+  throw err;
 }
+after(() => { Module._load = load; });
 
 test('live pongs skip phone discovery and each screen announcement uses one fresh inventory', () => {
   const main = fs.readFileSync(require.resolve('../main'), 'utf8');
