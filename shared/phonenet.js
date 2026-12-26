@@ -318,13 +318,22 @@ class PhoneNet extends EventEmitter {
   // Connection: close, so the next one comes on a new connection, perhaps to another host).
   _http(sock, first) {
     let buf = first;
+    let storage;
     const onData = (d) => {
-      buf = Buffer.concat([buf, d]);
-      if (buf.length > 65536) { sock.destroy(); return; }
-      go();
+      const used = buf.length;
+      const size = used + d.length;
+      if (size > 65536) { sock.destroy(); return; }
+      // Grow only for split requests. Never append into the socket's own buffer.
+      if (!storage || size > storage.length) {
+        storage = Buffer.alloc(Math.min(65536, Math.max(size, used * 2, 1024)));
+        buf.copy(storage);
+      }
+      d.copy(storage, used);
+      buf = storage.subarray(0, size);
+      go(Math.max(0, used - 3)); // the delimiter can straddle two chunks
     };
-    const go = () => {
-      const end = buf.indexOf('\r\n\r\n');
+    const go = (start = 0) => {
+      const end = buf.indexOf('\r\n\r\n', start);
       if (end < 0) return;
       sock.removeListener('data', onData);
       sock.pause();
