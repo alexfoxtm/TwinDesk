@@ -339,4 +339,4 @@ test('local portals between displays on this Mac: validation, warp without switc
   }
 });
 
-runTests(tests);
+runTests(tests, { virtualTime: true });

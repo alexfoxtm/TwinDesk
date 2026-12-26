@@ -47,8 +47,8 @@ const T = P.T;
 const NONE = { left: null, right: null, top: null, bottom: null };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Run fn with Date.now pinned to ms. The lock key's same-press gap is measured from Date.now, so
-// pinning it keeps the press below within the gap however long a loaded machine takes; timers and
-// the loopback sockets still run in real time.
+// pinning it keeps the press below within the gap however long a loaded machine takes. The fixture clock
+// resumes after the synchronous press, alongside real loopback I/O.
 function atTime(ms, fn) {
   const realNow = Date.now;
   Date.now = () => ms;
@@ -259,4 +259,4 @@ test('driven by the computer: its Scroll Lock is this Mac’s F14: it locks here
   }
 });
 
-runTests(tests);
+runTests(tests, { virtualTime: true });

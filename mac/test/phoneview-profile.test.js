@@ -90,6 +90,9 @@ const { PhoneBridge } = require('../phone-bridge');
 const { PhoneViews } = require('../phoneview');
 const { setupIpc } = require('../ipc');
 test.after(() => { Module._load = load; });
+// Advance the launch delay, queued window closes and polling on the same clock.
+const { startClock } = require('../mesh/test/lib/run.js');
+test.after(startClock());
 
 const main = readFileSync(require.resolve('../main'), 'utf8');
 const clickAt = main.indexOf('  svc.notifs.profileRequest =');

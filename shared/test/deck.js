@@ -171,6 +171,9 @@ const fakeSys = {
   url: async (u) => { calls.push(['url', u]); },
 };
 
+// Keep the tile, slider and macro delays on the same clock as the fixture deadlines.
+const { startClock } = require('../../mac/mesh/test/lib/run.js');
+const stopClock = startClock();
 (async () => {
   const server = new FakeServer();
   let settings = { deck: withPaths };
@@ -375,4 +378,4 @@ const fakeSys = {
   assert.deepStrictEqual(requests, ['deckAudio', 'deckBt', 'deckBright', 'deckState', 'deckVolume', 'deckSys', 'deckBrightSet']);
 
   console.log('deck: ok');
-})().catch((e) => { console.error(e); process.exit(1); });
+})().finally(stopClock).catch((e) => { console.error(e); process.exit(1); });

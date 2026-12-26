@@ -192,7 +192,8 @@ function hostFixture(platform, mesh) {
 }
 
 for (const platform of ['mac']) for (const mesh of [false, true]) {
-  test(`${platform} ${mesh ? 'Multi-device' : 'one-to-one'} server classifies close events`, () => {
+  test(`${platform} ${mesh ? 'Multi-device' : 'one-to-one'} server classifies close events`, (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
     const { server, socket, hello, close } = hostFixture(platform, mesh);
     const f = fixture();
     const classified = [];
@@ -242,6 +243,7 @@ for (const platform of ['mac']) for (const mesh of [false, true]) {
     const shuttingDown = hello();
     server.close();
     close(shuttingDown);
+    t.mock.timers.tick(1000); // Run the server's delayed socket terminations too.
     assert.equal(classified.at(-1), false);
     assert.equal(f.opens, 1);
   });
