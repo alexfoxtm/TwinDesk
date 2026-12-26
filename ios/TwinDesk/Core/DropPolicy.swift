@@ -10,12 +10,27 @@ enum DropPolicy {
         let at: Int64
     }
 
+    // Both wire alphabets are ASCII. Only device IDs allow dot and colon.
+    private static func validID(_ value: String, item: Bool) -> Bool {
+        guard ((item ? 8 : 1)...64).contains(value.utf8.count) else { return false }
+        var id = value
+        return id.withUTF8 { bytes in
+            bytes.allSatisfy {
+                switch $0 {
+                case 65...90, 97...122, 48...57, UInt8(ascii: "_"), UInt8(ascii: "-"): return true
+                case UInt8(ascii: "."), UInt8(ascii: ":"): return !item
+                default: return false
+                }
+            }
+        }
+    }
+
     static func isID(_ value: String) -> Bool {
-        value.range(of: #"^[A-Za-z0-9_.:-]{1,64}\z"#, options: .regularExpression) != nil
+        validID(value, item: false)
     }
 
     static func isItemID(_ value: String) -> Bool {
-        value.range(of: #"^[A-Za-z0-9_-]{8,64}\z"#, options: .regularExpression) != nil
+        validID(value, item: true)
     }
 
     static func maySelect(_ value: String, members: [String]) -> Bool {
