@@ -84,14 +84,46 @@ class Link extends EventEmitter {
     this._closeSocket();
   }
 
+  // The public host rows. pushState reads them on every change; the stored token and fingerprint stay out.
+  // An in-place rename or lastSeen still builds a new list. The previous list is left as it was.
+  _publicHosts() {
+    const hosts = this.hosts;
+    const prev = this._hostPub;
+    if (prev && prev.src === hosts && prev.n === hosts.length) {
+      let same = true;
+      for (let i = 0; i < hosts.length; i++) {
+        const h = hosts[i], row = prev.rows[i];
+        if (h.id !== row.id || h.name !== row.name || h.os !== row.os || h.address !== row.address || h.lastSeen !== row.lastSeen) { same = false; break; }
+      }
+      if (same) return prev.rows;
+    }
+    const rows = hosts.map(({ id, name, os, address, lastSeen }) => ({ id, name, os, address, lastSeen }));
+    this._hostPub = { src: hosts, n: hosts.length, rows };
+    return rows;
+  }
+
   view() {
     const said = this.stopped ? this.stopped.why !== 'local' : (this.asleep || !!this.busyBy);
+    const busy = this.authed ? '' : this.busyBy;
     const forHost = said && this.hosts.some((h) => h.id === this.saidBy) ? this.saidBy : '';
-    return {
-      status: { ...this.status, busy: this.authed ? '' : this.busyBy, forHost },
-      pairing: this.pairState ? { ...this.pairState } : null,
-      hosts: this.hosts.map(({ id, name, os, address, lastSeen }) => ({ id, name, os, address, lastSeen })),
+    const hosts = this._publicHosts();
+    const pair = this.pairState;
+    const cached = this._viewCache;
+    if (cached && cached.status === this.status && cached.busy === busy && cached.forHost === forHost && cached.hosts === hosts && cached.pair === pair) {
+      if (!pair) return cached.view;
+      const prev = cached.pairFields;
+      if (prev.phase === pair.phase && prev.code === pair.code && prev.error === pair.error && prev.address === pair.address && prev.port === pair.port && prev.name === pair.name) return cached.view;
+    }
+    const view = {
+      status: { ...this.status, busy, forHost },
+      pairing: pair ? { ...pair } : null,
+      hosts,
     };
+    this._viewCache = {
+      status: this.status, busy, forHost, hosts, pair, view,
+      pairFields: pair ? { phase: pair.phase, code: pair.code, error: pair.error, address: pair.address, port: pair.port, name: pair.name } : null,
+    };
+    return view;
   }
 
   send(obj) {

@@ -43,7 +43,43 @@ const ICONS = {
   fullkvm: 'M1.5 8.5h11v8h-11z M4 11.3h1 M7 11.3h1 M10 11.3h0 M5 13.9h4 M14 5h4.5v4.5H14z M15.1 5V3.9a1.15 1.15 0 0 1 2.3 0V5', // a keyboard and a padlock: Full KVM (the lock screen, admin prompts)
 };
 
-let namesSig = ''; // UI.names skips a whole-document pass when the peer text has not changed
+let namesPeer = null; // UI.names skips a whole-document pass when this peer and connection are current
+let namesConnected = false;
+// The last UI.peer answer. State pushes repeat the same computer, so names() can keep the
+// object it already painted. Callers only read the object.
+const peerMemo = { cache: null, os: undefined, raw: undefined, mac: undefined, platform: undefined, tv: undefined, locale: undefined, list: null };
+const PAIRED_PEER_FIELDS = ['os', 'name', 'lastSeen'];
+const HOST_PEER_FIELDS = ['id', 'os', 'name', 'lastSeen'];
+const KEY_SYM = { Control: '⌃', Alt: '⌥', Shift: '⇧', Command: '⌘', Scrolllock: 'Scroll Lock' };
+let keyLabelIn;
+let keyLabelOut;
+
+function peerStamp(rows, fields) {
+  const out = new Array(rows.length);
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    const stamp = new Array(fields.length);
+    for (let f = 0; f < fields.length; f++) {
+      const value = row && row[fields[f]];
+      stamp[f] = fields[f] === 'lastSeen' ? (value || 0) : value;
+    }
+    out[i] = stamp;
+  }
+  return out;
+}
+
+function peerStampMatch(stamps, rows, fields) {
+  if (!stamps || stamps.length !== rows.length) return false;
+  for (let i = 0; i < rows.length; i++) {
+    const stamp = stamps[i];
+    const row = rows[i];
+    for (let f = 0; f < fields.length; f++) {
+      const value = row && row[fields[f]];
+      if (stamp[f] !== (fields[f] === 'lastSeen' ? (value || 0) : value)) return false;
+    }
+  }
+  return true;
+}
 let rowLabelSeq = 0; // ids for row labels a control is named by (UI.row)
 const FORM_TAGS = new Set(['input', 'select', 'textarea', 'button']);
 const UI = {
@@ -209,7 +245,14 @@ const UI = {
       set(v) {
         if (document.activeElement === el) return;
         const s = String(v);
-        if (![...el.options].some((o) => o.value === s)) el.append(UI.el('option', { value: s, text: s }));
+        const opts = el.options;
+        for (let i = 0; i < opts.length; i++) {
+          if (opts[i].value === s) {
+            if (el.value !== s) el.value = s;
+            return;
+          }
+        }
+        el.append(UI.el('option', { value: s, text: s }));
         if (el.value !== s) el.value = s;
       },
     };
@@ -367,29 +410,54 @@ const UI = {
     const c = s && s.client;
     let os = c && c.os, name = c && c.name;
     if (!os && s) {
-      const all = [...(s.paired || []), ...((s.guest && s.guest.hosts) || [])].sort((a, b) => (b.lastSeen || 0) - (a.lastSeen || 0));
       const g = s.guest;
-      const shown = g && g.shown && g.hosts.find((h) => h.id === g.shown); // the one Take over goes to
-      if (shown || all[0]) ({ os, name } = shown || all[0]);
+      if (g && g.shown && !g.hosts) g.hosts.find((h) => h.id === g.shown); // the one Take over goes to
+      const paired = s.paired || [];
+      const hosts = (g && g.hosts) || [];
+      const shownId = (g && g.shown) || '';
+      const prev = peerMemo.list;
+      if (prev && prev.shownId === shownId && peerStampMatch(prev.paired, paired, PAIRED_PEER_FIELDS) && peerStampMatch(prev.hosts, hosts, HOST_PEER_FIELDS)) {
+        os = prev.os;
+        name = prev.name;
+      } else {
+        const all = [...paired, ...hosts].sort((a, b) => (b.lastSeen || 0) - (a.lastSeen || 0));
+        const shown = g && g.shown && g.hosts.find((h) => h.id === g.shown); // the one Take over goes to
+        if (shown || all[0]) ({ os, name } = shown || all[0]);
+        peerMemo.list = { shownId, os, name, paired: peerStamp(paired, PAIRED_PEER_FIELDS), hosts: peerStamp(hosts, HOST_PEER_FIELDS) };
+      }
     }
     os = os || 'win';
+    const raw = name || '';
+    const platform = (s && s.phone && s.phone.info && s.phone.info.platform) || '';
+    const tv = !!(UI.isTv && UI.isTv(s)); // TwinDesk TV: a phone for the protocol (shared/ui-kinds.js)
+    const mac = (s && s.macName) || '';
+    const locale = I18n.locale;
+    const memo = peerMemo;
+    if (memo.cache && memo.os === os && memo.raw === raw && memo.mac === mac && memo.platform === platform && memo.tv === tv && memo.locale === locale) return memo.cache;
     const same = os === 'mac';
     const phoneOs = os === 'android' || os === 'ios';
-    const pad = os === 'ios' && !!(s && s.phone && s.phone.info && s.phone.info.platform === 'ipados');
-    const tv = !!(UI.isTv && UI.isTv(s)); // TwinDesk TV: a phone for the protocol (shared/ui-kinds.js)
+    const pad = os === 'ios' && platform === 'ipados';
     const kind = os === 'linux' ? 'Linux' : same ? 'Mac' : os === 'ios' ? (pad ? 'iPad' : 'iPhone') : tv ? 'TV' : phoneOs ? I18n.t('Phone') : 'PC';
     // Computers are called by their names everywhere — this one by its own name, the
     // other by its name (or "the other computer" before anything was paired).
-    const me = (s && s.macName) || I18n.t('This Mac');
-    name = name || I18n.t('the other computer');
+    const me = mac || I18n.t('This Mac');
+    name = raw || I18n.t('the other computer');
     const Name = name.charAt(0).toUpperCase() + name.slice(1);
-    return {
+    const built = {
       os, same, kind, me, name, Name, phone: phoneOs, iphone: os === 'ios', tv, ico: tv ? 'tv' : os,
       there: name, here: me, meName: me, // older templates
       out: `${me} → ${name}`,
       in: `${name} → ${me}`,
       thereScreen: I18n.t('{name}’s screen', { name }),
     };
+    memo.cache = built;
+    memo.os = os;
+    memo.raw = raw;
+    memo.mac = mac;
+    memo.platform = platform;
+    memo.tv = tv;
+    memo.locale = locale;
+    return built;
   },
 
   // Playback of shared screens (both directions, the same on both computers via pair.sync):
@@ -465,10 +533,9 @@ const UI = {
   names(s, root) {
     const p = UI.peer(s);
     const connected = !!(s?.client || s?.phone?.connected);
-    const sig = JSON.stringify([p, connected]);
     const scope = root && root.querySelectorAll ? root : null;
-    if (!scope && sig === namesSig) return p;
-    if (!scope) namesSig = sig;
+    if (!scope && p === namesPeer && connected === namesConnected) return p;
+    if (!scope) { namesPeer = p; namesConnected = connected; }
     const q = (sel) => (scope || document).querySelectorAll(sel);
     for (const e of q('[data-side]')) e.textContent = p[e.dataset.side];
     for (const e of q('[data-os]')) e.className = `os-ico ${UI.osClass(p.ico || p.os)}`;
@@ -516,10 +583,14 @@ const UI = {
   },
 
 
-  // "Control+Alt+C" -> "⌃⌥C".
+  // "Control+Alt+C" -> "⌃⌥C". The cursor lock paints the same accelerator on every push.
   keysLabel(acc) {
-    const sym = { Control: '⌃', Alt: '⌥', Shift: '⇧', Command: '⌘', Scrolllock: 'Scroll Lock' };
-    return String(acc || '').split('+').map((p) => sym[p] || p).join('');
+    const raw = String(acc || '');
+    if (raw === keyLabelIn) return keyLabelOut;
+    const out = raw.split('+').map((p) => KEY_SYM[p] || p).join('');
+    keyLabelIn = raw;
+    keyLabelOut = out;
+    return out;
   },
 
   // A shortcut recorder: click, press the keys (with ⌃, ⌥ or ⌘), Esc cancels. onChange(accelerator).
