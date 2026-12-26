@@ -34,10 +34,13 @@ function fixture() {
     dropRoom: null, sharedFolderSettings: null, padShare: null, mgr: null, unlocker: null,
     dbg: null, localApi: null, rzKey: null, web: null, localsend: null, googleMessages: null,
     chats: null, devctl: null, phoneHub: null, folders: null, updates: null, pairSync: null,
-    meshView: null, settingsWin: null,
+    meshView: null, settingsWin: null, controlWatch: require('../win-watch').createWatch(),
+    onWatchEdge() {}, ipcMain: new (require('node:events').EventEmitter)(),
   };
   vm.runInNewContext([
     section('let pushQueued = false;', '// The ping time changes'),
+    section("ipcMain.on('control-visible'", 'function createWindow()'),
+    section('function noteControlVisible(', 'function dockIcon()'),
     section('const known = (pid)', 'meshLayoutApi = require('),
     'this.layoutSync = {', section('knownIds: () =>', 'myDisplays: () =>'),
     'state() { return this.knownIds().filter(this.online); } };',
@@ -77,10 +80,79 @@ test('a failed matrix leaves no stale roster for live layout reads or a destroye
   assert.equal(f.layoutSync.online('pc'), false);
   assert.deepEqual([...f.layoutSync.knownIds()], []);
   f.edges = null;
+  const reads = f.reads;
   f.pushState();
   f.win.isDestroyed = () => true;
   f.run();
   assert.equal(f.errors.length, 1);
   assert.deepEqual(f.sent, []);
-  assert.deepEqual([...f.state.layout], []);
+  assert.equal(f.reads, reads, 'no snapshot for a destroyed window');
+});
+
+test('hidden, minimized and covered pushes keep the tray, shortcuts and mesh live without snapshots', () => {
+  const f = fixture();
+  const calls = [];
+  const count = (name) => () => calls.push(name);
+  const connected = ['pc'];
+  f.peer = { current: { deviceId: 'pc', name: 'New' } };
+  f.discovery = { list: () => [{ id: 'found' }] };
+  f.settings = { kvm: { jumps: { pc: 'A' } }, keys: { lockKeys: 'B' }, rezume: { on: true, key: 'C' } };
+  f.hub.filesRelay = { refresh: count('relay') };
+  f.dropRoom = { state: count('drop') };
+  f.googleMessages = { sync: count('messages') };
+  f.chats = { sync: count('chats') };
+  f.applyShelfWatch = count('shelf');
+  f.svc = {
+    android: { refresh: count('android') },
+    kvm: { hub: { bus: { connectedIds: () => connected } } },
+    rzSolo: { id: () => 'pc' }, fileClip: { syncConnected: (on) => calls.push(on) },
+    stream: { syncScopedScreens: count('scoped') },
+  };
+  f.lockKey = { sync: (key) => calls.push(key) };
+  f.jumpKeys = { sync: (keys) => calls.push(keys.pc) };
+  f.rzKey = { sync: (keys) => calls.push(keys.rezume) };
+  f.pairSync = { check: count('pair') };
+  f.edges.tick = count('edges');
+  f.meshView = { tick: count('mesh') };
+  f.mgr = { tick: count('mgr') };
+  f.web = { hub: { screen: { video: true }, refreshScreen: count('web') } };
+  f.sendScreenState = count('screen');
+  f.updateTray = () => calls.push(f.state.client.name, f.state.found[0].id);
+  for (const mode of ['hidden', 'minimized', 'covered']) {
+    f.win.isVisible = () => mode !== 'hidden';
+    f.win.isMinimized = () => mode === 'minimized';
+    if (mode === 'covered') f.ipcMain.emit('control-visible', { sender: f.win.webContents }, false);
+    f.pushState();
+    f.run();
+    assert.deepEqual(f.errors, []);
+    assert.deepEqual(calls.splice(0).sort(), ['shelf', 'relay', 'android', 'A', 'B', 'C', true,
+      'drop', 'messages', 'chats', 'pair', 'edges', 'mesh', 'mgr', 'scoped', 'screen', 'web', 'New', 'found'].sort(), mode);
+    assert.equal(f.reads, 0);
+    assert.deepEqual(f.sent, []);
+  }
+});
+
+test('only Settings receives a covered update, then the current control page gets one fresh snapshot', () => {
+  const f = fixture();
+  const settings = [];
+  const report = (visible, sender = f.win.webContents) => f.ipcMain.emit('control-visible', { sender }, visible);
+  report(false);
+  f.settingsWin = { isOpen: () => true, send: (_, s) => settings.push(structuredClone(s)) };
+  f.peers = [{ id: 'pc', name: 'First' }];
+  f.pushState();
+  f.run();
+  assert.equal(settings[0].matrix, 'First');
+  assert.deepEqual(f.sent, []);
+  f.settingsWin = null;
+  f.peers = [{ id: 'pc', name: 'Latest' }];
+  report(true, {}); // an unrelated renderer cannot wake the control window
+  f.pushState();
+  f.run();
+  assert.deepEqual(f.sent, []);
+  report(true);
+  f.run();
+  report(true);
+  assert.deepEqual(f.sent.map((s) => s.matrix), ['Latest']);
+  assert.equal(f.reads, 2);
+  assert.deepEqual(f.errors, []);
 });

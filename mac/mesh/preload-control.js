@@ -42,6 +42,7 @@ const api = {
   textBackup: () => ipcRenderer.invoke('textBackup'), // shared/textbackup.js
   onState: (fn) => ipcRenderer.on('state', (_e, s) => fn(s)),
   onRtt: (fn) => ipcRenderer.on('rtt', (_e, m) => fn(m)), // the ping numbers alone (mac/rtt-send.js)
+  pageVisible: (v) => ipcRenderer.send('control-visible', v === true), // covered, hidden or minimized
   onShowUpdate: (fn) => ipcRenderer.on('show-update', () => fn()),
   onHub: (fn) => ipcRenderer.on('hub', (_e, m) => fn(m)), // the phone's answers for Calls, Messages and Photos
   onCamPreview: (fn) => ipcRenderer.on('vcam:preview', (_e, buf) => fn(buf)), // Camera › the picture (a JPEG)

@@ -101,6 +101,11 @@ const { MeshShadow } = require('../../shared/mesh-shadow.js');
 const { startDebug } = require('../../shared/debug-start.js');
 
 let win = null;
+const controlWatch = require('../win-watch').createWatch();
+const wakePace = require('../wake-pace');
+let onWatchEdge = () => {};
+let armPermissions = () => {};
+let refreshBlePace = () => {};
 let dropRoom = null;
 let sharedFolderSettings = null;
 let tray = null;
@@ -247,9 +252,48 @@ function viewPeer(pid) {
   return viewPeers ? viewPeers.get(pid) : hub.peers().find((p) => p.id === pid);
 }
 
+let snapshotPending = false;
 function publishState() {
-    state.drop = dropRoom?.state() || null;
-  if (sharedFolderSettings) Object.assign(state, sharedFolderSettings.snapshot());
+  // The tray and connected devices stay live even with both windows off screen.
+  state.drop = dropRoom?.state() || null; // also refreshes Drop routing policy
+  if (discovery) state.found = discovery.list();
+  const c = peer && peer.current;
+  state.client = c ? { id: c.deviceId, name: c.name, os: c.os, role: c.role, address: c.address, rttMs: c.rttMs, transport: c.transport || 'ip', embedded: !!c.embeddedPeer && peer.outbound?.(c) === c.ws } : null;
+  const kvm = svc && svc.kvm;
+  if (kvm) {
+    const connected = kvm.hub.bus.connectedIds().length > 0;
+    if (jumpKeys) jumpKeys.sync(connected ? settings.kvm.jumps : null);
+    if (lockKey) lockKey.sync(connected ? settings.keys.lockKeys : '');
+    svc.fileClip.syncConnected(connected);
+  }
+  // The ReZume shortcut: only while ReZume is on and its device is connected (the tray's Send to).
+  if (rzKey && svc && svc.rzSolo) rzKey.sync(settings.rezume.on && svc.rzSolo.id() && settings.rezume.key ? { rezume: settings.rezume.key } : null);
+  if (pairSync) pairSync.check();
+  if (edges) edges.tick(); // the matrix: ours to every device when it changed
+  if (meshView) meshView.tick(); // a laptop's battery, for the phones' list of the mesh
+  if (mgr) mgr.tick(); // mesh managers: what this Mac can do and granted
+  if (svc) svc.stream.syncScopedScreens();
+  sendScreenState();
+  if (web?.hub.screen.video) web.hub.refreshScreen();
+  updateTray();
+
+  const watching = controlWatch.watching(win);
+  controlWatch.mark(win);
+  const settingsOpen = settingsWin && settingsWin.isOpen();
+  snapshotPending = true;
+  if (!watching && !settingsOpen) {
+    // Their views normally sync the helper owner and each phone's message subscription.
+    if (googleMessages?.sync()) state.googleMessages = null;
+    chats?.sync();
+    return;
+  }
+  buildWindowState();
+  if (watching) win.webContents.send('state', state);
+  if (settingsOpen) settingsWin.send('state', state);
+}
+
+function buildWindowState() {
+    if (sharedFolderSettings) Object.assign(state, sharedFolderSettings.snapshot());
     // The address the other computer can reach, first (the UI shows only this one):
     // on the peer's network, then real adapters (en*), the default route, VPN tunnels and bridges last.
     const peerNet = String((peer && peer.current && peer.current.address) || '').replace(/^::ffff:/, '').split('.').slice(0, 3).join('.');
@@ -258,14 +302,10 @@ function publishState() {
     state.addresses = interfaces().sort((a, b) => rank(a) - rank(b)).map((i) => i.address);
     state.pairing = pairing ? pairing.pendingView() : null;
     state.paired = pairing ? pairing.list() : [];
-    if (discovery) {
-      state.discovery = { ...discovery.status };
-      state.found = discovery.list();
-    }
+    if (discovery) state.discovery = { ...discovery.status };
     if (links) state.guest = links.view();
     state.peers = hub ? hub.peers() : [];
     // The phones whose screen comes through another computer of the mesh (the sidebar opens it): iPhones on a USB cable, Android phones connected there.
-    if (svc && svc.android) svc.android.refresh(); // the Android phones we serve to the mesh, when that changed
     state.iosScreens = [...(svc && svc.ios ? svc.ios.screens().map((pid) => ({ id: pid, name: (mesh.known().find((x) => x.id === pid) || {}).name || 'iPhone', os: 'ios' })) : []), ...(svc && svc.android ? svc.android.screens() : [])];
     viewPeers = new Map(state.peers.map((p) => [p.id, p]));
     try {
@@ -274,8 +314,6 @@ function publishState() {
     } finally {
       viewPeers = null;
     }
-    const c = peer && peer.current;
-    state.client = c ? { id: c.deviceId, name: c.name, os: c.os, role: c.role, address: c.address, rttMs: c.rttMs, transport: c.transport || 'ip', embedded: !!c.embeddedPeer && peer.outbound?.(c) === c.ws } : null;
     state.doctorRoute = meshSession(hub)?.route;
     state.doctorEpoch = hub?.selected?.outboundEpoch || 0; // the connection generation: a replaced socket moves it
     const { helper, displays, stream, clipboard: clip, kvm } = svc || {};
@@ -318,14 +356,7 @@ function publishState() {
     if (kvm) state.input = kvm.view;
     // The device the pointer is with, for the Overview's sentence (not the selected one; docs/mesh-graph.md).
     if (kvm && state.input) { const ps = kvm.partner ? hub.sessions.get(kvm.partner) : null; state.input = { ...state.input, partnerName: ps ? ps.displayName() : '' }; }
-    if (kvm && jumpKeys) jumpKeys.sync(kvm.hub.bus.connectedIds().length > 0 ? settings.kvm.jumps : null); // jump shortcuts at home
-    // The ReZume shortcut: only while ReZume is on and its device is connected (the tray's Send to).
-    if (rzKey && svc && svc.rzSolo) rzKey.sync(settings.rezume.on && svc.rzSolo.id() && settings.rezume.key ? { rezume: settings.rezume.key } : null);
-    if (kvm && lockKey) {
-      lockKey.sync(kvm.hub.bus.connectedIds().length > 0 ? settings.keys.lockKeys : '');
-      state.input.lockError = lockKey.error;
-    }
-    if (kvm && svc) svc.fileClip.syncConnected(kvm.hub.bus.connectedIds().length > 0); // the file shortcuts too
+    if (kvm && lockKey) state.input.lockError = lockKey.error;
     if (svc) state.terminal = { ...settings.terminal, ...svc.terminal.view, toPc: svc.sshClient.view };
     if (svc && hub) state.termMesh = require('../../shared/term-mesh.js').termMeshView({ // the Terminal page's computers (shared/ui-term-mesh.js)
       selfId: state.macId, selfName: state.macName, consent, pairSync, names: termNames,
@@ -379,24 +410,14 @@ function publishState() {
     if (svc) state.drive = svc.drive ? svc.drive.view() : { on: false, folder: settings.drive.folder || require('path').join(require('os').homedir(), 'TwinDesk Drive'), custom: !!settings.drive.folder };
     state.folders = folders ? folders.view() : null; // File Sharing › Shared folders, and the Share folder sheet
     if (updates) state.updates = updates.view;
-    if (pairSync) pairSync.check();
-    if (edges) edges.tick(); // the matrix: ours to every device when it changed
-    if (meshView) meshView.tick(); // a laptop's battery, for the phones' list of the mesh
-    if (mgr) mgr.tick(); // mesh managers: what this Mac can do and granted
-    if (svc) svc.stream.syncScopedScreens();
-    sendScreenState();
-    if (web?.hub.screen.video) web.hub.refreshScreen();
-    if (win && !win.isDestroyed()) win.webContents.send('state', state);
-    if (settingsWin && settingsWin.isOpen()) settingsWin.send('state', state); // the Settings window's pages
-    updateTray();
+    snapshotPending = false;
 }
 
 // The ping time changes every second while connected: it goes alone, without rebuilding
 // and cloning the state or re-rendering the page (mac/rtt-send.js).
-const rttSend = new RttSend((m) => {
-  if (win && !win.isDestroyed()) win.webContents.send('rtt', m);
-});
+const rttSend = new RttSend((m) => win.webContents.send('rtt', m));
 function pushRtt(ctx) {
+  if (!controlWatch.watching(win)) return rttSend.reset();
   const id = (ctx && ctx.deviceId) || (peer && peer.current && peer.current.deviceId) || '';
   const rtt = ctx && ctx.rttMs != null ? ctx.rttMs : peer && peer.current ? peer.current.rttMs : null;
   const ph = svc && svc.phone && svc.phone.view.connected;
@@ -554,9 +575,11 @@ function refreshPermissions() {
       state.permissions.inputMonitoring = typeof r.inputMonitoring === 'boolean' ? r.inputMonitoring : null;
       state.permissions.location = r.location;
       setupSeen();
+      armPermissions();
       pushState();
     }, () => {});
   }
+  armPermissions();
   pushState();
 }
 
@@ -584,6 +607,11 @@ function applyLook() {
   Look.applyTheme(nativeTheme, settings.ui.theme);
   if (win && !win.isDestroyed()) win.setVibrancy(Look.style(settings.ui.style) === 'glass' ? null : 'sidebar');
 }
+
+ipcMain.on('control-visible', (event, visible) => {
+  if (!win || win.isDestroyed() || event.sender !== win.webContents) return;
+  noteControlVisible(visible === true);
+});
 
 function createWindow() {
   if (quitting) return;
@@ -625,16 +653,25 @@ function createWindow() {
     else showWindow();
   });
   // In the Dock and ⌘-Tab only while the window is open; menu bar only otherwise.
-  win.on('show', dockIcon);
-  win.on('hide', dockIcon);
-  win.on('closed', dockIcon);
-  win.on('focus', refreshPermissions);
+  win.on('show', () => { dockIcon(); noteControlVisible(null); });
+  win.on('hide', () => { dockIcon(); controlWatch.unsee(); onWatchEdge(); });
+  win.on('minimize', () => { controlWatch.unsee(); onWatchEdge(); });
+  win.on('restore', () => noteControlVisible(null));
+  win.on('closed', () => { controlWatch.reset(); onWatchEdge(); dockIcon(); });
+  win.on('focus', () => { refreshPermissions(); noteControlVisible(true); });
   win.on('close', (e) => {
     if (!quitting) {
       e.preventDefault();
       win.hide();
     }
   });
+}
+
+function noteControlVisible(visible) {
+  const was = controlWatch.watching(win);
+  const edge = controlWatch.note(win, visible);
+  if (edge) pushState();
+  if (edge || was !== controlWatch.watching(win)) onWatchEdge();
 }
 
 // In the Dock and ⌘-Tab while the main window or Settings (#238) is open and not hidden. A minimized
@@ -744,7 +781,7 @@ function openSettingsWindow(pane) {
       getLanguage: () => i18n.locale, // the window reads it from ?language=, as the main window does
       t,
       background: () => (nativeTheme.shouldUseDarkColors ? '#1e1e1f' : '#f2f2f5'),
-      onVisibility: (who) => dockIcon(who),
+      onVisibility: (who) => { dockIcon(who); onWatchEdge(); },
       onReady: () => pushState(), // the settings pages need the whole state
     });
   }
@@ -758,7 +795,7 @@ function updateTray() {
   const c = state.client;
   const name = c ? c.name : t('the other computer');
   const k = settings.kvm;
-  const where = state.input && state.input.where;
+  const where = svc?.kvm?.mode; // kvm.view also builds the window's portal list
   tray.setToolTip(c ? `TwinDesk Fork: ${c.name}` : 'TwinDesk Fork');
   const found = (state.found || []).filter((d) => !c || d.id !== c.id);
   const other = c ? name : t('Other Computer');
@@ -931,7 +968,7 @@ app.whenReady().then(() => {
     // A DevCtl per device (shared/devctl-mesh.js), each on its own peer: each device's Overview can reach
     // this Mac whichever device is selected here; Overview shows the selected device's.
     const { ScopedPhonePeer } = require('./phones');
-    const watching = () => !!(win && !win.isDestroyed() && win.isVisible() && !win.isMinimized()); // Overview may show the other side's controls (shared/devctl.js Looking)
+    const watching = () => controlWatch.watching(win); // Overview may show the other side's controls (shared/devctl.js Looking)
     const devLocal = new DevLocal();
     // Low laptop battery on connected phones (shared/laptop-power.js): one sampler, one delivery
     // route per socket. The server's ordinary pings carry it.
@@ -1664,7 +1701,9 @@ app.whenReady().then(() => {
   setupWeb();
   actions = setupIpc({ getControlWindow: () => win, iosScreen: (pid) => { const k = mesh.known().find((x) => x.id === pid); svc.phoneViews.openCable(pid, (k && k.name) || (k && k.os === P.OS.ANDROID ? 'Phone' : 'iPhone')); }, dbg: () => dbg, applyLocalApi, devctl: () => devctl, chats: () => chats, consent: () => consent, edges: () => edges, pairSync: () => pairSync, termNames: () => termNames, mgr: () => mgr, padShare: () => padShare, unlocker: () => unlocker,
     syncAction: (f, dir, on) => SYNC_ACTIONS[f] && SYNC_ACTIONS[f](dir, on), // the matrix: the selected device's cell is the settings
-    state, settings, pushState, onLanguage: changeLanguage, onLook: applyLook, t, server: peer, pairing, discovery, link: links, ...svc, hub, layoutSync, autoJoin, phoneHub: loadHub, showFileShelf, openSettingsWindow,
+    // getState can arrive before ready-to-show, including a launch into the menu bar.
+    get state() { if (snapshotPending) buildWindowState(); return state; },
+    settings, pushState, onLanguage: changeLanguage, onLook: applyLook, t, server: peer, pairing, discovery, link: links, ...svc, hub, layoutSync, autoJoin, phoneHub: loadHub, showFileShelf, openSettingsWindow,
     // From the Settings window: bring the main window forward, on a page or for the tour.
     showMainWindow: (tab) => { if (tab) goTab(tab); else showWindow(); },
     showTour: (what) => {
@@ -1731,23 +1770,40 @@ app.whenReady().then(() => {
   createWindow();
   refreshPermissions();
   if (process.env.MACSHARE_DEV_TEST) require('../dev/m2m')({ role: process.env.MACSHARE_DEV_TEST, svc, actions, link: links, pairing, peer });
-  readDefaultIf();
-  // Addresses change when the network does. The list is compared first (one getifaddrs, in this
-  // process): an unchanged network spawns no /sbin/route and rebuilds no state, as in Direct.
-  let addrKey = interfaces().map((i) => `${i.name}=${i.address}`).join(',');
-  setInterval(() => {
+  // Compare interfaces before spawning /sbin/route. Catch up on the first visible edge.
+  let addrKey = '';
+  let addrTimer = null;
+  let permTimer = null;
+  const watching = () => controlWatch.watching(win) || !!settingsWin?.isOpen();
+  const noteAddresses = () => {
     const key = interfaces().map((i) => `${i.name}=${i.address}`).join(',');
     if (key === addrKey) return;
     addrKey = key;
     readDefaultIf();
     pushState();
-  }, 5000);
-  // While Setup shows something missing, notice the grant without waiting for a window focus.
-  setInterval(() => {
-    const p = state.permissions;
-    const missing = p.screen !== 'granted' || !p.accessibility || p.inputMonitoring === false;
-    if (missing && win && !win.isDestroyed() && win.isVisible()) refreshPermissions();
-  }, 3000);
+  };
+  armPermissions = () => {
+    if (!wakePace.permShouldPoll({ visible: watching(), permissions: state.permissions })) {
+      clearInterval(permTimer);
+      permTimer = null;
+    } else if (!permTimer) {
+      permTimer = setInterval(refreshPermissions, 3000);
+      permTimer.unref();
+    }
+  };
+  onWatchEdge = () => {
+    if (!wakePace.addrShouldPoll({ windowWatching: watching() })) {
+      clearInterval(addrTimer);
+      addrTimer = null;
+    } else if (!addrTimer) {
+      noteAddresses();
+      addrTimer = setInterval(noteAddresses, 5000);
+      addrTimer.unref();
+    }
+    armPermissions();
+    refreshBlePace();
+  };
+  onWatchEdge();
 });
 
 // Not on one network: the session through Bluetooth (this Mac advertises; phones and PCs connect),
@@ -1795,7 +1851,10 @@ function setupNet() {
   // Looked for only while there's no session; Invite asks one to connect.
   svc.bleLook = new BleLook({ helper: svc.helper, self: () => ({ id: id.macId, name: id.macName.slice(0, 40), os: P.OS.MAC }) });
   svc.bleLook.on('change', pushState);
-  setInterval(() => {
+  let bleTimer = null;
+  let bleEvery = 0;
+  refreshBlePace = () => {
+    if (quitting) return;
     // The session on the same Wi-Fi a while (General's Turn off Bluetooth on Wi-Fi connections,
     // blepolicy.js wifiQuiet): no advertising, its pipes and the session's Bluetooth fallback closed;
     // back as it was when the session ends.
@@ -1813,7 +1872,23 @@ function setupNet() {
     else if (off) svc.ble.apply(); // an iPhone linked or gone while quiet: held or stopped (hold)
     svc.bleLook.look(settings.net.blePc === true && !peer.current);
     inviteIos();
-  }, 3000).unref();
+
+    // Keep the short tick through wifiQuiet's settle period, even with no visible window.
+    const c = peer.current;
+    const settling = c && !bleOff && settings.net.bleWifiOff !== false && !server.bleInput
+      && c.transport !== 'ble' && !svc.net?.onGroup && !/^(127\.|::1$|::ffff:127\.)/.test(String(c.address || ''));
+    const ms = wakePace.bleIntervalMs({
+      peerConnected: !!c, windowWatching: controlWatch.watching(win) || !!settingsWin?.isOpen(), bleSettled: !settling,
+    });
+    if (bleEvery === ms) return;
+    clearInterval(bleTimer);
+    bleEvery = ms;
+    bleTimer = setInterval(refreshBlePace, ms);
+    bleTimer.unref();
+  };
+  peer.on('client', refreshBlePace);
+  peer.on('closed', refreshBlePace);
+  peer.on('transport', refreshBlePace);
   discovery.extra = {
     list: () => {
       const out = svc.ble.list();
@@ -1865,6 +1940,7 @@ function setupNet() {
     if (svc.net.state === 'hotspot') showWindow();
     pushState();
   });
+  svc.net.on('change', refreshBlePace);
   svc.net.on('dropped', () => settings.sharing.on && actions.setSharing(false)); // Bluetooth can't carry the screen
   hub.netHold = (m) => svc.net.holdOut(m, (x) => netPeer.sendNow(x)); // files wait for Wi-Fi, on any route to it
   hub.netTap = (m) => svc.net.onMessage(m); // every message of the net hook's device (net.*)

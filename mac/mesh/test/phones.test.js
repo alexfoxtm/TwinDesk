@@ -89,7 +89,7 @@ test('the Mac phone stack starts with all its close listeners within the route c
     // mesh in place of early boot, and stub native UI, USB discovery and update polling.
     // The per-phone signing listener registers even with the system signer off.
     const prelude = 'let actions, autoJoin, dbg, edges, lockKey, jumpKeys, rzKey, login, localsend, ' +
-      'meshLayoutApi, meshView, mgr, padShare, pairSync, peer, termNames, tray, unlocker, updates, web, quitting, proximityLock; ' +
+      'meshLayoutApi, meshView, mgr, padShare, pairSync, termNames, tray, unlocker, updates, web, quitting, proximityLock; ' +
       'app.whenReady().then(() => {\n';
     runInNewContext(prelude + main.slice(first), {
       require: mainRequire, __dirname: path.dirname(mainPath), path, process: { env: {} },
@@ -104,7 +104,10 @@ test('the Mac phone stack starts with all its close listeners within the route c
       forkBuild: require('../../../shared/about.js').forkBuild,
       Tray: class {}, Hud: class {}, nativeImage: { createFromPath: noop },
       nativeTheme: electron.nativeTheme, ipcMain: electron.ipcMain, globalShortcut: {},
-      setInterval: () => ({ unref: noop }), setupIpc: noop,
+      setInterval: () => ({ unref: noop }), clearInterval: noop, setupIpc: noop,
+      peer: new (require('../peer').Peer)(A.hub.facade, A.server), settingsWin: null,
+      controlWatch: require('../../win-watch').createWatch(), wakePace: require('../../wake-pace'),
+      armPermissions: noop, onWatchEdge: noop, refreshBlePace: noop,
       pushState: noop, showWindow: noop, createWindow: noop, showUpdateWindow: noop, showFileShelf: noop,
       openSettingsWindow: noop,
       refreshPermissions: noop, readDefaultIf: noop, interfaces: () => [], applyLocalApi: noop, changeLanguage: noop, applyLook: noop,
