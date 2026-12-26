@@ -10,9 +10,11 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.experimental.LazyApplication
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
+@LazyApplication(LazyApplication.LazyLoad.ON)
 class DeckPatchTest {
     private val fields = listOf("label", "x", "action")
 

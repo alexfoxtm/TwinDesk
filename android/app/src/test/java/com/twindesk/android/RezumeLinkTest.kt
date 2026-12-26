@@ -7,12 +7,14 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.experimental.LazyApplication
 
 // A link in shared text is checked as an offer's address before it goes (Rezume.linkIn, the share
 // sheet's Open on computer). Robolectric, because the check goes through android.net.Uri, which a
 // plain JVM test only stubs.
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], manifest = Config.NONE)
+@LazyApplication(LazyApplication.LazyLoad.ON)
 class RezumeLinkTest {
     @Test fun aSharedLinkIsCheckedAsAnOfferAddress() {
         assertEquals("https://example.com/x", Rezume.linkIn("see https://example.com/x now"))

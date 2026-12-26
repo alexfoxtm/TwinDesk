@@ -18,9 +18,9 @@ class ManifestFoldTest {
     fun noActivityIsLockedAndTheFoldHostsSurviveAConfigurationChange() {
         val doc = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
             .newDocumentBuilder().parse(File(appDir(), "src/main/AndroidManifest.xml"))
-        val activities = doc.getElementsByTagName("activity")
-        for (i in 0 until activities.length) {
-            val activity = activities.item(i) as Element
+        val nodes = doc.getElementsByTagName("activity")
+        val activities = List(nodes.length) { nodes.item(it) as Element }
+        for (activity in activities) {
             val name = activity.getAttributeNS(androidNs, "name")
             assertFalse("$name is locked in the manifest", activity.hasAttributeNS(androidNs, "screenOrientation"))
         }
@@ -28,7 +28,7 @@ class ManifestFoldTest {
             ".MainActivity", ".ViewerActivity", ".RemoteActivity", ".DeckActivity", ".DeskDeckActivity", ".PeerViewActivity",
         )
         for (host in hosts) {
-            val activity = checkNotNull((0 until activities.length).map { activities.item(it) as Element }
+            val activity = checkNotNull(activities
                 .firstOrNull { it.getAttributeNS(androidNs, "name") == host }) { "$host is missing" }
             val changes = activity.getAttributeNS(androidNs, "configChanges").split("|").toSet()
             for (flag in listOf("orientation", "screenSize", "screenLayout", "smallestScreenSize")) {
@@ -39,7 +39,7 @@ class ManifestFoldTest {
         // density, and a recreation there would reset text input and open sections (#273).
         // Compose updates LocalConfiguration on onConfigurationChanged, so the shell re-reads
         // its window size class without a recreation.
-        val main = (0 until activities.length).map { activities.item(it) as Element }
+        val main = activities
             .first { it.getAttributeNS(androidNs, "name") == ".MainActivity" }
         assertTrue(
             "MainActivity does not declare density",
@@ -51,10 +51,12 @@ class ManifestFoldTest {
     // lock cannot come back as a bare assignment in an activity.
     @Test
     fun onlyOrientationPolicyWritesTheRequestedOrientation() {
-        val files = File(appDir(), "src/main/java").walkTopDown().filter { it.isFile && it.extension == "kt" }
+        val files = File(appDir(), "src/main/java").walkTopDown().filter { it.extension == "kt" && it.isFile }
         val pattern = Regex("requestedOrientation\\s*=(?!=)")
         val hits = files.flatMap { file ->
-            file.readLines().withIndex().filter { pattern.containsMatchIn(it.value) }
+            val source = file.readText()
+            if ("requestedOrientation" !in source) emptyList()
+            else source.lines().withIndex().filter { pattern.containsMatchIn(it.value) }
                 .map { "${file.name}:${it.index + 1}" }
         }.toList()
         assertTrue("unexpected writes: $hits", hits.all { it.startsWith("ViewerOrientation.kt:") })

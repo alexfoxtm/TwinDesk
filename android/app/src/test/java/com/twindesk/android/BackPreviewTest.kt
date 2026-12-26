@@ -3,18 +3,24 @@
 // preview, and one gesture closes exactly once only when it completes.
 package com.twindesk.android
 
-import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.UnconfinedTestDispatcher
-import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class BackPreviewTest {
+    // These flows emit synchronously. Keep a deadline without setting up a virtual clock.
+    private fun gesture(block: suspend CoroutineScope.() -> Unit) = runBlocking {
+        withTimeout(60_000, block)
+    }
+
     @Test
     fun progressFromZeroToOneGoesFromIdentityToTheEnd() {
         assertEquals(BackPreview.Identity, backPreview(0f, animationsEnabled = true))
@@ -35,7 +41,7 @@ class BackPreviewTest {
     }
 
     @Test
-    fun aCompletedGestureClosesExactlyOnce() = runTest {
+    fun aCompletedGestureClosesExactlyOnce() = gesture {
         var closes = 0
         val seen = mutableListOf<BackPreview>()
         driveBackPreview(flowOf(0.25f, 0.5f, 1f), animationsEnabled = true, onPreview = { seen += it }, onClose = { closes++ })
@@ -46,12 +52,11 @@ class BackPreviewTest {
         assertEquals(BackPreview.Identity, seen.last())
     }
 
-    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
-    fun aCancelledGestureClosesNothingAndRestoresTheOverlay() = runTest {
+    fun aCancelledGestureClosesNothingAndRestoresTheOverlay() = gesture {
         var closes = 0
         val seen = mutableListOf<BackPreview>()
-        val job = launch(UnconfinedTestDispatcher(testScheduler)) {
+        val job = launch(start = CoroutineStart.UNDISPATCHED) {
             driveBackPreview(flow { emit(0.6f); awaitCancellation() }, animationsEnabled = true, onPreview = { seen += it }, onClose = { closes++ })
         }
         job.cancelAndJoin()
@@ -61,7 +66,7 @@ class BackPreviewTest {
     }
 
     @Test
-    fun removeAnimationsStillClosesOnCompletion() = runTest {
+    fun removeAnimationsStillClosesOnCompletion() = gesture {
         var closes = 0
         val seen = mutableListOf<BackPreview>()
         driveBackPreview(flowOf(0.5f), animationsEnabled = false, onPreview = { seen += it }, onClose = { closes++ })

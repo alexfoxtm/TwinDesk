@@ -34,31 +34,7 @@ class SwitchLabelTest {
 
     // The argument text of every `name(...)` call in the main sources, definitions excluded,
     // balanced over parentheses, braces, brackets and string literals.
-    private fun calls(name: String): List<String> = sources().flatMap { callArgs(it.readText(), name) }
-
-    private fun callArgs(src: String, name: String): List<String> {
-        val out = mutableListOf<String>()
-        var from = 0
-        while (true) {
-            val at = src.indexOf("$name(", from)
-            if (at < 0) return out
-            from = at + name.length
-            if (src.substring(0, at).endsWith("fun ")) continue
-            var depth = 0
-            var end = at + name.length
-            while (end < src.length) {
-                when (src[end]) {
-                    '(' -> depth++
-                    ')' -> {
-                        depth--
-                        if (depth == 0) break
-                    }
-                }
-                end++
-            }
-            out += src.substring(at + name.length + 1, end)
-        }
-    }
+    private fun calls(name: String): List<String> = callsByName.getValue(name)
 
     private fun topLevel(args: String): List<String> {
         val out = mutableListOf<String>()
@@ -87,16 +63,49 @@ class SwitchLabelTest {
         return out.map { it.trim() }.filter { it.isNotEmpty() }
     }
 
-    private fun sources(): List<File> = File(appDir(), "src/main/java/com/twindesk/android")
-        .listFiles().orEmpty().filter { it.extension == "kt" }
-
-    private fun appDir(): File {
-        var dir: File? = File(System.getProperty("user.dir") ?: "")
-        repeat(8) {
-            val current = dir ?: return@repeat
-            if (File(current, "proguard-rules.pro").isFile && File(current, "build.gradle.kts").isFile) return current
-            dir = current.parentFile
+    private companion object {
+        val callsByName by lazy {
+            val calls = mapOf("SwitchRow" to mutableListOf<String>(), "MacSwitch" to mutableListOf<String>())
+            for (file in File(appDir(), "src/main/java/com/twindesk/android").listFiles().orEmpty()) {
+                if (file.extension != "kt") continue
+                val source = file.readText()
+                for ((name, args) in calls) args += callArgs(source, name)
+            }
+            calls
         }
-        error("app module not found from ${System.getProperty("user.dir") ?: ""}")
+
+        private fun callArgs(src: String, name: String): List<String> {
+            val out = mutableListOf<String>()
+            var from = 0
+            while (true) {
+                val at = src.indexOf("$name(", from)
+                if (at < 0) return out
+                from = at + name.length
+                if (src.startsWith("fun ", at - 4)) continue
+                var depth = 0
+                var end = at + name.length
+                while (end < src.length) {
+                    when (src[end]) {
+                        '(' -> depth++
+                        ')' -> {
+                            depth--
+                            if (depth == 0) break
+                        }
+                    }
+                    end++
+                }
+                out += src.substring(at + name.length + 1, end)
+            }
+        }
+
+        private fun appDir(): File {
+            var dir: File? = File(System.getProperty("user.dir") ?: "")
+            repeat(8) {
+                val current = dir ?: return@repeat
+                if (File(current, "proguard-rules.pro").isFile && File(current, "build.gradle.kts").isFile) return current
+                dir = current.parentFile
+            }
+            error("app module not found from ${System.getProperty("user.dir") ?: ""}")
+        }
     }
 }
