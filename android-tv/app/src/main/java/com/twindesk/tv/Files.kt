@@ -286,16 +286,7 @@ class Files(private val tv: Tv) {
     // MediaStore and Android 7 both provide a descriptor for reads and writes at an offset.
     private class MediaSink(private val pfd: ParcelFileDescriptor) : FileResume.Sink {
         private val fd = pfd.fileDescriptor
-        override fun read(off: Long, len: Int): ByteArray? {
-            val b = ByteArray(len)
-            var n = 0
-            while (n < len) {
-                val r = Os.pread(fd, b, n, len - n, off + n)
-                if (r <= 0) break
-                n += r
-            }
-            return if (n == 0) null else if (n == len) b else b.copyOf(n)
-        }
+        override fun read(off: Long, b: ByteArray, len: Int): Int = Os.pread(fd, b, 0, len, off)
         override fun write(off: Long, b: ByteArray, len: Int) {
             var at = off
             var from = 0
@@ -311,15 +302,7 @@ class Files(private val tv: Tv) {
     }
 
     private class FileSink(private val channel: FileChannel) : FileResume.Sink {
-        override fun read(off: Long, len: Int): ByteArray? {
-            val buf = ByteBuffer.allocate(len)
-            while (buf.hasRemaining() && channel.read(buf, off + buf.position()) > 0) {}
-            return when (buf.position()) {
-                0 -> null
-                len -> buf.array()
-                else -> buf.array().copyOf(buf.position())
-            }
-        }
+        override fun read(off: Long, b: ByteArray, len: Int): Int = channel.read(ByteBuffer.wrap(b, 0, len), off)
         override fun write(off: Long, b: ByteArray, len: Int) {
             val buf = ByteBuffer.wrap(b, 0, len)
             while (buf.hasRemaining()) if (channel.write(buf, off + buf.position()) <= 0) throw IOException("write failed")
@@ -484,7 +467,7 @@ class Files(private val tv: Tv) {
                                         if (synchronized(f.lock) { f.cancelled } || incoming[f.id] !== f) throw IOException("cancelled")
                                         if (f.r.pos + n > f.size) throw IOException("more than offered")
                                         wrote = true
-                                        f.r.pulled(buf.copyOf(n))
+                                        f.r.pulled(buf, n)
                                     }
                                 }
                             }
@@ -561,7 +544,11 @@ class Files(private val tv: Tv) {
             if (asked != null) {
                 f.resumeAsked = null
                 val d = try {
-                    FileResume.verify(f.size, asked, { off, len -> readAt(f.uri, off, len) }, sizeOf(f.uri))
+                    tv.ctx.contentResolver.openFileDescriptor(f.uri, "r")?.use { pfd ->
+                        FileResume.verify(f.size, asked, { off, buf, len ->
+                            Os.pread(pfd.fileDescriptor, buf, 0, len, off)
+                        }, pfd.statSize)
+                    } ?: FileResume.Checked(0, null)
                 } catch (e: Exception) {
                     Log.w("TwinDeskTV", "resume ${f.name}: ${e.message}")
                     FileResume.Checked(0, null)
@@ -591,24 +578,6 @@ class Files(private val tv: Tv) {
     private fun stopped() { if (outgoing.isEmpty()) { line = ""; tv.changed() } }
 
     private class Early(message: String) : IOException(message)
-
-    // The source file for the resume check, at an offset.
-    private fun readAt(uri: Uri, off: Long, len: Int): ByteArray? {
-        tv.ctx.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
-            val b = ByteArray(len)
-            var n = 0
-            while (n < len) {
-                val r = Os.pread(pfd.fileDescriptor, b, n, len - n, off + n)
-                if (r <= 0) break
-                n += r
-            }
-            return if (n == 0) null else if (n == len) b else b.copyOf(n)
-        }
-        return null
-    }
-
-    private fun sizeOf(uri: Uri): Long =
-        runCatching { tv.ctx.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize } ?: -1L }.getOrDefault(-1L)
 
     private fun upload(f: Outgoing): String {
         val token = tv.link.fxToken
@@ -667,8 +636,7 @@ class Files(private val tv: Tv) {
                 val buf = ByteArray(Proto.FILE_CHUNK_BYTES)
                 var first = true
                 while (true) {
-                    if (!outgoing.contains(f) || !tv.link.connected) return
-                    while (tv.link.queued() > 1024 * 1024) Thread.sleep(5)
+                    if (!tv.link.awaitFileCapacity { outgoing.contains(f) }) return
                     var n = 0
                     while (n < buf.size) { val r = s.read(buf, n, buf.size - n); if (r < 0) break; n += r }
                     if (n <= 0) break

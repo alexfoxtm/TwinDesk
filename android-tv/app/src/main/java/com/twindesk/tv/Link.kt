@@ -136,7 +136,20 @@ class Link(private val store: Store, private val events: Events) {
         return w.send(m.toString())
     }
 
-    fun queued(): Long = ws?.queueSize() ?: 0
+    // Called on the file thread. Poll promptly while draining, back off only on a stall.
+    fun awaitFileCapacity(active: () -> Boolean): Boolean {
+        val socket = ws ?: return false
+        var previous = Long.MAX_VALUE
+        var delay = 5L
+        while (connected && ws === socket && active()) {
+            val queued = socket.queueSize()
+            if (queued <= 1024 * 1024) return true
+            delay = if (queued < previous) 5L else minOf(delay * 2, 100L)
+            previous = queued
+            Thread.sleep(delay)
+        }
+        return false
+    }
 
     // The session's address and port, and an HTTPS client pinned to it (fast files).
     fun endpoint(): Pair<String, Int>? = if (connected) endpoint else null

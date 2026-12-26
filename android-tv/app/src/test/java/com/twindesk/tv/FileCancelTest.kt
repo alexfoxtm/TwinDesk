@@ -3,10 +3,12 @@
 // the file leaves the queue at once: the send looks there before each piece and stops.
 package com.twindesk.tv
 
+import okhttp3.WebSocket
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.lang.reflect.Proxy
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.TimeUnit
@@ -21,6 +23,21 @@ class FileCancelTest {
         it.put("id", id)
         it.put("state", "sending")
         outgoing.add(it)
+    }
+
+    @Test fun cancellationWhileBackpressuredStopsBeforeTheNextChunk() {
+        val link = bare(Link::class.java)
+        link.put("state", "connected")
+        var active = true
+        val socket = Proxy.newProxyInstance(WebSocket::class.java.classLoader, arrayOf(WebSocket::class.java)) { _, method, _ ->
+            check(method.name == "queueSize")
+            if (active) {
+                active = false // cancelled while the queue was full
+                2L * 1024 * 1024
+            } else 0L
+        }
+        link.put("ws", socket)
+        assertFalse(link.awaitFileCapacity { active })
     }
 
     @Test
