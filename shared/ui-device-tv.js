@@ -8,8 +8,6 @@
 (function () {
   // Write only what changed: a state push repeats most of this page.
   const setText = (n, v) => { v = String(v == null ? '' : v); if (n.textContent !== v) n.textContent = v; };
-  const setHidden = (n, v) => { v = !!v; if (n.hidden !== v) n.hidden = v; };
-  const setDisabled = (n, v) => { v = !!v; if (n.disabled !== v) n.disabled = v; };
   const D = UI.deviceParts;
   const { t } = D;
 

@@ -56,7 +56,7 @@ UI.playOneRow = () => {
 
 UI.phoneAudioCard = () => {
   const t = (...args) => typeof I18n === 'undefined' ? args[0] : I18n.t(...args);
-  const { el, api } = UI;
+  const { api } = UI;
   const bt = UI.switch((v) => api.setAudio({ phoneBt: v }), { label: t('Play phone sound here (Bluetooth)') });
   const btRow = UI.row(t('Play phone sound here (Bluetooth)'), '', [bt]);
   const pick = UI.select([], (id) => api.phoneBtPick(id));

@@ -55,7 +55,6 @@ const BIN_IN = Math.ceil(PIECE / 3) * 4; // a put's piece, as base64
 // Only the attached phone’s owner answers these. Production rosters advertise direct peers only.
 const PHONE_REQ = 'dbg.phone.req';
 const PHONE_RES = 'dbg.phone.res';
-const BIG = new Set(['log', 'shot']); // their answers may be big: not through Bluetooth beyond BLE_MAX
 
 class MeshDebug {
   // bus: the hub's (on, send(id, msg), connectedIds()). self: this device's id.

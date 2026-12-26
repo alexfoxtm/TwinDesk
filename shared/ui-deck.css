@@ -68,7 +68,6 @@
 .deck-field-hint { font-size: var(--text-callout); color: var(--muted); margin: 0; }
 .deck-field input[type=text], .deck-field textarea, .deck-field select { width: 100%; box-sizing: border-box; font: inherit; }
 .deck-field textarea { resize: vertical; min-height: 64px; }
-.deck-pair { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-12); }
 .deck-check { display: flex; align-items: center; gap: var(--space-8); font-size: var(--text-body); }
 .deck-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8); }
 .deck-spacer { flex: 1; }

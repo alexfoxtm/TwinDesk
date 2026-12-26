@@ -31,13 +31,6 @@
 #webdevs { display: flex; flex-direction: column; gap: var(--space-6); margin: -6px 0 var(--space-12); }
 #webdevs:empty { display: none; }
 #phones:not(:empty) + #pcs:not(:empty), #phones:not(:empty) ~ #webdevs:not(:empty), #pcs:not(:empty) + #webdevs:not(:empty) { margin-top: -6px; }
-/* A web device's Overview: what it may do here, each a way to its page. */
-.web-feats { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: var(--space-8); padding: var(--space-12); }
-.web-feat { display: flex; justify-content: space-between; align-items: center; gap: var(--space-8); padding: var(--space-8) var(--space-12); border-radius: var(--r-row); border: 1px solid var(--line);
-  background: transparent; color: var(--text); font: inherit; text-align: left; cursor: default; }
-.web-feat:hover { background: var(--nav-hover); }
-.web-feat-state { font-size: var(--text-callout); color: var(--muted); }
-.web-feat-state.on { color: var(--good); }
 
 /* Drop: Save on a file bubble */
 .web-save { margin-left: var(--space-8); border: 0; border-radius: var(--r-control); padding: var(--space-2) var(--space-8); font: inherit; font-size: var(--text-callout); cursor: pointer;

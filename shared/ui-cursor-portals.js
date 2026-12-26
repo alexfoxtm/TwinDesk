@@ -73,7 +73,6 @@ const CursorPortalsUI = {
     let peerId = '';
     const pick = { src: null, dst: null, mods: new Set(['Command']), key: '' };
     let editingId = '';
-    let retargetMode = false;
     let hoveredId = '';
     let conflictIds = new Set();
     let drawKey = '';
@@ -428,7 +427,6 @@ const CursorPortalsUI = {
     function startEdit(rule, { retarget = false } = {}) {
       if (!rule) return;
       editingId = rule.id;
-      retargetMode = !!retarget;
       pick.src = { ...rule.source };
       pick.dst = retarget ? null : { ...rule.target };
       pick.mods = new Set(rule.modifiers || []);
@@ -442,7 +440,6 @@ const CursorPortalsUI = {
 
     function cancelDraft() {
       editingId = '';
-      retargetMode = false;
       pick.src = null;
       pick.dst = null;
       pick.mods = new Set(['Command']);
@@ -487,7 +484,6 @@ const CursorPortalsUI = {
       const norm = CursorPortals.normalize(next, { local: !!(p && p.local) });
       if (!norm) { redraw(); return; }
       if (JSON.stringify(rules()) !== JSON.stringify(norm)) {
-        retargetMode = false;
         setListStatus('');
         commitRules(norm);
       }
@@ -529,7 +525,6 @@ const CursorPortalsUI = {
           moved = true;
           if (ruleForDrag && editingId !== ruleForDrag.id) {
             editingId = ruleForDrag.id;
-            retargetMode = false;
             pick.src = { ...ruleForDrag.source };
             pick.dst = { ...ruleForDrag.target };
             pick.mods = new Set(ruleForDrag.modifiers || []);
@@ -1238,7 +1233,6 @@ const CursorPortalsUI = {
       const next = prev.filter((r) => !removeIds.has(r.id));
       if (removeIds.has(editingId)) {
         editingId = '';
-        retargetMode = false;
         pick.src = null;
         pick.dst = null;
       }
@@ -1283,7 +1277,6 @@ const CursorPortalsUI = {
       } else {
         // Open in place with the requested 0–1 range so the conflicting portal highlights red and "Make room" appears.
         editingId = rule.id;
-        retargetMode = false;
         pick.src = { ...expanded.source };
         pick.dst = { ...expanded.target };
         pick.mods = new Set(rule.modifiers || []);
@@ -1737,7 +1730,6 @@ const CursorPortalsUI = {
       theirsP.svg.setAttribute('aria-label', `${t('Destination')}: ${targetName}`);
       if (editingId && !rules().some((r) => r.id === editingId)) {
         editingId = '';
-        retargetMode = false;
       }
       portalEls.clear();
       mineP.sel = null; theirsP.sel = null;
@@ -1769,7 +1761,7 @@ const CursorPortalsUI = {
         editor.hidden = !on || !peers.length;
         if (!peers.some((x) => x.id === peerId)) {
           peerId = peers.length ? peers[0].id : '';
-          editingId = ''; retargetMode = false;
+          editingId = '';
           pick.dst = null;
           setListStatus(''); closeMenu();
         }
@@ -1784,7 +1776,7 @@ const CursorPortalsUI = {
             const b = el('button', { text: peerName(x), attrs: { role: 'radio', type: 'button', 'aria-checked': String(x.id === peerId) } });
             b.classList.toggle('on', x.id === peerId);
             b.onclick = () => {
-              peerId = x.id; editingId = ''; retargetMode = false;
+              peerId = x.id; editingId = '';
               pick.src = null; pick.dst = null; drawKey = ''; peerSeg.dataset.k = '';
               setListStatus(''); closeMenu();
               this.update(s);

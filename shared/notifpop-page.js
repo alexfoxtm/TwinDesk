@@ -20,7 +20,6 @@
     size();
   };
 
-  const initial = (s) => { const c = String(s || '').trim(); return /^[+\d]/.test(c) || !c ? '#' : c.charAt(0).toUpperCase(); };
   const clock = (at) => {
     const s = Math.round((Date.now() - at) / 1000);
     if (s < 60) return t('now');

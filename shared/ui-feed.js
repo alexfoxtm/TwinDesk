@@ -231,7 +231,6 @@
 
   UI.feedPage = (body, o) => {
     const { api } = UI;
-    let last = null;
     const pk = UI.dirPickers(o);
     const { edit, summary } = pk;
     const more = UI.gearButton(() => show(true)); // the settings, as a gear at the end of the line
@@ -410,7 +409,6 @@
     return {
       show,
       render(s) {
-        last = s;
         requestAnimationFrame(fit);
         const m = mesh(s);
         pk.render(s);
