@@ -79,6 +79,11 @@ class ScopedPhonePeer extends Peer {
     return this.box.id;
   }
 
+  // Route.current is viewOf(route.session). Input routing only needs its presence.
+  get hasCurrent() {
+    return !!this.route.session;
+  }
+
   bind(id) {
     this.box.id = id;
     this.route.refresh();
@@ -151,11 +156,11 @@ class PhoneSet extends EventEmitter {
   // last) while it is connected, else the selected device when it is a phone, else the one that connected last.
   get active() {
     const pick = this.picked ? this.byId.get(this.picked) : null;
-    if (pick && pick.link.current) return pick;
+    if (pick && pick.link.hasCurrent) return pick;
     const sel = this.hub.selectedId ? this.byId.get(this.hub.selectedId) : null;
     if (sel) return sel;
     let best = null;
-    for (const u of this.all) if (u.link.current && (!best || u.seq > best.seq)) best = u;
+    for (const u of this.all) if (u.link.hasCurrent && (!best || u.seq > best.seq)) best = u;
     return best || this.first;
   }
 
@@ -167,7 +172,7 @@ class PhoneSet extends EventEmitter {
   get assets() { return this.active.phone.assets; }
   assetsView() { return this.active.phone.assetsView(); }
   retryApps(deviceId) { return this.active.phone.retryApps(deviceId); }
-  get connected() { return !!this.active.link.current; }
+  get connected() { return this.active.link.hasCurrent; }
   // The active phone's bridge and windows as stable objects (the rest of the app keeps one reference).
   get bridgeProxy() { return this._proxy('bridge'); }
   get viewsProxy() { return this._proxy('views'); }
@@ -195,9 +200,9 @@ class PhoneSet extends EventEmitter {
 
   // Is device `id` a phone with a stack here that is connected? (No id: any connected phone.)
   drives(id) {
-    if (id === undefined || id === null) return this.all.some((u) => !!u.link.current);
+    if (id === undefined || id === null) return this.all.some((u) => u.link.hasCurrent);
     const u = this.byId.get(id);
-    return !!u && !!u.link.current;
+    return !!u && u.link.hasCurrent;
   }
 
   drivable(id) {
@@ -213,12 +218,18 @@ class PhoneSet extends EventEmitter {
   // ---- the sidebar and the Phone page ----
 
   // Connected phones, those on a cable, and paired ones discovery sees right now.
-  nearby() {
+  // The full view also fills phones here so both lists use the same route snapshot.
+  nearby(phones) {
     const paired = new Map(this.pairing.list().filter((p) => P.isPhoneOs(p.os)).map((p) => [p.id, p]));
     const out = [];
     for (const u of this.all) {
       const c = u.link.current;
-      if (c) out.push({ id: c.deviceId, name: c.name, os: c.os, connected: true, usb: !!c.ice });
+      if (!c) continue;
+      out.push({ id: c.deviceId, name: c.name, os: c.os, connected: true, usb: !!c.ice });
+      phones?.push({
+        id: c.deviceId, name: c.name, usb: !!c.ice, state: u.bridge.state, via: u.bridge.via,
+        ...(c.os === P.OS.IOS ? { platform: u.phone.info?.platform, display: u.phone.info?.display } : {}),
+      });
     }
     for (const id of this.wired ? this.wired.byDevice.keys() : []) {
       if (paired.has(id) && !out.some((x) => x.id === id)) out.push({ id, name: paired.get(id).name, os: paired.get(id).os, connected: false, usb: true });
@@ -279,18 +290,16 @@ class PhoneSet extends EventEmitter {
     const a = this.active;
     const c = a.link.current;
     const v = a.phone.view; // info, adb, apps, assets, bridge: of the active phone
+    const phones = [];
     return {
       ...v,
-      nearby: this.nearby(),
+      nearby: this.nearby(phones),
       connected: c ? { id: c.deviceId, name: c.name, os: c.os, rttMs: c.rttMs, usb: !!c.ice } : null,
       connecting: this.connecting ? { id: this.connecting.id, name: this.connecting.name } : null,
       message: this.message || v.message,
       activeId: c ? c.deviceId : null,
       // Every phone connected now, each with how its adb connection is doing.
-      phones: this.all.filter((u) => u.link.current).map((u) => ({
-        id: u.link.current.deviceId, name: u.link.current.name, usb: !!u.link.current.ice, state: u.bridge.state, via: u.bridge.via,
-        ...(u.link.current.os === P.OS.IOS ? { platform: u.phone.info?.platform, display: u.phone.info?.display } : {}),
-      })),
+      phones,
     };
   }
 }

@@ -517,8 +517,9 @@ class Clip extends EventEmitter {
     }
     if (!valid()) return;
     if (this._refused(info.changeCount)) return;
+    // All three reads yield strings. Count once for both limits and Recent.
     const size = Buffer.byteLength(text, 'utf8');
-    if (size > c.maxKB * 1024 || !P.clipAllowed(text)) {
+    if (size > c.maxKB * 1024 || size > P.CLIP_MAX_BYTES) {
       this.lastSync.sent = text;
       return this._skip(`skipped ${Math.round(size / 1024)} KB (over ${c.maxKB} KB)`);
     }
@@ -528,7 +529,7 @@ class Clip extends EventEmitter {
     console.log(`[clip] text copied here (${text.length} characters, ${why}): ${sent.length ? 'to ' + sent.map((id) => this._name(id)).join(', ') : 'nobody took it'}`);
     if (!sent.length) return;
     this.lastSync.sent = text;
-    this._remember('out', text, undefined, undefined, [...new Set(sent.map((id) => this._name(id)))]);
+    this._remember('out', { text, size }, undefined, undefined, [...new Set(sent.map((id) => this._name(id)))]);
     this.lastSkip = '';
     this._changed();
   }
