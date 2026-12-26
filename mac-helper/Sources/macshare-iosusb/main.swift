@@ -123,7 +123,7 @@ final class Capture: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         let att = CMSampleBufferGetSampleAttachmentsArray(sb, createIfNecessary: false) as? [[CFString: Any]]
         let key = !(att?.first?[kCMSampleAttachmentKey_NotSync] as? Bool ?? false)
         if key, let fmt = CMSampleBufferGetFormatDescription(sb) {
-            var cfg = Data()
+            var cfg = Data(count: packetHeaderSize)
             var count = 0
             CMVideoFormatDescriptionGetH264ParameterSetAtIndex(fmt, parameterSetIndex: 0, parameterSetPointerOut: nil, parameterSetSizeOut: nil, parameterSetCountOut: &count, nalUnitHeaderLengthOut: nil)
             for i in 0..<count {
@@ -134,20 +134,16 @@ final class Capture: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
                     cfg.append(p, count: n)
                 }
             }
-            if !cfg.isEmpty && cfg != sentConfig { sentConfig = cfg; packet(1 << 62, 0, cfg) }
+            if cfg.count > packetHeaderSize {
+                setPacketHeader(&cfg, flags: 1 << 62, pts: 0)
+                if cfg != sentConfig { sentConfig = cfg; out.write(cfg) }
+            }
         }
-        guard let d = annexB(from: block), !d.isEmpty else { return }
+        guard var frame = annexB(from: block, reservingPacketHeader: true), !frame.isEmpty else { return }
         let pts = CMSampleBufferGetPresentationTimeStamp(sb)
         let us = UInt64(max(0, CMTimeGetSeconds(CMTimeSubtract(pts, t0)) * 1_000_000))
-        packet(key ? 1 << 61 : 0, us, d)
-    }
-
-    func packet(_ flags: UInt64, _ pts: UInt64, _ data: Data) {
-        var h = Data(count: 12)
-        let v = flags | (pts & ((1 << 61) - 1))
-        for i in 0..<8 { h[i] = UInt8(truncatingIfNeeded: v >> (56 - 8 * UInt64(i))) }
-        h.replaceSubrange(8..<12, with: be32(UInt32(data.count)))
-        out.write(h + data)
+        setPacketHeader(&frame, flags: key ? 1 << 61 : 0, pts: us)
+        out.write(frame)
     }
 
     func be32(_ v: UInt32) -> Data { Data([UInt8(v >> 24), UInt8(v >> 16 & 255), UInt8(v >> 8 & 255), UInt8(v & 255)]) }
