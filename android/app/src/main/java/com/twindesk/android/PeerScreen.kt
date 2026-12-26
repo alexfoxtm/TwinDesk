@@ -1018,11 +1018,10 @@ class PeerCaptureService : Service() {
             try {
                 if (info.size > 0) {
                     val buf: ByteBuffer = c.getOutputBuffer(i) ?: continue
-                    val data = ByteArray(info.size)
-                    buf.position(info.offset); buf.get(data)
                     val config = info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0
                     val key = info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0
-                    PeerScreen.put(ScreenStreamer.framePacket(info.presentationTimeUs, config, key, data), config || key, config = config)
+                    val packet = ScreenStreamer.framePacket(info.presentationTimeUs, config, key, buf, info.offset, info.size)
+                    PeerScreen.put(packet, config || key, config = config)
                 }
             } finally { runCatching { c.releaseOutputBuffer(i, false) } }
         }

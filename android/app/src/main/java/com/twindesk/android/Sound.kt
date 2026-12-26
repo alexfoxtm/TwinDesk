@@ -269,7 +269,7 @@ class SoundService : Service() {
     private fun loop(r: AudioRecord) {
         val pcm = ByteArray(FRAME * 4)
         val info = MediaCodec.BufferInfo()
-        val out = JSONArray()
+        var out = JSONArray()
         var batched = 0
         while (capturing) {
             var n = 0
@@ -305,8 +305,13 @@ class SoundService : Service() {
             // Two frames a message (40 ms): fewer messages, little delay.
             if (++batched < 2 || out.length() == 0) continue
             batched = 0
-            if (core.link.queued() < MAX_QUEUED) core.send(msg(Proto.T.PHONE_SOUND, "codec" to codec, "p" to JSONArray(out.toString())))
-            while (out.length() > 0) out.remove(0)
+            if (core.link.queued() < MAX_QUEUED) {
+                // The message owns this batch. Never clear it or append the next frames to it.
+                core.send(msg(Proto.T.PHONE_SOUND, "codec" to codec, "p" to out))
+                out = JSONArray()
+            } else {
+                while (out.length() > 0) out.remove(0)
+            }
         }
     }
 

@@ -135,7 +135,7 @@ class PhoneNet(core: Core) : Feature(core) {
     private fun hmac(key: String, s: String): String {
         val mac = Mac.getInstance("HmacSHA256")
         mac.init(SecretKeySpec(key.toByteArray(), "HmacSHA256"))
-        return mac.doFinal(s.toByteArray()).joinToString("") { "%02x".format(it) }
+        return mac.doFinal(s.toByteArray()).hex()
     }
 
     private fun serve(c: Socket) {
