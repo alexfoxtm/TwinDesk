@@ -71,8 +71,10 @@ static NSString *thumb(NSData *d) {
 
 static void emitLine(NSDictionary *d) {
     NSData *j = [NSJSONSerialization dataWithJSONObject:d options:0 error:nil];
-    NSString *s = j ? [[NSString alloc] initWithData:j encoding:NSUTF8StringEncoding] : @"{}";
-    printf("%s\n", s.UTF8String);
+    // JSON is already UTF-8. Write the cover and metadata without a round trip through NSString.
+    if (j.length) fwrite(j.bytes, 1, j.length, stdout);
+    else fputs("{}", stdout);
+    fputc('\n', stdout);
     fflush(stdout);
 }
 

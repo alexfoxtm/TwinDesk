@@ -118,7 +118,9 @@ enum MacSpaces {
   private static func onScreenWindowSpaces() -> [[UInt64]]? {
     guard let copy = windowSpaces, let api else { return nil }
     let cid = api.0()
-    guard let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return nil }
+    // Preserve the string-key check before any space reads, but only bridge the fields we use.
+    guard let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [NSDictionary],
+          info.allSatisfy({ $0.keyEnumerator().allSatisfy { $0 is NSString } }) else { return nil }
     var out: [[UInt64]] = []
     for row in info {
       let layer = (row[kCGWindowLayer as String] as? NSNumber)?.intValue ?? 0
