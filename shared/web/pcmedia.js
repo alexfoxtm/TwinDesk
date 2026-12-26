@@ -121,7 +121,7 @@ class PcMedia extends EventEmitter {
         }
         got = true;
         this.emit('playback', m.playback || null);
-        this._set(m, typeof m.art === 'string' && m.art.startsWith('data:image/') && m.art.length < 400000 ? m.art : '');
+        this._set(m);
       }
       if (buf.length > 1000000) buf = '';
     });
@@ -137,8 +137,10 @@ class PcMedia extends EventEmitter {
     p.on('error', ended);
   }
 
-  _set(m, art) {
+  _set(m, art = m.art) {
     const next = m.title ? { title: str(m.title), artist: str(m.artist), album: str(m.album), app: str(m.app, 100), playing: m.playing !== false && m.playing !== 0 } : {};
+    if (art === undefined) art = this.artUrl;
+    if (!next.title || typeof art !== 'string' || !art.startsWith('data:image/') || art.length >= 400000) art = '';
     if (next.title && Number.isFinite(m.duration) && m.duration > 0 && m.duration <= Number.MAX_SAFE_INTEGER / 1000
         && Number.isFinite(m.position) && m.position >= 0) {
       next.duration = m.duration;
@@ -146,10 +148,12 @@ class PcMedia extends EventEmitter {
       if (Number.isFinite(m.rate) && m.rate > 0 && m.rate <= 16) next.rate = m.rate;
     }
     const k = JSON.stringify(next);
-    if (k === this.last && art === this.artUrl) return;
+    // A seek back to the previous sample can repeat its exact JSON after the clock advanced.
+    if (k === this.last && art === this.artUrl && next.position === this.state().position) return;
     this.last = k;
     this.now = next;
-    this.artUrl = next.title ? art : '';
+    this.sampledAt = performance.now();
+    this.artUrl = art;
     this.emit('change');
   }
 
@@ -158,16 +162,20 @@ class PcMedia extends EventEmitter {
   }
 
   async poll() {
-    if (this.busy || !this.read) return;
+    // Notification sounds can request a poll. AppleScript has no cover or timeline to restore.
+    if (this.proc || this.busy || !this.read) return;
     this.busy = true;
     let m = {};
     try { m = JSON.parse(String(await this.read()).trim() || '{}') || {}; } catch (_) { m = {}; }
     this.busy = false;
-    this._set(m, '');
+    if (!this.proc) this._set(m, '');
   }
 
   state() {
-    return this.now;
+    const s = this.now;
+    if (!s.playing || s.position === undefined) return s;
+    const elapsed = Math.max(0, performance.now() - this.sampledAt) / 1000;
+    return { ...s, position: Math.min(s.duration, s.position + elapsed * (s.rate || 1)) };
   }
 
   do(cmd) {
