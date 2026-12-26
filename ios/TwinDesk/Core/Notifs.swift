@@ -25,16 +25,22 @@ final class Notifs: Feature {
     override func onMessage(_ t: String, _ m: JSON) -> Bool {
         guard t == Proto.T.notif else { return t == Proto.T.notifPolicy }
         guard core.sync.get("notifs", "in") else { return true }
-        let app = m.str("appName", max: 80).isEmpty ? m.str("app", max: 80) : m.str("appName", max: 80)
-        let body = [m.str("subtitle", max: 200), m.str("body", max: 1000)].filter { !$0.isEmpty }.joined(separator: "\n")
-        Notifier.shared.fromComputer(id: m.str("id", max: 200), app: app, title: m.str("title", max: 300), body: body,
+        let name = m.str("appName", max: 80)
+        let app = name.isEmpty ? m.str("app", max: 80) : name
+        let id = m.str("id", max: 200), title = m.str("title", max: 300)
+        let subtitle = m.str("subtitle", max: 200), text = m.str("body", max: 1000)
+        let body: String
+        if subtitle.isEmpty { body = text }
+        else if text.isEmpty { body = subtitle }
+        else { body = subtitle + "\n" + text }
+        Notifier.shared.fromComputer(id: id, app: app, title: title, body: body,
                                      computer: core.link.host?.name ?? "Computer")
         shown += 1
-        recent.insert(Item(app: app, title: m.str("title", max: 300), body: body), at: 0)
+        recent.insert(Item(app: app, title: title, body: body), at: 0)
         let postedMillis: Double? = (m["at"] as? NSNumber).flatMap {
             CFGetTypeID($0) == CFBooleanGetTypeID() ? nil : $0.doubleValue
         }
-        core.history.addNotif(id: m.str("id", max: 200), app: app, title: m.str("title", max: 300), body: body, postedMillis: postedMillis)
+        core.history.addNotif(id: id, app: app, title: title, body: body, postedMillis: postedMillis)
         if recent.count > 20 { recent.removeLast(recent.count - 20) }
         core.changed()
         return true
