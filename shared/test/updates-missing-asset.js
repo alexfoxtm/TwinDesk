@@ -89,6 +89,12 @@ function updater(assets, { current = '3.3.4-202', logs = [], opened = [] } = {})
   assert.strictEqual(ok.view.installError, '');
   assert.deepStrictEqual(changes, [failure, ''], 'only the failure and retry publish state');
 
+  assert.strictEqual(ok.view.installErrorSeq, 1, 'a stale rejection does not count as a failure');
+  ok.openUrl = async () => { throw new Error(); };
+  await ok.openDownload();
+  assert.strictEqual(ok.view.installError, failure);
+  assert.strictEqual(ok.view.installErrorSeq, 2);
+
   ok._fail('Previous installer error');
   const next = 'v3.3.4-204';
   ok.fetch = async () => ({ ok: true, json: async () => [{ tag_name: next, assets: [DMG(next)] }] });

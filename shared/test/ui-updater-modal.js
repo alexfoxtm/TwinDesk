@@ -396,4 +396,22 @@ modal.sync({ updates: install });
 modal.sync({ updates: failed });
 assert.equal(banner.hidden, false, 'dismissing a failure does not silence the next attempt');
 
+window.macshare.skipUpdate = (version) => actions.push(version);
+modal.show();
+controls().find((b) => b.className.includes('updater-btn-skip')).onclick();
+assert.equal(actions.at(-1), failed.latest);
+assert.equal(banner.hidden, true);
+modal.sync({ updates: { ...failed, skipped: true } });
+assert.equal(banner.hidden, true, 'skipping a failed update keeps its banner hidden');
+
+// A coalesced state push can omit the clear between two identical failures.
+const attempt = { ...failed, installErrorSeq: 1 };
+modal.sync({ updates: attempt });
+assert.equal(banner.hidden, false);
+dismiss.onclick();
+modal.sync({ updates: { ...attempt } });
+assert.equal(banner.hidden, true, 'the same attempt stays dismissed');
+modal.sync({ updates: { ...attempt, installErrorSeq: 2 } });
+assert.equal(banner.hidden, false, 'the next failed attempt is visible without a clear');
+
 console.log('ui-updater-modal: synthetic releases render their own versions and notes');
