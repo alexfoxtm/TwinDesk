@@ -11,7 +11,6 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { spawn, execFile } = require('child_process');
-const { app } = require('electron');
 
 const STUB = path.join(__dirname, '..', 'mac-helper', '.build', 'release', 'macshare-dockstub');
 
@@ -107,7 +106,7 @@ async function drop(dir) {
 async function sweep() {
   const docked = await dockKept();
   const old = (base, ok) => {
-    let names = [];
+    let names;
     try { names = fs.readdirSync(base); } catch { return 0; }
     let n = 0;
     for (const f of names) {

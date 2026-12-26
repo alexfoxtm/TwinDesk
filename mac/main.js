@@ -749,14 +749,6 @@ function phoneAdb(b) {
   };
 }
 
-// File Sharing › File Shelf › Shake to open (shared/shelf-watch.js): made only once it has been on.
-let shelfWatcher = null;
-function applyShelfWatch() {
-  if (!svc || (!shelfWatcher && settings.files.shelf !== true)) return;
-  shelfWatcher ||= require('../shared/shelf-watch.js').shelfWatch({ helper: () => svc && svc.helper,
-    on: () => settings.files.shelf === true && !modulesAtStart.includes('files'), open: (at) => showFileShelf({ view: 'shelf', at }) });
-  shelfWatcher.apply();
-}
 
 // Menu bar: the app mark as a template icon; its menu by kind (shared/traymenu.js), only connecting
 // while nothing is connected. Set again only when what it shows changes: a menu replaced while it's open closes (or its click

@@ -76,7 +76,7 @@
   // which is where an unlinked window opens. The state push may then open a different page; show()
   // builds that one too.
   function shownFirst() {
-    let tab = '';
+    let tab;
     try { tab = new URLSearchParams(location.search).get('tab') || ''; } catch (e) { tab = ''; }
     tab = ALIAS[tab] || tab;
     if (!views.has(tab)) tab = 'connection';
@@ -236,7 +236,6 @@
   function renderSidebar(s) {
     sidebarPart(() => {
       const c = s.client;
-      const gs = s.guest && s.guest.status && s.guest.status.state;
       let dotCls = `dot ${c ? 'good' : s.pairing ? 'warn' : ''}`;
       let peerText = peerLine(s);
       if (UI.webDev && !UI.webDevOf(s)) UI.webDev = null; // forgotten meanwhile

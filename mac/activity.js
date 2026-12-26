@@ -136,7 +136,7 @@ async function fromFront(r, { docs, tabOf = tabs.tabOf, exists = (p) => fs.exist
   }
   if (refused(r.serr)) return { why: 'Let TwinDesk control System Events to offer documents: System Settings › Privacy & Security › Automation › TwinDesk' };
   if (typeof r.doc === 'string' && r.doc.startsWith('file://')) {
-    let p = '';
+    let p;
     try { p = decodeURIComponent(new URL(r.doc).pathname); } catch (_) { p = ''; }
     if (p) return { kind: 'doc', path: p, title: path.basename(p), app, appName };
   }

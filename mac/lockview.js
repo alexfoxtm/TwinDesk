@@ -110,7 +110,7 @@ async function verifyScreenSharingPeer(socket, execute = run) {
   const port = socket.localPort;
   const live = () => !socket.destroyed && socket.localAddress === '127.0.0.1' && socket.remoteAddress === '127.0.0.1' && socket.remotePort === 5900 && socket.localPort === port;
   if (!live()) return false;
-  let pid = null;
+  let pid;
   const until = Date.now() + 2000;
   do {
     pid = servicePid(await execute('/bin/launchctl', ['print', 'system/com.apple.screensharing']));

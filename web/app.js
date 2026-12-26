@@ -1222,7 +1222,7 @@
     paint();
     // A QR code from the computer's TwinDesk Web page: its code (and, for another computer, its address).
     const scanBtn = btn(tr('Scan QR Code'), () => scanQr((text) => {
-      let u = null;
+      let u;
       try { u = new URL(text); } catch (_) { return toast(tr('That isn’t a TwinDesk QR code')); }
       const h = new URLSearchParams(u.hash.slice(1));
       const code = (h.get('pair') || '').replace(/\D/g, '').slice(0, 6);
@@ -2228,7 +2228,7 @@
 
   async function pastePhone(asMessage) {
     if (!needOnline()) return;
-    let t = '';
+    let t;
     try { t = await navigator.clipboard.readText(); } catch (_) { t = ''; }
     if (!t) { go('clipboard'); return toast(tr('Paste into the text box, then tap Send')); }
     if (asMessage) send({ t: 'chat', text: t });
