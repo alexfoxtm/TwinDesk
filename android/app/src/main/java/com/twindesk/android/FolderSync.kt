@@ -13,6 +13,7 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import android.util.Log
 import org.json.JSONObject
+import java.io.InputStream
 import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
@@ -25,7 +26,6 @@ import java.util.concurrent.atomic.AtomicLong
 
 class FolderSync(core: Core) : Feature(core) {
     private class Doc(val uri: Uri, val id: String, val name: String, val dir: Boolean, val size: Long, val modified: Long, val virtual: Boolean)
-    private class Read(val sha: String, val size: Long)
 
     private val cr = core.ctx.contentResolver
     private val store = core.store
@@ -291,11 +291,11 @@ class FolderSync(core: Core) : Feature(core) {
         copied = 0
         note = ""
         core.changed()
-        walk(root, DocumentsContract.getTreeDocumentId(root), "", g, socket, gen)
+        walk(root, DocumentsContract.getTreeDocumentId(root), "", g, socket, gen, PassHasher())
         core.changed()
     }
 
-    private fun walk(root: Uri, docId: String, prefix: String, g: String, socket: Any?, gen: Int): Boolean {
+    private fun walk(root: Uri, docId: String, prefix: String, g: String, socket: Any?, gen: Int, hasher: PassHasher): Boolean {
         if (!current(g, socket) || !live(gen)) return false
         val names = HashSet<String>()
         for (doc in children(root, docId)) {
@@ -305,15 +305,15 @@ class FolderSync(core: Core) : Feature(core) {
             val key = java.text.Normalizer.normalize(doc.name, java.text.Normalizer.Form.NFC).lowercase()
             if (!names.add(key)) { skipped++; continue } // case or normalization collision
             if (doc.dir) {
-                if (!doc.virtual && !walk(root, doc.id, rel, g, socket, gen)) return false
+                if (!doc.virtual && !walk(root, doc.id, rel, g, socket, gen, hasher)) return false
                 continue
             }
             if (doc.virtual) { skipped++; continue }
             current = rel
             core.changed()
-            val read = read(doc) ?: run { skipped++; continue } // unreadable, or changed while read
+            val sha = read(doc, hasher) ?: run { skipped++; continue } // unreadable, or changed while read
             if (!current(g, socket)) return false
-            val sent = sendOne(doc, rel, read, g, socket, gen)
+            val sent = sendOne(doc, rel, sha, g, socket, gen)
             if (sent == null) { // the Mac did not take this one: the next may still go
                 if (!current(g, socket) || !live(gen)) return false
                 skipped++
@@ -352,26 +352,33 @@ class FolderSync(core: Core) : Feature(core) {
         return out
     }
 
-    private fun read(doc: Doc): Read? {
+    // The depth-first walk reads one stream at a time. Only the scratch bytes are shared
+    // within a pass, so a failed read cannot leave digest state for the next file.
+    internal class PassHasher {
+        private val buf = ByteArray(256 * 1024)
+
+        fun hash(input: InputStream, size: Long): String? {
+            val md = MessageDigest.getInstance("SHA-256")
+            var n = 0L
+            while (true) {
+                val r = input.read(buf)
+                if (r < 0) break
+                md.update(buf, 0, r)
+                n += r
+            }
+            return if (n == size) md.digest().toHexString() else null
+        }
+    }
+
+    private fun read(doc: Doc, hasher: PassHasher): String? {
         if (doc.size < 0) return null
-        val md = MessageDigest.getInstance("SHA-256")
-        var n = 0L
-        runCatching {
-            cr.openInputStream(doc.uri)?.use { input ->
-                val buf = ByteArray(256 * 1024)
-                while (true) {
-                    val r = input.read(buf)
-                    if (r < 0) break
-                    md.update(buf, 0, r)
-                    n += r
-                }
-            } ?: return null
-        }.getOrElse { return null }
-        if (n != doc.size) return null
+        val sha = runCatching {
+            cr.openInputStream(doc.uri)?.use { hasher.hash(it, doc.size) }
+        }.getOrNull() ?: return null
         // Changed during the read: defer it to the next pass.
         val now = stat(doc.uri) ?: return null
         if (now.first != doc.size || now.second != doc.modified) return null
-        return Read(md.digest().hex(), n)
+        return sha
     }
 
     private fun stat(uri: Uri): Pair<Long, Long>? = runCatching {
@@ -382,7 +389,7 @@ class FolderSync(core: Core) : Feature(core) {
     }.getOrNull()
 
     // true: on the Mac. null: refused for what this file is, so only it is skipped. false: the pass ends.
-    private fun sendOne(doc: Doc, rel: String, read: Read, g: String, socket: Any?, gen: Int): Boolean? {
+    private fun sendOne(doc: Doc, rel: String, sha: String, g: String, socket: Any?, gen: Int): Boolean? {
         if (!current(g, socket)) return false
         // This pass began before a cancel: it offers nothing more. The pass a resume or Sync now
         // starts reads the file again.
@@ -392,8 +399,8 @@ class FolderSync(core: Core) : Feature(core) {
         var madeId = ""
         val act = Activity(done)
         val ok = core.files.send(
-            listOf(Files.Item(doc.uri, doc.name, read.size, rel)), kind = "folder-sync",
-            batch = "fs-${UUID.randomUUID()}", sync = Files.SyncOffer(g, read.sha),
+            listOf(Files.Item(doc.uri, doc.name, doc.size, rel)), kind = "folder-sync",
+            batch = "fs-${UUID.randomUUID()}", sync = Files.SyncOffer(g, sha),
         ) { id ->
             made.set(true)
             madeId = id
