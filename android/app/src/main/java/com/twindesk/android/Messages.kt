@@ -137,13 +137,13 @@ class Messages(
         cr.query(Uri.parse("content://sms"), SMS_COLS, "date >= ? AND type != 3", arrayOf(at.toString()), "date ASC")?.use { c ->
             while (c.moveToNext() && found.size < 20) {
                 if (told.told("s" + c.getLong(0), c.getLong(3))) continue
-                found.add(sms(c))
+                found.add(smsRow(c).build())
             }
         }
         cr.query(Uri.parse("content://mms"), MMS_COLS, "date >= ? AND msg_box != 3", arrayOf((at / 1000).toString()), "date ASC")?.use { c ->
             while (c.moveToNext() && found.size < 40) {
                 if (told.told("m" + c.getLong(0), c.getLong(1) * 1000)) continue
-                mms(c)?.let { found.add(it) }
+                found.add(mmsRow(c).build())
             }
         }
         return found
@@ -248,13 +248,19 @@ class Messages(
 
     // Where that list isn't offered (some Samsung phones): the newest message of each thread.
     private fun scan(n: Int, country: String): List<JSONObject> {
-        val seen = LinkedHashMap<Long, JSONObject>()
+        // The provider can return hundreds of older MMS threads. Resolve their parts,
+        // participants and contact photos only for the newest threads we will send.
+        class Preview(val at: Long, var unread: Boolean, val build: (Boolean) -> JSONObject)
+        val seen = LinkedHashMap<Long, Preview>()
         cr.query(Uri.parse("content://sms"), arrayOf("thread_id", "address", "body", "date", "read"), "type != 3", null, "date DESC")?.use { c ->
             var rows = 0
             while (c.moveToNext() && seen.size < n && rows++ < 5000) {
                 val id = c.getLong(0)
-                if (id in seen) { if (c.getInt(4) == 0) seen[id]?.put("unread", true); continue }
-                seen[id] = thread(id, listOf(c.getString(1) ?: ""), c.getString(2) ?: "", c.getLong(3), c.getInt(4) == 0)
+                if (id in seen) { if (c.getInt(4) == 0) seen[id]?.unread = true; continue }
+                val addr = c.getString(1).orEmpty()
+                val snippet = c.getString(2).orEmpty().take(160)
+                val at = c.getLong(3)
+                seen[id] = Preview(at, c.getInt(4) == 0) { unread -> thread(id, listOf(addr), snippet, at, unread) }
             }
         }
         cr.query(Uri.parse("content://mms"), arrayOf("thread_id", "_id", "date", "read", "msg_box"), "msg_box != 3", null, "date DESC")?.use { c ->
@@ -263,27 +269,33 @@ class Messages(
                 val id = c.getLong(0)
                 val at = c.getLong(2) * 1000
                 val t = seen[id]
-                if (t != null && t.optLong("at") >= at) continue
+                if (t != null && t.at >= at) continue
+                val mid = c.getLong(1)
                 val incoming = c.getInt(4) == 1
-                val m = mmsDetail(c.getLong(1), incoming)
-                // Inbound TO is normally this handset. Only FROM can establish the sender. This app
-                // has no trustworthy line identity for the handset (no phone-number permission), so
-                // an inbound group's members are withheld and it is marked unresolved: the computer
-                // refuses it rather than send to a subset that may still include this handset.
-                val members = m.recipients.size + m.unnamed
-                val addrs = if (!incoming) m.recipients
-                    else if (m.unnamed > 0 && members > 1) emptyList()
-                    else MessageChat.incomingMmsParticipants(m.from, m.recipients, country)
-                seen[id] = thread(id, addrs, m.text.ifEmpty { if (m.images > 0) "Picture" else "" }, at, c.getInt(3) == 0)
-                    .apply {
-                        if (incoming && members > 1) {
-                            put("group", true)
-                            if (addrs.size < 2) put("unresolved", true)
-                        }
-                    }
+                seen[id] = Preview(at, c.getInt(3) == 0) { unread ->
+                    mmsThread(id, mmsDetail(mid, incoming), incoming, country, at, unread)
+                }
             }
         }
-        return seen.values.sortedByDescending { it.optLong("at") }.take(n)
+        return seen.values.sortedByDescending { it.at }.take(n).map { it.build(it.unread) }
+    }
+
+    private fun mmsThread(id: Long, m: Mms, incoming: Boolean, country: String, at: Long, unread: Boolean): JSONObject {
+        // Inbound TO is normally this handset. Only FROM can establish the sender. This app
+        // has no trustworthy line identity for the handset (no phone-number permission), so
+        // an inbound group's members are withheld and it is marked unresolved: the computer
+        // refuses it rather than send to a subset that may still include this handset.
+        val members = m.recipients.size + m.unnamed
+        val addrs = if (!incoming) m.recipients
+            else if (m.unnamed > 0 && members > 1) emptyList()
+            else MessageChat.incomingMmsParticipants(m.from, m.recipients, country)
+        return thread(id, addrs, m.text.ifEmpty { if (m.images > 0) "Picture" else "" }, at, unread)
+            .apply {
+                if (incoming && members > 1) {
+                    put("group", true)
+                    if (addrs.size < 2) put("unresolved", true)
+                }
+            }
     }
 
     private fun thread(id: Long, addrs: List<String>, snippet: String, at: Long, unread: Boolean) = JSONObject()
@@ -313,38 +325,56 @@ class Messages(
         val id = m.str("id", 20).toLongOrNull() ?: return msg(Proto.T.SMS_THREAD, "id" to m.str("id", 20), "items" to JSONArray(), "more" to false)
         val before = m.optLong("before", 0L).let { if (it <= 0) Long.MAX_VALUE else it }
         val n = m.optInt("n", 50).coerceIn(1, 200)
-        val items = ArrayList<JSONObject>()
+        // Snapshot the rows in one pass. Only the page we send needs contact lookups,
+        // MMS parts and addresses. The extra row from either store only establishes "more".
+        val rows = ArrayList<MessageRow>()
         cr.query(Uri.parse("content://sms"), SMS_COLS, "thread_id = ? AND date < ? AND type != 3", arrayOf(id.toString(), before.toString()), "date DESC")?.use { c ->
-            while (c.moveToNext() && items.size <= n) items.add(sms(c))
+            while (rows.size <= n && c.moveToNext()) rows.add(smsRow(c))
         }
-        var mms = 0
         // MMS times are whole seconds: the last one that starts before `before`, its own second included.
         cr.query(Uri.parse("content://mms"), MMS_COLS, "thread_id = ? AND date <= ? AND msg_box != 3", arrayOf(id.toString(), ((before - 1) / 1000).toString()), "date DESC")?.use { c ->
-            while (c.moveToNext() && mms++ <= n) mms(c)?.let { if (it.optLong("at") < before) items.add(it) }
+            var count = 0
+            while (count++ <= n && c.moveToNext()) {
+                val row = mmsRow(c)
+                if (row.at < before) rows.add(row)
+            }
         }
-        val sorted = items.sortedByDescending { it.optLong("at") }
-        for (x in sorted) x.remove("thread")
-        return msg(Proto.T.SMS_THREAD, "id" to id.toString(), "before" to m.optLong("before", 0L), "items" to jsonArray(sorted.take(n)), "more" to (sorted.size > n))
+        rows.sortByDescending { it.at } // stable: SMS precedes MMS on a tie
+        val items = JSONArray()
+        for (row in rows.take(n)) items.put(row.build().apply { remove("thread") })
+        return msg(Proto.T.SMS_THREAD, "id" to id.toString(), "before" to m.optLong("before", 0L), "items" to items, "more" to (rows.size > n))
     }
 
-    private fun sms(c: android.database.Cursor): JSONObject {
-        val type = c.getInt(4)
-        val addr = c.getString(1) ?: ""
-        return JSONObject().put("id", "s" + c.getLong(0)).put("thread", c.getLong(5).toString()).put("body", (c.getString(2) ?: "").take(5000))
-            .put("at", c.getLong(3)).put("out", type != 1).put("from", if (type == 1) addr else "").put("fromName", if (type == 1) name(addr) else "")
-            .put("status", when (type) { 4, 6 -> "sending"; 5 -> "failed"; else -> "" })
-    }
+    private class MessageRow(val at: Long, val build: () -> JSONObject)
 
-    private fun mms(c: android.database.Cursor): JSONObject? {
+    private fun smsRow(c: android.database.Cursor): MessageRow {
         val id = c.getLong(0)
+        val addr = c.getString(1).orEmpty()
+        val body = c.getString(2).orEmpty().take(5000)
+        val at = c.getLong(3)
+        val type = c.getInt(4)
+        val thread = c.getLong(5)
+        return MessageRow(at) {
+            JSONObject().put("id", "s$id").put("thread", thread.toString()).put("body", body)
+                .put("at", at).put("out", type != 1).put("from", if (type == 1) addr else "").put("fromName", if (type == 1) name(addr) else "")
+                .put("status", when (type) { 4, 6 -> "sending"; 5 -> "failed"; else -> "" })
+        }
+    }
+
+    private fun mmsRow(c: android.database.Cursor): MessageRow {
+        val id = c.getLong(0)
+        val at = c.getLong(1) * 1000
         val box = c.getInt(2)
-        val d = mmsDetail(id, box == 1)
-        val parts = JSONArray()
-        d.parts.forEach { (pid, type) -> parts.put(JSONObject().put("id", "p$pid").put("type", type)) }
-        return JSONObject().put("id", "m$id").put("thread", c.getLong(3).toString()).put("body", d.text.take(5000)).put("at", c.getLong(1) * 1000)
-            .put("out", box != 1).put("from", d.from).put("fromName", if (d.from.isNotEmpty()) name(d.from) else "")
-            .put("status", when (box) { 4 -> "sending"; 5 -> "failed"; else -> "" }).put("parts", parts).put("attachments", d.attachments)
-            .apply { if (d.attachment && d.parts.isEmpty()) put("attachment", true) } // video, audio, a contact card…
+        val thread = c.getLong(3)
+        return MessageRow(at) {
+            val d = mmsDetail(id, box == 1)
+            val parts = JSONArray()
+            d.parts.forEach { (pid, type) -> parts.put(JSONObject().put("id", "p$pid").put("type", type)) }
+            JSONObject().put("id", "m$id").put("thread", thread.toString()).put("body", d.text.take(5000)).put("at", at)
+                .put("out", box != 1).put("from", d.from).put("fromName", if (d.from.isNotEmpty()) name(d.from) else "")
+                .put("status", when (box) { 4 -> "sending"; 5 -> "failed"; else -> "" }).put("parts", parts).put("attachments", d.attachments)
+                .apply { if (d.attachment && d.parts.isEmpty()) put("attachment", true) } // video, audio, a contact card…
+        }
     }
 
     private class Mms(val text: String, val parts: List<Pair<Long, String>>, val from: String, val recipients: List<String>, val attachment: Boolean, val unnamed: Int, val attachments: JSONArray) {

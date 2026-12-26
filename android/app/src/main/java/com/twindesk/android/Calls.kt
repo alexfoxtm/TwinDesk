@@ -299,14 +299,19 @@ class Calls(private val hub: Hub, private val core: Core) {
         if (!hub.granted(Manifest.permission.READ_CONTACTS)) return out
         val uri = if (q.isBlank()) P.CONTENT_URI else Uri.withAppendedPath(P.CONTENT_FILTER_URI, Uri.encode(q.trim()))
         val people = LinkedHashMap<Long, JSONObject>()
+        val seen = HashMap<Long, HashSet<String>>()
+        fun clean(number: String) = number.filter { it.isDigit() || it == '+' }
         ctx.contentResolver.query(uri, arrayOf(P.CONTACT_ID, P.DISPLAY_NAME, P.NUMBER, P.TYPE, P.LABEL, P.STARRED), null, null, "${P.DISPLAY_NAME} COLLATE NOCASE")?.use { c ->
             while (c.moveToNext() && people.size < 3000) {
                 val id = c.getLong(0)
                 val n = c.getString(2) ?: continue
                 val o = people.getOrPut(id) { JSONObject().put("name", c.getString(1) ?: n).put("starred", c.getInt(5) == 1).put("numbers", JSONArray()) }
                 val nums = o.getJSONArray("numbers")
-                val clean = n.filter { it.isDigit() || it == '+' }
-                if ((0 until nums.length()).any { nums.getJSONObject(it).optString("n").filter { ch -> ch.isDigit() || ch == '+' } == clean }) continue
+                // Most people have one number. Index the first only when another arrives.
+                if (nums.length() > 0) {
+                    val numbers = seen.getOrPut(id) { hashSetOf(clean(nums.getJSONObject(0).getString("n"))) }
+                    if (!numbers.add(clean(n))) continue
+                }
                 val label = P.getTypeLabel(ctx.resources, c.getInt(3), c.getString(4) ?: "").toString()
                 nums.put(JSONObject().put("n", n).put("label", label))
             }

@@ -47,7 +47,7 @@ class Clip(core: Core) : Feature(core) {
     @Volatile private var outId = "" // the picture going out; a newer copy stops it
 
     private class PicIn(val id: String, val w: Int, val h: Int, val bytes: Int, val parts: Int, val shot: Boolean, val at: Long) {
-        val buf = ByteArrayOutputStream(bytes)
+        val buf = ByteArray(bytes)
         var got = 0
     }
 
@@ -283,16 +283,16 @@ class Clip(core: Core) : Feature(core) {
             return
         }
         val b = runCatching { Base64.decode(data, Base64.DEFAULT) }.getOrNull()
-        if (b == null || c.buf.size() + b.size > c.bytes || (c.got + 1 < c.parts && b.size != Proto.CLIP_IMAGE_PART_BYTES)) {
+        val offset = c.got * Proto.CLIP_IMAGE_PART_BYTES
+        if (b == null || b.size != min(Proto.CLIP_IMAGE_PART_BYTES, c.bytes - offset)) {
             inPic = null
             return
         }
-        c.buf.write(b)
+        b.copyInto(c.buf, offset)
         c.got++
         if (c.got < c.parts) return
         inPic = null
-        val png = c.buf.toByteArray()
-        if (png.size == c.bytes && isPng(png)) receivePicture(png, c.w, c.h, c.shot)
+        if (isPng(c.buf)) receivePicture(c.buf, c.w, c.h, c.shot)
     }
 
     // On this clipboard: a file in our cache, which the clipboard hands to the app that pastes.
