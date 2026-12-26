@@ -10,13 +10,25 @@ import Foundation
 /// One detector's state; Shake.home (while capturing) and ShelfShake's (a file drag here) each own one.
 /// The shelf's is firmer (ShelfShake): a file dragged about mustn't open it by chance.
 final class ShakeDetector {
-  private let STROKE: Double, REVERSALS: Int, WINDOW: Double, GAP: Double, COOLDOWN = 1.0
-  private var dir = 0, run = 0.0, last = 0.0, quiet = 0.0
-  private var turns: [Double], nTurns = 0, head = 0
+  private let STROKE: Double, REVERSALS: Int
+  private let windowNs: UInt64, gapNs: UInt64, cooldownNs: UInt64
+  private var dir = 0, run = 0.0, last: UInt64 = 0, quiet: UInt64 = 0
+  private var turns: [UInt64], nTurns = 0, head = 0
 
   init(stroke: Double = 80, reversals: Int = 4, window: Double = 0.8, gap: Double = 0.2) {
-    STROKE = stroke; REVERSALS = reversals; WINDOW = window; GAP = gap
-    turns = [Double](repeating: 0, count: reversals)
+    STROKE = stroke; REVERSALS = reversals
+    windowNs = Self.nanoseconds(window)
+    gapNs = Self.nanoseconds(gap)
+    cooldownNs = Self.nanoseconds(1.0)
+    turns = [UInt64](repeating: 0, count: reversals)
+  }
+
+  // CLOCK_UPTIME_RAW is the awake clock behind ProcessInfo.systemUptime, without the singleton hop.
+  private static func nanoseconds(_ seconds: Double) -> UInt64 {
+    guard seconds.isFinite, seconds > 0 else { return 0 }
+    let scaled = seconds * 1_000_000_000
+    guard scaled < Double(UInt64.max) else { return UInt64.max }
+    return UInt64(scaled.rounded())
   }
 
   func reset() {
@@ -27,9 +39,12 @@ final class ShakeDetector {
 
   /// True once per shake.
   func feed(_ dx: Double, _ dy: Double) -> Bool {
-    let now = ProcessInfo.processInfo.systemUptime
+    feed(dx, dy, nowNs: clock_gettime_nsec_np(CLOCK_UPTIME_RAW))
+  }
+
+  func feed(_ dx: Double, _ dy: Double, nowNs now: UInt64) -> Bool {
     if now < quiet { return false }
-    if now - last >= GAP { reset() }
+    if now >= last && now - last >= gapNs { reset() }
     last = now
     if abs(dx) < 1 || abs(dy) > abs(dx) * 2 { return false } // mostly up or down: not a shake
     let d = dx > 0 ? 1 : -1
@@ -45,10 +60,13 @@ final class ShakeDetector {
     dir = d
     run = abs(dx)
     // full ring: turns[head] is the oldest of the last REVERSALS
-    if nTurns == REVERSALS && now - turns[head] <= WINDOW {
-      reset()
-      quiet = now + COOLDOWN
-      return true
+    if nTurns == REVERSALS {
+      let oldest = turns[head]
+      if now < oldest || now - oldest <= windowNs {
+        reset()
+        quiet = now > UInt64.max - cooldownNs ? UInt64.max : now + cooldownNs
+        return true
+      }
     }
     return false
   }
