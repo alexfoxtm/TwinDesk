@@ -51,15 +51,17 @@ class Displays extends EventEmitter {
     this.sourceProbes = 0;
     this.fallbackTries = 0;
     this.headlessApplied = false;
+    // Only extra allocations need an immediate inventory. Ordinary topology changes are debounced below.
+    const hasExtras = () => this.extras.size || this.retiringExtras.size;
     screen.on('display-added', (_event, d) => {
       if (d) {
         this.dead.delete(d.id);
-        this._observeExtraDisplay(screen.getAllDisplays().find((display) => display.id === d.id));
+        if (hasExtras()) this._observeExtraDisplay(screen.getAllDisplays().find((display) => display.id === d.id));
       }
       this._changed();
     });
     screen.on('display-removed', (_event, d) => {
-      if (d && !screen.getAllDisplays().some((display) => display.id === d.id)) {
+      if (d && hasExtras() && !screen.getAllDisplays().some((display) => display.id === d.id)) {
         const slot = this._extraSlot(d.id);
         // An ID-only removal can be a delayed callback from an earlier allocation.
         // Only presence in the inventory can establish that an instance was enumerated.
@@ -73,7 +75,7 @@ class Displays extends EventEmitter {
       this._changed();
     });
     screen.on('display-metrics-changed', (_event, d) => {
-      if (d) this._observeExtraDisplay(screen.getAllDisplays().find((display) => display.id === d.id));
+      if (d && hasExtras()) this._observeExtraDisplay(screen.getAllDisplays().find((display) => display.id === d.id));
       this._changed();
     });
     helper.on('event', (name, msg) => {

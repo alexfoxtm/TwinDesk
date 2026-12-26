@@ -20,6 +20,7 @@ const store = require('./store');
 const { KvmMap } = require('../shared/kvm-map.js');
 const Portals = require('../shared/cursor-portals.js');
 const PORTAL_VERSION = 3;
+const num = (v) => Number.isFinite(v) ? v : 0;
 
 // {them} = the other computer's name (Kvm._them).
 const REFUSED = { busy: '{them} is using this computer right now', not_allowed: '{them} doesn’t accept input from here' };
@@ -794,7 +795,6 @@ class Kvm extends EventEmitter {
   _onK(m) {
     if (this.mode !== 'driven') return;
     const k = this.cfg;
-    const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
     let ev;
     switch (m.t) {
       case P.T.K_CROSSING_MODIFIERS:
@@ -803,13 +803,17 @@ class Kvm extends EventEmitter {
           this.helper.send('crossingFlags', { flags: m.flags });
         }
         return;
-      case P.T.K_MOVE:
-        ev = { t: m.t, dx: num(m.dx) * k.speed, dy: num(m.dy) * k.speed };
+      case P.T.K_MOVE: {
+        const dx = num(m.dx) * k.speed, dy = num(m.dy) * k.speed;
         if (this.drop.dragIn.arming) { // the drag starts where the pointer came in; these follow once it has
-          this.heldMove = { dx: ev.dx + (this.heldMove ? this.heldMove.dx : 0), dy: ev.dy + (this.heldMove ? this.heldMove.dy : 0) };
+          const held = this.heldMove ??= { dx: 0, dy: 0 };
+          held.dx += dx;
+          held.dy += dy;
           return;
         }
-        break;
+        this.injectMoves.add(dx, dy);
+        return;
+      }
       case P.T.K_DOWN:
       case P.T.K_UP:
         if (m.t === P.T.K_DOWN) this.presetInput.interrupt();
@@ -854,7 +858,6 @@ class Kvm extends EventEmitter {
   _onGesture(m) {
     if (this.mode !== 'driven' || this.cfg.gestures === false || typeof m.g !== 'string') return;
     const native = !process.env.MACSHARE_GESTURE_KEYS;
-    const num = (v) => (Number.isFinite(v) ? v : 0);
     const PH = ['begin', 'change', 'end', 'cancel'];
     if (native && m.g === 'dock') {
       const motion = [1, 2, 3, 4].includes(m.motion) ? (m.motion === 4 ? 3 : m.motion) : 0;
@@ -869,12 +872,16 @@ class Kvm extends EventEmitter {
         this.helper.send('gesture', { kind: 'zoom', v: 0, phase: 'begin' });
       }
       if (m.phase !== 'begin') this.helper.send('gesture', { kind: 'zoom', v: num(m.v), phase: 'change' });
-      clearTimeout(this.pinchTimer);
+      if (m.phase !== 'end' && this.pinchTimer) {
+        this.pinchTimer.refresh();
+        return;
+      }
       const end = () => {
+        this.pinchTimer = null;
         this.pinching = false;
         this.helper.send('gesture', { kind: 'zoom', v: 0, phase: 'end' });
       };
-      if (m.phase === 'end') end();
+      if (m.phase === 'end') { clearTimeout(this.pinchTimer); end(); }
       else this.pinchTimer = setTimeout(end, 250);
       return;
     }
