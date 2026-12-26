@@ -2,7 +2,7 @@
 # TwinDesk — GPL-3.0, see LICENSE.
 # Run the production receipt logic without an iOS device. Only UIKit is replaced (UIImage is unused:
 # thumb() is stubbed to nil); ImageIO and UniformTypeIdentifiers stay real, as in run-drop-file-picture.py.
-# Route snapshots and disposable storage are supplied here.
+# Supply route snapshots and disposable storage. For Hub, run just the Files methods.
 from pathlib import Path
 import os
 import subprocess
@@ -16,6 +16,9 @@ end = source.index('    private var roomFile:', start)
 source = source[:start] + '    private let root: URL = testRoot\n' + source[end:]
 start = source.index('    func thumb(_ x: Item) -> UIImage? {')
 source = source[:start] + '    func thumb(_ x: Item) -> UIImage? { nil }\n}\n'
+hub = (repo / 'ios/TwinDesk/Core/Hub.swift').read_text()
+hub = hub[hub.index('    private func at(_ path:'):hub.index('// What iOS lets us do with the photo library.')]
+hub = 'import Foundation\nimport Darwin\nfinal class Hub: Feature {\n    let root = testRoot\n' + hub.replace('private func fs', 'func fs')
 proto = (repo / 'ios/TwinDesk/Core/Proto.swift').read_text()
 proto = 'import Foundation\n' + proto[proto.index('typealias JSON = '):proto.index('// "iPhone" or "iPad",')]
 stubs = r'''import Foundation
@@ -43,6 +46,8 @@ final class Link {
 }
 final class Store { var deviceId = "ipad"; var deviceName = "iPad" }
 final class Core {
+    let files = Files()
+    func send(_ message: JSON) {}
     let store = Store()
     let link = Link()
     var connected: Bool { link.route != nil }
@@ -59,8 +64,12 @@ scratch.mkdir(parents=True, exist_ok=True)
 with tempfile.TemporaryDirectory(prefix='td-ios-drop-', dir=scratch) as folder:
     work = Path(folder)
     (work / 'Drop.swift').write_text(source)
+    (work / 'Hub.swift').write_text(hub)
     (work / 'Proto.swift').write_text(proto)
     (work / 'Boundaries.swift').write_text(stubs)
     executable = work / 'receipts'
-    subprocess.run(['swiftc', '-swift-version', '5', str(work / 'Proto.swift'), str(work / 'Boundaries.swift'), str(work / 'Drop.swift'), str(repo / 'ios/TwinDesk/Core/DropPolicy.swift'), str(repo / 'ios/test/drop-receipts.swift'), '-o', str(executable)], check=True)
+    subprocess.run(['swiftc', '-swift-version', '5', str(work / 'Proto.swift'), str(work / 'Boundaries.swift'), str(work / 'Drop.swift'),
+                    str(work / 'Hub.swift'), str(repo / 'ios/TwinDesk/Core/DropPolicy.swift'),
+                    str(repo / 'ios/test/drop-receipts.swift'), str(repo / 'ios/test/hub-drop-paths.swift'),
+                    '-o', str(executable)], check=True)
     subprocess.run([str(executable), str(work / 'storage')], check=True)

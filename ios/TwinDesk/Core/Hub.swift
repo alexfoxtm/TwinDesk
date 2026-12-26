@@ -11,6 +11,7 @@
 //     New Folder / Rename / Delete (fs.do), to the computer (fs.save), from it into a folder (fs.expect).
 // Calls and Messages: iOS gives no app either, so they say so (perm "none").
 import Foundation
+import Darwin
 import Photos
 import ImageIO
 import UIKit
@@ -152,7 +153,7 @@ final class Hub: Feature, PHPhotoLibraryChangeObserver {
         case "fs.list": if filesOn { work.async { self.core.send(self.fsList(m)) } }
         case "fs.do": if filesOn { work.async { self.core.send(self.fsDo(m)) } }
         case "fs.save": if filesOn { fsSave((m["paths"] as? [String]) ?? []) }
-        case "fs.expect": if filesOn { fsExpect(m.str("batch", max: 64), m.str("path", max: 1000)) }
+        case "fs.expect": if filesOn { fsExpect(m.str("batch", max: 64), m["path"] as? String ?? "") }
         default: return false
         }
         return true
@@ -672,41 +673,47 @@ final class Hub: Feature, PHPhotoLibraryChangeObserver {
 
     private var root: URL { FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0] }
 
-    private func at(_ path: String) -> URL? {
-        let parts = path.split(separator: "/").map(String.init).filter { !$0.isEmpty && $0 != "." }
-        if parts.contains(where: { $0 == ".." || $0.unicodeScalars.contains { $0.value < 32 } }) { return nil }
+    // Inspect each component without following even a dangling link. Only delete may
+    // address a link itself, never a child of one.
+    private func at(_ path: String, deleting: Bool = false) -> (url: URL, type: mode_t)? {
+        guard path.count <= 1000, !path.unicodeScalars.contains(where: { $0.value < 32 }) else { return nil }
         var u = root
-        for p in parts { u.appendPathComponent(p) }
-        let top = root.standardizedFileURL.resolvingSymlinksInPath().path
-        let real = u.standardizedFileURL.resolvingSymlinksInPath().path
-        return real == top || real.hasPrefix(top + "/") ? u : nil
+        var type = mode_t(S_IFDIR)
+        for part in path.unicodeScalars.split(separator: "/").map(String.init) where part != "." {
+            guard type == S_IFDIR, part != ".." else { return nil }
+            u.appendPathComponent(part, isDirectory: false)
+            var st = stat()
+            guard Darwin.lstat(u.path, &st) == 0 else { return nil }
+            type = st.st_mode & S_IFMT
+            if type == S_IFLNK && !deleting { return nil }
+        }
+        return (u, type)
     }
 
     private func cleanName(_ n: String) -> String? {
         let t = n.trimmingCharacters(in: .whitespaces)
-        return t.isEmpty || t == "." || t == ".." || t.count > 255 || t.contains("/") || t.unicodeScalars.contains { $0.value < 32 } ? nil : t
+        return t.isEmpty || t == "." || t == ".." || t.count > 255 || t.unicodeScalars.contains("/") || t.unicodeScalars.contains { $0.value < 32 } ? nil : t
     }
 
     private func fsList(_ m: JSON) -> JSON {
-        let path = m.str("path", max: 1000)
+        let path = m["path"] as? String ?? ""
         var out = msg("fs.list", ["path": path])
         let fm = FileManager.default
-        var isDir: ObjCBool = false
-        guard let dir = at(path), fm.fileExists(atPath: dir.path, isDirectory: &isDir), isDir.boolValue else {
+        guard let (dir, type) = at(path), type == S_IFDIR else {
             out["error"] = "That folder isn’t there any more"
             out["items"] = [Any]()
             return out
         }
         let hidden = m.bool("hidden")
-        let keys: [URLResourceKey] = [.isDirectoryKey, .fileSizeKey, .contentModificationDateKey]
+        let keys: [URLResourceKey] = [.isSymbolicLinkKey, .isDirectoryKey, .fileSizeKey, .contentModificationDateKey]
         let list = (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: keys, options: hidden ? [] : [.skipsHiddenFiles])) ?? []
         var items: [JSON] = []
         for u in list.prefix(5000) {
-            let v = try? u.resourceValues(forKeys: Set(keys))
-            let d = v?.isDirectory == true
-            var o: JSON = ["name": u.lastPathComponent, "dir": d, "at": Int64((v?.contentModificationDate ?? Date()).timeIntervalSince1970 * 1000)]
+            guard let v = try? u.resourceValues(forKeys: Set(keys)), v.isSymbolicLink == false else { continue }
+            let d = v.isDirectory == true
+            var o: JSON = ["name": u.lastPathComponent, "dir": d, "at": Int64((v.contentModificationDate ?? Date()).timeIntervalSince1970 * 1000)]
             if d { o["n"] = ((try? fm.contentsOfDirectory(atPath: u.path)) ?? []).filter { hidden || !$0.hasPrefix(".") }.count }
-            else { o["size"] = Int64(v?.fileSize ?? 0) }
+            else { o["size"] = Int64(v.fileSize ?? 0) }
             items.append(o)
         }
         if let a = try? fm.attributesOfFileSystem(forPath: root.path) {
@@ -719,14 +726,14 @@ final class Hub: Feature, PHPhotoLibraryChangeObserver {
 
     // mkdir {path (the folder), name} | rename {path (the item), name} | delete {path (the folder), paths}.
     private func fsDo(_ m: JSON) -> JSON {
-        let a = m.str("a", max: 20), path = m.str("path", max: 1000)
+        let a = m.str("a", max: 20), path = m["path"] as? String ?? ""
         let done = { (ok: Bool, error: String, folder: String) -> JSON in
             var o = msg("fs.done", ["ref": m.str("ref", max: 60), "ok": ok, "path": folder])
             if !error.isEmpty { o["error"] = error }
             return o
         }
         let fm = FileManager.default
-        guard let f = at(path) else { return done(false, "Not in TwinDesk’s folder", path) }
+        guard let (f, type) = at(path) else { return done(false, "Not in TwinDesk’s folder", path) }
         let name = cleanName(m.str("name", max: 300))
         let invalidateActivity = {
             DispatchQueue.main.async {
@@ -736,27 +743,27 @@ final class Hub: Feature, PHPhotoLibraryChangeObserver {
         }
         switch a {
         case "mkdir":
-            guard let n = name else { return done(false, "That name won’t do", path) }
+            guard type == S_IFDIR, let n = name else { return done(false, "That name won’t do", path) }
             let d = f.appendingPathComponent(n, isDirectory: true)
-            if fm.fileExists(atPath: d.path) { return done(false, "\(n) is already there", path) }
-            let created = (try? fm.createDirectory(at: d, withIntermediateDirectories: true)) != nil
+            let created = Darwin.mkdir(d.path, 0o755) == 0
+            if !created && errno == EEXIST { return done(false, "\(n) is already there", path) }
             if created && Files.affectsReceivedActivity(d) { invalidateActivity() }
             return done(created, "", path)
         case "rename":
             let parent = (path as NSString).deletingLastPathComponent
-            guard let n = name, f.standardizedFileURL != root.standardizedFileURL else { return done(false, "That name won’t do", parent) }
-            let to = f.deletingLastPathComponent().appendingPathComponent(n)
-            if fm.fileExists(atPath: to.path) { return done(false, "\(n) is already there", parent) }
+            guard let n = name, f.path != root.path else { return done(false, "That name won’t do", parent) }
+            let to = f.deletingLastPathComponent().appendingPathComponent(n, isDirectory: false)
             let affected = Files.affectsReceivedActivity(f)
-            let moved = (try? fm.moveItem(at: f, to: to)) != nil
+            let moved = Darwin.renamex_np(f.path, to.path, UInt32(RENAME_EXCL)) == 0
+            if !moved && errno == EEXIST { return done(false, "\(n) is already there", parent) }
             if moved && (affected || Files.affectsReceivedActivity(to)) { invalidateActivity() }
             return done(moved, "", parent)
         case "delete":
-            let gone = ((m["paths"] as? [String]) ?? []).compactMap { at($0) }.filter { $0.standardizedFileURL != root.standardizedFileURL }
             var failed = 0
             var affected = false
-            for item in gone {
-                let isReceived = Files.affectsReceivedActivity(item)
+            for p in (m["paths"] as? [String]) ?? [] {
+                guard let (item, kind) = at(p, deleting: true), item.path != root.path else { failed += 1; continue }
+                let isReceived = Files.affectsReceivedActivity(kind == S_IFLNK ? item.deletingLastPathComponent() : item)
                 do {
                     try fm.removeItem(at: item)
                     affected = affected || isReceived
@@ -773,11 +780,10 @@ final class Hub: Feature, PHPhotoLibraryChangeObserver {
         let fm = FileManager.default
         var urls: [URL] = [], rels: [String] = []
         for p in paths.prefix(500) {
-            guard let f = at(p), f.standardizedFileURL != root.standardizedFileURL else { continue }
+            guard let (f, type) = at(p), f.path != root.path else { continue }
+            if type == S_IFREG { urls.append(f); rels.append(f.lastPathComponent); continue }
+            guard type == S_IFDIR else { continue }
             let base = f.deletingLastPathComponent().standardizedFileURL.path
-            var isDir: ObjCBool = false
-            guard fm.fileExists(atPath: f.path, isDirectory: &isDir) else { continue }
-            if !isDir.boolValue { urls.append(f); rels.append(f.lastPathComponent); continue }
             let e = fm.enumerator(at: f, includingPropertiesForKeys: [.isRegularFileKey])
             while let u = e?.nextObject() as? URL, urls.count < 10000 {
                 guard (try? u.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true else { continue }
@@ -789,7 +795,7 @@ final class Hub: Feature, PHPhotoLibraryChangeObserver {
     }
 
     private func fsExpect(_ batch: String, _ path: String) {
-        guard !batch.isEmpty, let dir = at(path) else { return }
+        guard !batch.isEmpty, let (dir, type) = at(path), type == S_IFDIR else { return }
         core.files.expect(batch, into: dir) { ok in
             var o = msg("fs.done", ["ok": ok, "path": path])
             if !ok { o["error"] = "Not everything arrived" }

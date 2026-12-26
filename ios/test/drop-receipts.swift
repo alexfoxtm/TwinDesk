@@ -133,5 +133,6 @@ struct DropReceiptsTests {
         deliveryPersistenceAndRetry()
         refusesStaleWrongOrUnretainedReceipts()
         cleansIncomingNames()
+        try! hubAndDropPaths()
     }
 }
