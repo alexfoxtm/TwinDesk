@@ -1063,9 +1063,15 @@ class PhoneBridge extends EventEmitter {
     const dx = (Number(m.dx) || 0) * scale;
     const dy = (Number(m.dy) || 0) * scale;
     // Back over the edge toward the Mac (after a little push, the resistance).
-    const back = { left: [dx, k.x <= 0, -1], right: [dx, k.x >= d.w - 1, 1], top: [dy, k.y <= 0, -1], bottom: [dy, k.y >= d.h - 1, 1] }[k.side];
-    if (back && back[1] && Math.sign(back[0]) === back[2]) {
-      k.push += Math.abs(back[0]);
+    let back = 0;
+    switch (String(k.side)) {
+      case 'left': if (k.x <= 0) back = -dx; break;
+      case 'right': if (k.x >= d.w - 1) back = dx; break;
+      case 'top': if (k.y <= 0) back = -dy; break;
+      case 'bottom': if (k.y >= d.h - 1) back = dy; break;
+    }
+    if (back > 0) {
+      k.push += back;
       if (k.push > Math.max(8, (cfg.resistancePx ?? P.RESISTANCE_PX) / 3) && !k.locked) {
         return this._goHome();
       }
