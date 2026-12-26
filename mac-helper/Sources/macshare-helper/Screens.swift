@@ -2,29 +2,67 @@
 // Desktop geometry for KVM: outer edges, offsets along the crossing side,
 // where to land the pointer, and clamping moves to the desktop. Global CG coordinates
 // (top-left origin, points).
-import CoreGraphics
+import AppKit
 
 enum Screens {
-  private static var cache: (at: Double, rects: [CGRect]) = (0, [])
-
-  /// Bounds of every active, non-mirrored display (cached for 0.5 s: this runs on every move).
-  static func displays() -> [CGRect] {
-    let now = CFAbsoluteTimeGetCurrent()
-    if now - cache.at < 0.5 { return cache.rects }
-    cache = (now, readDisplays())
-    return cache.rects
+  private struct Snapshot {
+    var rects: [CGRect] = [] // desktop geometry excludes mirrors
+    var active: [CGRect] = [] // in CG order, including mirrors, for fullscreen detection
+    var byID: [CGDirectDisplayID: CGRect] = [:]
   }
 
-  static func invalidate() { cache.at = 0 }
+  private static let lock = NSLock()
+  private static var cache: Snapshot?
+  private static var revision: UInt64 = 0
+  static var generation: UInt64 { lock.withLock { revision } }
 
-  private static func readDisplays() -> [CGRect] {
+  private static let observe: Void = {
+    if CGDisplayRegisterReconfigurationCallback({ _, _, _ in Screens.invalidate() }, nil) != .success {
+      _ = NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
+                                                  object: nil, queue: nil) { _ in Screens.invalidate() }
+    }
+  }()
+
+  static func invalidate() {
+    lock.withLock {
+      revision &+= 1
+      cache = nil
+    }
+  }
+
+  static func displays() -> [CGRect] { snapshot().rects }
+  static func activeDisplays() -> [CGRect] { snapshot().active }
+  static func bounds(of id: CGDirectDisplayID) -> CGRect? { snapshot().byID[id] }
+  static func isActive(_ id: CGDirectDisplayID) -> Bool { bounds(of: id) != nil }
+
+  private static func snapshot() -> Snapshot {
+    _ = observe
+    while true {
+      let (cached, version) = lock.withLock { (cache, revision) }
+      if let cached { return cached }
+      // Never hold the lock across CG calls. Discard a read raced by a reconfiguration.
+      guard let fresh = readDisplays() else { return Snapshot() }
+      if lock.withLock({ () -> Bool in
+        guard version == revision else { return false }
+        cache = fresh
+        return true
+      }) { return fresh }
+    }
+  }
+
+  private static func readDisplays() -> Snapshot? {
     var count: UInt32 = 0
-    CGGetActiveDisplayList(0, nil, &count)
+    guard CGGetActiveDisplayList(0, nil, &count) == .success, count > 0 else { return nil }
     var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
-    CGGetActiveDisplayList(count, &ids, &count)
-    return ids.prefix(Int(count))
-      .filter { CGDisplayMirrorsDisplay($0) == kCGNullDirectDisplay }
-      .map { CGDisplayBounds($0) }
+    guard CGGetActiveDisplayList(count, &ids, &count) == .success, count > 0 else { return nil }
+    var result = Snapshot()
+    for id in ids.prefix(Int(count)) {
+      let rect = CGDisplayBounds(id)
+      result.byID[id] = rect
+      result.active.append(rect)
+      if CGDisplayMirrorsDisplay(id) == kCGNullDirectDisplay { result.rects.append(rect) }
+    }
+    return result
   }
 
   static func union(_ ds: [CGRect] = displays()) -> CGRect {
@@ -37,13 +75,13 @@ enum Screens {
 
   /// True when `p` sits on `side`'s edge of its display (within ~1 pt) and no other display
   /// continues past that edge at that point.
-  static func isOuterEdge(_ p: CGPoint, side: String) -> Bool {
-    isOuterEdge(p, side: side, displays: displays())
+  static func isOuterEdge(_ p: CGPoint, side: String, margin: CGFloat = 0) -> Bool {
+    isOuterEdge(p, side: side, displays: displays(), margin: margin)
   }
 
-  private static func isOuterEdge(_ p: CGPoint, side: String, displays ds: [CGRect]) -> Bool {
+  private static func isOuterEdge(_ p: CGPoint, side: String, displays ds: [CGRect], margin: CGFloat = 0) -> Bool {
     guard let d = containing(p, ds) else { return false }
-    let tol: CGFloat = 1.5
+    let tol: CGFloat = 1.5 + margin
     switch side {
     case "right":
       return p.x >= d.maxX - tol && !ds.contains { abs($0.minX - d.maxX) < 1 && p.y >= $0.minY && p.y < $0.maxY }

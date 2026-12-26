@@ -2,6 +2,40 @@
 // Run: swiftc -o "$TMPDIR/portal-edge" Sources/macshare-helper/PortalEdge.swift Sources/macshare-helper/Screens.swift test/portal-edge.swift && "$TMPDIR/portal-edge"
 import CoreGraphics
 
+// Stand in for WindowServer so a virtual display can change mid-read without touching the desktop.
+private var reconfigure: CGDisplayReconfigurationCallBack?
+private var virtual: CGRect?
+private var listReads = 0
+private var removeDuringRead = false
+
+func CGDisplayRegisterReconfigurationCallback(_ callback: CGDisplayReconfigurationCallBack?,
+                                              _ context: UnsafeMutableRawPointer?) -> CGError {
+  precondition(reconfigure == nil)
+  reconfigure = callback
+  return .success
+}
+
+func CGGetActiveDisplayList(_ limit: UInt32, _ ids: UnsafeMutablePointer<CGDirectDisplayID>?,
+                            _ count: UnsafeMutablePointer<UInt32>?) -> CGError {
+  listReads += 1
+  count?.pointee = virtual == nil ? 1 : 2
+  if limit >= 1 { ids?[0] = 1 }
+  if limit >= 2 { ids?[1] = 2 }
+  return .success
+}
+
+func CGDisplayMirrorsDisplay(_ id: CGDirectDisplayID) -> CGDirectDisplayID { kCGNullDirectDisplay }
+
+func CGDisplayBounds(_ id: CGDirectDisplayID) -> CGRect {
+  if id == 1 { return CGRect(x: 0, y: 0, width: 100, height: 100) }
+  let rect = virtual!
+  if removeDuringRead {
+    virtual = nil
+    reconfigure?(2, .removeFlag, nil)
+  }
+  return rect
+}
+
 @main
 struct PortalEdgeTest {
   static func main() {
@@ -160,6 +194,18 @@ struct PortalEdgeTest {
     precondition(held == CGPoint(x: 50, y: 99), "continued pushing stays on the selected display")
     let released = Screens.walk(from: held, to: CGPoint(x: 50, y: held.y + 9), stops: [], portalStops: [], displays: stacked)
     precondition(released == CGPoint(x: 50, y: 108), "a confirmed release continues onto the display below")
+    precondition(Screens.displays().count == 1 && !Screens.isActive(2))
+    virtual = right
+    reconfigure?(2, .addFlag, nil)
+    precondition(Screens.bounds(of: 2) == right && Screens.displays().last == right)
+    virtual = bottom
+    reconfigure?(2, [.movedFlag, .setModeFlag], nil)
+    precondition(Screens.bounds(of: 2) == bottom && Screens.displays().last == bottom)
+    precondition(listReads == 6, "one count and one enumeration per configuration")
+    removeDuringRead = true
+    reconfigure?(2, .setModeFlag, nil)
+    precondition(Screens.bounds(of: 2) == nil && Screens.displays().count == 1,
+                 "a raced read cannot resurrect a removed display")
     print("shared-edge portal geometry: ok")
   }
 }
