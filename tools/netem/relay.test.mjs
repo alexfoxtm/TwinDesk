@@ -134,7 +134,7 @@ async function udp(t) {
   relay.cut()
   assert.equal(relay.stats().active, 0)
   relay.reconnect()
-  assert.equal(await send(clients[0], 'new flow'), 'new flow')
+  assert.equal(await send(clients[1], 'new flow'), 'new flow')
   for (let retry = 0; retry < 40 && relay.stats().active; retry++) await sleep(50)
   assert.equal(relay.stats().active, 0)
 }
