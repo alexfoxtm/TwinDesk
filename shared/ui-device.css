@@ -90,6 +90,15 @@
 .qr-text ol { margin: var(--space-4) 0 0; padding-left: var(--space-20); color: var(--muted); }
 .qr-text ol li { margin: var(--space-2) 0; }
 
+/* A wide window can still have a narrow Overview beside a resized sidebar. */
+:has(> .dv-hero) { container-type: inline-size; }
+@container (max-width: 680px) {
+  .dv-hero { flex-wrap: wrap; }
+  .dv-hero > .dv-hero-main { flex: 1 1 200px; }
+  .dv-hero > .dv-facts { flex: 1 1 100%; border-left: 0; padding-left: 0; grid-template-columns: auto 1fr; }
+}
+.dv-actions > * { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+
 @media (max-width: 900px) {
   .dv-hero { flex-wrap: wrap; }
   .dv-facts { border-left: 0; padding-left: 0; }

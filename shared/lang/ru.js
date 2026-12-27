@@ -4040,5 +4040,6 @@
   "Through TwinDesk on the iPhone.": "Через TwinDesk на iPhone.",
   "There’s nothing to refresh on the device": "На устройстве нечего обновлять",
   "Click to refresh it and your other apps from this computer. Their data stays.": "Нажмите, чтобы обновить его и другие приложения с этого компьютера. Их данные сохранятся.",
-  "Connect it by cable or Wi-Fi sync, then refresh it from TwinDesk iPhone on this computer.": "Подключите его кабелем или синхронизацией Wi-Fi, затем обновите из TwinDesk iPhone на этом компьютере."
+  "Connect it by cable or Wi-Fi sync, then refresh it from TwinDesk iPhone on this computer.": "Подключите его кабелем или синхронизацией Wi-Fi, затем обновите из TwinDesk iPhone на этом компьютере.",
+  "Drop hasn’t responded on {name}.": "Drop не ответил на устройстве {name}."
 });

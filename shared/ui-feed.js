@@ -124,6 +124,9 @@
     });
   }, 0);
   UI.meshDevices = devicesOf;
+  // A saved choice describes intent. The matrix says which devices can send now.
+  UI.takesFrom = (devs, on, kept) => on && kept === 'all' && devs.every((d) => d.in)
+    ? 'all' : devs.filter((d) => d.in).map((d) => d.id);
 
   // Share and Receive, each a switch with Edit (Multi-device: which devices), as one line of two.
   //   const p = UI.dirPickers({ feature, flat(s), setFlat(dir, on), shareLabel, receiveLabel, shareWith?, receiveFrom? })
@@ -223,7 +226,7 @@
         const hide = !mesh();
         if (row.hidden !== hide) row.hidden = hide;
         const sel = o.get(s);
-        row.setHint(sel === 'all' ? t('All devices') : t(sel.length === 1 ? '1 device' : '{count} devices', { count: sel.length }));
+        row.setHint(sel === 'all' ? t('All devices') : !sel.length ? t('Off') : t(sel.length === 1 ? '1 device' : '{count} devices', { count: sel.length }));
       },
     };
   };

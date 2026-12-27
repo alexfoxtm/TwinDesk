@@ -93,8 +93,18 @@ function mount() {
     receiveLabel: 'Receive',
     settings: [],
   });
-  return { body, render: page.render, api: UI.api };
+  return { body, render: page.render, api: UI.api, takesFrom: UI.takesFrom };
 }
+
+test('Receive files from follows the current matrix after changing a device switch', () => {
+  const { takesFrom } = mount();
+  const devices = [{ id: 'phone', in: true }, { id: 'tablet', in: true }];
+  assert.equal(takesFrom(devices, true, 'all'), 'all');
+  devices[0].in = false;
+  assert.deepEqual(takesFrom(devices, true, 'all'), ['tablet']);
+  devices[1].in = false;
+  assert.deepEqual(takesFrom(devices, false, 'all'), []);
+});
 
 function paint(dir) {
   const { body, render } = mount();
