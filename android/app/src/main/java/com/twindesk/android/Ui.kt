@@ -447,7 +447,11 @@ fun AppearanceCard() {
             Text(tr("System uses this phone’s wallpaper colours"), color = pal.muted, style = MaterialTheme.typography.bodyMedium)
             val ctx = androidx.compose.ui.platform.LocalContext.current
             val sys = Look.system(ctx, isSystemInDarkTheme())
-            Row(Modifier.padding(top = Space.s8).horizontalScroll(androidx.compose.foundation.rememberScrollState()).selectableGroup(), horizontalArrangement = Arrangement.spacedBy(Space.s8)) {
+            FlowRow(
+                Modifier.padding(top = Space.s8).selectableGroup(),
+                horizontalArrangement = Arrangement.spacedBy(Space.s8),
+                verticalArrangement = Arrangement.spacedBy(Space.s8),
+            ) {
                 for (c in listOf(0L) + Look.ACCENTS) {
                     val color = if (c == 0L) sys else Color(c)
                     val on = Look.accent == c
