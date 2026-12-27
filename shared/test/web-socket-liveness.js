@@ -222,6 +222,19 @@ function welcome(h) {
   assert.ok(sock.closes > 0, 'one unanswered heartbeat after waking declares it dead');
 }
 
+// Network changes need not line up with the periodic heartbeat.
+{
+  const h = harness(app, StuckSocket);
+  const sock = welcome(h);
+  h.tick(100);
+  h.listeners.online();
+  const changed = h.clock();
+  h.tick(4999);
+  assert.equal(sock.closes, 0);
+  while (Socket.all.length === 1 && h.clock() - changed < 11000) h.tick(1);
+  assert.equal(h.clock() - changed, 5800, 'retry after one probe and the normal backoff');
+}
+
 // A replacement socket starts its own clock: the heartbeat that belonged to the dropped socket must
 // not declare the new one dead on its next tick, before that socket is welcomed.
 {

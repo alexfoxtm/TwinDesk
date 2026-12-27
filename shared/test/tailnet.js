@@ -20,6 +20,7 @@ assert.deepStrictEqual(T.clean('100.64.0.1'), []);
 const on = () => ['100.90.0.2'], off = () => [];
 const base = { address: '192.168.1.20', tail: ['fd7a:115c:a1e0::9', '100.80.0.9'], here: on, on: true };
 assert.strictEqual(T.pick({ ...base, attempt: 1 }), '100.80.0.9', 'odd attempt, not seen: Tailscale (IPv4 first)');
+assert.strictEqual(T.pick({ ...base, attempt: 1, here: () => ['fd7a:115c:a1e0::2'] }), 'fd7a:115c:a1e0::9', 'IPv6-only tunnel uses the matching peer family');
 assert.strictEqual(T.pick({ ...base, attempt: 2 }), '192.168.1.20', 'even attempt: the last address');
 assert.strictEqual(T.pick({ ...base, attempt: 1, seen: { address: '192.168.1.30' } }), '192.168.1.20', 'seen by discovery: never Tailscale');
 assert.strictEqual(T.pick({ ...base, attempt: 1, here: off }), '192.168.1.20', 'this device not on Tailscale');

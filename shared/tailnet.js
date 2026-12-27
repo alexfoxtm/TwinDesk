@@ -86,10 +86,15 @@ function remembered(dialed, saved, tail) {
 // The address for this attempt. seen: discovery found it (always wins). tail: its stored Tailscale
 // addresses. attempt: the reconnect count (odd ones go through Tailscale). on: the setting.
 function pick({ address, seen, tail, attempt, on = enabled(), here = mine }) {
-  if (seen || !on) return address;
-  const t = clean(tail).filter((a) => !a.includes(':'))[0] || clean(tail)[0];
-  if (!t || t === address || attempt % 2 === 0 || !here().length) return address;
-  return t;
+  if (seen || !on || attempt % 2 === 0) return address;
+  const peers = clean(tail);
+  if (!peers.length) return address;
+  const local = here();
+  if (!local.length) return address;
+  // A v6-only tunnel and a dual-stack peer: don't spend the handshake timeout
+  // on v4. Retain the sole advertised address and prefer v4 on dual stack.
+  const wantV6 = local.every(a => a.includes(':'));
+  return peers.find(a => a.includes(':') === wantV6) || peers[0];
 }
 
 module.exports = { isTailnet, mine, clean, same, pick, remembered, use, MAX };

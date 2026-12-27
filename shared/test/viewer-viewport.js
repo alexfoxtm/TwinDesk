@@ -45,7 +45,7 @@ function fixture(local = true, touch = 'direct', webKit = false, segments = true
     now += ms;
     for (const [id, timer] of [...timers]) if (timer.at <= now) { timers.delete(id); timer.fn(); }
   };
-  return { kbd: nodes.kbd, window, video, peers, videoStates, tdEvents, videoFrame() { for (const fn of videoFrames.splice(0)) fn(); }, overlay: nodes.overlay, sent, pointer, touchStart, events, recv, document, docEvents, videoEvents,
+  return { frames, kbd: nodes.kbd, window, video, peers, videoStates, tdEvents, videoFrame() { for (const fn of videoFrames.splice(0)) fn(); }, overlay: nodes.overlay, sent, pointer, touchStart, events, recv, document, docEvents, videoEvents,
     frame() { for (const fn of frames.splice(0)) fn(); },
     advance, hold() { advance(600); } };
 }
@@ -87,6 +87,65 @@ function multiFingerTaps() {
   single.pointer('pointerdown', 1, 500, 400); single.pointer('pointerup', 1, 500, 400);
   assert.deepStrictEqual(clicks(single), [['in.md', 0], ['in.mu', 0]], 'a one-finger tap stays a left click');
 }
+async function streaming() {
+  const f = fixture();
+  const offer = { t: 'rtc.offer', session: 1, viewerGeneration: 1, sdp: 'fixture' };
+  const ice = candidate => f.recv({ t: 'rtc.ice', session: 1, candidate });
+  const applied = [];
+  const send = f.window.TD.send;
+  let answered, countAtAnswer;
+  f.window.TD.send = raw => {
+    if (JSON.parse(raw).t === 'rtc.answer') {
+      answered = performance.now() - start;
+      countAtAnswer = applied.length;
+    }
+    send(raw);
+  };
+  const start = performance.now();
+  f.recv(offer);
+  f.peers[0].addIceCandidate = async c => {
+    applied.push(c);
+    await new Promise(resolve => setTimeout(resolve, 3));
+  };
+  for (let i = 1; i <= 8; i++) ice(i);
+  while ((answered === undefined || applied.length < 8) && performance.now() - start < 2000) {
+    await new Promise(resolve => setTimeout(resolve, 5));
+  }
+  assert.ok(Number.isFinite(answered), 'answer sent');
+  console.log('offer to answer (ms)', answered.toFixed(2), 'ICE calls before answer', countAtAnswer);
+  assert.strictEqual(countAtAnswer, 0);
+  assert.deepStrictEqual(applied, [1, 2, 3, 4, 5, 6, 7, 8]);
+
+  f.frame();
+  f.pointer('pointerdown', 1, 400, 400);
+  f.pointer('pointerdown', 2, 600, 400);
+  let reads = 0, callbacks = 0;
+  Object.defineProperty(f.video, 'videoWidth', { get() { reads++; return 1920; } });
+  for (let i = 0; i < 120; i++) {
+    f.pointer('pointermove', 2, 700 + i, 400);
+    callbacks += f.frames.length;
+    f.frame();
+  }
+  assert.strictEqual(reads, 120, 'measure the video once per pinch step');
+  assert.strictEqual(callbacks + f.frames.length, 120, 'no extra pointer frames without a pointer');
+
+  // Stop while ICE is in flight. Its continuation cannot touch the next offer's queue.
+  const g = fixture();
+  g.recv(offer);
+  let release;
+  const old = [];
+  g.peers[0].addIceCandidate = c => { old.push(c); return new Promise(resolve => { release = resolve; }); };
+  g.recv({ t: 'rtc.ice', session: 1, candidate: 1 });
+  g.recv({ t: 'rtc.ice', session: 1, candidate: 2 });
+  await new Promise(setImmediate);
+  g.recv({ t: 'stream.stop' });
+  g.recv({ ...offer, session: 2 });
+  release();
+  await new Promise(setImmediate);
+  assert.deepStrictEqual(old, [1]);
+  assert.deepStrictEqual(g.sent.filter(m => m.t === 'rtc.answer').map(m => m.session), [1, 2]);
+}
+
 async function pinchPanAndControl() {
   const playback = fixture();
   playback.recv({ t: 'rtc.offer', session: 1, viewerGeneration: 10, sdp: 'fixture' });
@@ -518,4 +577,4 @@ function softKeyboardText(f, name) {
   next();
 }
 
-pinchPanAndControl().then(scopedWheelTargets).then(() => { cancellationAndBounds(); tapMarks(); softKeyboardMods(); multiFingerTaps(); softKeyboardText(fixture(), 'segmenter'); softKeyboardText(fixture(true, 'direct', false, false), 'fallback'); console.log('viewer-viewport: gestures, input mapping, scoped wheel targets, legacy behavior, cancellation, tap marks, soft-keyboard mods, multi-finger taps and soft-keyboard text passed'); }).catch(e => { console.error(e); process.exitCode = 1; });
+streaming().then(pinchPanAndControl).then(scopedWheelTargets).then(() => { cancellationAndBounds(); tapMarks(); softKeyboardMods(); multiFingerTaps(); softKeyboardText(fixture(), 'segmenter'); softKeyboardText(fixture(true, 'direct', false, false), 'fallback'); console.log('viewer-viewport: gestures, input mapping, scoped wheel targets, legacy behavior, cancellation, tap marks, soft-keyboard mods, multi-finger taps and soft-keyboard text passed'); }).catch(e => { console.error(e); process.exitCode = 1; });

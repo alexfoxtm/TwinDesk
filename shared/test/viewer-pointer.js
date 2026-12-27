@@ -75,6 +75,7 @@ const vm = require('node:vm');
   class Peer {
     constructor() { this.connectionState = 'connected'; peers.push(this); }
     close() { this.connectionState = 'closed'; }
+    getReceivers() { return []; }
     async setRemoteDescription() {}
     async createAnswer() { return {}; }
     async setLocalDescription() {}
@@ -82,7 +83,7 @@ const vm = require('node:vm');
   const peers = [];
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../android/app/src/main/assets/web/viewer.js'), 'utf8'), {
     window, document, RTCPeerConnection: Peer, MediaStream: class { constructor(tracks) { this.tracks = tracks; } },
-    console: { log() {} }, performance: { now: () => 0 },
+    console: { log() {} }, performance: { now: () => 10000 },
     requestAnimationFrame: (fn) => { frames.set(++id, fn); return id; }, cancelAnimationFrame: (ref) => frames.delete(ref),
     setTimeout: () => 0, clearTimeout() {},
   });
@@ -116,6 +117,16 @@ const vm = require('node:vm');
 
   recv({ t: 'screen.state', pointer: { x: 0.25, y: 0.75 } });
   frame();
+  recv({ t: 'opts', viewGestures: true, touch: 'direct', inputOn: true });
+  frame();
+  const touch = (type, id, x) => events.get(type)({ pointerId: id, pointerType: 'touch', button: 0,
+    clientX: x, clientY: 300, preventDefault() {} });
+  touch('pointerdown', 1, 300);
+  touch('pointerdown', 2, 500);
+  touch('pointermove', 2, 700);
+  frame();
+  assert.strictEqual(video.style.transform, 'translate(100px, 0px) scale(2)');
+  assert.strictEqual(pointerEl.style.transform, 'translate(100px, 525px)', 'pointer moves in the same frame as the picture');
   recv({ t: 'stream.stop' });
   frame();
   assert.strictEqual(pointerEl.hidden, true, 'a stopped stream hides it');
