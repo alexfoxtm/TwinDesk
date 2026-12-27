@@ -9,6 +9,7 @@
 // or not taking input, keeps Mirror, Extend, the display list, and previous/next.
 package com.twindesk.android
 
+import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.KeyEvent
@@ -35,6 +36,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -604,8 +606,11 @@ internal fun BoxScope.ViewerChrome(
     )
 }
 
+// A floating IME can be visible without occupying the bottom inset.
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-internal fun viewerKeyboardVisible(): Boolean = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+internal fun viewerKeyboardVisible(): Boolean = if (Build.VERSION.SDK_INT >= 30) WindowInsets.isImeVisible
+    else WindowInsets.ime.getBottom(LocalDensity.current) > 0
 
 
 internal fun viewerMoreEntries(core: Core, rail: MirrorRail): List<ViewerMenuEntry> {

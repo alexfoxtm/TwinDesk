@@ -323,6 +323,7 @@ class Hub(core: Core) : Feature(core) {
     // Android lets us (display over other apps, or TwinDesk on screen), else a notification.
     private fun ask(what: String) {
         if (what !in listOf("calls", "messages", "media", "files", "bt")) return
+        if (perm(what) == "ok") return // no prompt or notification for a permission already granted
         val i = Intent(core.ctx, PermActivity::class.java).putExtra("what", what).putExtra("asker", core.host?.name.orEmpty()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         if (Settings.canDrawOverlays(core.ctx) || MainActivity.shown) runCatching { core.ctx.startActivity(i) }
         else Notify.hubAsk(core.ctx, what, core.host?.name ?: tr("Your computer"))
