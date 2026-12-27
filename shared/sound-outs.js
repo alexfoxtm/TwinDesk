@@ -125,7 +125,7 @@
     });
 
     return {
-      async watch() { await relist(); onInfo(info()); },
+      async watch() { await relist(); apply(); onInfo(info()); },
       async play(s, rcv, p) {
         this.stop(true);
         stream = s;
