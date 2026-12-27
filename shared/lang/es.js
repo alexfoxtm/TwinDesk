@@ -4040,5 +4040,6 @@
   "Through TwinDesk on the iPhone.": "A través de TwinDesk en el iPhone.",
   "There’s nothing to refresh on the device": "No hay nada que actualizar en el dispositivo",
   "Click to refresh it and your other apps from this computer. Their data stays.": "Haz clic para actualizarla a ella y a tus otras apps desde este ordenador. Sus datos se conservan.",
-  "Connect it by cable or Wi-Fi sync, then refresh it from TwinDesk iPhone on this computer.": "Conéctalo por cable o sincronización Wi-Fi y luego actualízalo desde TwinDesk iPhone en este ordenador."
+  "Connect it by cable or Wi-Fi sync, then refresh it from TwinDesk iPhone on this computer.": "Conéctalo por cable o sincronización Wi-Fi y luego actualízalo desde TwinDesk iPhone en este ordenador.",
+  "Drop hasn’t responded on {name}.": "Drop no ha respondido en {name}."
 });

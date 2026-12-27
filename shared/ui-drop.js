@@ -72,6 +72,7 @@
         else if (r.why === 'read') say(tr('The attachment is no longer available.'));
         else if (r.big && r.big.length) say(tr('Too large for Drop (5 MB at most): {names}. Send it from File Sharing instead.', { names: r.big.join(', ') }));
         else if (r.bad && r.bad.length) say(tr('Couldn’t read {names}.', { names: r.bad.join(', ') }));
+        else if (r.unanswered?.length) say(tr('Drop hasn’t responded on {name}.', { name: r.unanswered.join(', ') }));
         else say('');
       };
       const send = async () => {

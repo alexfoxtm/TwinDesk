@@ -18,6 +18,8 @@ assert.strictEqual(d.fileUrlPath('https://example.com/a.pdf', 'linux'), '');
 assert.strictEqual(d.fileUrlPath('C:/x.pdf', 'linux'), '');
 assert.strictEqual(d.fileUrlPath('', 'win32'), '');
 
+// Joiners belong to the file name, unlike surrounding direction marks.
+assert.deepStrictEqual(d.titleNames('\u200eA\u200cB\u200dC.pdf\u200e - Viewer'), ['A\u200cB\u200dC.pdf']);
 // Titles.
 assert.strictEqual(d.clean('\u200eIMG_0042.jpg\u200e - Photos'), 'IMG_0042.jpg - Photos');
 assert.deepStrictEqual(d.titleNames('\u200eIMG_0042.jpg\u200e - Photos'), ['IMG_0042.jpg']);

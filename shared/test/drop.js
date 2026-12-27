@@ -193,7 +193,7 @@ test('Drop routes computer authors and receipts over A–B–C with bounded rost
   assert.equal(c.view().items.some(item => item.id === posted.id), false);
 });
 
-test('direct Peer Drop uses native event names and the live outbound socket', t => {
+test('direct Peer Drop uses native event names and the live outbound socket', async t => {
   const { EventEmitter } = require('node:events');
   const { dropHost } = require('../drop-host.js');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-peer-drop-'));
@@ -209,14 +209,20 @@ test('direct Peer Drop uses native event names and the live outbound socket', t 
     settings: () => ({ drop: { on: true } }), push() {}, save() {},
   });
   t.after(() => host.flush());
+  let clock = Date.now();
+  t.mock.method(Date, 'now', () => clock);
   link.emit('welcome');
   assert.equal(args[0].t, T.HI);
   const item = { id: 'peer-drop-check', from: 'galaxy', to: 'desk', at: Date.now(), text: 'authorized message' };
   link.emit(T.MSG, { item }, { readyState: 1 });
   assert.equal(host.room.view().items.length, 0);
+  clock += 5000;
+  const send = () => host.act({ do: 'send', to: 'galaxy', text: 'test' });
+  assert.deepEqual((await send()).unanswered, ['Galaxy'], 'a stale socket cannot acknowledge Drop');
   link.emit(T.MSG, { item }, socket);
-  assert.equal(host.room.view().items[0].text, item.text);
+  assert.ok(host.room.view().items.some(x => x.text === item.text));
   assert.deepEqual(args.at(-1), { t: T.ACK, id: item.id, to: 'galaxy', by: 'desk' });
+  assert.deepEqual((await send()).unanswered, []);
 });
 
 function hostMesh(t, topology = [['P', 'A'], ['A', 'B'], ['B', 'C'], ['C', 'Q'], ['B', 'X']]) {

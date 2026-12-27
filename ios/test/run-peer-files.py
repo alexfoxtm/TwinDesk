@@ -335,6 +335,7 @@ with tempfile.TemporaryDirectory(prefix='td-ios-peer-files-', dir=scratch) as fo
                     str(repo / 'ios/TwinDesk/Core/IdleWork.swift'),
                     str(repo / 'ios/TwinDesk/Core/PairRun.swift'),
                     str(work / 'Boundaries.swift'),
+                    str(repo / 'ios/TwinDesk/Core/Locked.swift'),
                     str(work / 'Peer.swift'),
                     str(repo / 'ios/test/peer-files.swift'),
                     '-o', str(executable)], check=True)

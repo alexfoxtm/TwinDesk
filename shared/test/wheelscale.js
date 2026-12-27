@@ -4,8 +4,14 @@
 const assert = require('assert');
 const { WheelScale, clampSpeed } = require('../wheelscale.js');
 
-// 1×: untouched, fractions and all (the helper rounds them, as before).
-assert.deepStrictEqual(new WheelScale().scale(0.4, -3, 1), { dx: 0.4, dy: -3 });
+// 1×: fractions accumulate on each axis, but an idle axis never oscillates.
+{
+  const w = new WheelScale();
+  assert.deepStrictEqual(w.scale(0.5, -0.4, 1), { dx: 0, dy: 0 });
+  assert.deepStrictEqual(w.scale(0, -0.4, 1), { dx: 0, dy: -1 });
+  assert.deepStrictEqual(w.scale(-1, 0, 1), { dx: -1, dy: 0 });
+  assert.deepStrictEqual(w.scale(0.5, 0, 1), { dx: 1, dy: 0 });
+}
 // 1.5×: two notches make three lines.
 let w = new WheelScale();
 const sum = (n, dy, f) => { let t = 0; for (let i = 0; i < n; i++) t += w.scale(0, dy, f).dy; return t; };

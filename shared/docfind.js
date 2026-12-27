@@ -6,8 +6,8 @@
 //   Titles carry invisible marks (Windows' Store apps put U+200E around the name): clean().
 'use strict';
 
-// Direction marks, zero-width spaces and joiners, BOM.
-const clean = (t) => String(t || '').replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g, '').replace(/\s+/g, ' ').trim();
+// Strip direction marks, zero-width spaces and BOM. Keep joiners within filenames.
+const clean = (t) => String(t || '').replace(/[\u200B\u200E\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g, '').replace(/\s+/g, ' ').trim();
 
 // file:///C:/a%20b.pdf → C:\a b.pdf (Windows), file:///home/me/a.pdf → /home/me/a.pdf. Edge's
 // address bar may also show the path itself ("C:/Users/me/a.pdf"). '' for anything else.

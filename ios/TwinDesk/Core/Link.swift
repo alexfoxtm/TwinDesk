@@ -73,17 +73,17 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
     let q = DispatchQueue(label: "td.link")
 
     // idle | connecting | connected | failed (read on main through Core's published copy)
-    private(set) var state = "idle"
-    private(set) var message = ""
-    private(set) var pair: PairState?
-    private(set) var host: Computer?
-    private(set) var rttMs: Int?
+    @Locked private(set) var state = "idle"
+    @Locked private(set) var message = ""
+    @Locked private(set) var pair: PairState? = nil
+    @Locked private(set) var host: Computer? = nil
+    @Locked private(set) var rttMs: Int? = nil
     // The Connection Doctor's Check (Doctor.swift): one ping/pong on the live socket.
     let roundTripCheck = RoundTripCheck()
     // The last close of a session with a computer, for the Doctor. Kept per pair: another
     // computer or a new pairing cannot inherit it.
-    private(set) var lastDoctorEvent: DoctorCloseEvent?
-    private(set) var address = "" // where the socket goes now
+    @Locked private(set) var lastDoctorEvent: DoctorCloseEvent? = nil
+    @Locked private(set) var address = "" // where the socket goes now
     var connected: Bool { state == "connected" }
     // Through the USB cable (Usb.swift mirrors the computer's port on 127.0.0.1).
     var wired: Bool { address == "127.0.0.1" && !viaBle }
@@ -97,7 +97,7 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
     private var pendingIce: [JSON]?
     private var embeddedDial: UUID?
     private var savedDial: TailnetDial?
-    private var embeddedTarget: (node: String, appID: String)?
+    @Locked private var embeddedTarget: (node: String, appID: String)? = nil
     var viaTailnet: Bool { embeddedTarget != nil }
     private var netemSerial = 0
     private var netemDial: (route: NetemRoute, started: UInt64, serial: Int)?
@@ -116,7 +116,7 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
             return (DispatchTime.now().uptimeNanoseconds - dial.started) / 1_000_000
         }
     }
-    private(set) var sessionID: UUID? // link queue; survives a transport move, never a new welcome
+    @Locked private(set) var sessionID: UUID? = nil // link queue; survives a transport move, never a new welcome
     // The socket tenure a Doctor Check is admitted for: every open, handoff, close or replacement
     // is a new one, so a tap from before starts nothing.
     private var routeTenure: UInt64 = 0
@@ -196,7 +196,7 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
     private var nw = ""
     private var pairNonce = ""
     private var pinFp: String?
-    private(set) var seenFp = ""
+    @Locked private(set) var seenFp = ""
     // The saved record this connection started from (PairRecord): its welcome writes back only
     // while that is still the saved one. Nil: a first pairing, with nothing saved yet.
     private var startedPair: PairRecord?
@@ -204,11 +204,11 @@ final class Link: NSObject, URLSessionWebSocketDelegate {
     private var lastCode: String?
     private var pinger: DispatchSourceTimer?
     private var helloTimer: DispatchWorkItem?
-    private(set) var fxToken = ""
-    private(set) var viaBle = false // through a Bluetooth pipe (Ble.swift) on 127.0.0.1
+    @Locked private(set) var fxToken = ""
+    @Locked private(set) var viaBle = false // through a Bluetooth pipe (Ble.swift) on 127.0.0.1
     var bleRx: () -> Date = { .distantPast } // bytes through Bluetooth count as alive (a big message takes seconds)
     private var timeout: TimeInterval { viaBle ? 20 : Proto.timeout }
-    private(set) var fx2Port: UInt16 = 0 // the computer's files engine (Fx2.swift), 0: none
+    @Locked private(set) var fx2Port: UInt16 = 0 // the computer's files engine (Fx2.swift), 0: none
     private var queuedBytes = 0 // sent but not yet written (file sending waits while it is high)
     // Resume (move): the session's key from welcome, and the socket being opened to take over.
     private var resumeKey = "" { didSet { resumeLock.lock(); hasKey = !resumeKey.isEmpty; resumeLock.unlock() } }

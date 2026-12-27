@@ -4107,5 +4107,6 @@
   "Through TwinDesk on the iPhone.": "דרך TwinDesk ב-iPhone.",
   "There’s nothing to refresh on the device": "אין מה לרענן במכשיר",
   "Click to refresh it and your other apps from this computer. Their data stays.": "יש ללחוץ כדי לרענן אותה ואת שאר האפליקציות שלך מהמחשב הזה. הנתונים שלהן נשארים.",
-  "Connect it by cable or Wi-Fi sync, then refresh it from TwinDesk iPhone on this computer.": "יש לחבר אותו בכבל או בסנכרון Wi-Fi, ואז לרענן אותה מ-TwinDesk ל-iPhone במחשב הזה."
+  "Connect it by cable or Wi-Fi sync, then refresh it from TwinDesk iPhone on this computer.": "יש לחבר אותו בכבל או בסנכרון Wi-Fi, ואז לרענן אותה מ-TwinDesk ל-iPhone במחשב הזה.",
+  "Drop hasn’t responded on {name}.": "Drop לא הגיב במכשיר {name}."
 });

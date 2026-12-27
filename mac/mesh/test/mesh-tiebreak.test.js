@@ -25,6 +25,13 @@ const { Peer: DirectPeer } = require('../../peer.js');
 const LO = 'aaaaaaaa-0000-4000-8000-000000000001'; // smaller id
 const HI = 'bbbbbbbb-0000-4000-8000-000000000002'; // larger id
 
+// Both ends must have retired the losing socket before a Disconnect can target the survivor.
+const settled = (lo, hi) => linked(lo, hi) && socketCount(lo, hi) === 1
+  && [[lo, HI], [hi, LO]].every(([n, id]) => {
+    const s = n.hub.sessions.get(id);
+    return !!s && s.linkUp !== s.hostUp;
+  });
+
 async function mutual(opts = {}) {
   const lo = await node('lo', { deviceId: LO, ...opts });
   const hi = await node('hi', { deviceId: HI, ...opts });
@@ -74,7 +81,7 @@ test('session traffic and liveness use the same surviving link after a simultane
 test('when the one link drops, the smaller id dials and the larger one does not add a second socket', async () => {
   const { lo, hi } = await mutual();
   try {
-    await waitFor(() => linked(lo, hi) && socketCount(lo, hi) === 1, 'one link');
+    await waitFor(() => settled(lo, hi), 'one link');
     const holder = hi.links.get(LO).authed ? hi : lo;
     holder.links.get(holder === hi ? LO : HI).ws.terminate();
     await waitFor(() => !linked(lo, hi), 'the link to go down');
@@ -100,7 +107,7 @@ test('an inbound welcome retires the overlapping dial in either direction', asyn
 test('Disconnect on the side that was dialled holds until Connect', async () => {
   const { lo, hi } = await mutual({ inboundWaitMs: 500 });
   try {
-    await waitFor(() => linked(lo, hi) && socketCount(lo, hi) === 1, 'one link');
+    await waitFor(() => settled(lo, hi), 'one link');
     const [host, guest] = hi.links.get(LO).authed ? [lo, hi] : [hi, lo];
     new Peer(host.hub.route(() => guest.id), host.server).disconnect();
     await waitFor(() => !linked(lo, hi), 'the link to go down');
@@ -148,7 +155,7 @@ test('Connect in the paired list brings a two-way pair back after Disconnect', a
   for (const presses of ['the side that was dialled', 'the other side']) {
     const { lo, hi } = await mutual({ inboundWaitMs: 500 });
     try {
-      await waitFor(() => linked(lo, hi) && socketCount(lo, hi) === 1, 'one link');
+      await waitFor(() => settled(lo, hi), 'one link');
       const [host, guest] = hi.links.get(LO).authed ? [lo, hi] : [hi, lo];
       disconnect(host, guest);
       // Either end can observe the close first. Both must be down before pressing
@@ -190,7 +197,7 @@ test('Connect to a one-way guest only invites it: its own Disconnect holds', asy
 test('Connect to a two-way pair that forgot this Mac is refused', async () => {
   const { lo, hi } = await mutual({ inboundWaitMs: 500 });
   try {
-    await waitFor(() => linked(lo, hi) && socketCount(lo, hi) === 1, 'one link');
+    await waitFor(() => settled(lo, hi), 'one link');
     const [host, guest] = hi.links.get(LO).authed ? [lo, hi] : [hi, lo];
     disconnect(host, guest);
     await waitFor(() => !linked(lo, hi) && host.server.clients.size === 0, 'the link to go down');
@@ -206,7 +213,7 @@ test('Connect to a two-way pair that forgot this Mac is refused', async () => {
 // A two-way pair with Disconnect pressed on `host`, the side that was dialled.
 async function disconnected() {
   const { lo, hi } = await mutual({ inboundWaitMs: 500 });
-  await waitFor(() => linked(lo, hi) && socketCount(lo, hi) === 1, 'one link');
+  await waitFor(() => settled(lo, hi), 'one link');
   const [host, guest] = hi.links.get(LO).authed ? [lo, hi] : [hi, lo];
   disconnect(host, guest);
   await waitFor(() => !linked(lo, hi) && host.server.clients.size === 0, 'the link to go down');
@@ -326,7 +333,7 @@ test('Connect pressed twice dials once', async () => {
 test('Take over ends with the inbound link that answered it', async () => {
   const { lo, hi } = await mutual({ inboundWaitMs: 500 });
   try {
-    await waitFor(() => linked(lo, hi) && socketCount(lo, hi) === 1, 'one link');
+    await waitFor(() => settled(lo, hi), 'one link');
     const [host, guest] = hi.links.get(LO).authed ? [lo, hi] : [hi, lo];
     disconnect(host, guest);
     await waitFor(() => !linked(lo, hi) && host.server.clients.size === 0, 'the link to go down');

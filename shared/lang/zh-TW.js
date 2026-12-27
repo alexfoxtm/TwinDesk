@@ -4045,5 +4045,6 @@
   "Through TwinDesk on the iPhone.": "透過 iPhone 上的 TwinDesk。",
   "There’s nothing to refresh on the device": "裝置上沒有可更新的項目",
   "Click to refresh it and your other apps from this computer. Their data stays.": "點一下即可從這台電腦更新它和其他 App。它們的資料會保留。",
-  "Connect it by cable or Wi-Fi sync, then refresh it from TwinDesk iPhone on this computer.": "用傳輸線或 Wi-Fi 同步連接，然後在這台電腦的 TwinDesk iPhone 中更新。"
+  "Connect it by cable or Wi-Fi sync, then refresh it from TwinDesk iPhone on this computer.": "用傳輸線或 Wi-Fi 同步連接，然後在這台電腦的 TwinDesk iPhone 中更新。",
+  "Drop hasn’t responded on {name}.": "{name} 上的 Drop 沒有回應。"
 });

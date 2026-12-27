@@ -37,6 +37,21 @@ function dropHost(o) {
   let relayedIdentity = () => null;
   let routesTo = () => false;
   let refreshPolicy = () => {};
+  // A direct neighbor with Drop enabled normally sends a hello. Scope the grace
+  // period and replies to that socket, even when a device reconnects immediately.
+  const waiting = new WeakMap();
+  const joined = (ws) => { if (ws && !waiting.has(ws)) waiting.set(ws, Date.now()); };
+  const heard = (ws, t, m, from) => {
+    waiting.set(ws, null);
+    room.heard(t, m, from);
+  };
+  function unanswered(to) {
+    return neighbors().filter(id => {
+      if (to && to !== '*' && id !== to) return false;
+      const since = waiting.get(socket(id));
+      return since != null && Date.now() - since > 4000;
+    }).map(id => identity(id)?.name || id.slice(0, 8));
+  }
   const wire = [];
   if (o.hub) {
     const hub = o.hub;
@@ -113,7 +128,7 @@ function dropHost(o) {
         const ingress = ws || connection;
         if (!s || !ingress || outboundOf(s) !== ingress || ingressOf(s, ingress) !== ingress) return;
         if (t === ROUTES) routes.receive(m, from, ingress);
-        else room.heard(t, m, from);
+        else heard(ingress, t, m, from);
       });
       const seen = new Map();
       const update = () => {
@@ -125,6 +140,7 @@ function dropHost(o) {
           const ws = outboundOf(current(id));
           if (seen.get(id) === ws) continue;
           seen.set(id, ws);
+          joined(ws);
           room.up(id);
           updated = true;
         }
@@ -149,16 +165,16 @@ function dropHost(o) {
       for (const t of TYPES) {
         if (o.peerEvents) link.on(t, (m, ws) => {
           const c = cur();
-          if (c && ws && link.outbound(c) === ws) room.heard(t, m, c.deviceId);
+          if (c && ws && link.outbound(c) === ws) heard(ws, t, m, c.deviceId);
         });
         else link.on(`t:${t}`, (m, ctx, ws) => {
           const c = cur();
-          if (c && c === ctx && ws && link.outbound(c) === ws) room.heard(t, m, c.deviceId);
+          if (c && c === ctx && ws && link.outbound(c) === ws) heard(ws, t, m, c.deviceId);
         });
       }
       for (const event of [o.peerEvents ? 'welcome' : 'client', 'transport', 'closed']) link.on(event, () => {
         const c = cur();
-        if (c) room.up(c.deviceId);
+        if (c) { joined(link.outbound(c)); room.up(c.deviceId); }
         room.rosterChanged();
       });
     });
@@ -191,7 +207,11 @@ function dropHost(o) {
     const id = typeof a.id === 'string' ? a.id : '';
     switch (a.do) {
       case 'view': return room.view();
-      case 'send': return room.post({ to: a.to, text: a.text });
+      case 'send': {
+        const r = room.post({ to: a.to, text: a.text });
+        if (r.ok) r.unanswered = unanswered(a.to);
+        return r;
+      }
       case 'retry': return room.retry(id);
       case 'files': {
         const all = a.to === '*' || a.to === undefined;
@@ -213,6 +233,7 @@ function dropHost(o) {
           else out.bad.push(path.basename(p));
         }
         out.ok = !out.big.length && !out.bad.length;
+        if (out.sent) out.unanswered = unanswered(a.to);
         return out;
       }
       case 'del': return { ok: room.del(id, a.all === true) };

@@ -4040,5 +4040,6 @@
   "Through TwinDesk on the iPhone.": "iPhone’daki TwinDesk üzerinden.",
   "There’s nothing to refresh on the device": "Cihazda yenilenecek bir şey yok",
   "Click to refresh it and your other apps from this computer. Their data stays.": "Bunu ve diğer uygulamalarınızı bu bilgisayardan yenilemek için tıklayın. Verileri kalır.",
-  "Connect it by cable or Wi-Fi sync, then refresh it from TwinDesk iPhone on this computer.": "Kabloyla veya Wi-Fi eşitlemeyle bağlayın, ardından bu bilgisayardaki TwinDesk iPhone’dan yenileyin."
+  "Connect it by cable or Wi-Fi sync, then refresh it from TwinDesk iPhone on this computer.": "Kabloyla veya Wi-Fi eşitlemeyle bağlayın, ardından bu bilgisayardaki TwinDesk iPhone’dan yenileyin.",
+  "Drop hasn’t responded on {name}.": "{name} üzerinde Drop yanıt vermedi."
 });
