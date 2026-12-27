@@ -11,6 +11,7 @@ const ICONS = {
   deck: 'M3 3h6v6H3z M11 3h6v6h-6z M3 11h6v6H3z M11 11h6v6h-6z', // the Deck (shared/ui-deck.js)
   overview: 'M3 9.5 10 4l7 5.5V17H3z M8 17v-4h4v4',
   display: 'M3 4h14v9H3z M7 17h6 M10 13v4',
+  plus: 'M10 4.5v11 M4.5 10h11',
   receive: 'M3 4h14v9H3z M7 17h6 M10 13v4 M10 6v4.5 M7.8 8.5 10 10.7l2.2-2.2',
   cursor: 'M5 3l10 6-4.5 1.2L8.5 15z',
   keyboard: 'M2.5 6h15v8h-15z M5.5 9h1 M8.5 9h1 M11.5 9h1 M14.5 9h0 M6.5 11.5h7',
