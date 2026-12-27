@@ -32,8 +32,19 @@
     const ctxs = new Map(); // speaker id → {ctx, gain, src}
 
     let listing = 0;
-    async function relist() {
+    let pending = null;
+    // Starting the other audio direction needs the same speaker list. Only a
+    // device change makes an in-flight lookup obsolete.
+    function relist(force = false) {
+      if (pending && !force) return pending;
       const attempt = ++listing;
+      pending = readSpeakers(attempt).finally(() => {
+        if (attempt === listing) pending = null;
+      });
+      return pending;
+    }
+
+    async function readSpeakers(attempt) {
       try {
         const all = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audiooutput' && d.deviceId !== 'communications' && !HIDE.test(d.label));
         if (attempt !== listing) return;
@@ -119,7 +130,7 @@
     }
 
     navigator.mediaDevices.addEventListener('devicechange', async () => {
-      await relist();
+      await relist(true);
       apply();
       onInfo(info());
     });

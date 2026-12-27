@@ -6,11 +6,12 @@ const fs = require('node:fs');
 const { test } = require('node:test');
 const vm = require('node:vm');
 
-test('a send-side speaker refresh overlapping play restores the saved receive route', async (t) => {
+function fixture(t) {
   const pending = [], playing = [];
+  let devicechange;
   const mediaDevices = {
-    addEventListener() {},
-    enumerateDevices: () => new Promise((resolve) => pending.push(resolve)),
+    addEventListener(name, fn) { if (name === 'devicechange') devicechange = fn; },
+    enumerateDevices: () => new Promise((resolve, reject) => pending.push({ resolve, reject })),
   };
   class AudioContext {
     constructor({ sinkId }) { this.sinkId = sinkId; }
@@ -28,13 +29,41 @@ test('a send-side speaker refresh overlapping play restores the saved receive ro
   const outs = window.SoundOuts.create(() => {});
   t.after(() => outs.stop());
   outs.route({ outs: [{ id: 'usb', vol: 0.6 }] });
-  const play = outs.play({});
+  return { outs, pending, playing, devicechange };
+}
+
+const speakers = [{ kind: 'audiooutput', deviceId: 'usb', label: 'USB speaker' }];
+
+test('overlapping play and watch keep the saved receive route in either order', async (t) => {
+  for (const watchFirst of [false, true]) {
+    const { outs, pending, playing } = fixture(t);
+    const both = watchFirst ? [outs.watch(), outs.play({})] : [outs.play({}), outs.watch()];
+    pending[0].resolve(speakers);
+    // A redundant lookup, if started, cannot invalidate the usable output.
+    pending[1]?.reject(new Error('speaker query unavailable'));
+    await Promise.all(both);
+    assert.deepEqual(playing, ['usb'], 'the saved speaker starts exactly once');
+  }
+});
+
+test('device changes force a fresh list and late results cannot restart stopped playback', async (t) => {
+  const { outs, pending, playing, devicechange } = fixture(t);
+  const bluetooth = ['default', 'bt'].map((deviceId) => ({ kind: 'audiooutput', deviceId, label: 'Buds (Bluetooth)' }));
   const watch = outs.watch();
-  const speakers = [{ kind: 'audiooutput', deviceId: 'usb', label: 'USB speaker' }];
-  pending[0](speakers);
-  await play;
-  assert.deepEqual(playing, [], 'play ignores its superseded enumeration');
-  pending[1](speakers);
+  pending.shift().resolve(bluetooth);
   await watch;
-  assert.deepEqual(playing, ['usb'], 'the latest enumeration starts the selected speaker');
+  assert.ok(outs.info().outs[0].def);
+  const play = outs.play({});
+  outs.stop();
+  const changed = devicechange();
+  pending.pop().reject(new Error('device removed'));
+  await changed;
+  pending.shift().resolve([...bluetooth, ...speakers]);
+  await play;
+  assert.ok(!outs.info().outs.some((o) => o.def), 'no stale Bluetooth default');
+  const stopped = [outs.play({}), outs.watch()];
+  outs.stop();
+  for (const request of pending) request.resolve(speakers);
+  await Promise.all(stopped);
+  assert.deepEqual(playing, []);
 });
