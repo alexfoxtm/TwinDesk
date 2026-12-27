@@ -278,8 +278,7 @@ test(v6Only ? 'poor link: IPv6-only tunnel' : 'poor link: carrier NAT does not t
   };
   console.log(`5g-measure ${JSON.stringify(measured)}`);
 
-  if (v6Only) return;
-  assert.deepStrictEqual(measured.reconnectDials, ['127.0.0.1'], `reconnected via ${measured.reconnectDials.join(',')}`);
+  assert.deepStrictEqual(measured.reconnectDials, [v6Only ? '[' + peerV6 + ']' : '127.0.0.1'], `reconnected via ${measured.reconnectDials.join(',')}`);
   assert.ok(!dials.includes('100.80.0.9'), `dialed an unroutable tail address: ${dials.join(',')}`);
   assert.ok(coldMs < 2000, `cold connect ${coldMs} ms`);
   assert.ok(reconnectMs < 3500, `reconnect ${reconnectMs} ms`);

@@ -73,6 +73,25 @@ async function* frames(socket) {
   }
 }
 
+// Bound ChannelData at the queue limit, including all four TCP padding lengths.
+{
+  const turn = new Turn({ port: 0 });
+  const from = { address: HOST, port: 43210 };
+  const writes = [];
+  const sock = { writableLength: 65536, write: frame => writes.push(frame) };
+  const client = { sock, peers: new Map([['127.0.0.1:43210', 0x4001]]) };
+  for (let n = 1; n <= 4; n++) {
+    const data = Buffer.alloc(n, 0xab);
+    turn._fromPeer(client, data, from);
+    data.fill(0);
+    assert.deepStrictEqual(writes[n - 1], Buffer.concat([Buffer.from([0x40, 1, 0, n]), Buffer.alloc(n, 0xab), Buffer.alloc(4 - n)]));
+  }
+  sock.writableLength++;
+  turn._fromPeer(client, Buffer.alloc(1200), from);
+  assert.strictEqual(client.dropped, 1);
+  assert.strictEqual(writes.length, 4);
+}
+
 async function main() {
   const turn = new Turn({ port: 0, password: PASSWORD });
   await turn.start();

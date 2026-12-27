@@ -195,16 +195,6 @@ class Turn {
     if (!c.sock.destroyed) c.sock.write(b);
   }
 
-  // Media to a client: dropped while it is too far behind (see MAX_QUEUE).
-  _media(c, b) {
-    if (c.sock.destroyed) return;
-    if (c.sock.writableLength > MAX_QUEUE) {
-      c.dropped = (c.dropped || 0) + 1;
-      return;
-    }
-    c.sock.write(b);
-  }
-
   _error(c, m, code, reason, extra = []) {
     const e = Buffer.alloc(4);
     e[2] = Math.floor(code / 100);
@@ -295,14 +285,22 @@ class Turn {
   // indication (no integrity: indications never carry it).
   _fromPeer(c, data, from) {
     if (!this._peerAllowed(from.address, from.port)) return;
+    // Drop before framing: a stalled receiver doesn't need a copy or a transaction ID.
+    if (c.sock.destroyed) return;
+    if (c.sock.writableLength > MAX_QUEUE) {
+      c.dropped = (c.dropped || 0) + 1;
+      return;
+    }
     const num = c.peers.get(`${from.address}:${from.port}`);
     if (num) {
-      const h = Buffer.alloc(4);
-      h.writeUInt16BE(num, 0);
-      h.writeUInt16BE(data.length, 2);
-      return this._media(c, Buffer.concat([h, data, Buffer.alloc(pad4(data.length) - data.length)]));
+      const frame = Buffer.allocUnsafe(4 + pad4(data.length));
+      frame.writeUInt16BE(num, 0);
+      frame.writeUInt16BE(data.length, 2);
+      frame.set(data, 4);
+      frame.fill(0, 4 + data.length);
+      return c.sock.write(frame);
     }
-    this._media(c, message(M.DATA, crypto.randomBytes(12), [attr(A.XOR_PEER_ADDRESS, xorAddr(from.address, from.port)), attr(A.DATA, data)]));
+    c.sock.write(message(M.DATA, crypto.randomBytes(12), [attr(A.XOR_PEER_ADDRESS, xorAddr(from.address, from.port)), attr(A.DATA, data)]));
   }
 }
 

@@ -616,11 +616,23 @@
     try { dead.close(); } catch (_) {}
     return true;
   }
+  function ping() {
+    if (prev || !ws || ws.readyState !== 1) return;
+    // Hidden pages have throttled timers; a quiet clock there is not evidence of death.
+    if (!document.hidden && dropSilent()) return;
+    send({ t: 'ping', at: performance.now(), rtt: S.rtt });
+  }
   // The page slept or the network changed: the old clock says nothing about this socket. Ask now and
   // give it one heartbeat to answer instead of closing one that is fine.
   function wakeSocket() {
     if (prev || !ws || ws.readyState !== 1) return false;
     probeBy = performance.now() + PING_MS;
+    // Check the probe one heartbeat from now, even just after an interval tick.
+    // A socket still awaiting welcome has no heartbeat to reschedule.
+    if (pingTimer !== undefined) {
+      clearInterval(pingTimer);
+      pingTimer = setInterval(ping, PING_MS);
+    }
     send({ t: 'ping', at: performance.now(), rtt: S.rtt });
     return true;
   }
@@ -927,12 +939,6 @@
       stopHeartbeat();
       lastPong = performance.now();
       probeBy = 0;
-      const ping = () => {
-        if (prev || !ws || ws.readyState !== 1) return;
-        // Hidden pages have throttled timers; a quiet clock there is not evidence of death.
-        if (!document.hidden && dropSilent()) return;
-        send({ t: 'ping', at: performance.now(), rtt: S.rtt });
-      };
       ping();
       pingTimer = setInterval(ping, PING_MS);
       if (S.notifsOn === false && load().notifs !== false) send({ t: 'notifs', on: true });

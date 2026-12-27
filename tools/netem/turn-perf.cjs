@@ -29,3 +29,12 @@ for (const queued of [0, 65537]) {
   assert.equal(client.dropped, queued ? 140000 : 0);
   console.log({ queued, medianNsPerPacket: Math.round(samples.sort((a, b) => a - b)[3]), bytes, dropped: client.dropped });
 }
+
+// Optional --expose-gc: backing storage growth during a burst, not retained RSS.
+if (global.gc) {
+  sock.writableLength = 65537;
+  global.gc();
+  const before = process.memoryUsage().arrayBuffers;
+  run(1000);
+  console.log({ stalledPackets: 1000, arrayBufferDelta: process.memoryUsage().arrayBuffers - before });
+}

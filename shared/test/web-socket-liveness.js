@@ -232,7 +232,7 @@ function welcome(h) {
   h.tick(4999);
   assert.equal(sock.closes, 0);
   while (Socket.all.length === 1 && h.clock() - changed < 11000) h.tick(1);
-  console.log('online event to redial (virtual ms)', h.clock() - changed);
+  assert.equal(h.clock() - changed, 5800, 'retry after one probe and the normal backoff');
 }
 
 // A replacement socket starts its own clock: the heartbeat that belonged to the dropped socket must

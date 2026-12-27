@@ -111,7 +111,9 @@ async function streaming() {
   while ((answered === undefined || applied.length < 8) && performance.now() - start < 2000) {
     await new Promise(resolve => setTimeout(resolve, 5));
   }
+  assert.ok(Number.isFinite(answered), 'answer sent');
   console.log('offer to answer (ms)', answered.toFixed(2), 'ICE calls before answer', countAtAnswer);
+  assert.strictEqual(countAtAnswer, 0);
   assert.deepStrictEqual(applied, [1, 2, 3, 4, 5, 6, 7, 8]);
 
   f.frame();
@@ -124,7 +126,24 @@ async function streaming() {
     callbacks += f.frames.length;
     f.frame();
   }
-  console.log('120 pinch steps', { reads, callbacks: callbacks + f.frames.length });
+  assert.strictEqual(reads, 120, 'measure the video once per pinch step');
+  assert.strictEqual(callbacks + f.frames.length, 120, 'no extra pointer frames without a pointer');
+
+  // Stop while ICE is in flight. Its continuation cannot touch the next offer's queue.
+  const g = fixture();
+  g.recv(offer);
+  let release;
+  const old = [];
+  g.peers[0].addIceCandidate = c => { old.push(c); return new Promise(resolve => { release = resolve; }); };
+  g.recv({ t: 'rtc.ice', session: 1, candidate: 1 });
+  g.recv({ t: 'rtc.ice', session: 1, candidate: 2 });
+  await new Promise(setImmediate);
+  g.recv({ t: 'stream.stop' });
+  g.recv({ ...offer, session: 2 });
+  release();
+  await new Promise(setImmediate);
+  assert.deepStrictEqual(old, [1]);
+  assert.deepStrictEqual(g.sent.filter(m => m.t === 'rtc.answer').map(m => m.session), [1, 2]);
 }
 
 async function pinchPanAndControl() {

@@ -204,15 +204,20 @@
       : t('{name} isn’t sharing its screen. Start it with the button below.', { name }));
   }
 
-  function applyViewport() {
-    const r = fitRect();
+  function applyViewport(gestureRect) {
+    const r = gestureRect || fitRect();
     if (scaleMode !== 'custom') zoom = presetZoom(scaleMode, r);
     const dx = r ? Math.max(0, (r.w * zoom - window.innerWidth) / 2) : 0;
     const dy = r ? Math.max(0, (r.h * zoom - window.innerHeight) / 2) : 0;
     panX = Math.max(-dx, Math.min(dx, panX));
     panY = Math.max(-dy, Math.min(dy, panY));
     video.style.transform = `translate(${panX}px, ${panY}px) scale(${zoom})`;
-    scheduleRemotePointer(); // the picture moved: the pointer's place in it did too
+    // Pinch and pan already run in the display callback. Move the pointer with
+    // the picture, without waiting another refresh or measuring it again.
+    if (remotePointer) {
+      if (gestureRect) paintRemotePointer(r);
+      else scheduleRemotePointer();
+    }
   }
   window.addEventListener('resize', () => { if (viewGestures) cancelViewTouch(); else hidePointerCue(); applyViewport(); scheduleDetail(); });
 
@@ -429,14 +434,21 @@
     };
     try {
       await my.setRemoteDescription({ type: 'offer', sdp: steadySdp(msg.sdp) });
-      for (const c of queue) await my.addIceCandidate(c).catch(() => {});
       if (my !== pc) return;
-      pending = null;
-      await my.setLocalDescription(await my.createAnswer());
+      // As in the Mac viewer, send the answer before draining trickled ICE.
+      // Keep arrivals in this offer's FIFO until the drain completes.
+      const answer = await my.createAnswer();
+      if (my !== pc) return;
+      await my.setLocalDescription(answer);
       if (my !== pc) return;
       send({ t: 'rtc.answer', session: msg.session, _embeddedOffer: msg._embeddedOffer, sdp: my.localDescription.sdp });
+      for (const c of queue) {
+        if (my !== pc) return;
+        await my.addIceCandidate(c).catch(() => {});
+      }
+      if (my === pc) pending = null;
     } catch (err) {
-      if (my === pc) note(4);
+      if (my === pc) { pending = null; note(4); }
       const error = netem ? 'WebRTC setup failed' : err.message;
       console.log(`viewer offer failed: ${error}`);
       if (my === pc) setOverlay(t('Couldn’t start the video: {error}', { error }));
@@ -591,8 +603,7 @@
 
   // ---- input ----
 
-  function drawn() {
-    const r = fitRect();
+  function drawn(r = fitRect()) {
     if (!r) return null;
     const W = window.innerWidth, H = window.innerHeight;
     return { x: (W - r.w * zoom) / 2 + panX, y: (H - r.h * zoom) / 2 + panY, w: r.w * zoom, h: r.h * zoom };
@@ -721,14 +732,15 @@
       }
       return;
     }
-    if (!fitRect()) return;
+    const r = fitRect();
+    if (!r) return;
     if (g.mode === 'pan') {
       panX = g.panX + at.x - g.at.x;
       panY = g.panY + at.y - g.at.y;
-      applyViewport();
+      applyViewport(r);
       return;
     }
-    const preset = presetZoom(scalePreset, fitRect());
+    const preset = presetZoom(scalePreset, r);
     const min = Math.min(1, preset, g.zoom);
     const max = Math.max(4, preset, g.zoom);
     const next = Math.max(min, Math.min(max, g.at.span > 0 ? g.zoom * at.span / g.at.span : g.zoom));
@@ -736,7 +748,7 @@
     zoom = Math.abs(next - 1) < 0.05 ? 1 : next;
     panX = at.x - window.innerWidth / 2 - (g.at.x - window.innerWidth / 2 - g.panX) * zoom / g.zoom;
     panY = at.y - window.innerHeight / 2 - (g.at.y - window.innerHeight / 2 - g.panY) * zoom / g.zoom;
-    applyViewport();
+    applyViewport(r);
   }
   function followCursor() {
     if (!viewGestures) return;
@@ -911,10 +923,9 @@
     if (pointerEl) pointerEl.hidden = true;
   }
 
-  function paintRemotePointer() {
-    pointerFrame = null;
+  function paintRemotePointer(r) {
     if (!pointerEl) return;
-    const at = VP ? VP.map(remotePointer, drawn()) : null;
+    const at = VP ? VP.map(remotePointer, drawn(r)) : null;
     if (!at || document.hidden || !frameAllowed || !shareAllowsCue ||
         !(videoOwner && videoOwner.playing) || !pc || pc.connectionState !== 'connected') {
       pointerEl.hidden = true;
@@ -926,7 +937,7 @@
 
   function scheduleRemotePointer() {
     if (pointerFrame !== null) return;
-    pointerFrame = requestAnimationFrame(paintRemotePointer);
+    pointerFrame = requestAnimationFrame(() => { pointerFrame = null; paintRemotePointer(); });
   }
 
   function padDown(e) {
