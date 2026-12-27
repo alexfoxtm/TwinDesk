@@ -82,7 +82,12 @@ final class Unlock: Feature {
     private func ownerFile(_ key: String) -> URL { file(key, "owner") }
     private func ownerOf(_ key: String) -> String { (try? String(contentsOf: ownerFile(key), encoding: .utf8)) ?? "" }
     private func setOwner(_ key: String, _ owner: String) -> Bool {
-        (try? Data(owner.utf8).write(to: ownerFile(key), options: [.atomic, .completeFileProtection])) != nil
+        var options: Data.WritingOptions = [.atomic, .completeFileProtection]
+        #if os(macOS)
+        // The offline Mac fixture uses a disposable folder without iOS Data Protection.
+        if keyFolder != nil { options = [.atomic] }
+        #endif
+        return (try? Data(owner.utf8).write(to: ownerFile(key), options: options)) != nil
     }
 
     // The saved key stays only for the pairing that made it. A key from before owners is adopted

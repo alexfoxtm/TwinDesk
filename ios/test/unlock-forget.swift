@@ -24,6 +24,7 @@ struct UnlockForgetTest {
         savedKeyFollowsItsMaker()
         legacyKeyAdoptsOnce()
         declineForAChangedHostSendsNothing()
+        failedOwnerWriteDiscardsStagedKey()
         print("unlock forget: ok")
     }
 
@@ -225,6 +226,17 @@ struct UnlockForgetTest {
         h.answer(0, false)
         h.drain()
         precondition(h.core.sent.allSatisfy { $0["t"] as? String != "unlock.no" }, "a decline reaches no other host")
+    }
+
+    // 16. A key whose owner could not be written must never become the saved key.
+    static func failedOwnerWriteDiscardsStagedKey() {
+        let h = Harness(macA)
+        h.enroll(rid: "r1", key: "k1")
+        h.answer(0)
+        h.wait("the key was sent") { h.sentKey("k1") }
+        try! FileManager.default.createDirectory(at: h.u.file("k1", "owner"), withIntermediateDirectories: false)
+        h.saved("k1")
+        precondition(h.pointer().isEmpty && h.files("k1") == (false, false), "an owner write failure discards the key")
     }
 
     static let macA = Computer(id: "mac-1", name: "Mac", os: "mac", fp: String(repeating: "a", count: 64), token: "token-a")
