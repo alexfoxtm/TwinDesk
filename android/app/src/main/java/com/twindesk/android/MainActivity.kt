@@ -436,7 +436,7 @@ internal fun App(core: Core, resumed: Int, focusGains: State<Int>) {
     // fold keeps the bottom bar in the lower pane. Width, not the device model, decides the rest.
     val sideNav = shellNav(windowClass, hinge) == ShellNav.Sidebar
     val book = sideNav && hinge?.splitsWindow == true && hinge.vertical
-    val showDock = windowClass.width != WidthClass.Compact
+    val wideSearch = windowClass.width != WidthClass.Compact
     val pageState = rememberSaveableStateHolder()
     // The shell's one Snackbar host: pages speak through LocalSnackbarHostState (Snack.kt).
     val snackbarHost = remember { SnackbarHostState() }
@@ -571,6 +571,7 @@ internal fun App(core: Core, resumed: Int, focusGains: State<Int>) {
                         peer = linkStatus(core),
                         live = core.host != null || (core.host == null && core.peer.connected),
                         waiting = core.host == null && !core.peer.connected && (core.link.pair != null || core.link.state == "connecting"),
+                        showSearch = wideSearch && sideNav,
                     )
                 }
                 // An expanded window caps the page column so rows don't stretch across 1000+ dp.
@@ -585,13 +586,9 @@ internal fun App(core: Core, resumed: Int, focusGains: State<Int>) {
                     }
                     SnackbarHost(snackbarHost, Modifier.align(Alignment.BottomCenter).padding(Space.s16))
                 }
-                if (showDock) AuroraCommandBar(
+                if (wideSearch && !sideNav) AuroraSearchBar(
                     Modifier.padding(horizontal = Space.s16, vertical = Space.s8).fillMaxWidth(),
-                    onClick = { Search.open.value = true },
-                ) {
-                    Icon(Ico.search, null, tint = pal.text, modifier = Modifier.size(17.dp))
-                    Text(tr("Search settings and features"), color = pal.text, fontSize = TypeSize.s14, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                }
+                )
             }
         },
         controls = {

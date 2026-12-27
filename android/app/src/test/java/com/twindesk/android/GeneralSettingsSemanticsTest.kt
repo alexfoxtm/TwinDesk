@@ -41,6 +41,18 @@ class GeneralSettingsSemanticsTest {
     }
 
     @Test
+    fun narrowAppearanceShowsEveryAccentWithoutHorizontalScrolling() {
+        withNodes({ Theme { AppearanceCard() } }, width = 310) { nodes ->
+            val radios = nodes.filter(::isRadio)
+            assertEquals(1 + Look.ACCENTS.size, radios.size)
+            for (radio in radios) {
+                val bounds = radio.boundsInRoot
+                assertTrue("clipped swatch at $bounds", bounds.width >= 48f && bounds.height >= 48f && bounds.right <= 310f)
+            }
+        }
+    }
+
+    @Test
     fun everyLanguageRowIsANamedRadioButtonWithA48DpTouchArea() {
         withCore { core ->
             withNodes({ Theme { LanguageCard(core) } }) { nodes ->
@@ -94,7 +106,7 @@ class GeneralSettingsSemanticsTest {
         }
     }
 
-    private fun withNodes(content: @Composable () -> Unit, check: (List<SemanticsNode>) -> Unit) {
+    private fun withNodes(content: @Composable () -> Unit, width: Int = 800, check: (List<SemanticsNode>) -> Unit) {
         Robolectric.buildActivity(ComponentActivity::class.java).setup().use { controller ->
             val activity = controller.get()
             val compose = ComposeView(activity).apply { setContent { content() } }
@@ -103,10 +115,10 @@ class GeneralSettingsSemanticsTest {
             compose.createComposition()
             shadowOf(Looper.getMainLooper()).idle()
             compose.measure(
-                View.MeasureSpec.makeMeasureSpec(800, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY),
             )
-            compose.layout(0, 0, 800, 1000)
+            compose.layout(0, 0, width, 1000)
             shadowOf(Looper.getMainLooper()).idle()
 
             val root = (compose.getChildAt(0) as ViewRootForTest).semanticsOwner.rootSemanticsNode

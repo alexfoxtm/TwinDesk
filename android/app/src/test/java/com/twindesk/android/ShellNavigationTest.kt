@@ -30,6 +30,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], manifest = Config.NONE, qualifiers = "w360dp-h800dp-mdpi", shadows = [ShadowEnvironmentManager::class])
@@ -129,10 +130,21 @@ class ShellNavigationTest {
     }
 
     @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Config(qualifiers = "w752dp-h781dp-xxhdpi")
     fun theSearchBarDoesNotCoverThePage() {
         withCore { core ->
             SetupCheck.skip(core.ctx, core)
-            withShell(core, windowClass(1000, 900)) { shell ->
+            core.link.write("host", Host("fixture", "Mac-Studio", "mac", "192.0.2.1", 47800, "", "", 0))
+            core.link.write("state", "connected")
+            core.adb.write("bridge", "ready")
+            core.store.setFlag("screen.touchpad", false)
+            core.dev.write("computer", org.json.JSONObject("""
+                {"app":{"v":"${BuildConfig.VERSION_NAME}"},"can":{"ring":true,"lock":true,"sleep":true,"volume":true},"volume":0.25}
+            """))
+            // Unfolded display after system insets, with the computer controls above Devices.
+            withShell(core, { windowClass(752, 781) }, width = 752 * 3, height = 781 * 3) { shell ->
+                shell.frame()
                 val nodes = shell.nodes()
                 val search = nodes.first { n ->
                     n.config.contains(SemanticsActions.OnClick) &&
@@ -141,8 +153,16 @@ class ShellNavigationTest {
                 // The page's scrollport (the sidebar scrolls too; the page is the wide one).
                 val page = nodes.filter { it.config.contains(SemanticsActions.ScrollBy) }
                     .maxBy { it.boundsInRoot.width }
-                assertTrue("the page ends at ${page.boundsInRoot.bottom}, under the search bar at ${search.boundsInRoot.top}",
-                    page.boundsInRoot.bottom <= search.boundsInRoot.top)
+                assertTrue("Search must end above the scroll viewport", search.boundsInRoot.bottom <= page.boundsInRoot.top)
+                fun visible(label: String) {
+                    val node = shell.nodes().single { it.prop(SemanticsProperties.Text)?.any { text -> text.text == label } == true }
+                    assertEquals("$label clipped at the page edge at ${node.positionInRoot} in ${page.boundsInRoot}", node.size.height.toFloat(), node.boundsInRoot.height, 0.5f)
+                }
+                visible("Devices")
+                MainActivity.openTab.value = Tab.Screen.name
+                shell.frame()
+                visible("Tap")
+                visible("Clicks")
             }
         }
     }
@@ -203,10 +223,10 @@ class ShellNavigationTest {
     }
 
     private fun withShell(core: Core, cls: WindowClass, block: (Shell) -> Unit) =
-        withShell(core, { cls }, block)
+        withShell(core, { cls }, block = block)
 
     @OptIn(androidx.compose.ui.InternalComposeUiApi::class)
-    private fun withShell(core: Core, cls: () -> WindowClass, block: (Shell) -> Unit) {
+    private fun withShell(core: Core, cls: () -> WindowClass, width: Int = 1000, height: Int = 6000, block: (Shell) -> Unit) {
         MainActivity.openTab.value = null
         Search.open.value = false
         NavOrder.open.value = false
@@ -237,10 +257,10 @@ class ShellNavigationTest {
                     frames.sendFrame(android.os.SystemClock.uptimeMillis() * 1_000_000L)
                     main.idle()
                     compose.measure(
-                        View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY),
-                        View.MeasureSpec.makeMeasureSpec(6000, View.MeasureSpec.EXACTLY),
+                        View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                        View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY),
                     )
-                    compose.layout(0, 0, 1000, 6000)
+                    compose.layout(0, 0, width, height)
                     root.measureAndLayoutForTest()
                 }
                 fun nodes(): List<SemanticsNode> {

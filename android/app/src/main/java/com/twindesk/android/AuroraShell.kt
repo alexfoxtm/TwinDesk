@@ -204,7 +204,7 @@ internal fun linkStatus(core: Core): String {
 // The session status above the page. The page's own heading is its one title, so this bar never
 // repeats it.
 @Composable
-internal fun AuroraTopBar(peer: String, live: Boolean, waiting: Boolean, modifier: Modifier = Modifier) {
+internal fun AuroraTopBar(peer: String, live: Boolean, waiting: Boolean, modifier: Modifier = Modifier, showSearch: Boolean = false) {
     val edge = pal.edge
     Row(
         modifier.fillMaxWidth().heightIn(min = 48.dp)
@@ -215,10 +215,13 @@ internal fun AuroraTopBar(peer: String, live: Boolean, waiting: Boolean, modifie
             .padding(horizontal = Space.s16, vertical = Space.s8)
             .testTag("shell-top-bar"),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.End,
+        horizontalArrangement = if (showSearch) Arrangement.SpaceBetween else Arrangement.End,
     ) {
+        // Share the header on sidebar layouts. A long peer name must leave Search a touch target.
+        if (showSearch) AuroraSearchBar(Modifier.weight(1f).padding(end = Space.s12))
         Row(
-            Modifier.heightIn(min = 32.dp)
+            Modifier.then(if (showSearch) Modifier.weight(1f, fill = false) else Modifier)
+                .heightIn(min = 32.dp)
                 .clip(CircleShape)
                 .border(1.dp, pal.edge, CircleShape)
                 .padding(horizontal = Space.s12, vertical = Space.s4),
@@ -231,6 +234,14 @@ internal fun AuroraTopBar(peer: String, live: Boolean, waiting: Boolean, modifie
                 modifier = Modifier.padding(start = Space.s8),
             )
         }
+    }
+}
+
+@Composable
+internal fun AuroraSearchBar(modifier: Modifier) {
+    AuroraCommandBar(modifier, onClick = { Search.open.value = true }) {
+        Icon(Ico.search, null, tint = pal.text, modifier = Modifier.size(17.dp))
+        Text(tr("Search settings and features"), color = pal.text, fontSize = TypeSize.s14, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
     }
 }
 
