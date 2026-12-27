@@ -14,8 +14,8 @@ pull request is stale (exit 3), a tree left dirty is a failure (exit 1).
 Exit codes: 0 success, 1 failure, 2 environment, 3 refused or stale.
 
 A step that reports a skip is never a pass, whatever it exits with: it is `skip`, or
-`environment` when the reason is a missing ws or mac/node_modules. A skipped Gradle test task in a
-locked run that exited 0 is a `failure`: it names the task and fails the run.
+`environment` when the reason is a missing ws or mac/node_modules. A required Gradle test task
+that reports SKIPPED or NO-SOURCE fails the run even if Gradle exited 0.
 
 SIGINT, SIGTERM and SIGHUP only set a flag, so they cannot cut cleanup, a status post or the
 receipt short. The run stops at its next safe point and exits 2.
@@ -228,10 +228,9 @@ SKIPPED = re.compile(r'^\s*(?:(?:#\s*)?[\w./-][\w./ -]*:\s*)?skip(?:ped|ping)?\b
 GRADLE_TEST = (r'(?:test(?:[A-Z0-9]\w*Test)?|connectedCheck|deviceCheck|allDevicesCheck|'
                r'(?!(?:assemble|bundle|package|compile|javaPreCompile|generate|install|uninstall|lint)'
                r'[A-Z])\w+AndroidTest)')
-# A count of none, and Gradle's own line for a skipped task that runs no tests: neither skipped a check.
-NO_SKIP = re.compile(r'(?m)(?i:\bskipped[ :=]+0\b|\b0 skipped\b)|'
-                     r'^> Task (?!(?:\S*:)?%s )\S+ SKIPPED$' % GRADLE_TEST)
-GRADLE_TEST_SKIPPED = re.compile(r'^> Task ((?:\S*:)?%s) SKIPPED$' % GRADLE_TEST)
+NO_SKIP = re.compile(r'\bskipped[ :=]+0\b|\b0 skipped\b', re.I)
+GRADLE_TASK = re.compile(r'^\s*> Task (\S+) (?:SKIPPED|NO-SOURCE)\s*$')
+GRADLE_TEST_TASK = re.compile(r'(?:\S*:)?%s' % GRADLE_TEST)
 # A TAP header or passing line with no directive is only a test's name, which may say "skipped".
 # A test TAP did skip says so in an unescaped `# SKIP` on its result line, which this does not match.
 TAP_NAME = re.compile(r'\s*(?:# Subtest:.*|(?:not )?ok (?:\d+\b|- )(?:[^#\\]|\\.|#(?!\s*skip\b))*)', re.I)
@@ -515,7 +514,7 @@ GRADLE_FRESH = ('--no-build-cache', '--rerun-tasks')
 GRADLE_NO_WATCH = '-Dorg.gradle.vfs.watch=false'
 
 
-def gradle_step(root, project, task, filters):
+def gradle_step(project, task, filters):
     command = ['./gradlew', GRADLE_NO_WATCH, '--offline', *GRADLE_FRESH, task]
     for name in filters:
         command += ['--tests', name]
@@ -527,12 +526,9 @@ def gradle_step(root, project, task, filters):
 GRADLE_FALLBACK = {'android': ['*DiagnosticFilesTest'], 'android-tv': []}
 
 
-def gradle_filters(root, project, changed):
-    tests = {}
-    for folder, _, names in os.walk(os.path.join(root, project, 'app/src')):
-        for name in names:
-            if name.endswith(('Test.kt', 'Test.java')):
-                tests[name.rsplit('.', 1)[0]] = True
+def gradle_filters(tracked, project, changed):
+    tests = {os.path.basename(f).rsplit('.', 1)[0] for f in tracked
+             if f.startswith(project + '/app/src/') and f.endswith(('Test.kt', 'Test.java'))}
     wanted = set()
     for path in changed:
         stem, ext = os.path.splitext(os.path.basename(path))
@@ -580,11 +576,6 @@ def tests_in(tracked, pattern):
     return [f for f in tracked if re.match(pattern, f)]
 
 
-def mentioning(root, tracked, changed_path):
-    needle = os.path.basename(changed_path)
-    return [f for f in tracked if needle in read(root, f)]
-
-
 # These runners only read the checkout and use private output. Keep new runners serial until
 # reviewed, particularly ones that might invoke Xcode or need a fixed local port.
 # Keep share-in-files serial. Its client races asynchronous listener startup under load.
@@ -594,6 +585,7 @@ SWIFT_RUNNERS = {
     core2-hot-paths core3-hot-paths core4-hot-paths core5-hot-paths core6-hot-paths
     drop-file-picture drop-policy drop-receipts duo-layout-guard file-share-targets files-received
     files-resume files-transfer-typecheck files-view home-controls-typecheck io-buffers orientation-mask
+    ios7-hot-paths ios8-hot-paths ios9-hot-paths ios10-hot-paths ios11-hot-paths ios12-hot-paths
     peer-files peer-on-default proto-hot-paths qr-pair-confirm route-picker-tint share-session
     signer-view transfer-hot-paths ui-hot-paths ui2-hot-paths updates-fork usb-loopback
     """.split()
@@ -620,20 +612,30 @@ def plan_steps(root, tracked, changed, mode, plan_checks):
     shared_tests = [f for f in tests_in(tracked, r'shared/test/[^/]+\.js$') if f not in NOT_A_TEST]
     mac_tests = tests_in(tracked, r'mac/test/[^/]+\.js$')
     mesh_tests = tests_in(tracked, r'mac/mesh/test/[^/]+\.test\.js$')
-    selected = []
+    suites = shared_tests + mac_tests + mesh_tests
     if full:
-        selected = shared_tests + mac_tests + mesh_tests
+        selected = suites
     else:
+        # Scan each suite once, then replay in changed-path order, including directly edited tests.
+        mentions = {os.path.basename(p): [] for p in changed
+                    if p.startswith('shared/') and not p.startswith('shared/test/')}
+        if mentions:
+            for suite in suites:
+                text = read(root, suite)
+                for needle, hits in mentions.items():
+                    if needle in text:
+                        hits.append(suite)
+                        break  # the first matching path already schedules this suite
+        selected = []
         for path in changed:
-            if path.startswith('shared/'):
-                if path in shared_tests:
-                    selected.append(path)
-                elif not path.startswith('shared/test/'):
-                    selected += mentioning(root, shared_tests + mac_tests + mesh_tests, path)
+            if path in shared_tests:
+                selected.append(path)
+            elif path.startswith('shared/') and not path.startswith('shared/test/'):
+                selected.extend(mentions[os.path.basename(path)])
         if 'mac' in areas:
             selected += [f for f in MAC_CORE if f in exists]
             selected += [f for f in live if f in mac_tests or f in mesh_tests]
-    steps += [node_step(root, f) for f in selected]
+    steps += [node_step(root, f) for f in dict.fromkeys(selected)]
 
     if full or 'network' in areas:
         if any(f.startswith('network/') for f in tracked):
@@ -671,8 +673,8 @@ def plan_steps(root, tracked, changed, mode, plan_checks):
     for project, task in (('android', ':app:testFullDebugUnitTest'),
                           ('android-tv', ':app:testDebugUnitTest')):
         if (full or project in areas) and project + '/gradlew' in exists:
-            steps.append(gradle_step(root, project, task,
-                                     [] if full else gradle_filters(root, project, changed)))
+            steps.append(gradle_step(project, task,
+                                     [] if full else gradle_filters(tracked, project, changed)))
 
     if full or 'tools' in areas:
         steps += tool_steps(root, tracked)
@@ -884,10 +886,10 @@ def acquire_all(wanted, deadline, known_busy=(), stopped=None):
 GRACE = 5
 
 
-def process_table():
-    """(pid, group, state, name) for every process, or None when ps cannot say."""
+def process_table(group):
+    """(pid, group, state, name) for one macOS process group, including its unreaped leader."""
     try:
-        done = subprocess.run(['/bin/ps', '-A', '-o', 'pid=,pgid=,stat=,comm='],
+        done = subprocess.run(['/bin/ps', '-x', '-g', str(group), '-o', 'pid=,pgid=,stat=,comm='],
                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
                               errors='replace', timeout=10)
     except (OSError, subprocess.TimeoutExpired):
@@ -900,8 +902,9 @@ def process_table():
 
 def members(group):
     """The live processes of one group, described. None when that cannot be told."""
-    table = process_table()
-    if table is None:
+    table = process_table(group)
+    # Even a finished leader must be visible until wait(). An empty listing proves nothing.
+    if not table or not any(pid == pgid == group for pid, pgid, _, _ in table):
         return None
     return ['pid %d (%s)' % (pid, name) for pid, pgid, state, name in table
             if pgid == group and not state.startswith('Z')]
@@ -916,7 +919,7 @@ def exited(process, seconds):
                 return True
         else:  # Python before 3.13 on macOS
             if any(pid == process.pid and state.startswith('Z')
-                   for pid, _, state, _ in process_table() or []):
+                   for pid, _, state, _ in process_table(process.pid) or []):
                 return True
         if SIGNALS or time.monotonic() >= end:
             return False
@@ -1058,8 +1061,15 @@ def log_tail(path, offset):
 
 
 def skip_lines(output):
-    return [l for l in NO_SKIP.sub('', output).splitlines()
-            if SKIPPED.search(l) and not TAP_NAME.fullmatch(l)]
+    skipped = []
+    for line in NO_SKIP.sub('', output).splitlines():
+        task = GRADLE_TASK.match(line)
+        if task:
+            if GRADLE_TEST_TASK.fullmatch(task.group(1)):
+                skipped.append(line)
+        elif SKIPPED.search(line) and not TAP_NAME.fullmatch(line):
+            skipped.append(line)
+    return skipped
 
 
 SandboxAttempt = namedtuple('SandboxAttempt', 'code attempts seconds output survivors ran')
@@ -1256,7 +1266,7 @@ def run_step(step, context, attempt=None, swift_lock=None):
                 return finish('pass', code=0)
             # Before the ws case: a required test that did not run is a failure either way.
             tasks = list(dict.fromkeys(
-                m.group(1) for m in map(GRADLE_TEST_SKIPPED.match, skipped) if m))
+                m.group(1) for m in map(GRADLE_TASK.match, skipped) if m))
             if tasks:
                 context['excerpts'].append([step.name] + [sanitize(l) for l in skipped[:39]])
                 return finish('failure', 'skipped required Gradle test task: ' + ', '.join(tasks), 0)

@@ -317,6 +317,83 @@ button.au-dev:focus-visible, .au-command:focus-visible, .au-grip:focus-visible, 
 .au-home h2 { font-size: var(--text-headline); font-weight: 600; color: var(--muted); margin: 0 0 var(--space-6) calc(var(--space-12) + 1px); }
 .au-devs { display: flex; flex-direction: column; gap: var(--space-2); }
 
+/* The picker mirrors the live sidebar tiles. Only Glass turns those rows into cards. */
+.au-status, .au-add .au-plus { display: none; }
+.glass .au-devs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+  gap: var(--space-12);
+}
+.glass .au-dev, .glass .card.dv-hero {
+  border: 0;
+  border-radius: var(--r-sheet);
+  background: linear-gradient(145deg, var(--control), transparent 80%), var(--card);
+  box-shadow: var(--card-shadow);
+  color: var(--text);
+}
+.glass .au-dev {
+  gap: var(--space-12);
+  min-height: 72px;
+  padding: var(--space-12);
+  overflow-wrap: anywhere;
+}
+.glass .au-dev svg { width: 24px; height: 24px; }
+.glass .au-dev strong, .glass .au-dev small, .glass #sidebar .phone-sub { white-space: normal; overflow-wrap: anywhere; }
+.glass .au-dev strong { font-size: var(--text-title-3); }
+.glass .au-dev small, .glass .dv-hero .hero-status, .glass #sidebar .phone-tile:not(.active) .phone-sub {
+  color: color-mix(in srgb, var(--muted) 70%, var(--text));
+  font-variant-numeric: tabular-nums;
+}
+.glass .au-status:not(:empty) { display: block; font-size: var(--text-callout); font-weight: 500; }
+.glass .au-dev.selected {
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 18%, transparent), transparent), var(--control);
+  box-shadow: var(--sel-shadow), inset 0 0 0 1px var(--accent);
+}
+.glass .au-dev.live .au-dot, .glass .au-dev.waiting .au-dot {
+  width: 8px;
+  height: 8px;
+  color: var(--good);
+  background: currentColor;
+  box-shadow: 0 0 0 4px color-mix(in srgb, currentColor 16%, transparent);
+}
+.glass .au-dev.waiting .au-dot { color: var(--warn); }
+.glass .au-add { font-weight: 600; }
+.glass .au-add svg:first-child { display: none; }
+.glass .au-add .au-plus {
+  display: block;
+  box-sizing: border-box;
+  width: 40px;
+  height: 40px;
+  padding: var(--space-8);
+  border-radius: 50%;
+  background: white;
+  color: black;
+  box-shadow: var(--card-shadow), 0 0 0 1px var(--au-edge);
+}
+@media (hover: hover) {
+  .glass button.au-dev:hover { box-shadow: var(--card-shadow), inset 0 0 0 1px var(--accent); }
+}
+@media (min-width: 900px) {
+  .glass #side-scroll, .glass #page-connection .sec-nav {
+    margin-inline: 0;
+    border-radius: var(--r-sheet);
+    background: var(--card);
+    box-shadow: var(--card-shadow);
+    padding: var(--space-8) var(--space-4);
+  }
+  .glass.au-shell #nav .nav-item, .glass.au-shell #sidebar .phone-tile,
+  .glass #page-connection .sec-link { border-radius: var(--r-pill); }
+  .glass #page-connection .sec-link {
+    height: auto;
+    min-height: 28px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-align: start;
+    color: var(--text);
+  }
+  .glass #page-connection .sec-link:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+}
+
 /* The unified toolbar repeats no page title (#236 1.2): the h1's text is in the toolbar, its
    pills (phase, beta, device) stay on the page. */
 .au-shell #content:has(> .au-topbar:not([hidden])) .page-head h1 > span:first-child:not(.pill) { display: none; }
@@ -329,6 +406,8 @@ button.au-dev:focus-visible, .au-command:focus-visible, .au-grip:focus-visible, 
   .au-shell { --au-edge: color-mix(in srgb, var(--text) 38%, transparent); }
   .au-shell #nav .nav-item.active, .au-shell #sidebar .phone-tile.active { box-shadow: inset 0 0 0 1.5px var(--text); }
   .au-group-label { color: var(--text); }
+  .glass .au-dev, .glass #side-scroll { border: 1px solid var(--au-edge); }
+  .glass .au-dev small { color: var(--text); }
   .au-topbar .peer, .au-command, .au-dev.au-add { border-color: color-mix(in srgb, var(--text) 45%, transparent); }
 }
 
@@ -336,10 +415,17 @@ button.au-dev:focus-visible, .au-command:focus-visible, .au-grip:focus-visible, 
 @media (prefers-reduced-transparency: reduce) {
   .au-shell #content, .au-shell #sidebar { background-image: none; }
   .au-topbar { background: var(--content); }
+  .glass .au-dev, .glass .au-dev.selected, .glass .card.dv-hero,
+  .glass #side-scroll, .glass #page-connection .sec-nav { background: var(--base); }
   .au-command, .au-dev, .au-shell .search-pop { background: var(--card); backdrop-filter: none; }
 }
 
 @media (forced-colors: active) {
+  .glass .au-dev, .glass .au-add .au-plus { border: 1px solid ButtonText; }
+  .glass #sidebar .phone-tile:not(.active) .phone-sub { color: ButtonText; }
+  .glass #page-connection .sec-link.active { background: Highlight; color: HighlightText; forced-color-adjust: none; }
+  .glass #page-connection .sec-link.active:focus-visible { outline-color: HighlightText; }
+  .glass .au-dev.selected, .glass .au-dev.selected small { background: Highlight; color: HighlightText; }
   /* Forced colors suppress the Files shadow. */
   #page-files :focus-visible { outline: 2px solid Highlight; }
   /* Leave Highlight on both sides of the ring when HighlightText matches the sidebar. */

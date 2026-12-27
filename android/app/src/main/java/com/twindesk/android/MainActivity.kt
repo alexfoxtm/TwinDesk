@@ -114,8 +114,6 @@ import androidx.compose.ui.draganddrop.mimeTypes
 import androidx.compose.ui.draganddrop.toAndroidDragEvent
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -637,13 +635,11 @@ private fun Identity(logo: Int) {
 @Composable
 private fun Sidebar(core: Core, v: Int, tab: Tab, fillWidth: Boolean, go: (Tab) -> Unit) {
     @Suppress("UNUSED_EXPRESSION") v // redraw on every Core change (Compose skips unread parameters)
-    val wash = Color(0x138A5CFF)
     Column(
         Modifier.then(if (fillWidth) Modifier.fillMaxWidth() else Modifier.width(AuroraSide)).fillMaxHeight()
-            .background(pal.panel)
-            .drawBehind {
-                drawRect(Brush.verticalGradient(0f to Color.Transparent, 0.4f to Color.Transparent, 1f to wash))
-            }
+            .padding(start = Space.s8, top = Space.s8, bottom = Space.s8)
+            .shadow(Space.s4, MaterialTheme.shapes.extraLarge, clip = false)
+            .auroraGlass()
             .padding(horizontal = Space.s8, vertical = Space.s12),
     ) {
         Box(Modifier.padding(start = Space.s4, bottom = Space.s12)) { Identity(40) }
@@ -819,7 +815,9 @@ private fun OverviewPage(core: Core, v: Int, connection: Boolean, openTab: (Tab)
 
     val hasSession = host != null || core.peer.connected
     if (hasSession) {
-        SettingsGroup { SessionSummary(core, v, showScreen = !connection) }
+        Column(Modifier.fillMaxWidth().padding(bottom = Space.s16).auroraGlass(live = true)) {
+            SessionSummary(core, v, showScreen = !connection)
+        }
     } else if (core.returning != null || link.state == "connecting" || link.message.isNotEmpty()) {
         SettingsGroup {
             val pending = core.returning

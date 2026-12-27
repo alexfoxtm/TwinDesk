@@ -118,12 +118,12 @@
     UI.search();
   });
 
-  const grid = el('div', { class: 'au-devs', attrs: { role: 'list' } });
+  const grid = el('div', { class: 'au-devs' });
   const home = el('section', { class: 'au-home', attrs: { 'aria-labelledby': 'au-devices-title' } }, [
     el('h2', { id: 'au-devices-title', text: t('Devices') }), grid,
   ]);
-  const add = el('button', { class: 'au-dev au-add', attrs: { type: 'button', role: 'listitem' } }, [
-    icon('link'), el('span', { text: t('Pair a device') }),
+  const add = el('button', { class: 'au-dev au-add', attrs: { type: 'button' } }, [
+    icon('link'), icon('plus', 'au-plus'), el('span', { text: t('Pair a device') }),
   ]);
   add.onclick = () => UI.go('connection');
 
@@ -133,15 +133,16 @@
   function cardFor(tile, enabled) {
     const kind = tile.matches('.pc-tile, .computer') ? 'display' : tile.matches('.web-tile') ? 'globe' : 'phone';
     const name = el('strong');
+    const status = el('span', { class: 'au-status' });
     const sub = el('small');
     const node = el(enabled ? 'button' : 'div', {
       class: 'au-dev',
-      attrs: { 'data-literal': '', role: 'listitem', ...(enabled ? { type: 'button' } : {}) },
-    }, [icon(kind), el('span', {}, [name, sub]), el('span', { class: 'au-dot', attrs: { 'aria-hidden': 'true' } })]);
+      attrs: { 'data-literal': '', ...(enabled ? { type: 'button' } : {}) },
+    }, [icon(kind), el('span', {}, [name, status, sub]), el('span', { class: 'au-dot', attrs: { 'aria-hidden': 'true' } })]);
     if (enabled) node.onclick = () => {
       if (visible(home) && actionable(tile)) tile.click();
     };
-    return { node, name, sub, enabled };
+    return { node, name, status, sub, enabled };
   }
 
   // One heading per group, drawn from the group's own name, never twice (shared/sidebar-groups.js).
@@ -241,6 +242,10 @@
       const live = tile.classList.contains('connected');
       setText(card.name, tile.querySelector('.phone-name').textContent);
       setText(card.sub, tile.querySelector('.phone-sub').textContent);
+      // Live tiles can replace “Connected” with ping and battery. Keep the state in words
+      // beside those readings, without repeating it when the last measurement disappears.
+      const connected = t('Connected');
+      setText(card.status, live && !card.sub.textContent.startsWith(connected) ? connected : '');
       card.node.title = tile.title === card.name.textContent && card.sub.textContent
         ? card.name.textContent + ' · ' + card.sub.textContent : tile.title;
       card.node.classList.toggle('live', live);

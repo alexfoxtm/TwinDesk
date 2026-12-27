@@ -60,12 +60,12 @@ def main():
                       .replace("__FREEMASK__", parts["freeMask"]).replace("__FREEBITS__", parts["freeBits"]))
     scratch = os.path.expanduser("~/orca/tmp")
     os.makedirs(scratch, exist_ok=True)
-    work = tempfile.mkdtemp(prefix="twindesk-orientation-mask.", dir=scratch)
-    source = os.path.join(work, "orientation-mask.swift")
-    with open(source, "w", encoding="utf-8") as f:
-        f.write(harness)
-    subprocess.run(["xcrun", "--sdk", "iphoneos", "swiftc", "-typecheck",
-                    "-target", "arm64-apple-ios16.0", ORIENTATION_ASK, source], check=True)
+    with tempfile.TemporaryDirectory(prefix="twindesk-orientation-mask.", dir=scratch) as work:
+        source = os.path.join(work, "orientation-mask.swift")
+        with open(source, "w", encoding="utf-8") as f:
+            f.write(harness)
+        subprocess.run(["xcrun", "--sdk", "iphoneos", "swiftc", "-typecheck", "-whole-module-optimization",
+                        "-target", "arm64-apple-ios16.0", ORIENTATION_ASK, source], check=True)
     print("orientation-mask: the app's mask declaration infers UIInterfaceOrientationMask")
 
 

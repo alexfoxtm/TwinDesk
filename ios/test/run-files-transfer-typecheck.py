@@ -135,12 +135,12 @@ def main():
 
     scratch = os.path.expanduser("~/orca/tmp")
     os.makedirs(scratch, exist_ok=True)
-    work = tempfile.mkdtemp(prefix="twindesk-files-view-typecheck.", dir=scratch)
-    source = os.path.join(work, "files-view.swift")
-    with open(source, "w", encoding="utf-8") as f:
-        f.write(harness)
-    subprocess.run(["xcrun", "--sdk", "iphoneos", "swiftc", "-typecheck", "-swift-version", "5",
-                    "-target", "arm64-apple-ios16.0", source], check=True)
+    with tempfile.TemporaryDirectory(prefix="twindesk-files-view-typecheck.", dir=scratch) as work:
+        source = os.path.join(work, "files-view.swift")
+        with open(source, "w", encoding="utf-8") as f:
+            f.write(harness)
+        subprocess.run(["xcrun", "--sdk", "iphoneos", "swiftc", "-typecheck", "-swift-version", "5",
+                        "-target", "arm64-apple-ios16.0", source], check=True)
     print("files-view-typecheck: the whole FilesView, body and transfer rows, typechecks against the iPhoneOS SwiftUI SDK")
 
 

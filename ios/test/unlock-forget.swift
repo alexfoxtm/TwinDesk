@@ -24,6 +24,7 @@ struct UnlockForgetTest {
         savedKeyFollowsItsMaker()
         legacyKeyAdoptsOnce()
         declineForAChangedHostSendsNothing()
+        failedOwnerWriteDiscardsStagedKey()
         print("unlock forget: ok")
     }
 
@@ -227,6 +228,17 @@ struct UnlockForgetTest {
         precondition(h.core.sent.allSatisfy { $0["t"] as? String != "unlock.no" }, "a decline reaches no other host")
     }
 
+    // 16. A key whose owner could not be written must never become the saved key.
+    static func failedOwnerWriteDiscardsStagedKey() {
+        let h = Harness(macA)
+        h.enroll(rid: "r1", key: "k1")
+        h.answer(0)
+        h.wait("the key was sent") { h.sentKey("k1") }
+        try! FileManager.default.createDirectory(at: h.u.file("k1", "owner"), withIntermediateDirectories: false)
+        h.saved("k1")
+        precondition(h.pointer().isEmpty && h.files("k1") == (false, false), "an owner write failure discards the key")
+    }
+
     static let macA = Computer(id: "mac-1", name: "Mac", os: "mac", fp: String(repeating: "a", count: 64), token: "token-a")
     static let macB = Computer(id: "mac-1", name: "Mac", os: "mac", fp: String(repeating: "b", count: 64), token: "token-b")
 
@@ -269,10 +281,12 @@ struct UnlockForgetTest {
 
         // Starts an enrolment; its prompt is captured in asks, and the key work may be held.
         func enroll(rid: String, key: String, gate: DispatchSemaphore? = nil, started: DispatchSemaphore? = nil, fail: Bool = false) {
+            // Capture the URLs, not the harness that removes the folder on deinit.
+            let sign = u.file(key, "sign"), open = u.file(key, "open")
             u.enrollKeys = { _, made in
                 made = key
-                try Data("sign".utf8).write(to: self.u.file(key, "sign"))
-                try Data("open".utf8).write(to: self.u.file(key, "open"))
+                try Data("sign".utf8).write(to: sign)
+                try Data("open".utf8).write(to: open)
                 started?.signal()
                 gate?.wait()
                 if fail { throw NSError(domain: "test", code: 1) }

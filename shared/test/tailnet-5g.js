@@ -44,7 +44,12 @@ if (process.env.TW_5G_MINE) {
   process.exit(0);
 }
 
+// Optional recovery benchmark: the host advertises both families at welcome. Only
+// the IPv6 tunnel is up after the cut. Map it to the same impaired loopback WSS.
+const v6Only = process.env.TW_5G_IPV6 === '1';
+const peerV6 = 'fd7a:115c:a1e0::9';
 os.networkInterfaces = () => ({
+  ...(v6Only ? { utun11: [{ address: 'fd7a:115c:a1e0::2', cidr: 'fd7a:115c:a1e0::2/48' }] } : {}),
   rmnet0: [{ address: '100.115.93.32', netmask: '255.255.255.0', family: 'IPv4', internal: false, cidr: '100.115.93.32/24' }],
 });
 
@@ -90,6 +95,7 @@ function MockWebSocket(url, opts) {
   const host = new URL(url).hostname;
   dials.push(host);
   if (host === '100.80.0.9') return new Blackhole(opts);
+  if (host === '[' + peerV6 + ']') url = url.replace(host, '127.0.0.1');
   return new realWs(url, opts);
 }
 MockWebSocket.OPEN = realWs.OPEN;
@@ -174,9 +180,9 @@ test('a host route is Tailscale; a macOS /48 is; a carrier prefix is not', () =>
   }
 });
 
-test('poor link: carrier NAT does not take the reconnect', { timeout: 25000 }, async (t) => {
-  assert.deepStrictEqual(Tailnet.mine(), [], 'a /24 in 100.64.0.0/10 is the carrier, not this device on Tailscale');
-  assert.strictEqual(Tailnet.pick({ address: '127.0.0.1', tail: ['100.80.0.9'], attempt: 1 }), '127.0.0.1');
+test(v6Only ? 'poor link: IPv6-only tunnel' : 'poor link: carrier NAT does not take the reconnect', { timeout: 25000 }, async (t) => {
+  assert.deepStrictEqual(Tailnet.mine(), v6Only ? ['fd7a:115c:a1e0::2'] : [], 'a /24 in 100.64.0.0/10 is the carrier, not this device on Tailscale');
+  if (!v6Only) assert.strictEqual(Tailnet.pick({ address: '127.0.0.1', tail: ['100.80.0.9'], attempt: 1 }), '127.0.0.1');
 
   const cert = loadTestCert();
   const server = https.createServer({ key: cert.keyPem, cert: cert.certPem });
@@ -191,7 +197,8 @@ test('poor link: carrier NAT does not take the reconnect', { timeout: 25000 }, a
       let m;
       try { m = JSON.parse(data); } catch { return; }
       if (!m || typeof m.t !== 'string') return;
-      if (m.t === 'hello') ws.send(JSON.stringify({ t: 'welcome', v: 1, macName: 'Mac', os: 'mac' }));
+      if (m.t === 'hello') ws.send(JSON.stringify({ t: 'welcome', v: 1, macName: 'Mac', os: 'mac',
+        ...(v6Only ? { tail: ['100.80.0.9', peerV6] } : {}) }));
       else if (m.t === 'ping') ws.send(JSON.stringify({ t: 'pong', ts: m.ts }));
       else if (m.t === 'frame') frames.push(Date.now() - m.sent);
       else if (m.t === 'bulk') bulk = { bytes: m.pad.length, at: Date.now(), sent: m.sent };
@@ -213,7 +220,7 @@ test('poor link: carrier NAT does not take the reconnect', { timeout: 25000 }, a
   store.init(dir);
   store.write('hosts.json', [{
     id: 'peer', name: 'Mac', os: 'mac', address: '127.0.0.1', port: proxy.address().port,
-    fp: cert.fp, token: 'test-token', tail: ['100.80.0.9'],
+    fp: cert.fp, token: 'test-token', tail: v6Only ? [] : ['100.80.0.9'],
   }]);
   const link = new Link({ macId: 'self', macName: 'PC' }, { resolve: () => null });
   const shutdown = () => {
@@ -271,7 +278,7 @@ test('poor link: carrier NAT does not take the reconnect', { timeout: 25000 }, a
   };
   console.log(`5g-measure ${JSON.stringify(measured)}`);
 
-  assert.deepStrictEqual(measured.reconnectDials, ['127.0.0.1'], `reconnected via ${measured.reconnectDials.join(',')}`);
+  assert.deepStrictEqual(measured.reconnectDials, [v6Only ? '[' + peerV6 + ']' : '127.0.0.1'], `reconnected via ${measured.reconnectDials.join(',')}`);
   assert.ok(!dials.includes('100.80.0.9'), `dialed an unroutable tail address: ${dials.join(',')}`);
   assert.ok(coldMs < 2000, `cold connect ${coldMs} ms`);
   assert.ok(reconnectMs < 3500, `reconnect ${reconnectMs} ms`);
