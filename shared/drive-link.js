@@ -431,7 +431,7 @@ class DriveLink {
     req.on('error', () => {});
     req.on('response', (res) => res.resume());
     req.setTimeout(IDLE_MS, () => req.destroy());
-    this._pinnedThen(req, s, () => pipeline(fs.createReadStream(src.abs), req, () => {}));
+    this._pinnedThen(req, s, () => { if (!req.destroyed) pipeline(fs.createReadStream(src.abs), req, () => {}); });
   }
 
   // A request to the host, with the token, held until its certificate is the paired one's.

@@ -85,6 +85,7 @@ function stream(t) {
 test('300 seconds of linear playback with 40 KiB of base64 artwork', (t) => {
   const out = cp.execFileSync(exe, { maxBuffer: 5e6 });
   const media = stream(t);
+  media.active(false); // A later subscriber still needs EventEmitter.on.
   let changes = 0;
   media.on('change', () => changes++);
   const parse = t.mock.method(JSON, 'parse');

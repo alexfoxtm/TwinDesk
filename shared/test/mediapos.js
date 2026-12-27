@@ -11,6 +11,8 @@ for (const seconds of [0, 2, null, false, '']) {
 }
 
 const timestampCases = [
+  [watchUrl + '&t=45s', 0, watchUrl],
+  [watchUrl + '&t=45s', null, watchUrl + '&t=45s'],
   [watchUrl, 3, 'https://www.youtube.com/watch?v=abc&t=3s'],
   [watchUrl, 10, 'https://www.youtube.com/watch?v=abc&t=10s'],
   [watchUrl, 10.5, 'https://www.youtube.com/watch?v=abc&t=10.5s'],

@@ -33,31 +33,46 @@ async function position(app) {
   if (process.platform === 'darwin' && /^[A-Za-z0-9.-]{1,200}$/.test(String(app || '')) && !/firefox|librewolf|zen/i.test(app)) {
     out = await run('/usr/bin/osascript', ['-l', 'JavaScript', '-e', MAC, app], 5000);
   }
-  const n = Math.floor(Number(String(out).split(/\r?\n/).pop()));
+  const last = String(out).split(/\r?\n/).pop().trim();
+  if (!last) return null; // not known, which isn't the start (#594)
+  const n = Math.floor(Number(last));
   return Number.isFinite(n) && n >= 0 ? n : null;
 }
 
 const FILE = /\.(mp4|m4v|webm|mov|ogv|mkv)$/i;
 
-// A video's link with its time; anything else as it is.
+// A video's link with its time; anything else as it is. In its first seconds: from the start, so an older
+// time in the link goes. null: not known, the link as it is.
 function atTime(url, sec) {
-  if (!sec || sec < 3) return url;
+  if (!Number.isFinite(sec) || sec < 0) return url;
   try {
     const u = new URL(url);
     const h = u.hostname.replace(/^(www|m)\./, '');
     if ((h === 'youtube.com' && (u.pathname === '/watch' || u.pathname.startsWith('/shorts/') || u.pathname.startsWith('/live/'))) || h === 'youtu.be') {
+      if (sec < 3) return fromStart(u, url, ['t', 'start', 'time_continue']);
       u.searchParams.set('t', `${sec}s`);
     } else if (h === 'vimeo.com' && /^\/\d+/.test(u.pathname)) {
+      if (sec < 3) return fromStart(u, url);
       u.hash = `t=${sec}s`;
     } else if (h === 'twitch.tv' && u.pathname.startsWith('/videos/')) {
+      if (sec < 3) return fromStart(u, url, ['t']);
       u.searchParams.set('t', `${Math.floor(sec / 3600)}h${Math.floor((sec % 3600) / 60)}m${sec % 60}s`);
     } else if (h === 'dailymotion.com' && u.pathname.startsWith('/video/')) {
+      if (sec < 3) return fromStart(u, url, ['start']);
       u.searchParams.set('start', String(sec));
     } else if (FILE.test(u.pathname)) {
+      if (sec < 3) return fromStart(u, url);
       u.hash = `t=${sec}`;
     } else return url;
     return u.href;
   } catch (_) { return url; }
+}
+
+function fromStart(u, url, keys = []) {
+  let had = false;
+  for (const k of keys) if (u.searchParams.has(k)) { u.searchParams.delete(k); had = true; }
+  if (/^#t=/.test(u.hash)) { u.hash = ''; had = true; }
+  return had ? u.href : url;
 }
 
 const isVideo = (url) => /^https?:\/\/((www|m)\.)?(youtube\.com\/(watch|shorts\/|live\/)|youtu\.be\/|vimeo\.com\/\d|twitch\.tv\/videos\/|dailymotion\.com\/video\/)/i.test(String(url || ''))

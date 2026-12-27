@@ -62,7 +62,7 @@ class PcMedia extends EventEmitter {
   }
 
   active(on) {
-    this.on = !!on;
+    this.wanted = !!on; // leave EventEmitter.on available
     if (this.streamOk) {
       this.watchMacPlayback(on);
       if (this.proc || !on) return;
@@ -131,7 +131,7 @@ class PcMedia extends EventEmitter {
       this.proc = null;
       this.emit('playback', null);
       if (!got) this.streamOk = false; // it never worked here: AppleScript from now on
-      if (this.on) setTimeout(() => this.on && this.active(true), got ? 2000 : 0);
+      if (this.wanted) setTimeout(() => this.wanted && this.active(true), got ? 2000 : 0);
     };
     p.on('exit', ended);
     p.on('error', ended);

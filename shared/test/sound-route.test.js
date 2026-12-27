@@ -32,6 +32,15 @@ function end(id, peer) {
   return { r, cfg, sent, win, saves: () => saved, play: (on) => { receiving = on; } };
 }
 
+// Before playback, the host list is all the sender has. Keep the volume and explicit silence.
+{
+  const receiver = end('B', 'A');
+  receiver.r.setOwn([{ id: 'usb', name: 'USB', def: true }]);
+  assert.deepStrictEqual(receiver.sent.at(-1).route, [{ id: 'usb', vol: 0.8 }]);
+  receiver.r.setLocal([]);
+  assert.deepStrictEqual(receiver.sent.at(-1).route, []);
+}
+
 // The receiver B plays A's sound; its window lists its speakers.
 const B = end('B', 'A');
 B.play(true);
