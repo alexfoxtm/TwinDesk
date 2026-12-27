@@ -26,6 +26,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -33,7 +34,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -170,23 +170,23 @@ internal fun shellDeviceSubtitle(device: ShellDevice) = when (device.sub) {
     DeviceSub.Nearby -> tr("Nearby · Tap to connect")
 }
 
-internal fun Modifier.auroraCanvas(dark: Boolean): Modifier = drawBehind {
-    val glows = if (dark) listOf(
-        Triple(Color(0x308A5CFF), Offset(size.width * 0.40f, size.height), size.minDimension * 0.55f),
-        Triple(Color(0x1B2FD6FF), Offset(size.width, size.height), size.minDimension * 0.42f),
-        Triple(Color(0x16FF3D9A), Offset(0f, size.height), size.minDimension * 0.36f),
-    ) else listOf(
-        Triple(Color(0x128A5CFF), Offset(size.width * 0.65f, size.height), size.minDimension * 0.48f),
-        Triple(Color(0x162FD6FF), Offset(size.width * 0.96f, size.height * 0.95f), size.minDimension * 0.40f),
-    )
-    for ((color, center, radius) in glows) {
-        if (radius <= 0f) continue
-        drawCircle(
-            brush = Brush.radialGradient(listOf(color, Color.Transparent), center, radius),
-            radius = radius,
-            center = center,
+// A stationary field behind the scrolling panels. One opaque shader replaces a base
+// fill and several overlapping radial gradients rebuilt on every invalidation.
+@Composable
+internal fun Modifier.auroraCanvas(): Modifier {
+    val base = pal.content
+    val dark = pal.text.luminance() > 0.5f
+    val sky = remember(base, dark) {
+        val strength = if (dark) 0.25f else 0.21f
+        Brush.linearGradient(
+            0f to base,
+            0.27f to lerp(base, AuroraStrip[2], strength * 0.75f),
+            0.52f to lerp(base, AuroraStrip[1], strength),
+            0.76f to lerp(base, AuroraStrip[0], strength * 0.65f),
+            1f to base,
         )
     }
+    return background(sky)
 }
 
 internal fun linkStatus(core: Core): String {
@@ -208,9 +208,9 @@ internal fun AuroraTopBar(peer: String, live: Boolean, waiting: Boolean, modifie
     val edge = pal.edge
     Row(
         modifier.fillMaxWidth().heightIn(min = 48.dp)
-            .background(pal.panel)
+            .background(pal.panel.copy(alpha = 0.72f))
             .drawBehind {
-                drawLine(edge, Offset(0f, size.height), Offset(size.width, size.height), strokeWidth = 1.dp.toPx())
+                drawLine(edge, Offset(0f, size.height - 0.5f), Offset(size.width, size.height - 0.5f), strokeWidth = 1f)
             }
             .padding(horizontal = Space.s16, vertical = Space.s8)
             .testTag("shell-top-bar"),
@@ -223,7 +223,7 @@ internal fun AuroraTopBar(peer: String, live: Boolean, waiting: Boolean, modifie
             Modifier.then(if (showSearch) Modifier.weight(1f, fill = false) else Modifier)
                 .heightIn(min = 32.dp)
                 .clip(CircleShape)
-                .border(1.dp, pal.edge, CircleShape)
+                .border(Dp.Hairline, pal.edge, CircleShape)
                 .padding(horizontal = Space.s12, vertical = Space.s4),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -252,16 +252,9 @@ internal fun AuroraCommandBar(
     content: @Composable RowScope.() -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val shape = MaterialTheme.shapes.medium
     Row(
         modifier
-            .shadow(6.dp, shape, ambientColor = Color.Black.copy(alpha = 0.08f), spotColor = Color.Black.copy(alpha = 0.16f))
-            .then(if (focused) Modifier.border(2.dp, pal.accent, shape) else Modifier)
-            .clip(shape)
-            .background(Brush.horizontalGradient(AuroraStrip))
-            .padding(1.dp)
-            .clip(RoundedCornerShape(11.dp)) /* optical: the bar's 12 less its 1 dp line */
-            .background(pal.panel)
+            .auroraGlass(focused, radius = Radius.r12)
             .onFocusChanged { focused = it.isFocused }
             .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
             .heightIn(min = 48.dp)
@@ -275,21 +268,31 @@ internal fun AuroraCommandBar(
 // One physical pixel of reflected light. Tint the surface itself so scrolling never needs
 // a second rendering of the page behind the glass.
 @Composable
-internal fun Modifier.auroraGlass(focused: Boolean = false, live: Boolean = false): Modifier {
-    val shape = MaterialTheme.shapes.extraLarge
-    val dark = pal.text.luminance() > 0.5f
-    val rim = Brush.linearGradient(listOf(
-        Color.White.copy(alpha = if (dark) 0.32f else 0.95f),
-        pal.edge,
-        Color.White.copy(alpha = if (dark) 0.10f else 0.55f),
-    ))
-    val tint = if (live) lerp(pal.panel, pal.accent, 0.20f) else pal.panel
-    return clip(shape)
-        .background(Brush.linearGradient(listOf(pal.card.copy(alpha = 0.82f), tint.copy(alpha = 0.55f))))
-        .then(
-            if (focused) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, shape)
-            else Modifier.border(Dp.Hairline, rim, shape),
+internal fun Modifier.auroraGlass(
+    focused: Boolean = false, live: Boolean = false, radius: Dp = Radius.r28, base: Color = pal.card,
+): Modifier {
+    val shape = remember(radius) { RoundedCornerShape(radius) }
+    val palette = pal
+    val dark = palette.text.luminance() > 0.5f
+    val rim = remember(palette) {
+        Brush.linearGradient(
+            0f to Color.White.copy(alpha = if (dark) 0.5f else 1f),
+            0.38f to Color.White.copy(alpha = if (dark) 0.16f else 0.67f),
+            0.73f to palette.edge,
+            1f to Color.White.copy(alpha = if (dark) 0.25f else 0.9f),
         )
+    }
+    val body = remember(palette, live, base) {
+        val tint = if (live) lerp(palette.panel, palette.accent, 0.24f) else palette.panel
+        Brush.linearGradient(listOf(
+            lerp(base, Color.White, if (dark) 0.09f else 0f).copy(alpha = 0.86f),
+            tint.copy(alpha = if (live) 0.44f else 0.65f),
+        ))
+    }
+    return clip(shape).background(body).then(
+        if (focused) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, shape)
+        else Modifier.border(Dp.Hairline, rim, shape),
+    )
 }
 
 // inset: a card's own 16 on the page, 12 in the sidebar, where its icon lines up with the pages' icons.
@@ -306,7 +309,7 @@ internal fun AuroraDeviceCard(device: ShellDevice, modifier: Modifier = Modifier
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Space.s8),
     ) {
-        Icon(if (device.phone) Ico.phone else Ico.display, null, tint = pal.text, modifier = Modifier.size(24.dp))
+        DevicePortrait(phone = device.phone, modifier = Modifier.size(Space.s40))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.s2)) {
             Text(device.name, color = pal.text, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold,
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -339,7 +342,7 @@ internal fun AuroraPairCard(modifier: Modifier = Modifier, onClick: () -> Unit) 
     ) {
         Icon(
             Ico.plus, null, tint = Color.Black,
-            modifier = Modifier.size(48.dp).shadow(Space.s4, CircleShape)
+            modifier = Modifier.size(48.dp).clip(CircleShape)
                 .background(Color.White).border(Dp.Hairline, pal.edge, CircleShape).padding(Space.s12),
         )
         Text(tr("Pair a device"), color = pal.text, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
@@ -367,8 +370,8 @@ internal fun AuroraDeviceGrid(core: Core, version: Int, onConnection: Boolean, o
                             val index = row * cols + col
                             Box(Modifier.weight(1f)) {
                                 when {
-                                    index < devices.size -> AuroraDeviceCard(devices[index]) {
-                                        activateShellDevice(core, it, openOverview)
+                                    index < devices.size -> key(devices[index].phone, devices[index].id) {
+                                        AuroraDeviceCard(devices[index]) { activateShellDevice(core, it, openOverview) }
                                     }
                                     showAdd && index == devices.size -> AuroraPairCard { openConnection() }
                                 }
@@ -387,7 +390,9 @@ internal fun AuroraDeviceColumn(core: Core, version: Int, openOverview: () -> Un
     val devices = shellDevicesFrom(core)
     if (devices.isEmpty()) return
     Column(Modifier.padding(bottom = Space.s12), verticalArrangement = Arrangement.spacedBy(Space.s8)) {
-        for (device in devices) AuroraDeviceCard(device, inset = Space.s12) { activateShellDevice(core, it, openOverview) }
+        for (device in devices) key(device.phone, device.id) {
+            AuroraDeviceCard(device, inset = Space.s12) { activateShellDevice(core, it, openOverview) }
+        }
     }
 }
 
@@ -412,7 +417,7 @@ internal fun AuroraThisPhone(name: String, modifier: Modifier = Modifier) {
             .padding(horizontal = Space.s12, vertical = Space.s8),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Ico.phone, null, tint = pal.text, modifier = Modifier.size(17.dp))
+        DevicePortrait(phone = true, modifier = Modifier.size(Space.s32))
         Column(Modifier.padding(start = Space.s12)) {
             Text(name, color = pal.text, fontSize = TypeSize.s14, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(tr("This phone"), color = pal.muted, fontSize = TypeSize.s11, maxLines = 1)

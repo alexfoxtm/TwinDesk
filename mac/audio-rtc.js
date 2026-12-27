@@ -35,11 +35,13 @@ async function startSend({ session, ice }) {
   try {
     me.actx = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' });
     await me.actx.audioWorklet.addModule('pcm-worklet.js');
+    if (send !== me) return; // the output list may have stopped this send
     me.player = new AudioWorkletNode(me.actx, 'pcm-player', { outputChannelCount: [2] });
     const dest = me.actx.createMediaStreamDestination();
     dest.channelCount = 2;
     me.player.connect(dest);
     await me.actx.resume();
+    if (send !== me) return;
     const pc = new RTCPeerConnection(ice || { iceServers: [] });
     me.pc = pc;
     pc.addTransceiver(dest.stream.getAudioTracks()[0], { direction: 'sendonly' });
@@ -94,7 +96,7 @@ async function onRemote(m) {
   }
 }
 
-api.on('send-start', startSend);
+api.on('send-start', (m) => { startSend(m); outs.watch(); });
 api.on('send-stop', () => { close(send); send = null; });
 api.on('recv', onRecvOffer);
 api.on('recv-stop', () => { close(recv); recv = null; outs.stop(); });

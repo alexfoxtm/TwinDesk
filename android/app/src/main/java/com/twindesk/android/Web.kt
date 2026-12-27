@@ -9,6 +9,9 @@ package com.twindesk.android
 import android.annotation.SuppressLint
 import android.content.Context
 import android.media.MediaCodecList
+import android.media.MediaRouter
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -1319,37 +1322,92 @@ class MacSound(core: Core) : Feature(core) {
     // The computers' mixers list this phone's speakers (shared/sound-route.js audio.outs): Android plays media on
     // one output at a time (Bluetooth, else wired, else the speaker) and a WebView can't pick it, so they show
     // here as the System default only. No `custom` key: the mixers offer no Choose devices for this phone.
-    private fun sendOuts() {
-        val am = core.ctx.getSystemService(android.media.AudioManager::class.java) ?: return
-        val devs = am.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS)
+    private var lastOuts = ""
+    private var watcher: android.media.AudioDeviceCallback? = null
+    private var routes: MediaRouter.SimpleCallback? = null
+
+    private fun sendOuts(owner: Link.TrustedRoute) {
+        if (!core.link.admitted(owner)) return
+        val am = core.ctx.getSystemService(AudioManager::class.java) ?: return
+        val devs = runCatching { am.getDevices(AudioManager.GET_DEVICES_OUTPUTS) }.getOrDefault(emptyArray())
         val kinds = listOf(
-            android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
-            android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET, android.media.AudioDeviceInfo.TYPE_USB_HEADSET,
-            android.media.AudioDeviceInfo.TYPE_USB_DEVICE, android.media.AudioDeviceInfo.TYPE_HDMI,
-            android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER,
+            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+            AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_USB_HEADSET,
+            AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_HDMI,
+            AudioDeviceInfo.TYPE_BUILTIN_SPEAKER,
         ) // the order media takes them in
-        val list = devs.filter { it.type in kinds }.distinctBy { it.type.toString() + it.productName }
-            .sortedBy { kinds.indexOf(it.type) }
-        if (list.isEmpty()) return
+        // Availability alone is not proof that media plays on a headset.
+        val active = if (android.os.Build.VERSION.SDK_INT >= 33) runCatching {
+            val media = android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA).build()
+            am.getAudioDevicesForAttributes(media).singleOrNull()?.id
+        }.getOrNull() else null
+        val list = devs.filter { it.type in kinds }
+            .sortedBy { if (it.id == active) -1 else kinds.indexOf(it.type) }
+            .distinctBy { it.type to it.productName }
         val outs = org.json.JSONArray()
         list.forEachIndexed { i, d ->
             val name = when (d.type) {
-                android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> tr("Speaker")
-                android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES, android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET -> tr("Wired headphones")
+                AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> tr("Speaker")
+                AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_WIRED_HEADSET -> tr("Wired headphones")
                 else -> d.productName?.toString()?.takeIf { it.isNotBlank() } ?: tr("Speaker")
             }
-            outs.put(JSONObject().put("id", "android:" + d.type + ":" + d.id).put("name", name.take(120)).apply { if (i == 0) put("def", true) })
+            outs.put(JSONObject().put("id", "android:" + d.type + ":" + d.id).put("name", name.take(120)).apply {
+                if (i == 0) put("def", true)
+            })
         }
-        val def = outs.getJSONObject(0).getString("id")
-        core.send(JSONObject().put("t", "audio.outs").put("outs", outs).put("route", org.json.JSONArray().put(JSONObject().put("id", def).put("vol", 1))).put("lat", 0))
+        val route = org.json.JSONArray()
+        if (list.isNotEmpty()) route.put(JSONObject().put("id", outs.getJSONObject(0).getString("id")).put("vol", 1))
+        val live = watcher != null && routes != null && active != null && list.firstOrNull()?.id == active
+        val update = msg("audio.outs", "outs" to outs, "route" to route, "lat" to 0, "liveDefault" to live)
+        val key = update.toString()
+        if (key != lastOuts && core.link.sendForLive(owner, update)) lastOuts = key
+    }
+
+    // Install and retire both callbacks on the main queue. A stale event may
+    // never publish the speaker list to a replacement connection.
+    internal fun watchOutputs() {
+        val owner = core.link.currentTrustedRoute() ?: return
+        core.ctx.mainExecutor.execute {
+            if (!core.link.admitted(owner)) return@execute
+            unwatchOutputs()
+            val am = core.ctx.getSystemService(AudioManager::class.java) ?: return@execute
+            val devices = object : android.media.AudioDeviceCallback() {
+                override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>) = sendOuts(owner)
+                override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) = sendOuts(owner)
+            }
+            runCatching {
+                am.registerAudioDeviceCallback(devices, Handler(Looper.getMainLooper()))
+                watcher = devices
+            }
+            val selected = object : MediaRouter.SimpleCallback() {
+                override fun onRouteSelected(router: MediaRouter, type: Int, info: MediaRouter.RouteInfo) = sendOuts(owner)
+            }
+            runCatching {
+                val router = core.ctx.getSystemService(MediaRouter::class.java) ?: return@runCatching
+                router.addCallback(MediaRouter.ROUTE_TYPE_LIVE_AUDIO, selected)
+                routes = selected
+            }
+            sendOuts(owner)
+        }
+    }
+
+    private fun unwatchOutputs() {
+        runCatching { watcher?.let { core.ctx.getSystemService(AudioManager::class.java)?.unregisterAudioDeviceCallback(it) } }
+        runCatching { routes?.let { core.ctx.getSystemService(MediaRouter::class.java)?.removeCallback(it) } }
+        watcher = null
+        routes = null
+        lastOuts = ""
     }
 
     override fun onWelcome(host: Host) {
         sendPolicy()
-        sendOuts()
+        watchOutputs()
     }
 
-    override fun onClosed() = stop()
+    override fun onClosed() {
+        unwatchOutputs()
+        stop()
+    }
 
     private fun stop() {
         host?.destroy()

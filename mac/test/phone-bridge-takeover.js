@@ -591,3 +591,34 @@ test('setup grants notification access to the listener class the app has, in Dir
     for (const c of listeners) assert.match(c, /\/com\.twindesk\.android\.NotifListener$/);
   }
 });
+
+test('Direct and Mesh pace missed wireless lookups until a new hint or cable arrives', async (t) => {
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  for (const Bridge of [PhoneBridge, MeshBridge]) {
+    const h = harness('adb', Bridge);
+    t.after(h.stop);
+    const { bridge, server } = h;
+    server.current = phone('A', '192.0.2.1');
+    server.emit('client', server.current);
+    h.stop();
+    let probes = 0;
+    bridge._step = async () => { probes++; };
+    bridge.adb.disconnect = () => assert.fail('the transport may be shared');
+    bridge.state = 'connecting';
+    bridge.misses = 21;
+    await bridge._poll();
+    await bridge._poll();
+    assert.equal(probes, 1);
+    now += 12000;
+    await bridge._poll();
+    assert.equal(probes, 2, 'the next automatic probe is still allowed');
+    bridge._kick();
+    clearTimeout(bridge.kickTimer);
+    await bridge._poll();
+    assert.equal(probes, 3);
+    bridge.wired = { serialOf: () => 'usb-a' };
+    await bridge._poll();
+    assert.equal(probes, 4);
+  }
+});

@@ -1220,3 +1220,70 @@ The fork keeps Direct Finder sharing, URL handling, Google Messages for Web, the
 The targeted Node, iOS fixture, Swift type, localization and Android unit checks passed. The Mac Direct and Mesh visual harness reported no problems for the German and English runs.
 
 Device checks still needed before release include iPhone Shortcuts and Back Tap during reconnect and suspension, iPad Shortcuts layout, Android floating IME and granted permissions, remote Caps Lock and fractional scrolling across Direct and Mesh, live Drop and file permissions, and call audio with real players. A Shortcut result indicates local send acceptance. It cannot confirm the gesture or a remote receipt.
+
+## December 27, 2026 · Native fixes through 922ad7f3
+
+Compared InukaAsith/TwinDesk `88eeca24..922ad7f3` (46 commits, including 16 merges) with fork base `c153e69a967bb6751335e62e56a2f8a0987dfb58`. DuoDesk HEAD remained `50125ca0`. The fork keeps its existing pairing flows, app links and Finder Share Extension.
+
+| Upstream commit and author | Fork disposition |
+| --- | --- |
+| [`549c3b56`](https://github.com/InukaAsith/TwinDesk/commit/549c3b568512ac73ce9d5412b977046ff6510ac5) Rishabh Sharma | Skipped. No `shared/phonelinks.js` or SMS URL handler. SMS thread identifiers are not incoming links. |
+| [`e11635eb`](https://github.com/InukaAsith/TwinDesk/commit/e11635eb3999fe2bc669900a88d39126ca37a3c8) Rishabh Sharma | Skipped. No `shared/vcard.js` or BDAY exporter in the fork. |
+| [`66c95840`](https://github.com/InukaAsith/TwinDesk/commit/66c95840fdb49fa8031d86cc37f46c0f4a430da0) Rishabh Sharma | Ported BMP core-header dimensions and negative-width rejection with header fixtures. |
+| [`1ac12705`](https://github.com/InukaAsith/TwinDesk/commit/1ac12705695610ea593bdcd2e1d046dfa56dba92) Rishabh Sharma | Skipped. No `shared/qrshare.js` or `qrshare-page.js` in the fork. Pairing QR codes have no file-size display. |
+| [`f2568c9e`](https://github.com/InukaAsith/TwinDesk/commit/f2568c9ed8de4eec786218063493dde37793c4a6) Rishabh Sharma | Ported destination-first direction in shared, Android and iPhone/iPad search. Omitted ANCS navigation and unrelated catalogue edits. |
+| [`fbf063e6`](https://github.com/InukaAsith/TwinDesk/commit/fbf063e6e8c9b66b89d142897737ec4da2319b5f) Rishabh Sharma | Adapted Mac sound forwarding and Android output updates with the follow-up below. Kept the fork’s per-peer mixer ownership, session checks and capture retries. |
+| [`07624111`](https://github.com/InukaAsith/TwinDesk/commit/076241110a5a0e643d388f0954b4922a43b06aee) Inuka Asith | Skipped. Neither Mac overview creates upstream’s `iphoneConn` card or calls `UI.iphone.connect()`. The translation scope error has no call site here. |
+| [`2e7531d9`](https://github.com/InukaAsith/TwinDesk/commit/2e7531d97e04afc04804914572dfefce8d14c5ad) Inuka Asith | Adapted sender-only suppression for matching Bluetooth defaults. Require a single route, positive Bluetooth evidence at both ends and no explicit selection or local mute. The optional `audio.outs.liveDefault` flag prevents older clients and stale settings lists from suppressing audio. Skipped unrelated guide, plugins and release notes. |
+| [`8295af9f`](https://github.com/InukaAsith/TwinDesk/commit/8295af9ff8214492959d422ec431a5921b327b98) Inuka Asith | Adapted Direct and Mesh wireless lookup backoff, idle input-permission probes and Android service rebind after restart. Never disconnect a shared ADB transport or drop the fork’s input and clipboard session. Retry only with the listener grant, outside Companion approval and while the service is active. Omitted shell grants, codec changes and the OEM setup guide. GNOME skipped: Windows/Linux. |
+
+<details>
+<summary>Other commits in this range</summary>
+
+| Upstream commit and author | Fork disposition |
+| --- | --- |
+| [`42d6e398`](https://github.com/InukaAsith/TwinDesk/commit/42d6e39889de6701a5ca1ec0dcf16fa5018d8f88) Rishabh Sharma | Skipped: Windows/Linux. give the full kvm deb its own package name. |
+| [`674c8719`](https://github.com/InukaAsith/TwinDesk/commit/674c8719935c59b2daa25aa3914862c6f6752da3) Inuka Asith | Skipped: Windows/Linux. iPhone on Linux: pair over Bluetooth and get its notifications; answer its texts from Messages (Windows and Linux). |
+| [`ae9e5529`](https://github.com/InukaAsith/TwinDesk/commit/ae9e5529574909850fa9f99b68e70c153fc6b139) Inuka Asith | Skipped: Windows/Linux. iPhone on Linux: Set up for its messages and contacts, with Tether's steps. |
+| [`74e373c4`](https://github.com/InukaAsith/TwinDesk/commit/74e373c43cab71967a906b020a45135d596c10b2) Inuka Asith | Deferred outside this native bug-fix pass. Unlock an Android phone with Touch ID or Windows Hello. |
+| [`f37bb52b`](https://github.com/InukaAsith/TwinDesk/commit/f37bb52b719b85ebd3704db0d2be04c3b76b55d4) Inuka Asith | Skipped merge. Individual decisions are recorded separately. Merge #752: Keep the message of an sms: link written with `&body=` (#752, @r1shabhsharma05). |
+| [`f04736cf`](https://github.com/InukaAsith/TwinDesk/commit/f04736cf0464336540ed3226bcd4e0ecaa0cfc6a) Inuka Asith | Skipped: Windows/Linux. Merge #751: The Full KVM .deb has its own package name (#751, #663, @r1shabhsharma05). |
+| [`3818daf0`](https://github.com/InukaAsith/TwinDesk/commit/3818daf0d7626c4370d2e239d8ad613f2d00fdbb) Inuka Asith | Skipped: Windows/Linux. Full KVM .deb: fpm's own --conflicts and --replaces, and both ways round (#751). |
+| [`cc08b552`](https://github.com/InukaAsith/TwinDesk/commit/cc08b5528f85c42866140ee6680efc2bc4099c6f) amirwolf512k | Deferred outside this native bug-fix pass. Persian (fa) on every app, right to left. |
+| [`91402289`](https://github.com/InukaAsith/TwinDesk/commit/91402289570441626e0817bd522ee5ef291f14f8) Inuka Asith | Skipped merge. Individual decisions are recorded separately. Merge #756: Keep an impossible birthday out of the vCard BDAY line (#756, #754, @r1shabhsharma05). |
+| [`35adfecd`](https://github.com/InukaAsith/TwinDesk/commit/35adfecd2a85846137eb4346a4fb0f2729ede59a) Inuka Asith | Skipped merge. Individual decisions are recorded separately. Merge #757: Read a BMP core header picture size right (#757, #755, @r1shabhsharma05). |
+| [`3e193279`](https://github.com/InukaAsith/TwinDesk/commit/3e193279a8fc3aaf0a2272fb0e5b0c5474e4b9ba) Inuka Asith | Skipped merge. Individual decisions are recorded separately. Merge #753: Persian (fa) on every app, right to left (#753, @amirwolf512k). |
+| [`50ee6500`](https://github.com/InukaAsith/TwinDesk/commit/50ee6500121cc509982c255a325db5e3bd310e60) Inuka Asith | Skipped upstream release notes. Changelog and credits for #753, #756, #757. |
+| [`0dd372d0`](https://github.com/InukaAsith/TwinDesk/commit/0dd372d0d0ca746fd706e12a4249093cf6dab515) Rishabh Sharma | Skipped: Windows/Linux. keep shared folder names usable on windows. |
+| [`546613ee`](https://github.com/InukaAsith/TwinDesk/commit/546613eeddac1084fcaaebb13f38a5b8b67ec10a) Rishabh Sharma | Deferred outside this native bug-fix pass. add bluetooth setup guide beside the bluetooth switches. |
+| [`3c3da532`](https://github.com/InukaAsith/TwinDesk/commit/3c3da532be2f70ca4ddfd9b90b36a6a719bc4530) Inuka Asith | Deferred outside this native bug-fix pass. Flick: files dragged over the edge are seen leaving and coming in, from phones too; drag out of Photos, Files and Phone Files. |
+| [`5d8a2270`](https://github.com/InukaAsith/TwinDesk/commit/5d8a227087056fb364db94b7907fd793a85e9323) icariantk | Deferred outside this native bug-fix pass. The normal packages start again: a phone's unlock no longer needs the Full KVM folder. |
+| [`daab4776`](https://github.com/InukaAsith/TwinDesk/commit/daab47768e6552e4c49ed9228028704d18da2d6b) Rishabh Sharma | Skipped merge. Individual decisions are recorded separately. Merge branch 'main' into fix/bluetooth-setup-guide. |
+| [`b042e085`](https://github.com/InukaAsith/TwinDesk/commit/b042e085131294752d976c7a1d021f19dc5025d1) icariantk | Deferred outside this native bug-fix pass. Plugins can stream a song or a film to their own pages, and fill the screen with it. |
+| [`64186990`](https://github.com/InukaAsith/TwinDesk/commit/641869908449cbe6d0f9350262bf2851997016f5) Inuka Asith | Deferred outside this native bug-fix pass. Plugins on Android and iPhone: a plugin's page on the phone, with the phone's own things, and questions answered there. |
+| [`c2db818f`](https://github.com/InukaAsith/TwinDesk/commit/c2db818f46fff0190f0389f7bec944aa0b1932e8) Inuka Asith | Skipped merge. Individual decisions are recorded separately. Merge main. |
+| [`ad2b2cc5`](https://github.com/InukaAsith/TwinDesk/commit/ad2b2cc54acd67ae34ddfc89a1bb86a5f1fe68bf) Inuka Asith | Deferred outside this native bug-fix pass. Core.kt: plugin pages back after the merge. |
+| [`14751064`](https://github.com/InukaAsith/TwinDesk/commit/1475106449fdc16591d5a2fd7f16536ef7034572) Inuka Asith | Skipped merge. Individual decisions are recorded separately. Merge #772: Plugins on Android and iPhone (#772). |
+| [`3b50cdf6`](https://github.com/InukaAsith/TwinDesk/commit/3b50cdf672540b911ee9929195cf76bb89d26844) Inuka Asith | Skipped: Windows/Linux. Merge #765: Keep shared folder names usable on Windows (#765, @r1shabhsharma05). |
+| [`d4eb1fe6`](https://github.com/InukaAsith/TwinDesk/commit/d4eb1fe69d060e15f57ba7403bf6ee6dfa1f803e) Inuka Asith | Skipped merge. Individual decisions are recorded separately. Merge #766: QR share sizes round up a unit (#766, @r1shabhsharma05). |
+| [`edd3e5db`](https://github.com/InukaAsith/TwinDesk/commit/edd3e5db2ebbb71c4cbe0fdd2180e12e9480d4e0) Inuka Asith | Skipped merge. Individual decisions are recorded separately. Merge #767: Search takes the device after 'to' as the destination (#767, @r1shabhsharma05). |
+| [`5479511b`](https://github.com/InukaAsith/TwinDesk/commit/5479511b25d6339a0d24b1555ebb99725296af67) Inuka Asith | Skipped merge. Individual decisions are recorded separately. Merge #771: The normal packages start again (#771, @icariantk). |
+| [`69b0d9c5`](https://github.com/InukaAsith/TwinDesk/commit/69b0d9c58d32e847455ca317b77e9495840845b8) Inuka Asith | Skipped merge. Individual decisions are recorded separately. Merge #770: A Bluetooth setup guide beside the Bluetooth switches (#770, @r1shabhsharma05). |
+| [`dc3d5f92`](https://github.com/InukaAsith/TwinDesk/commit/dc3d5f920ddb3e8538d309c4bc4b4b0e92a0abae) Inuka Asith | Skipped merge. Individual decisions are recorded separately. Merge #769: No second copy of the sound on a headset both devices share (#769, @r1shabhsharma05). |
+| [`5e10526c`](https://github.com/InukaAsith/TwinDesk/commit/5e10526c8a5c0b3990c8b01e3ca76e296f03020f) Inuka Asith | Skipped merge. Individual decisions are recorded separately. Merge #773: Plugins can stream a song or a film to their own pages (#773, @icariantk). |
+| [`c42aad9f`](https://github.com/InukaAsith/TwinDesk/commit/c42aad9f535424610d5f3bcb4439151b0ea2b738) Inuka Asith | Deferred outside this native bug-fix pass. Connect an Android phone or tablet: a step-by-step popup like the iPhone's, on Mac, Windows and Linux. |
+| [`1ede1a0c`](https://github.com/InukaAsith/TwinDesk/commit/1ede1a0c1f973300bd2401128becac2a1b487621) Vaibhav Gupta | Skipped: Windows/Linux. Show connection status in the Windows tray and expose TV ADB in Mouse settings. |
+| [`afd25417`](https://github.com/InukaAsith/TwinDesk/commit/afd25417742e77aebea629c1c7dc3123162ab5bc) Inuka Asith | Deferred outside this native bug-fix pass. The Android and iPhone connection popups in all 17 languages. |
+| [`9731c90c`](https://github.com/InukaAsith/TwinDesk/commit/9731c90c6d8f678ed689e01390e60e245ed61c9f) Inuka Asith | Deferred outside this native bug-fix pass. The popups' step numbers on the right side in right-to-left languages. |
+| [`97b568e0`](https://github.com/InukaAsith/TwinDesk/commit/97b568e0f6a12a8c5a8f67167bf013ecedc11150) Inuka Asith | Skipped: Windows/Linux. Merge #775: Windows: a green tray dot while something is connected; TV control through ADB in Mouse settings (#775, @vaibhav011286). |
+| [`c131fbec`](https://github.com/InukaAsith/TwinDesk/commit/c131fbec6acbc0208b709625f023d47e6483c00e) Inuka Asith | Skipped upstream release notes. Changelog and credits for #775. |
+| [`c2d6f6a9`](https://github.com/InukaAsith/TwinDesk/commit/c2d6f6a942b181ad945a1da87edfeb4e9551d89f) Inuka Asith | Deferred outside this native bug-fix pass. Android popup: the two choices are Basic (No ADB, Accessibility) and Advanced (ADB). |
+| [`922ad7f3`](https://github.com/InukaAsith/TwinDesk/commit/922ad7f398a32d2cad590aa6e9e5dc78bef535f2) Inuka Asith | Deferred outside this native bug-fix pass. Flick has its own page on the phones and the computers, choose which plugins show on a phone, Android Files tile, fewer waits on iPhone. |
+
+</details>
+
+### Host and device checks
+
+The host checks cover the Mac Direct and Mesh polling cadence, route changes and mute exceptions, search ordering and generated catalogue parity, and BMP dimensions. Android host renders cover light and dark Connection, pairing, Settings and Appearance at compact, Fold and expanded widths.
+
+After merge, check frame timing at 120 Hz, slow draw commands, Fold continuity, QR and address pairing, disconnect and reconnection, a shared Bluetooth headset switching back to the phone speaker, and listener recovery with the grant present and revoked. No change to the release version.

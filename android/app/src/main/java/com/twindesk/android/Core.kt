@@ -1052,6 +1052,7 @@ class Core private constructor(val ctx: Context) : Link.Events {
 
     override fun onRouteResumed() {
         dev.bindRoute(resumed = true)
+        if (moduleOn("sound")) macSound.watchOutputs()
         onChange()
     }
 

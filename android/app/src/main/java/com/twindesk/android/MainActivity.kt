@@ -7,7 +7,9 @@ package com.twindesk.android
 
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -68,8 +70,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.foundation.layout.offset
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.CircularProgressIndicator
@@ -87,7 +87,6 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -102,6 +101,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -127,9 +127,11 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -561,7 +563,7 @@ internal fun App(core: Core, resumed: Int, focusGains: State<Int>) {
         tab = start
     }
     FoldLayout(
-        Modifier.background(pal.content).auroraCanvas(pal.text.luminance() > 0.5f).safeDrawingPadding(),
+        Modifier.auroraCanvas().safeDrawingPadding(),
         flatControls = if (sideNav) FlatControls.Start else FlatControls.Bottom,
         content = {
             Column(Modifier.fillMaxSize()) {
@@ -635,7 +637,6 @@ private fun Sidebar(core: Core, v: Int, tab: Tab, fillWidth: Boolean, go: (Tab) 
     Column(
         Modifier.then(if (fillWidth) Modifier.fillMaxWidth() else Modifier.width(AuroraSide)).fillMaxHeight()
             .padding(start = Space.s8, top = Space.s8, bottom = Space.s8)
-            .shadow(Space.s4, MaterialTheme.shapes.extraLarge, clip = false)
             .auroraGlass()
             .padding(horizontal = Space.s8, vertical = Space.s12),
     ) {
@@ -756,10 +757,20 @@ private fun OverviewPage(core: Core, v: Int, connection: Boolean, openTab: (Tab)
     @Suppress("UNUSED_EXPRESSION") v // redraw on every Core change (Compose skips unread parameters)
     val link = core.link
     val host = core.host
-    val me = core.store.deviceName
-    val ip = remember(v) { core.adb.address() } // this phone's Wi-Fi address, for pairing by address on the computer
-    if (connection) PageHead(tr("Connection"), listOf(me, ip).filter { it.isNotEmpty() }.joinToString(" · "))
-    else PageHead(tr("Overview"), "")
+    if (connection) {
+        // Interface enumeration can block. Conflate bursts of Core updates and
+        // read only while Connection is visible, never during Overview layout.
+        val lifecycle = LocalLifecycleOwner.current.lifecycle
+        val ip by produceState(initialValue = "", key1 = core, key2 = lifecycle) {
+            lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                core.version.collect {
+                    value = withContext(Dispatchers.IO) { core.adb.address() }
+                    kotlinx.coroutines.delay(1000)
+                }
+            }
+        }
+        PageHead(tr("Connection"), listOf(core.store.deviceName, ip).filter { it.isNotEmpty() }.joinToString(" · "))
+    } else PageHead(tr("Overview"), "")
 
     // The computer rang this phone: Stop here too (and on its notification).
     if (core.dev.ringing) Row(
@@ -927,7 +938,7 @@ private fun NearbyComputers(core: Core, version: Int) {
     LaunchedEffect(looking) { if (looking) { kotlinx.coroutines.delay(1500); looking = false } }
     SettingsGroup(tr("Nearby"), action = {
         TextButton(onClick = { looking = true; Thread { runCatching { core.discovery.probe() } }.start() }, enabled = !looking) {
-            Text(if (looking) tr("Looking…") else tr("Refresh"), color = pal.accent, fontSize = TypeSize.s14)
+            Text(if (looking) tr("Looking…") else tr("Refresh"), color = MaterialTheme.colorScheme.primary, fontSize = TypeSize.s14)
         }
     }) {
         val hosts = core.hosts()
@@ -961,14 +972,17 @@ private fun PairComputer(core: Core, address: String, onAddress: (String) -> Uni
     val snack = rememberSnack()
     SettingsGroup(tr("Pair a computer"), action = {
         TextButton(onClick = { scanQr(context, snack) }, modifier = Modifier.heightIn(min = 48.dp)) {
-            Text(tr("Scan QR code"), color = pal.accent)
+            Text(tr("Scan QR code"), color = MaterialTheme.colorScheme.primary)
         }
     }) {
-        SettingsRow(tr("Scan a QR code"), tr("On your computer, open Connection › Pair a phone with a QR code"), first = true)
+        Row(Modifier.fillMaxWidth().padding(start = Space.s16, top = Space.s8), verticalAlignment = Alignment.CenterVertically) {
+            DevicePortrait(phone = false, pairing = true, modifier = Modifier.size(Space.s64, Space.s48))
+            SettingsRow(tr("Scan a QR code"), tr("On your computer, open Connection › Pair a phone with a QR code"), first = true)
+        }
         Column(Modifier.padding(Space.s16), verticalArrangement = Arrangement.spacedBy(Space.s8)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s8)) {
                 OutlinedTextField(address, onAddress, label = { Text(tr("Pair by address")) }, placeholder = { Text("192.168.1.20", color = pal.muted) }, singleLine = true, modifier = Modifier.weight(1f),
-                    textStyle = androidx.compose.ui.text.TextStyle(fontSize = TypeSize.s15, color = pal.text), shape = MaterialTheme.shapes.small,
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = pal.text), shape = MaterialTheme.shapes.medium,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
                 TextButton(onClick = { core.pairAddress(address.trim()) }, enabled = address.isNotBlank(), modifier = Modifier.heightIn(min = 48.dp)) {
                     Text(tr("Pair"))
@@ -2623,36 +2637,32 @@ private class SettingsSection(val id: String, val label: String, val hint: Strin
 
 @Composable
 private fun SettingsList(sections: List<SettingsSection>, pick: (String) -> Unit) {
-    Surface(
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        modifier = Modifier.fillMaxWidth().padding(bottom = Space.s16),
-    ) {
-        Column {
-            sections.forEachIndexed { i, x ->
-                if (i > 0) HorizontalDivider(Modifier.padding(start = Space.s16), color = MaterialTheme.colorScheme.outlineVariant)
-                ListItem(
-                    headlineContent = { Text(x.label) },
-                    supportingContent = { Text(x.hint, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    leadingContent = { Icon(x.icon, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
-                    trailingContent = { Icon(Ico.right, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
-                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                    modifier = Modifier.clickable(role = Role.Button) { pick(x.id) },
-                )
-            }
+    Column(Modifier.fillMaxWidth().padding(bottom = Space.s16).auroraGlass(radius = Radius.r16, base = MaterialTheme.colorScheme.surfaceContainer)) {
+        sections.forEachIndexed { i, x ->
+            if (i > 0) HorizontalDivider(Modifier.padding(start = Space.s16 + Space.s40), thickness = Dp.Hairline, color = pal.edge)
+            ListItem(
+                headlineContent = { Text(x.label, fontWeight = FontWeight.SemiBold) },
+                supportingContent = { Text(x.hint, color = pal.muted) },
+                leadingContent = { Icon(x.icon, null, tint = MaterialTheme.colorScheme.primary) },
+                trailingContent = { Icon(Ico.right, null, tint = pal.muted, modifier = Modifier.size(Space.s16)) },
+                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                modifier = Modifier.clickable(role = Role.Button) { pick(x.id) },
+            )
         }
     }
 }
 
 // An open section's title, with the way back to the list.
 @Composable
-private fun SectionHead(title: String, back: () -> Unit) {
+private fun SectionHead(section: SettingsSection, back: () -> Unit) {
     androidx.activity.compose.BackHandler(onBack = back)
     Row(Modifier.fillMaxWidth().padding(end = Space.s16, top = Space.s8, bottom = Space.s8), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = back) {
             Icon(Ico.left, tr("Back"), tint = pal.accent, modifier = Modifier.size(20.dp))
         }
-        Text(title, color = pal.text, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+        Icon(section.icon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(Space.s24))
+        Text(section.label, color = pal.text, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(start = Space.s12).semantics { heading() })
     }
 }
 
@@ -2677,7 +2687,7 @@ private fun GeneralPage(core: Core, v: Int) {
         SettingsList(sections) { tab = it }
         return
     }
-    SectionHead(sections.first { it.id == tab }.label) { tab = "" }
+    SectionHead(sections.first { it.id == tab }) { tab = "" }
     if (tab == "general") {
         MacCard(tr("Startup")) {
             @Suppress("UNUSED_EXPRESSION") v // capture the revision in this remembered content
@@ -2921,7 +2931,7 @@ internal fun SessionSummary(core: Core, version: Int, showScreen: Boolean) {
     // used to say it again, and the sidebar's device card a third time.
     Column(Modifier.fillMaxWidth().padding(Space.s16), verticalArrangement = Arrangement.spacedBy(Space.s12)) {
         Row(horizontalArrangement = Arrangement.spacedBy(Space.s12), verticalAlignment = Alignment.CenterVertically) {
-            Icon(if (host != null) Ico.display else Ico.phone, null, tint = pal.text, modifier = Modifier.size(30.dp))
+            DevicePortrait(phone = phone != null, modifier = Modifier.size(if (phone != null) Space.s40 else Space.s64, Space.s48))
             Text(name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, color = pal.text, modifier = Modifier.weight(1f))
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.s8), verticalArrangement = Arrangement.spacedBy(Space.s4)) {

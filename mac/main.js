@@ -2252,7 +2252,7 @@ function setupWeb() {
         get: () => (settings.audio.engine === 'system' ? 'system' : 'helper'),
         set: (v) => { settings.audio.engine = v === 'system' ? 'system' : 'helper'; store.saveSettings(settings); },
         mute: () => !!settings.audio.muteLocal,
-        setMute: (v) => { settings.audio.muteLocal = !!v; store.saveSettings(settings); svc.hub.applyMute(); },
+        setMute: (v) => { settings.audio.muteLocal = !!v; store.saveSettings(settings); svc.hub.applyMute(); svc.audio.evaluate(); },
         restart: () => (settings.audio.engine === 'system' ? 'system' : 'helper') !== require('./audiohub.js').engineAtStart(),
       },
     },

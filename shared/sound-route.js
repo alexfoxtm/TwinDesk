@@ -6,7 +6,7 @@
 // The receiver owns the route: settings.audio.routes[sender id] = [{id, vol}] (its speakers, by the
 // sound window's device ids). Either side edits it: the receiver on its own page, the sender from its
 // mixer with `audio.route {outs}`. The receiver keeps it, plays it and tells the sender what it has:
-// `audio.outs {outs: [{id, name}], route, lat}` (its speakers, the route, the delay heard, ms). No
+// `audio.outs {outs: [{id, name}], route, lat, liveDefault?}` (its speakers, the route, the delay heard, ms). No
 // route: the default speakers at the Volume, as before. An older app ignores both messages.
 //
 // Keep speakers in sync: the sender says `audio.route {sync: ms}` to every receiver; each holds its
@@ -59,6 +59,19 @@ function normRoutes(v) {
   return out;
 }
 
+// One Bluetooth headset connected to both devices (#764). Each side names it its own way ("Headphones (WH-1000XM5) (Bluetooth)"
+// here, "WH-1000XM5" on the phone): the same words but for the general ones, and both sides identify it as Bluetooth
+// (Chromium says so on Windows and the Mac; a phone by its id, android:<type>:…). Wired headphones and speakers have the same
+// name on many computers ("Headphones (Realtek(R) Audio)"), so they never count.
+const GENERAL = new Set(['headphones', 'headphone', 'headset', 'speaker', 'speakers', 'default', 'bluetooth', 'stereo', 'hands', 'free', 'handsfree', 'ag', 'audio', 'a2dp', 'le']);
+const BT = /\(bluetooth\)\s*$/i;
+const kind = (o) => { const m = /^android:(\d+):/.exec(o.id); return m ? (m[1] === '8' ? 'bt' : 'wired') : BT.test(o.name) ? 'bt' : ''; };
+const words = (name) => String(name || '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w && !GENERAL.has(w)).join(' ');
+function sameHeadset(a, b) {
+  const ka = kind(a), kb = kind(b);
+  return ka === 'bt' && kb === 'bt' && words(a.name).length >= 3 && words(a.name) === words(b.name);
+}
+
 function normSync(v) {
   const n = Number(v);
   return Number.isFinite(n) ? Math.max(0, Math.min(1000, Math.round(n))) : 0;
@@ -66,9 +79,9 @@ function normSync(v) {
 
 class Routes {
   // send(m): to the peer; toWin(m): to the sound window; peerId(): the peer's device id ('' unknown);
-  // cfg(): settings.audio; save(); onChange(); receiving(): its sound plays here now.
-  constructor({ send, toWin, peerId, cfg, save = () => {}, onChange = () => {}, receiving = () => false }) {
-    Object.assign(this, { send, toWin, peerId, cfg, save, onChange, receiving });
+  // cfg(): settings.audio; save(); onChange(); onShared(): duplicateSend() changed; receiving(): its sound plays here now.
+  constructor({ send, toWin, peerId, cfg, save = () => {}, onChange = () => {}, onShared = () => {}, receiving = () => false }) {
+    Object.assign(this, { send, toWin, peerId, cfg, save, onChange, onShared, receiving });
     this.remote = null; // what the receiver told us: {outs, route, lat}
     this.local = { outs: [], lat: 0 }; // what our window plays the peer's sound on
     this.own = []; // this computer's speakers as its settings window lists them (shown before any sound plays)
@@ -150,14 +163,17 @@ class Routes {
   // audio.outs from the receiver.
   onOuts(m) {
     if (!m || typeof m !== 'object') return;
-    this.remote = { outs: normList(m.outs), route: normOuts(m.route), lat: Math.max(0, Math.min(5000, Math.round(Number(m.lat) || 0))), custom: m.custom === true, choose: typeof m.custom === 'boolean' };
+    const before = this.duplicateSend();
+    this.remote = { liveDefault: m.liveDefault === true, outs: normList(m.outs), route: normOuts(m.route), lat: Math.max(0, Math.min(5000, Math.round(Number(m.lat) || 0))), custom: m.custom === true, choose: typeof m.custom === 'boolean' };
     this.onChange();
+    if (before !== this.duplicateSend()) this.onShared();
   }
 
   // The window's speakers and delay heard (it lists them when it plays).
   onWin(info) {
     if (!info || typeof info !== 'object') return;
     const next = { outs: normList(info.outs), lat: Math.max(0, Math.round(Number(info.lat) || 0)) };
+    const before = this.duplicateSend();
     const was = this.local;
     this.local = next;
     const listChanged = JSON.stringify(was.outs) !== JSON.stringify(next.outs);
@@ -165,6 +181,7 @@ class Routes {
       this.tell(listChanged);
       this.onChange();
     }
+    if (listChanged && before !== this.duplicateSend()) this.onShared();
   }
 
   // Our speakers as the settings window lists them: the sender's mixer shows them before any sound plays.
@@ -181,13 +198,26 @@ class Routes {
     return this.local.outs.length ? this.local.outs : this.own;
   }
 
+  // Sending would only bring our sound a second time, late, to a headset it reaches from here already (#764). Each side decides
+  // for its own sound, by the speakers its sound window sees now (it stays while sending is on, and hears them change).
+  // Not when it's muted here meanwhile, nor when someone picked the receiver's speakers: then the copy is what they want.
+  duplicateSend() {
+    // Older phones infer a default from the available devices only at connect time.
+    if (!this.remote?.liveDefault || this.remote.custom || this.cfg().muteLocal) return false;
+    const here = this.local.outs.filter((o) => o.def);
+    const { outs, route } = this.remote;
+    const there = outs.filter((o) => o.def);
+    if (here.length !== 1 || there.length !== 1 || route?.length !== 1 || route[0].id !== there[0].id) return false;
+    return sameHeadset(here[0], there[0]);
+  }
+
   // To the sender: our speakers, its route and the delay. Whenever connected, so its mixer lists them
   // all before its sound plays here (said again when they change).
   tell(force) {
     const list = this.speakers();
-    if (!list.length) return;
+    if (!list.length && !this.told) return;
     const route = this.playing();
-    const m = { t: T.AUDIO_OUTS, outs: list, route, lat: this.receiving() ? this.local.lat : 0, custom: !!this.route() };
+    const m = { t: T.AUDIO_OUTS, outs: list, route, liveDefault: this.local.outs.length > 0, lat: this.receiving() ? this.local.lat : 0, custom: !!this.route() };
     const key = JSON.stringify(m);
     if (!force && key === this.told) return;
     this.told = key;
@@ -200,8 +230,10 @@ class Routes {
     if (!this.owns(owner)) return false;
     const n = normOuts(outs);
     if (!n) return false;
-    if (this.remote) this.remote = { ...this.remote, route: n }; // shown at once; the receiver confirms
+    const before = this.duplicateSend();
+    if (this.remote) this.remote = { ...this.remote, route: n, custom: true }; // shown at once; the receiver confirms
     this.send({ t: T.AUDIO_ROUTE, outs: n });
+    if (before) this.onShared();
     this.onChange();
     return true;
   }
@@ -212,8 +244,10 @@ class Routes {
   clearRemote(owner) {
     if (!this.owns(owner)) return false;
     const def = this.remote && (this.remote.outs.find((o) => o.def) || this.remote.outs[0]);
+    const before = this.duplicateSend();
     if (this.remote) this.remote = { ...this.remote, custom: false, route: def ? [{ id: def.id, vol: 1 }] : [] };
     this.send({ t: T.AUDIO_ROUTE, clear: true, ...(def ? { outs: [{ id: def.id, vol: 1 }] } : {}) });
+    if (before !== this.duplicateSend()) this.onShared();
     this.onChange();
     return true;
   }
