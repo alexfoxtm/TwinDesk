@@ -378,9 +378,9 @@ fun NavItem(icon: ImageVector, colors: List<Color>, label: String, selected: Boo
     // soft tint; the icons stay the coloured tiles (as More's list has them).
     // Aurora's nav row: a line icon, an accent wash when selected, and the feature's own green dot.
     if (Modern.on) return Row(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(MaterialTheme.shapes.medium).alpha(if (enabled) 1f else 0.4f)
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(CircleShape).alpha(if (enabled) 1f else 0.4f)
             .background(if (selected) pal.accentSoft else Color.Transparent)
-            .border(1.dp, if (selected) pal.edge else Color.Transparent, MaterialTheme.shapes.medium)
+            .border(1.dp, if (selected) pal.edge else Color.Transparent, CircleShape)
             .clickable(enabled = enabled, onClick = onClick).padding(horizontal = Space.s12, vertical = Space.s8),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -391,7 +391,7 @@ fun NavItem(icon: ImageVector, colors: List<Color>, label: String, selected: Boo
         if (on) Dot(pal.good, 6)
     }
     Row(
-        Modifier.fillMaxWidth().height(40.dp).clip(MaterialTheme.shapes.medium).alpha(if (enabled) 1f else 0.4f)
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(CircleShape).alpha(if (enabled) 1f else 0.4f)
             .background(if (selected) pal.accent else Color.Transparent).clickable(enabled = enabled, onClick = onClick).padding(horizontal = Space.s8),
         verticalAlignment = Alignment.CenterVertically,
     ) {

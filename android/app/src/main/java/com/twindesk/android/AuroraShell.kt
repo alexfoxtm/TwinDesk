@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -36,15 +35,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -217,11 +215,10 @@ internal fun AuroraTopBar(peer: String, live: Boolean, waiting: Boolean, modifie
             .padding(horizontal = Space.s16, vertical = Space.s8)
             .testTag("shell-top-bar"),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Space.s12),
+        horizontalArrangement = Arrangement.End,
     ) {
-        Spacer(Modifier.weight(1f))
         Row(
-            Modifier.widthIn(max = 220.dp).heightIn(min = 32.dp)
+            Modifier.heightIn(min = 32.dp)
                 .clip(CircleShape)
                 .border(1.dp, pal.edge, CircleShape)
                 .padding(horizontal = Space.s12, vertical = Space.s4),
@@ -229,7 +226,8 @@ internal fun AuroraTopBar(peer: String, live: Boolean, waiting: Boolean, modifie
         ) {
             Dot(when { live -> pal.good; waiting -> pal.warn; else -> pal.faint }, 6)
             Text(
-                peer, color = pal.muted, fontSize = TypeSize.s12, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                peer, color = pal.text, style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                maxLines = 2, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(start = Space.s8),
             )
         }
@@ -263,69 +261,77 @@ internal fun AuroraCommandBar(
     )
 }
 
+// One physical pixel of reflected light. Tint the surface itself so scrolling never needs
+// a second rendering of the page behind the glass.
+@Composable
+internal fun Modifier.auroraGlass(focused: Boolean = false, live: Boolean = false): Modifier {
+    val shape = MaterialTheme.shapes.extraLarge
+    val dark = pal.text.luminance() > 0.5f
+    val rim = Brush.linearGradient(listOf(
+        Color.White.copy(alpha = if (dark) 0.32f else 0.95f),
+        pal.edge,
+        Color.White.copy(alpha = if (dark) 0.10f else 0.55f),
+    ))
+    val tint = if (live) lerp(pal.panel, pal.accent, 0.20f) else pal.panel
+    return clip(shape)
+        .background(Brush.linearGradient(listOf(pal.card.copy(alpha = 0.82f), tint.copy(alpha = 0.55f))))
+        .then(
+            if (focused) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, shape)
+            else Modifier.border(Dp.Hairline, rim, shape),
+        )
+}
+
 // inset: a card's own 16 on the page, 12 in the sidebar, where its icon lines up with the pages' icons.
 @Composable
 internal fun AuroraDeviceCard(device: ShellDevice, modifier: Modifier = Modifier, inset: Dp = Space.s16, onClick: (ShellDevice) -> Unit) {
-    val shape = MaterialTheme.shapes.medium
-    val edge = pal.edge
-    val accent = pal.accent
-    val selectedEdge = androidx.compose.ui.graphics.lerp(edge, accent, 0.58f)
     var focused by remember { mutableStateOf(false) }
-    val dark = pal.text.luminance() > 0.5f
     Row(
-        modifier.fillMaxWidth().heightIn(min = 60.dp)
-            .clip(shape)
-            .background(pal.panel)
-            .then(if (device.connected) Modifier.auroraCanvas(dark) else Modifier)
-            .border(1.dp, when { focused -> accent; device.connected -> selectedEdge; else -> edge }, shape)
-            .clickable(role = Role.Button, onClick = { onClick(device) })
+        modifier.fillMaxWidth().heightIn(min = 64.dp)
+            .auroraGlass(focused, device.connected)
             .onFocusChanged { focused = it.isFocused }
+            .clickable(role = Role.Button, onClick = { onClick(device) })
             .semantics { selected = device.connected }
-            .padding(horizontal = inset, vertical = Space.s8),
+            .padding(horizontal = inset, vertical = Space.s12),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Space.s8),
     ) {
-        Icon(if (device.phone) Ico.phone else Ico.display, null, tint = pal.text, modifier = Modifier.size(17.dp))
-        Column(Modifier.padding(start = Space.s12).weight(1f)) {
-            Text(device.name, color = pal.text, fontSize = TypeSize.s14, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Icon(if (device.phone) Ico.phone else Ico.display, null, tint = pal.text, modifier = Modifier.size(24.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.s2)) {
+            Text(device.name, color = pal.text, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (!device.connected) Text(
+                if (device.phone) tr("Phone") else tr("Computer"),
+                color = pal.text, style = MaterialTheme.typography.labelMedium,
+            )
             val sub = shellDeviceSubtitle(device)
-            if (sub.isNotEmpty()) Text(sub, color = pal.muted, fontSize = TypeSize.s11, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (sub.isNotEmpty()) Text(sub, color = lerp(pal.muted, pal.text, 0.25f), style = MaterialTheme.typography.bodyMedium)
         }
-        Dot(
-            when {
-                device.connected -> pal.good
-                device.waiting -> pal.warn
-                else -> pal.faint
-            },
-            6,
-        )
+        Dot(when {
+            device.connected -> pal.good
+            device.waiting -> pal.warn
+            else -> pal.faint
+        })
     }
 }
 
 @Composable
 internal fun AuroraPairCard(modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val edge = pal.edge
-    val accent = pal.accent
     var focused by remember { mutableStateOf(false) }
     Row(
-        modifier.fillMaxWidth().heightIn(min = 60.dp)
-            .clip(MaterialTheme.shapes.medium)
-            .drawBehind {
-                drawRoundRect(
-                    color = if (focused) accent else edge,
-                    style = Stroke(width = 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 7f))),
-                    cornerRadius = CornerRadius(Radius.r12.toPx(), Radius.r12.toPx()),
-                )
-            }
-            .clickable(role = Role.Button, onClick = onClick)
+        modifier.fillMaxWidth().heightIn(min = 64.dp)
+            .auroraGlass(focused)
             .onFocusChanged { focused = it.isFocused }
-            .padding(horizontal = Space.s16, vertical = Space.s8),
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = Space.s16, vertical = Space.s12),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Space.s12),
     ) {
-        Icon(Ico.link, null, tint = pal.text, modifier = Modifier.size(17.dp))
-        Text(
-            tr("Pair a device"), color = pal.text, fontSize = TypeSize.s14, fontWeight = FontWeight.SemiBold, maxLines = 1,
-            modifier = Modifier.padding(start = Space.s12),
+        Icon(
+            Ico.plus, null, tint = Color.Black,
+            modifier = Modifier.size(48.dp).shadow(Space.s4, CircleShape)
+                .background(Color.White).border(Dp.Hairline, pal.edge, CircleShape).padding(Space.s12),
         )
+        Text(tr("Pair a device"), color = pal.text, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
     }
 }
 
@@ -336,7 +342,7 @@ internal fun AuroraDeviceGrid(core: Core, version: Int, onConnection: Boolean, o
     val showAdd = auroraShowsPairCard(onConnection)
     if (devices.isEmpty() && !showAdd) return
     Column(Modifier.padding(bottom = Space.s16)) {
-        Text(tr("Devices"), color = pal.text, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(start = Space.s16))
+        Text(tr("Devices"), color = pal.text, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(start = Space.s16).semantics { heading() })
         Spacer(Modifier.height(Space.s8))
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val cols = auroraDeviceColumns(maxWidth.value)
@@ -391,9 +397,7 @@ internal fun AuroraSectionLabel(name: String) {
 internal fun AuroraThisPhone(name: String, modifier: Modifier = Modifier) {
     Row(
         modifier.fillMaxWidth().heightIn(min = 48.dp)
-            .clip(MaterialTheme.shapes.medium)
-            .background(pal.panel)
-            .border(1.dp, pal.edge, MaterialTheme.shapes.medium)
+            .auroraGlass()
             .padding(horizontal = Space.s12, vertical = Space.s8),
         verticalAlignment = Alignment.CenterVertically,
     ) {
