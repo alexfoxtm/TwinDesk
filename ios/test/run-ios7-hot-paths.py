@@ -31,6 +31,7 @@ def fixture(name, revision=None):
     order = notify.split('return done([])\n            }', 1)[1]
     linked = part(drop, 'private func linked(', '\n}')
     picture = clip[clip.index('func sendPicture('):]
+    chunk = part(picture, 'let from = ', 'let chunk = ') + part(picture, 'let chunk = ')
     return f'''
 final class {name} {{
     {part(hub, 'private var want:')}
@@ -55,7 +56,7 @@ final class {name} {{
     func chunks(_ png: Data) -> [String] {{
         {part(picture, 'let per =', '        let w =')}
         return (0..<parts).map {{ i in
-            {part(picture, 'let from = ', '                self.core.send')}
+            {chunk}
             return observe(chunk, png, i * per)
         }}
     }}

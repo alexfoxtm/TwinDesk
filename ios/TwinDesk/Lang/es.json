@@ -1196,5 +1196,12 @@
   "Saved for {name}. Turn it off to stop its alerts.": "Guardado para {name}. Desactívalo para detener sus avisos.",
   "TwinDesk may show this alert without sound: allow Sounds in Settings to hear it too.": "TwinDesk puede mostrar este aviso sin sonido: permite Sonidos en Ajustes para oírlo también.",
   "As {name} last saw them.": "Tal como {name} las vio por última vez.",
-  "Refresh {name}": "Actualizar {name}"
+  "Refresh {name}": "Actualizar {name}",
+  "Send Clipboard in Background": "Enviar portapapeles en segundo plano",
+  "The same without opening TwinDesk, after Get Clipboard in a shortcut": "Lo mismo sin abrir TwinDesk, después de Obtener portapapeles en un atajo",
+  "Copy, double-tap the back of the {device}, and it’s on the computer": "Copia, toca dos veces la parte trasera del {device} y ya está en el ordenador",
+  "To send without opening TwinDesk: in Shortcuts, make a shortcut with Get Clipboard, then Send Clipboard in Background, and choose that one under Double Tap.": "Para enviar sin abrir TwinDesk: en Atajos, crea un atajo con Obtener portapapeles y luego Enviar portapapeles en segundo plano, y elígelo en Doble toque.",
+  "Now double-tap the back, near the camera": "Ahora toca dos veces la parte trasera, cerca de la cámara",
+  "Copy a test line": "Copiar una línea de prueba",
+  "Sent with a double-tap from my {device}": "Enviado con un doble toque desde mi {device}"
 }

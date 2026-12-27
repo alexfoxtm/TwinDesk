@@ -218,31 +218,34 @@ final class Clip: Feature {
     }
 
     @discardableResult
-    func sendText(_ text: String, force: Bool = true) -> Bool {
+    func sendText(_ text: String, force: Bool = true, session: UUID? = nil) -> Bool {
         guard core.connected, !text.isEmpty, text.utf8.count <= Proto.clipMaxBytes else { return false }
         if !force && (text == lastOut || text == lastIn) { return false }
+        guard core.link.send(msg(Proto.T.clip, ["text": text]), session: session) else { return false }
         lastOut = text
         lastIn = nil // … and the computer's copy before this one
         expectEcho()
         remember(Item(dir: "out", text: text))
-        return core.send(msg(Proto.T.clip, ["text": text]))
+        return true
     }
 
     // A PNG in pieces (clip.image + clip.image.part), only while both sides take pictures.
     @discardableResult
-    func sendPicture(_ img: UIImage) -> Bool {
-        guard core.connected, peerImages, pictures, let png = img.pngData(), png.count <= Proto.clipImageMaxBytes else { return false }
+    func sendPicture(_ img: UIImage, session expected: UUID? = nil) -> Bool {
+        guard core.connected, let session = expected ?? core.link.sessionID, peerImages, pictures, let png = img.pngData(), png.count <= Proto.clipImageMaxBytes else { return false }
         let id = Proto.randomHex(8)
         let per = Proto.clipImagePartBytes
         let parts = (png.count + per - 1) / per
         let w = Int(img.size.width * img.scale), h = Int(img.size.height * img.scale)
-        core.send(msg(Proto.T.clipImage, ["id": id, "w": w, "h": h, "bytes": png.count, "parts": parts]))
+        guard core.link.sessionID == session,
+              core.link.send(msg(Proto.T.clipImage, ["id": id, "w": w, "h": h, "bytes": png.count, "parts": parts]), session: session) else { return false }
         DispatchQueue.global(qos: .userInitiated).async {
             for i in 0..<parts {
-                while self.core.link.queued() > 512 * 1024 { usleep(10_000) }
+                while self.core.link.sessionID == session && self.core.link.queued() > 512 * 1024 { usleep(10_000) }
+                guard self.core.link.sessionID == session else { return }
                 let from = png.startIndex + i * per
                 let chunk = png[from..<min(png.endIndex, from + per)]
-                self.core.send(msg(Proto.T.clipImagePart, ["id": id, "i": i, "data": chunk.base64EncodedString()]))
+                guard self.core.link.send(msg(Proto.T.clipImagePart, ["id": id, "i": i, "data": chunk.base64EncodedString()]), session: session) else { return }
             }
         }
         expectEcho()

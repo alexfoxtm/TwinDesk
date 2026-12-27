@@ -184,5 +184,8 @@ enum Device {
         return false
         #endif
     }()
+    #if canImport(UIKit)
+    static var supportsBackTap: Bool { UIDevice.current.userInterfaceIdiom == .phone }
+    #endif
     static var word: String { isPad ? "iPad" : "iPhone" }
 }

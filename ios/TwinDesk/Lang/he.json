@@ -1196,5 +1196,12 @@
   "Saved for {name}. Turn it off to stop its alerts.": "נשמר עבור {name}. כבה כדי להפסיק את ההתראות.",
   "TwinDesk may show this alert without sound: allow Sounds in Settings to hear it too.": "TwinDesk עשוי להציג התראה זו בלי צליל: אפשר צלילים בהגדרות כדי לשמוע אותה גם כן.",
   "As {name} last saw them.": "כפי ש-{name} ראה אותן לאחרונה.",
-  "Refresh {name}": "רענן {name}"
+  "Refresh {name}": "רענן {name}",
+  "Send Clipboard in Background": "שלח לוח העתקה ברקע",
+  "The same without opening TwinDesk, after Get Clipboard in a shortcut": "אותו דבר בלי לפתוח את TwinDesk, אחרי קבלת לוח ההעתקה בקיצור",
+  "Copy, double-tap the back of the {device}, and it’s on the computer": "העתק, הקש פעמיים על גב ה-{device}, וזה במחשב",
+  "To send without opening TwinDesk: in Shortcuts, make a shortcut with Get Clipboard, then Send Clipboard in Background, and choose that one under Double Tap.": "כדי לשלוח בלי לפתוח את TwinDesk: באפליקציית קיצורים, צור קיצור עם קבלת לוח ההעתקה (Get Clipboard) ואחריה שלח לוח העתקה ברקע, ובחר בו תחת הקשה כפולה.",
+  "Now double-tap the back, near the camera": "עכשיו הקש פעמיים על הגב, ליד המצלמה",
+  "Copy a test line": "העתק שורת בדיקה",
+  "Sent with a double-tap from my {device}": "נשלח בהקשה כפולה מה-{device} שלי"
 }
