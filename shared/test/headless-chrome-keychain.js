@@ -6,10 +6,10 @@ const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
 const path = require('node:path');
 
-// Include shell commands and HTML fixtures. receipt.md records past runs verbatim.
+// Include shell commands and HTML fixtures.
 const sites = execFileSync('git', [
   'grep', '-nIF', '--untracked', '-e', '--headless', '--', '.',
-  ':!receipt.md', ':!shared/test/headless-chrome-keychain.js',
+  ':!shared/test/headless-chrome-keychain.js',
 ], { cwd: path.resolve(__dirname, '../..'), encoding: 'utf8' });
 
 // Keep the switches together so one safe launch cannot mask another in the same file.

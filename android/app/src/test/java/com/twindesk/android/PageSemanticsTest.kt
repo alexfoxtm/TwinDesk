@@ -3,7 +3,7 @@
 // App shell is walked for each page, and each clickable (or toggleable, tab, expandable) node must
 // have a spoken name (text or content description that is not a bare glyph), the role and state
 // its kind needs, and a touch target of at least 48dp. At font scale 2.0 the text of a control
-// must not be cut off. The list of what it found before the fixes is in receipt.md.
+// must not be cut off.
 package com.twindesk.android
 
 import android.view.View
