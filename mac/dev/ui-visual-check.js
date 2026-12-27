@@ -235,11 +235,11 @@ const problems = new Map(); // what was found -> the pictures it was found in
 const problem = (label, what) => problems.set(what, [...(problems.get(what) || []), label]);
 async function shoot(conn, page, label) {
   await settle(conn, page.sid);
-  const found = [...page.errors.splice(0), ...await cdp.evaluate(conn, page.sid, `(${measure})()`)];
-  const { data } = await conn.send('Page.captureScreenshot', { format: 'png' }, page.sid);
+  const found = await cdp.evaluate(conn, page.sid, `(${measure})()`);
+  const { data } = await conn.send('Page.captureScreenshot', { format: 'png', optimizeForSpeed: true }, page.sid);
   fs.writeFileSync(path.join(OUT, `${label}.png`), Buffer.from(data, 'base64'));
   shots += 1;
-  for (const f of found) problem(label, f);
+  for (const f of [...page.errors.splice(0), ...found]) problem(label, f);
 }
 
 async function macWindow(conn, mode) {

@@ -436,6 +436,10 @@ class Gate(unittest.TestCase):
         self.assertEqual(self.receipt()['result'], 'failure')
         self.assertEqual(step['note'], 'skipped required Gradle test task: '
                          ':app:testFullDebugUnitTest, :app:connectedCheck')
+        code, step = self.printed('> Task :app:compileDebugJavaWithJavac NO-SOURCE\n'
+                                  '  > Task :app:testDebugUnitTest NO-SOURCE  \nBUILD SUCCESSFUL')
+        self.assertEqual((code, step['outcome']), (1, 'failure'), step)
+        self.assertEqual(step['note'], 'skipped required Gradle test task: :app:testDebugUnitTest')
         for path in (':test', ':app:test', ':app:testDebugUnitTest', ':tv:testDebugUnitTest',
                      ':app:connectedCheck', ':app:connectedDebugAndroidTest',
                      ':app:pixel6DebugAndroidTest'):
@@ -689,7 +693,7 @@ class Gate(unittest.TestCase):
 
     def test_a_group_that_cannot_be_listed_fails_closed(self):
         process = subprocess.Popen(['true'], start_new_session=True)
-        with mock.patch.object(LC, 'process_table', lambda: None), mock.patch.object(LC, 'GRACE', 0.3):
+        with mock.patch.object(LC, 'process_table', return_value=None), mock.patch.object(LC, 'GRACE', 0.3):
             self.assertIn('could not be listed', LC.end_group(process)[0])
 
     def test_without_the_sandbox_every_run_step_is_locked(self):
@@ -765,7 +769,8 @@ class Gate(unittest.TestCase):
         self.assertFalse(os.path.exists(self.env['TWINDESK_COMPILE_SLOT']))
 
     def test_only_proven_interpreter_plan_checks_bypass_the_locks(self):
-        self.write('check.py', 'assert 1 + 1 == 2\n')
+        self.write('check.py', "from pathlib import Path\n"
+                   "assert Path('shared/thing.js').read_text().strip() == 'module.exports = 1;'\n")
         self.write('caught.py', "import subprocess\ntry: subprocess.run(['/usr/bin/true'])\n"
                    "except OSError: pass\n")
         self.sha = self.commit('python check')
@@ -787,6 +792,16 @@ class Gate(unittest.TestCase):
         self.assertEqual(code, 0, out)
         for name in ('plan-check-1', 'plan-check-2', 'plan-check-3', 'plan-check-4'):
             self.assertEqual(len(self.step(name)['locks']), 3)
+
+    def test_shared_suites_follow_their_first_matching_change(self):
+        self.write('mac/test/both.js', '// other.js and thing.js\n')
+        self.write('shared/test/direct.js', '// thing.js\n')
+        tracked = self.git('ls-files').splitlines() + ['mac/test/both.js', 'shared/test/direct.js']
+        changed = ['shared/other.js', 'shared/test/direct.js', 'shared/thing.js']
+        steps, _ = LC.plan_steps(self.repo, tracked, changed, 'fast', [])
+        self.assertEqual([s.name for s in steps if s.isolate and s.node],
+                         ['mac/test/both.js', 'shared/test/direct.js',
+                          'shared/test/actor.js', 'shared/test/pure.js'])
 
     def test_sandbox_attempts_overlap_but_logs_and_retries_stay_in_order(self):
         # A predeclared skip between actor.js and pure.js must not drain the pool.
@@ -914,7 +929,7 @@ class Gate(unittest.TestCase):
     def test_native_buckets_overlap_with_private_output_and_ordered_receipts(self):
         steps = [LC.node_step(self.repo, 'trial.js'), *LC.network_steps(self.repo)[:2],
                  *[LC.Step(name, [[name]], ['xcode'], bucket='swift') for name in ('slow', 'fast')],
-                 *[LC.gradle_step(self.repo, project, 'test', []) for project in ('android', 'android-tv')]]
+                 *[LC.gradle_step(project, 'test', []) for project in ('android', 'android-tv')]]
         trial = threading.Barrier(2, timeout=5)
         builds = threading.Barrier(3, timeout=5)
         finished = threading.Event()
@@ -1382,19 +1397,21 @@ class Tree(unittest.TestCase):
         self.assertEqual(context['busy'], set())
 
     def test_gradle_fallback_filters_match_real_tests(self):
-        for project in ('android', 'android-tv'):
+        for project, expected in (('android', ['*DiagnosticFilesTest']), ('android-tv', [])):
+            filters = LC.gradle_filters(self.tracked, project, [project + '/app/build.gradle.kts'])
+            self.assertEqual(filters, expected, project)
             stems = {os.path.basename(f).rsplit('.', 1)[0] for f in self.tracked
-                     if f.startswith(project + '/') and f.endswith(('Test.kt', 'Test.java'))}
+                     if f.startswith(project + '/app/src/test/') and f.endswith(('Test.kt', 'Test.java'))}
             self.assertTrue(stems, project)
-            for name in LC.gradle_filters(ROOT, project, [project + '/app/build.gradle.kts']):
+            for name in filters:
                 self.assertIn(name.lstrip('*'), stems, project)
 
     def test_the_full_syntax_check_covers_every_javascript_suffix(self):
         [syntax] = [s for s in self.plan([], 'full') if s.name == 'syntax']
-        checked = {c[2] for c in syntax.commands}
+        checked = [c[2] for c in syntax.commands]
         wanted = [f for f in self.tracked
                   if f.endswith(('.js', '.mjs', '.cjs')) and '/node_modules/' not in f]
-        self.assertEqual(set(wanted) - checked, set())
+        self.assertCountEqual(wanted, checked)
 
     def test_lock_choice(self):
         self.assertEqual(LC.locks_for("spawnSync('bash', [x])"), ['xcode'])
