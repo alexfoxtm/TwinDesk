@@ -7,6 +7,7 @@
 // Events: 'change' — this.view changed.
 'use strict';
 
+const { KvmSilence } = require('../shared/kvm-silence.js');
 const { WheelScale } = require('../shared/wheelscale.js');
 const { EventEmitter } = require('events');
 const P = require('../shared/protocol.js');
@@ -43,6 +44,7 @@ class Kvm extends EventEmitter {
     });
     drop.dragIn.isDriven = () => this.mode === 'driven';
     this.mode = 'home';
+    this.silent = new KvmSilence();
     this.route = 0;
     this.peerRoute = 0;
     this.message = '';
@@ -448,6 +450,7 @@ class Kvm extends EventEmitter {
     const prev = this.mode;
     if (process.env.TWINDESK_DEBUG_KVM && prev !== mode) console.log(`[kvm] ${prev} -> ${mode}${message ? ` (${message})` : ''}`);
     this.mode = mode;
+    this.silent.start(); // an idle link gets a full interval from the crossing
     require('../shared/quiet.js').hold('kvm', mode !== 'home'); // input shared either way: the session pings every second (#143)
     if (mode === 'home') { clearInterval(this.ticker); this.ticker = null; this.portalReturn = null; }
     else if (!this.ticker) this.ticker = setInterval(() => this._tick(), 250);
@@ -478,7 +481,7 @@ class Kvm extends EventEmitter {
     if (this.mode === 'home') return;
     if (this.mode === 'driving') this.helper.send('keepalive');
     const c = this.server.current;
-    if (!c || Date.now() - c.lastRx > (c.transport === 'ble' ? P.KVM_SILENCE_BLE_MS : P.KVM_SILENCE_MS)) {
+    if (!c || this.silent.ms(c.lastRx) > (c.transport === 'ble' ? P.KVM_SILENCE_BLE_MS : P.KVM_SILENCE_MS)) {
       if (this.mode === 'driving') this.goHome(this._them('{them} stopped answering'));
       else {
         if (c) this.server.sendToClient({ t: P.T.KVM_HOME, route: this.peerRoute }); // the link may only have hiccupped: tell the driver too, or it goes on driving a computer that let go (only the emergency keys bring it back)
@@ -742,6 +745,7 @@ class Kvm extends EventEmitter {
       this.keys.reset();
     }
     this.peerRoute = m.route;
+    this.wheel = null; // no partial lines or pixels from a previous crossing
     if (m.drag) console.log(`[drag] in: the PC crossed with a drag of ${m.drag.count} item(s)`);
     if (m.drag) this.drop.armDrag();
     this._setMode('driven', '');
@@ -952,6 +956,7 @@ class Kvm extends EventEmitter {
   // Rows 8b / 9b: stop being driven. clip false: no crossing back (another device took the session over).
   _drivenHome(message, clip = true) {
     if (this.mode !== 'driven') return;
+    this.wheel = null;
     this.heldMove = null;
     this._endPinch();
     this.drop.cancelDrag();

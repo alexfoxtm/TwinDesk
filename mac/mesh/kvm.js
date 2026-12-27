@@ -12,6 +12,7 @@
 // Events: 'change' — this.view changed.
 'use strict';
 
+const { KvmSilence } = require('../../shared/kvm-silence.js');
 const { WheelScale } = require('../../shared/wheelscale.js');
 const { EventEmitter } = require('events');
 const P = require('../../shared/protocol.js');
@@ -51,6 +52,7 @@ class Kvm extends EventEmitter {
     });
     drop.dragIn.isDriven = () => this.mode === 'driven';
     this.mode = 'home';
+    this.silent = new KvmSilence();
     this.ticker = null; // the 250 ms silence check, only while input is shared (as in mac/kvm.js)
     this.route = 0;
     this.peerRoute = 0;
@@ -758,6 +760,7 @@ class Kvm extends EventEmitter {
     const prev = this.mode;
     if (prev !== mode) console.log(`[kvm] ${prev} -> ${mode}${message ? ` (${message})` : ''}`);
     this.mode = mode;
+    this.silent.start(); // an idle link gets a full interval from the crossing
     // The 250 ms silence check runs only while input is shared: at home there is nothing to watch,
     // and the timer would be a wakeup every 250 ms for the whole day.
     if (mode === 'home') { clearInterval(this.ticker); this.ticker = null; }
@@ -798,7 +801,7 @@ class Kvm extends EventEmitter {
     if (this.mode === 'home') return;
     if (this.mode === 'driving') this.helper.send('keepalive');
     const s = this.partner ? this.hub.sessions.get(this.partner) : null;
-    if (!s || !s.connected || Date.now() - s.lastRx > (s.transport === 'ble' ? P.KVM_SILENCE_BLE_MS : P.KVM_SILENCE_MS)) {
+    if (!s || !s.connected || this.silent.ms(s.lastRx) > (s.transport === 'ble' ? P.KVM_SILENCE_BLE_MS : P.KVM_SILENCE_MS)) {
       const text = this._them('{them} stopped answering');
       if (this.mode === 'driving') this.goHome(text);
       else {
@@ -1092,6 +1095,7 @@ class Kvm extends EventEmitter {
     this.portalExits = this.portalReturn ? [] : this._portalReturns(m.portalReturns, null);
     this.partner = from;
     this.peerRoute = m.route;
+    this.wheel = null; // no partial lines or pixels from a previous crossing
     if (m.drag) console.log(`[drag] in: the PC crossed with a drag of ${m.drag.count} item(s)`);
     if (m.drag) this.drop.armDrag();
     this._setMode('driven', '');
@@ -1728,6 +1732,7 @@ class Kvm extends EventEmitter {
   // Rows 8b / 9b: stop being driven.
   _drivenHome(message) {
     if (this.mode !== 'driven') return;
+    this.wheel = null;
     const partner = this.partner;
     this.returnArmEpoch = (this.returnArmEpoch || 0) + 1;
     this.pendingPortalFallback = null;
