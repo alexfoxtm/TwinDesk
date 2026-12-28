@@ -134,6 +134,7 @@ class PhoneBridge extends EventEmitter {
     // authenticate() points current at a new phone before the old socket closes, so the
     // close of the phone that was replaced must not be what drops or keeps this state.
     this._boundId = null;
+    this.nextProbe = 0;
     this._epoch = 0; // bumps when that phone changes; a result from an older one is dropped
     this.embeddedAdb = new EmbeddedAdb(this);
 
@@ -302,6 +303,7 @@ class PhoneBridge extends EventEmitter {
 
   // Another Android phone took the session. Rediscovery starts with _kick() from the caller.
   _switchPhone(id) {
+    this.nextProbe = 0;
     this._epoch++;
     this._releaseInput();
     this._dropControl();
@@ -379,6 +381,7 @@ class PhoneBridge extends EventEmitter {
   }
 
   _stopAll(message) {
+    this.nextProbe = 0;
     this._epoch++; // an adb lookup still running for the phone that left must not land after this
     this._releaseInput(); // before the control session goes: its button up and hover exit
     this._boundId = null;
@@ -397,6 +400,7 @@ class PhoneBridge extends EventEmitter {
   // ---- setup ----
 
   _kick() {
+    this.nextProbe = 0; // a new hint or an explicit retry bypasses backoff
     clearTimeout(this.kickTimer);
     this.kickTimer = setTimeout(() => this._poll(), 50);
   }
@@ -456,11 +460,19 @@ class PhoneBridge extends EventEmitter {
         this._dropControl();
       } else {
         // Watch for the switch going on (no restart needed).
-        if (this.inputBlocked && this.serial) await this._checkInput(this.serial).catch(() => {});
+        if (this.inputBlocked && this.serial && performance.now() >= this.nextProbe) {
+          this.nextProbe = performance.now() + 5 * POLL_MS;
+          await this._checkInput(this.serial).catch(() => {});
+        }
         return;
       }
     }
     if (!this._live(epoch)) return;
+    // After a minute of misses, pace only our automatic wireless lookups. A cable
+    // or an explicit kick wins immediately. The ADB server/transport may be shared.
+    const slow = this.state === 'connecting' && this.misses > 20 && !this.wired?.serialOf(this.server.current.deviceId);
+    if (slow && performance.now() < this.nextProbe) return;
+    this.nextProbe = slow ? performance.now() + 4 * POLL_MS : 0;
     this.polling = true;
     try {
       await this._step(epoch);

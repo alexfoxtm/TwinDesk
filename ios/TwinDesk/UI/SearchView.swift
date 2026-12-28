@@ -162,6 +162,7 @@ struct ArrangeSheet: View {
         guard let first = devs.first else { return "" }
         if devs.count == 1 { return first.1 ? (first.0 == "p" ? "c2p" : "p2c") : (first.0 == "p" ? "p2c" : "c2p") }
         if !devs.contains(where: { $0.0 != first.0 }) { return "" }
+        if let dest = devs.first(where: { $0.1 }) { return dest.0 == "p" ? "c2p" : "p2c" }
         return first.0 == "c" ? "c2p" : "p2c"
     }
 

@@ -41,7 +41,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -101,6 +100,8 @@ object Search {
         }
         val a = devs[0].first
         if (devs.none { it.first != a }) return ""
+        val dest = devs.firstOrNull { it.second }
+        if (dest != null) return if (dest.first == 'p') "c2p" else "p2c"
         return if (a == 'c') "c2p" else "p2c"
     }
 
@@ -151,7 +152,7 @@ fun SearchScreen(pages: List<Pair<String, String>>, unlockAvailable: Boolean, go
     val searchLabel = tr("Search settings and features")
     val back = rememberBackPreview(close)
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
-    Column(Modifier.fillMaxSize().then(back).background(pal.content).auroraCanvas(pal.text.luminance() > 0.5f).safeDrawingPadding()) {
+    Column(Modifier.fillMaxSize().then(back).auroraCanvas().safeDrawingPadding()) {
         Row(Modifier.fillMaxWidth().padding(start = Space.s8, end = Space.s8, top = Space.s4), horizontalArrangement = Arrangement.End) {
             TextButton(onClick = close, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text(tr("Cancel"), color = pal.accent)

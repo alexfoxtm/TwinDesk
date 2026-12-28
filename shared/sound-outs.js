@@ -9,7 +9,7 @@
 // receiver's jitter buffer held so network + buffer = the sender's delay, the same on every computer.
 //
 // window.SoundOuts.create(onInfo) → {play(stream, receiver, pc), stop(), route({outs, sync, volume}),
-//   volume(v), info()}; onInfo({outs, lat}) when the list or the delay changes. A route's speaker may
+//   volume(v), watch(), info()}; watch(): list the speakers now, while only sending (#764); onInfo({outs, lat}) when the list or the delay changes. A route's speaker may
 //   have its own delay (ms, 0–1000), so speakers of different speeds (Bluetooth, HDMI) play together.
 'use strict';
 
@@ -31,9 +31,23 @@
     let keep = null; // the muted element
     const ctxs = new Map(); // speaker id → {ctx, gain, src}
 
-    async function relist() {
+    let listing = 0;
+    let pending = null;
+    // Starting the other audio direction needs the same speaker list. Only a
+    // device change makes an in-flight lookup obsolete.
+    function relist(force = false) {
+      if (pending && !force) return pending;
+      const attempt = ++listing;
+      pending = readSpeakers(attempt).finally(() => {
+        if (attempt === listing) pending = null;
+      });
+      return pending;
+    }
+
+    async function readSpeakers(attempt) {
       try {
         const all = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audiooutput' && d.deviceId !== 'communications' && !HIDE.test(d.label));
+        if (attempt !== listing) return;
         const def = all.find((d) => d.deviceId === 'default');
         const defName = def ? def.label.replace(/^Default\s*[-–]\s*/i, '') : '';
         const real = all.filter((d) => d.deviceId !== 'default');
@@ -41,7 +55,10 @@
         defId = match ? match.deviceId : '';
         list = real.map((d) => ({ id: d.deviceId, name: d.label || 'Speaker', ...(d.deviceId === defId ? { def: true } : {}) }));
         if (!list.length) list = [{ id: '', name: defName || 'Speakers', def: true }];
-      } catch (_) { /* keep the last */ }
+      } catch (_) {
+        // Keep playback targets, but a stale default must never stop forwarding.
+        if (attempt === listing) list = list.map(({ id, name }) => ({ id, name }));
+      }
     }
 
     // Where it plays: the route's speakers that are here, else the default one at the Volume.
@@ -113,12 +130,13 @@
     }
 
     navigator.mediaDevices.addEventListener('devicechange', async () => {
-      await relist();
+      await relist(true);
       apply();
       onInfo(info());
     });
 
     return {
+      async watch() { await relist(); apply(); onInfo(info()); },
       async play(s, rcv, p) {
         this.stop(true);
         stream = s;

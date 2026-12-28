@@ -17,6 +17,25 @@ import android.util.Log
 
 class TwinService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
+    private val recovery = android.os.Handler(android.os.Looper.getMainLooper())
+
+    // HyperOS can retain the grant without binding after boot. Only ask Android
+    // to restore an existing grant, and stop on exit, revocation or approval.
+    private fun recoverListener(core: Core) {
+        val delays = longArrayOf(5_000, 15_000, 40_000, 120_000)
+        fun needed() = runCatching {
+            !closed(core) && NotifListener.running == null &&
+                !CompanionApproval.holdNotifications(this) && core.notifs.hasAccess
+        }.getOrDefault(false)
+        fun retry(index: Int) {
+            recovery.postDelayed({
+                if (!needed()) return@postDelayed
+                runCatching { NotificationListenerService.requestRebind(android.content.ComponentName(this, NotifListener::class.java)) }
+                if (index < delays.lastIndex) retry(index + 1)
+            }, delays[index])
+        }
+        if (needed()) retry(0)
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -30,6 +49,7 @@ class TwinService : Service() {
         // Closed (Exit, or for a banking app) and Android started the service again by itself:
         // no "Ready to connect", it stops at once. Opening TwinDesk (Core.wake) clears this.
         if (closed(core)) { stopForeground(STOP_FOREGROUND_REMOVE); stopSelf() }
+        else if (core.notifs.supported) recoverListener(core)
     }
 
     private fun closed(core: Core) = core.store.flag("exited", false) || core.bank.pending
@@ -45,6 +65,7 @@ class TwinService : Service() {
     }
 
     override fun onDestroy() {
+        recovery.removeCallbacksAndMessages(null)
         running = false
         super.onDestroy()
     }

@@ -59,7 +59,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -277,6 +276,7 @@ fun Theme(content: @Composable () -> Unit) {
     val panel = if (dark) androidx.compose.ui.graphics.lerp(card, ink, 0.45f) else androidx.compose.ui.graphics.lerp(card, outer, 0.09f)
     val p = base.copy(
         accent = a, accentSoft = a.copy(alpha = 0.16f),
+        muted = androidx.compose.ui.graphics.lerp(base.muted, base.text, if (dark) 0.32f else 0.22f),
         content = outer, sidebar = panel, sheet = sheet, card = card, panel = panel,
         edge = base.text.copy(alpha = 0.13f),
         chip = if (dark) up(card, 0.07f) else androidx.compose.ui.graphics.lerp(sheet, Color.Black, 0.03f),
@@ -379,9 +379,8 @@ fun NavItem(icon: ImageVector, colors: List<Color>, label: String, selected: Boo
     // Aurora's nav row: a line icon, an accent wash when selected, and the feature's own green dot.
     if (Modern.on) return Row(
         Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(CircleShape).alpha(if (enabled) 1f else 0.4f)
-            .background(if (selected) pal.accentSoft else Color.Transparent)
-            .border(1.dp, if (selected) pal.edge else Color.Transparent, CircleShape)
-            .clickable(enabled = enabled, onClick = onClick).padding(horizontal = Space.s12, vertical = Space.s8),
+            .then(if (selected) Modifier.background(pal.accentSoft).border(Dp.Hairline, pal.edge, CircleShape) else Modifier)
+            .selectable(selected = selected, enabled = enabled, onClick = onClick).padding(horizontal = Space.s12, vertical = Space.s8),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(icon, null, tint = pal.text, modifier = Modifier.size(16.dp))
@@ -536,9 +535,7 @@ fun MacCard(title: String = "", modifier: Modifier = Modifier, action: (@Composa
             Box(Modifier.padding(end = Space.s4, bottom = Space.s8)) { action() }
         } else if (title.isNotEmpty()) Text(title, style = MaterialTheme.typography.titleSmall, color = pal.text, modifier = Modifier.padding(start = Space.s16, bottom = Space.s8))
         Column(
-            if (Modern.on) Modifier.fillMaxWidth()
-                .shadow(6.dp, MaterialTheme.shapes.large, ambientColor = Color.Black.copy(alpha = 0.06f), spotColor = Color.Black.copy(alpha = 0.06f))
-                .clip(MaterialTheme.shapes.large).background(pal.card)
+            if (Modern.on) Modifier.fillMaxWidth().auroraGlass(radius = Radius.r16)
             else Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).background(pal.card).border(BorderStroke(1.dp, pal.line), MaterialTheme.shapes.medium),
             content = content,
         )

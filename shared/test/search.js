@@ -27,6 +27,8 @@ assert.deepStrictEqual(S.match('zzzz qqqq', S.forApp('mac')), []);
 assert.strictEqual(S.direction('phone audio on pc'), 'p2c');
 assert.strictEqual(S.direction('pc audio to phone'), 'c2p');
 assert.strictEqual(S.direction('audio on phone'), 'c2p');
+assert.strictEqual(first('audio to phone from pc'), 'Play the computer’s sound on the phone');
+assert.strictEqual(first('audio on pc from phone'), 'Play the phone’s sound on the computer');
 
 // A loaded Debug page is searchable without a sidebar entry, and keeps the web device picked.
 const desktop = {

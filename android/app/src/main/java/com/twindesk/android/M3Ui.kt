@@ -44,15 +44,17 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 // The vertical overflow the Material 3 (and One UI) menus use; Ico.more is the horizontal dots.
 internal val MoreVert: ImageVector = lineIcon("moreVert", "M10 4.5h.1 M10 10h.1 M10 15.5h.1")
 
-// One settings card: an optional section title and action above a group of rows on the M3
-// "surface container" tone, with the large shape. The rows divide themselves (first = false).
+// One settings card: an optional section title and action above a group of rows on a translucent
+// surface with the large shape. The rows divide themselves (first = false).
 @Composable
 internal fun SettingsGroup(
     title: String = "",
@@ -62,7 +64,7 @@ internal fun SettingsGroup(
 ) {
     Column(modifier.padding(bottom = Space.s16)) {
         if (title.isNotEmpty() || action != null) Row(
-            Modifier.fillMaxWidth().padding(start = Space.s16, end = Space.s4, bottom = Space.s4),
+            Modifier.fillMaxWidth().padding(start = Space.s16, end = Space.s4, bottom = Space.s8),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             // A group title is a heading, so TalkBack can jump between sections. An empty title
@@ -77,8 +79,8 @@ internal fun SettingsGroup(
             )
             action?.invoke()
         }
-        Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer) {
-            Column(Modifier.fillMaxWidth(), content = content)
+        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
+            Column(Modifier.fillMaxWidth().auroraGlass(radius = Radius.r16, base = MaterialTheme.colorScheme.surfaceContainer), content = content)
         }
     }
 }
@@ -100,7 +102,7 @@ internal fun SettingsRow(
         .then(if (onClick != null) Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick) else Modifier)
     if (trailing != null) TrailingListItem(row, label, hint, trailing)
     else ListItem(
-        headlineContent = { Text(label) },
+        headlineContent = { Text(label, fontWeight = FontWeight.Medium) },
         supportingContent = if (hint.isNotEmpty()) ({ Text(hint) }) else null,
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
         modifier = row,
@@ -118,7 +120,7 @@ private fun TrailingListItem(modifier: Modifier, label: String, hint: String, tr
         content = {
             Column {
                 // Provided, not passed as style=: the M3 one merges into the current style, and keeps its line spacing.
-                ProvideTextStyle(MaterialTheme.typography.bodyLarge) { Text(label, color = colors.onSurface) }
+                ProvideTextStyle(MaterialTheme.typography.bodyLarge) { Text(label, color = colors.onSurface, fontWeight = FontWeight.Medium) }
                 if (hint.isNotEmpty()) ProvideTextStyle(MaterialTheme.typography.bodyMedium) {
                     Text(hint, color = colors.onSurfaceVariant, onTextLayout = { hintLines[0] = it.lineCount })
                 }
@@ -167,7 +169,7 @@ internal fun SettingsSwitchRow(
 ) {
     SettingsDivider(first)
     ListItem(
-        headlineContent = { Text(label) },
+        headlineContent = { Text(label, fontWeight = FontWeight.Medium) },
         supportingContent = if (hint.isNotEmpty()) ({ Text(hint) }) else null,
         trailingContent = { Switch(checked = on, onCheckedChange = null, enabled = enabled) },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
@@ -182,7 +184,7 @@ internal fun SettingsSwitchRow(
 private fun SettingsDivider(first: Boolean) {
     if (!first) HorizontalDivider(
         modifier = Modifier.padding(start = Space.s16),
-        color = MaterialTheme.colorScheme.outlineVariant,
+        thickness = Dp.Hairline, color = pal.edge,
     )
 }
 
